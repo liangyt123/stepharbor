@@ -9,6 +9,7 @@ import "sync"
 type Wakeup struct{
 	mu sync.Mutex
 	signal chan struct{}
+	results map[string]*resultWaiters
 }
 
 func (w *Wakeup) ReadySignal() <-chan struct{}{
@@ -30,4 +31,45 @@ func (w *Wakeup) Notify(){
 // disables hints; polling remains the correctness and deadline fallback.
 type ReadySource interface{
 	ReadySignal() <-chan struct{}
+}
+
+// ResultSource optionally exposes targeted local result notifications. The
+// subscription must be installed before LoadResult and released on every exit.
+type ResultSource interface {
+	SubscribeResult(string) (<-chan struct{},func())
+}
+
+type resultWaiters struct{
+	signal chan struct{}
+	refs int
+}
+
+// SubscribeResult allocates entries only for active waiters. It does not
+// retain historical job IDs; callers must always invoke release exactly once.
+func(w *Wakeup) SubscribeResult(id string)(<-chan struct{},func()){
+	if w==nil{return nil,func(){}}
+	w.mu.Lock()
+	if w.results==nil{w.results=make(map[string]*resultWaiters)}
+	entry:=w.results[id]
+	if entry==nil{entry=&resultWaiters{signal:make(chan struct{})};w.results[id]=entry}
+	entry.refs++
+	w.mu.Unlock()
+	var once sync.Once
+	return entry.signal,func(){
+		once.Do(func(){
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			entry.refs--
+			if entry.refs==0&&w.results[id]==entry{delete(w.results,id)}
+		})
+	}
+}
+
+// NotifyResult wakes only subscribers for this job. Notify after a confirmed
+// durable commit, never inside a transaction that may roll back.
+func(w *Wakeup) NotifyResult(id string){
+	if w==nil{return}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if entry:=w.results[id];entry!=nil{close(entry.signal);delete(w.results,id)}
 }

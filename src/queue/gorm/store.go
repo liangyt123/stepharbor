@@ -93,6 +93,8 @@ type outboxRow struct {
 
 func (s Store) ReadySignal() <-chan struct{} { return s.Wakeup.ReadySignal() }
 
+func (s Store) SubscribeResult(id string)(<-chan struct{},func()){return s.Wakeup.SubscribeResult(id)}
+
 func (s Store) OutboxEnabled() bool { return s.EnableOutbox }
 
 func (s Store) names() (queue.TableNames, error) {
@@ -318,7 +320,10 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 }
 
 func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) (err error) {
-	defer func() { if err == nil { s.Wakeup.Notify() } }()
+	defer func() { if err == nil {
+		if change.Complete { s.Wakeup.NotifyResult(job.ID) }
+		s.Wakeup.Notify()
+	} }()
 	if s.DB == nil || job.ID == "" || job.Fence == 0 {
 		return errors.New("queue gorm: invalid transition job")
 	}
@@ -532,6 +537,7 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 	}
 	var row resultRow
 	if err = s.DB.WithContext(ctx).Table(t.Results).Where("job_id = ?", jobID).Take(&row).Error; err != nil {
+		if errors.Is(err,gorm.ErrRecordNotFound){return errors.Join(queue.ErrResultPending,err)}
 		return err
 	}
 	return codec.UnmarshalRecord(row.Payload, target)

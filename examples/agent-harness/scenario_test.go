@@ -46,12 +46,12 @@ func agentFixture(t *testing.T,backend string)(agentStore,Tool,func()int64){
 			if err:=iter.Err();err!=nil{t.Error(err)}
 			_=client.Del(ctx,prefix+":tool-receipts").Err();_=client.Close()
 		})
-		return redisqueue.Store{Client:client,Prefix:prefix},RedisTool{client,prefix},func()int64{
+		return redisqueue.Store{Client:client,Prefix:prefix,Wakeup:&queue.Wakeup{}},RedisTool{client,prefix},func()int64{
 			n,err:=client.HLen(context.Background(),prefix+":tool-receipts").Result();if err!=nil{t.Error(err)};return n
 		}
 	}
 	db:=scenariotest.Open(t,backend,&toolReceipt{},"agent_test_jobs","agent_test_events","agent_test_results")
-	store:=gormqueue.Store{DB:db,Tables:queue.TableNames{Jobs:"agent_test_jobs",Events:"agent_test_events",Results:"agent_test_results"}}
+	store:=gormqueue.Store{DB:db,Wakeup:&queue.Wakeup{},Tables:queue.TableNames{Jobs:"agent_test_jobs",Events:"agent_test_events",Results:"agent_test_results"}}
 	if err:=db.AutoMigrate(&toolReceipt{});err!=nil{t.Fatal(err)}
 	if err:=store.EnsureTables(context.Background());err!=nil{t.Fatal(err)}
 	return store,SQLTool{db},func()int64{var n int64;if err:=db.Model(&toolReceipt{}).Count(&n).Error;err!=nil{t.Error(err)};return n}
@@ -92,11 +92,9 @@ func TestAgentHarnessScenario(t *testing.T){
 			}
 			result:=func(id,want string)AgentResult{
 				t.Helper()
-				for{
-					out,err:=plan.LoadResult(ctx,store,id)
-					if err==nil{if out.Status!=want{t.Fatalf("%s: status=%s want=%s",id,out.Status,want)};return out}
-					select{case <-ctx.Done():t.Fatal(ctx.Err());case <-time.After(20*time.Millisecond):}
-				}
+				out,err:=plan.AwaitResult(ctx,store,id,500*time.Millisecond)
+				if err!=nil||out.Status!=want{t.Fatalf("%s: status=%s want=%s err=%v",id,out.Status,want,err)}
+				return out
 			}
 			approve:=func(id,key string,yes bool){
 				t.Helper()

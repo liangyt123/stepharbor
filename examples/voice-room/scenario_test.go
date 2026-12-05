@@ -19,7 +19,7 @@ func TestVoiceRoomSQLScenario(t *testing.T) {
 			db:=scenariotest.Open(t,backend,&room{},&speaker{},&session{},&award{},"workflow_jobs","workflow_events","workflow_results")
 			ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second)
 			defer cancel()
-			a:=&application{db:db,store:gormqueue.Store{DB:db},joinTimeout:45*time.Second}
+			a:=&application{db:db,store:gormqueue.Store{DB:db,Wakeup:&queue.Wakeup{}},joinTimeout:45*time.Second}
 			if err:=a.setup(ctx);err!=nil{t.Fatal(err)}
 			n:=scenariotest.Size(12,120)
 			for i:=0;i<n;i++ {
@@ -59,14 +59,8 @@ func TestVoiceRoomSQLScenario(t *testing.T) {
 						go func(actor string){defer joins.Done();if err:=a.join(ctx,id,actor);err!=nil{t.Errorf("join %s: %v",id,err)}}(actor)
 					}
 					joins.Wait()
-					for {
-						status,err:=a.plan.LoadResult(ctx,a.store,id)
-						if err==nil{
-							if status!=active{t.Errorf("session %s result %s",id,status);return}
-							break
-						}
-						select{case <-ctx.Done():t.Errorf("wait %s: %v",id,ctx.Err());return;case <-time.After(10*time.Millisecond):}
-					}
+					status,err:=a.plan.AwaitResult(ctx,a.store,id,500*time.Millisecond)
+					if err!=nil||status!=active{t.Errorf("session %s result %s err=%v",id,status,err);return}
 					var leaves sync.WaitGroup
 					for _,actor:=range []string{s.Requester,s.Partner}{
 						leaves.Add(1)

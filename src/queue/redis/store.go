@@ -42,6 +42,7 @@ var storeScript = redis.NewScript(storeLua)
 type Store struct {
 	Client *redis.Client
 	Prefix string
+	Wakeup *queue.Wakeup // optional in-process commit hints
 }
 
 var (
@@ -173,6 +174,9 @@ func storeError(op string, err error) error {
 	return fmt.Errorf("queue redis %s: %w", op, err)
 }
 
+func (s Store) ReadySignal() <-chan struct{} {return s.Wakeup.ReadySignal()}
+func (s Store) SubscribeResult(id string)(<-chan struct{},func()){return s.Wakeup.SubscribeResult(id)}
+
 func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
 	if s.Client == nil || fn == nil {
 		return errors.New("queue redis: client and transaction callback are required")
@@ -186,6 +190,7 @@ func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) e
 		return ctx.Err()
 	}
 	_, err := s.run(ctx, "commit", tx.updates)
+	if err==nil{s.Wakeup.Notify()}
 	return err
 }
 
@@ -268,6 +273,10 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 	req, err := applyRequest(job, change)
 	if err != nil { return err }
 	_, err = s.run(ctx, "apply", req)
+	if err==nil{
+		if change.Complete{s.Wakeup.NotifyResult(job.ID)}
+		s.Wakeup.Notify()
+	}
 	return err
 }
 
@@ -358,6 +367,7 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 	}
 	payload, err := s.readPayload(ctx, "result", request{ID: jobID})
 	if err != nil {
+		if errors.Is(err,ErrResultMissing){return errors.Join(queue.ErrResultPending,err)}
 		return err
 	}
 	return codec.UnmarshalRecord(payload, target)
@@ -456,5 +466,7 @@ func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error 
 			out[i] = storeError("apply", err)
 		}
 	}
+	for i,err:=range out{if err==nil&&items[i].Transition.Complete{s.Wakeup.NotifyResult(items[i].Job.ID)}}
+	for _,err:=range out{if err==nil{s.Wakeup.Notify();break}}
 	return out
 }

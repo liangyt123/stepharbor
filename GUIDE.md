@@ -387,3 +387,15 @@ and batches outbox rows in the same transaction. Other stores fall back to
 Enqueue; Redis already stages multiple writes in Transact. Duplicate IDs
 or later chunk failures roll back the SQL transaction. No dialect branch or
 specific SQL extension is required. The Activity Task scenario uses this API.
+
+## Await workflow results
+
+Plan.AwaitResult(ctx, store, jobID, 0) uses a targeted in-process completion
+hint when the store has a shared queue.Wakeup and falls back to 500ms polling.
+It subscribes before reading the durable result, releases the subscription
+on every exit, retries only ErrResultPending, and never trusts hints as
+results. SQL and Redis implement the same API. Failed/missing jobs with no
+result wait until context cancellation; always provide a bounded context.
+Other adapters must wrap their not-ready result error in queue.ErrResultPending
+for polling; genuine DB and decoding failures are returned immediately.
+Agent Harness and Voice Room scenario tests exercise this path.

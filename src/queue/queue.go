@@ -13,6 +13,7 @@ var (
 	ErrNoJobs       = errors.New("queue: no jobs ready")
 	ErrEventPending = errors.New("queue: event pending")
 	ErrEventExpired = errors.New("queue: event deadline passed")
+	ErrResultPending = errors.New("queue: result not available")
 )
 
 // Transaction is an opaque handle owned by the configured Store. It may be a

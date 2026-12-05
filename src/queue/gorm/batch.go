@@ -70,6 +70,7 @@ func(s Store) ApplyBatch(ctx context.Context,items []queue.ApplyItem)[]error{
 		}
 		s.applyChunk(ctx,t,items,ids,errs)
 	}
+	for i,err:=range errs{if err==nil&&items[i].Transition.Complete{s.Wakeup.NotifyResult(items[i].Job.ID)}}
 	for _,err:=range errs{if err==nil{s.Wakeup.Notify();break}}
 	return errs
 }
