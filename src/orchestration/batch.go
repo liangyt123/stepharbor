@@ -67,18 +67,28 @@ func(s *SQL) completeBatch(tx *gorm.DB,gid string,items []queue.ApplyItem)error{
  decisionAt,satisfied:=group.DecisionAt,group.Satisfied
  // A batch has one commit instant. Resolve ties by submission order;
  // only the prefix that first meets the policy enters the snapshot.
+ ids:=make([]string,0,len(items))
+ var seq,size strings.Builder
+ seq.WriteString("CASE id");size.WriteString("CASE id")
+ seqArgs,sizeArgs:=make([]any,0,2*len(items)),make([]any,0,2*len(items))
  for _,item:=range items{
   finished++;successes++
-  r:=tx.Table(s.children).Where("group_id = ? AND id = ? AND terminal = ?",gid,item.Job.ID,false).Updates(map[string]any{
-   "terminal":true,"failed":false,"cancelled":false,"error":"","payload":item.Transition.Result,"sequence":finished,
-  })
-  if r.Error!=nil{return r.Error}
-  if r.RowsAffected!=1{return errors.New("orchestration: batch receipt membership mismatch")}
+  id:=item.Job.ID
+  ids=append(ids,id)
+  seq.WriteString(" WHEN ? THEN ?");seqArgs=append(seqArgs,id,finished)
+  size.WriteString(" WHEN ? THEN ?");sizeArgs=append(sizeArgs,id,len(item.Transition.Result))
   if decisionAt==0{
    ready,ok:=decide(JoinPolicy(group.Policy),group.Quorum,group.Expected,finished,successes)
    if ready{decisionAt,satisfied=finished,ok}
   }
  }
+ seq.WriteString(" ELSE sequence END");size.WriteString(" ELSE result_size END")
+ r:=tx.Table(s.children).Where("group_id = ? AND terminal = ? AND id IN ?",gid,false,ids).Updates(map[string]any{
+  "terminal":true,"failed":false,"cancelled":false,"error":"","payload":nil,
+  "sequence":gorm.Expr(seq.String(),seqArgs...),"result_size":gorm.Expr(size.String(),sizeArgs...),
+ })
+ if r.Error!=nil{return r.Error}
+ if r.RowsAffected!=int64(len(items)){return errors.New("orchestration: batch receipt membership mismatch")}
  if err:=tx.Table(s.groups).Where("id = ?",gid).Updates(map[string]any{
   "finished":finished,"successes":successes,"decision_at":decisionAt,"satisfied":satisfied,
  }).Error;err!=nil{return err}

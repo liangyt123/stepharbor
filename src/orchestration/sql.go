@@ -18,6 +18,7 @@ type SQL struct {
 	base gormqueue.Store
 	groups string
 	children string
+	results string
 }
 
 type groupRow struct {
@@ -42,7 +43,8 @@ type childRow struct {
 	Failed bool `gorm:"not null"`
 	Cancelled bool `gorm:"not null;default:false"`
 	Error string `gorm:"type:text"`
-	Payload []byte
+	Payload []byte // legacy prototype receipts; new completions never populate this
+	ResultSize int `gorm:"not null;default:0"`
 }
 
 var safePrefix=regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,39}$")
@@ -52,13 +54,19 @@ var _ Store = (*SQL)(nil)
 func NewSQL(base gormqueue.Store, prefix string) (*SQL,error) {
 	if base.DB==nil || !safePrefix.MatchString(prefix) { return nil,errors.New("orchestration: invalid SQL store or prefix") }
 	groups,children:=prefix+"_groups",prefix+"_children"
-	// Resolve queue defaults and reject collisions with orchestration tables.
-	jobs:=base.Tables.Jobs;if jobs==""{jobs="workflow_jobs"}
-	// The validated prefix must be distinct from all actual queue names.
-	for _,name:=range []string{jobs,base.Tables.Events,base.Tables.Results,base.Tables.Outbox}{
+	// Resolve the same defaults as the base adapter, and validate all names
+	// before constructing any query.
+	names:=base.Tables
+	if names.Jobs==""{names.Jobs="workflow_jobs"}
+	stem:=strings.TrimSuffix(names.Jobs,"_jobs")
+	if names.Events==""{names.Events=stem+"_events"}
+	if names.Results==""{names.Results=stem+"_results"}
+	if names.Outbox==""{names.Outbox=stem+"_outbox"}
+	if _,err:=base.WithTables(names);err!=nil{return nil,err}
+	for _,name:=range []string{names.Jobs,names.Events,names.Results,names.Outbox}{
 		if name==groups||name==children{return nil,errors.New("orchestration: table collision")}
 	}
-	return &SQL{base:base,groups:groups,children:children},nil
+	return &SQL{base:base,groups:groups,children:children,results:names.Results},nil
 }
 
 func(s *SQL) EnsureTables(ctx context.Context)error{
@@ -95,12 +103,10 @@ func(s *SQL) Results(ctx context.Context,g Group)([]ChildResult,error){
 	var rows []childRow
 	if err:=db.Table(s.children).Where("group_id = ?",g.ID).Order("position").Find(&rows).Error;err!=nil{return nil,err}
 	if len(rows)!=group.Expected{return nil,errors.New("orchestration: inconsistent membership")}
-	out:=make([]ChildResult,len(rows))
 	for i,row:=range rows{
 		if !row.Terminal||row.Position!=i{return nil,errors.New("orchestration: inconsistent terminal state")}
-		out[i]=ChildResult{ID:row.ID,Index:i,Failed:row.Failed,Cancelled:row.Cancelled,Error:row.Error,Payload:row.Payload}
 	}
-	return out,nil
+	return s.hydrate(db,rows)
 }
 
 func(s *SQL) terminal(tx *gorm.DB,id string,failed,cancelled bool,reason string,payload []byte)error{
@@ -109,7 +115,7 @@ func(s *SQL) terminal(tx *gorm.DB,id string,failed,cancelled bool,reason string,
 	var group groupRow
 	if err:=tx.Table(s.groups).Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",child.GroupID).Take(&group).Error;err!=nil{return err}
 	// Group lock serializes terminal counters across independent children.
-	res:=tx.Table(s.children).Where("id = ? AND terminal = ?",id,false).Updates(map[string]any{"terminal":true,"failed":failed,"cancelled":cancelled,"error":reason,"payload":payload,"sequence":group.Finished+1})
+	res:=tx.Table(s.children).Where("id = ? AND terminal = ?",id,false).Updates(map[string]any{"terminal":true,"failed":failed,"cancelled":cancelled,"error":reason,"payload":nil,"result_size":len(payload),"sequence":group.Finished+1})
 	if res.Error!=nil{return res.Error}
 	if res.RowsAffected==0{return nil}
 	if group.Finished>=group.Expected{return errors.New("orchestration: counter overflow")}
@@ -245,11 +251,41 @@ func(s *SQL) Decision(ctx context.Context,g Group)(Decision,error){
 	var rows []childRow
 	if err:=db.Table(s.children).Where("group_id = ? AND terminal = ? AND sequence > ? AND sequence <= ?",g.ID,true,0,group.DecisionAt).Order("position").Find(&rows).Error;err!=nil{return Decision{},err}
 	if len(rows)!=group.DecisionAt{return Decision{},errors.New("orchestration: inconsistent decision snapshot")}
-	out:=Decision{Satisfied:group.Satisfied,Receipts:make([]ChildResult,len(rows))}
-	for i,row:=range rows{out.Receipts[i]=ChildResult{ID:row.ID,Index:row.Position,Failed:row.Failed,Cancelled:row.Cancelled,Error:row.Error,Payload:row.Payload}}
-	return out,nil
+	receipts,err:=s.hydrate(db,rows)
+	if err!=nil{return Decision{},err}
+	return Decision{Satisfied:group.Satisfied,Receipts:receipts},nil
 }
 
 // RenewBatch only renews fences; it does not commit terminal transitions.
 func(s ChildStore) RenewBatch(ctx context.Context,jobs []queue.Job,lease time.Duration)[]error{return s.base.RenewBatch(ctx,jobs,lease)}
 var _ queue.BatchRenewer=ChildStore{}
+
+
+// hydrate reads canonical results in bounded batches, not one query per
+// child. The result length distinguishes legitimate empty results from
+// missing/corrupt retained data. Old prototype receipts remain readable.
+type storedResult struct{JobID string;Payload []byte}
+func(s *SQL) hydrate(db *gorm.DB,rows []childRow)([]ChildResult,error){
+	out:=make([]ChildResult,len(rows))
+	ids:=make([]string,0,len(rows))
+	positions:=make(map[string]int,len(rows))
+	for i,row:=range rows{
+		out[i]=ChildResult{ID:row.ID,Index:row.Position,Failed:row.Failed,Cancelled:row.Cancelled,Error:row.Error,Payload:row.Payload}
+		if row.ResultSize>0{
+			if row.Failed||row.Cancelled{return nil,errors.New("orchestration: inconsistent result metadata")}
+			ids=append(ids,row.ID);positions[row.ID]=i
+		}
+	}
+	for start:=0;start<len(ids);start+=200{
+		end:=min(start+200,len(ids))
+		var data []storedResult
+		if err:=db.Table(s.results).Select("job_id","payload").Where("job_id IN ?",ids[start:end]).Find(&data).Error;err!=nil{return nil,err}
+		if len(data)!=end-start{return nil,errors.New("orchestration: canonical result missing")}
+		for _,v:=range data{
+			i,ok:=positions[v.JobID]
+			if !ok||len(v.Payload)!=rows[i].ResultSize{return nil,errors.New("orchestration: canonical result size mismatch")}
+			out[i].Payload=v.Payload
+		}
+	}
+	return out,nil
+}

@@ -313,6 +313,18 @@ end
 if op == 'result' then
     local result = redis.call('HGET', results, arg.id)
     if result and result ~= '' then return result end
+    -- Child receipts own their result bytes. Keep ordinary job lookup
+    -- unchanged; a purged child still has join history, not a live result.
+    if arg.id:sub(1,6)=='child:' then
+        local child=read(arg.id)
+        if child and child.state=='done' then
+            local raw=redis.call('HGET',joinReceipts,arg.id)
+            if raw then
+                local receipt=cmsgpack.unpack(raw)
+                if not receipt.failed and receipt.payload and receipt.payload~='' then return receipt.payload end
+            end
+        end
+    end
     return redis.error_reply('SH_RESULT_MISSING')
 end
 
@@ -379,7 +391,7 @@ else
             job.state = 'done'
             stage(completed, 'zset', 'ZADD', now, job.id)
             stage(payloads, 'hash', 'HDEL', job.id)
-            if ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
+            if op ~= 'child_apply' and ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
             if op == 'child_apply' then
                 local err = recordTerminal(job,false,'',ARGV[4])
                 if err then return err end
