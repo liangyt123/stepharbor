@@ -108,13 +108,25 @@ func TestPostmatchSQLScenario(t *testing.T) {
 			for _,entry:=range []struct{table string;count *int64}{
 				{"posts",&posts},{"interactions",&interactions},{store.Tables.Jobs,&jobs},
 			}{if err:=db.Table(entry.table).Count(entry.count).Error;err!=nil{t.Fatal(err)}}
-			if posts!=int64(n)||jobs!=int64(n)||interactions!=int64(n-n/3){t.Fatalf("posts=%d jobs=%d interactions=%d",posts,jobs,interactions)}
+			if posts!=int64(n)||jobs!=int64(n)||interactions!=int64(2*(n-n/3)){t.Fatalf("posts=%d jobs=%d interactions=%d",posts,jobs,interactions)}
 			for i,id:=range ids{
 				out,err:=plan.LoadResult(ctx,store,id)
 				want:="completed";if i%3==0{want="rejected"}
 				if err!=nil||out["status"]!=want{t.Fatalf("post %s result=%+v expected %s error=%v",id,out,want,err)}
 				var p post
 				if err:=db.First(&p,"id = ?",id).Error;err!=nil||p.Status!=want{t.Fatalf("post status=%s err=%v",p.Status,err)}
+				var rows []interaction
+				if err:=db.Where("post_id = ?",id).Order("persona_id").Find(&rows).Error;err!=nil{t.Fatal(err)}
+				if want=="rejected"{
+					if len(rows)!=0{t.Fatalf("rejected post %s has interactions: %v",id,rows)}
+				}else{
+					// UnitCosine maps orthogonal vectors to .5. With the
+					// matching topic and memory score, Sam scores .625 and
+					// Aria scores 1; both exceed the .5 threshold.
+					if len(rows)!=2||rows[0].PersonaID!="aria"||rows[1].PersonaID!="sam"||rows[0].Action!="like"||rows[1].Action!="like"{
+						t.Fatalf("unexpected interactions for %s: %+v",id,rows)
+					}
+				}
 			}
 			t.Logf("SCENARIO_REPORT scenario=postmatch backend=%s jobs=%d elapsed=%s jobs_per_second=%.2f",backend,n,elapsed,float64(n)/elapsed.Seconds())
 		})
