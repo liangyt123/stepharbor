@@ -301,6 +301,7 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 	if s.DB == nil || job.ID == "" || job.Fence == 0 {
 		return errors.New("queue gorm: invalid transition job")
 	}
+	if change.Spawn != nil { return errors.New("queue gorm: structured spawn requires an orchestration adapter") }
 	if err := change.Validate(); err != nil {
 		return err
 	}

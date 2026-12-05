@@ -88,6 +88,58 @@ local function readEvent(id, key)
     if raw then return cmsgpack.unpack(raw) end
 end
 
+local joinGroups = root .. ':join:groups'
+local joinMembers = root .. ':join:members'
+local joinReceipts = root .. ':join:receipts'
+local function readGroup(id)
+    local raw = redis.call('HGET', joinGroups, id)
+    if raw then return cjson.decode(raw) end
+end
+local function recordTerminal(child, failed, reason, payload)
+    local gid = redis.call('HGET', joinMembers, child.id)
+    if not gid then return redis.error_reply('SH_JOIN_MEMBER_MISSING') end
+    local g = readGroup(gid)
+    if not g or g.finished >= g.expected or redis.call('HEXISTS',joinReceipts,child.id)==1 then
+        return redis.error_reply('SH_JOIN_INCONSISTENT')
+    end
+    stage(joinReceipts,'hash','HSET',child.id,cmsgpack.pack({failed=failed,reason=reason,payload=payload}))
+    g.finished = g.finished + 1
+    stage(joinGroups,'hash','HSET',gid,cjson.encode(g))
+    if g.finished == g.expected then
+        local parent = read(g.parent)
+        local key = 'join:' .. gid
+        -- Only wake the exact live wait. A timed-out or completed parent
+        -- is not resurrected, but late child receipts remain durable.
+        if parent and parent.wait_key == key and now < g.deadline
+            and (parent.state == 'ready' or parent.state == 'running') then
+            local prior = readEvent(parent.id,key)
+            if prior and prior.payload ~= 'all-terminal' then return redis.error_reply('SH_EVENT_CONFLICT') end
+            if not prior then
+                stage(eventHash(parent.id),'hash','HSET',key,cmsgpack.pack({payload='all-terminal',at=now}))
+            end
+            if parent.state == 'ready' then
+                parent.ready_at = now
+                save(parent)
+            end
+        end
+    end
+end
+
+if op == 'join_results' then
+    local g = readGroup(arg.group_id)
+    if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
+    if g.finished ~= g.expected then return redis.error_reply('SH_EVENT_PENDING') end
+    local result = {}
+    for i=0,g.expected-1 do
+        local id = 'child:' .. arg.group_id .. ':' .. i
+        local raw = redis.call('HGET',joinReceipts,id)
+        if not raw then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        local receipt = cmsgpack.unpack(raw)
+        result[#result+1] = {id,receipt.failed and 1 or 0,receipt.reason,receipt.payload}
+    end
+    return result
+end
+
 local function matches(job, kind, version)
     if job.version ~= version then return false end
     if kind:sub(-2) == '.*' then
@@ -234,7 +286,7 @@ else
     end
     if op == 'renew' then
         job.lease_until = now + arg.lease
-    elseif op == 'apply' then
+    elseif op == 'apply' or op == 'spawn' or op == 'child_apply' then
         job.state, job.ready_at = 'ready', now
         job.lease_until, job.wait_key, job.wait_until, job.last_error = nil, nil, nil, nil
         job.attempt, job.fence = 0, job.fence + 1
@@ -247,18 +299,38 @@ else
             stage(payloads, 'hash', 'HSET', job.id, ARGV[3])
             local event = readEvent(job.id, arg.key)
             if not event or event.at >= arg.deadline then job.ready_at = arg.deadline end
+            if op == 'spawn' then
+                if event or arg.deadline <= now or readGroup(arg.group_id) then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+                local seen = {}
+                for i,child in ipairs(arg.children) do
+                    if seen[child.id] or read(child.id) or redis.call('HEXISTS',joinMembers,child.id)==1 then return redis.error_reply('SH_JOB_EXISTS') end
+                    seen[child.id]=true
+                    stage(payloads,'hash','HSET',child.id,ARGV[4+i])
+                    stage(joinMembers,'hash','HSET',child.id,arg.group_id)
+                    save(child)
+                end
+                stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode({parent=job.id,deadline=arg.deadline,expected=#arg.children,finished=0}))
+            end
         else
             job.state = 'done'
             stage(completed, 'zset', 'ZADD', now, job.id)
             stage(payloads, 'hash', 'HDEL', job.id)
             if ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
+            if op == 'child_apply' then
+                local err = recordTerminal(job,false,'',ARGV[4])
+                if err then return err end
+            end
         end
-    elseif op == 'retry' or op == 'fail' then
+    elseif op == 'retry' or op == 'fail' or op == 'child_fail' then
         job.lease_until, job.last_error = nil, arg.cause
         if op == 'retry' then
             job.state, job.ready_at = 'ready', arg.ready_at
         else
             job.state = 'failed'
+            if op == 'child_fail' then
+                local err = recordTerminal(job,true,arg.cause,'')
+                if err then return err end
+            end
         end
     end
 end

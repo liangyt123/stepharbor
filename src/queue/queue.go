@@ -42,7 +42,22 @@ type Wait struct {
 // Transition is the durable result of one handler execution. Exactly one of
 // Next, Complete, or Wait must be selected. Effect runs atomically with the
 // fenced state transition and must contain database writes only.
+// Spawn is an optional structured effect, committed with a Wait transition.
+// Adapters without dynamic orchestration must reject it, never ignore it.
+type Spawn struct {
+	GroupID string
+	Children []Job
+}
+type ChildReceipt struct {
+	ID string
+	Index int
+	Failed bool
+	Error string
+	Payload []byte
+}
+
 type Transition struct {
+	Spawn *Spawn
 	Next     string
 	Complete bool
 	Wait     *Wait
@@ -61,6 +76,9 @@ func (t Transition) Validate() error {
 	}
 	if t.Wait != nil {
 		choices++
+	}
+	if t.Spawn != nil && (t.Wait == nil || t.Effect != nil || len(t.Spawn.Children) == 0 || len(t.Spawn.Children) > 1000 || t.Wait.Key != "join:"+t.Spawn.GroupID) {
+		return errors.New("queue: spawn requires a matching wait, 1 to 1000 children and no effect")
 	}
 	if choices != 1 {
 		return errors.New("queue: transition must select exactly one of next, complete, or wait")

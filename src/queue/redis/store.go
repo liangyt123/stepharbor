@@ -88,6 +88,9 @@ func (r record) job() queue.Job {
 }
 
 type request struct {
+	GroupID string `json:"group_id,omitempty"`
+	Children []record `json:"children,omitempty"`
+	ChildPayloads [][]byte `json:"-"`
 	ClaimID  string  `json:"claim_id,omitempty"`
 	ID       string  `json:"id,omitempty"`
 	Job      *record `json:"job,omitempty"`
@@ -133,8 +136,9 @@ func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
 			args = append(args, item.Payload)
 		}
 	case request:
-		if op == "apply" {
+		if op == "apply" || op == "spawn" || op == "child_apply" {
 			args = append(args, value.Payload, value.Result)
+			for _, payload := range value.ChildPayloads { args = append(args,payload) }
 		}
 	}
 	result, err := storeScript.Run(ctx, s.Client, []string{s.root()}, args...).Result()
@@ -265,6 +269,7 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 }
 
 func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+	if change.Spawn != nil { return s.applySpawn(ctx,job,change) }
 	req, err := applyRequest(job, change)
 	if err != nil { return err }
 	_, err = s.run(ctx, "apply", req)
@@ -278,7 +283,7 @@ func applyRequest(job queue.Job, change queue.Transition) (request, error) {
 	if err := change.Validate(); err != nil {
 		return request{}, err
 	}
-	if change.Effect != nil {
+	if change.Effect != nil || change.Spawn != nil {
 		return request{}, ErrUnsupportedEffect
 	}
 	req := request{ID: job.ID, Fence: job.Fence, Next: change.Next, Payload: change.Payload, Result: change.Result}
@@ -457,4 +462,64 @@ func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error 
 		}
 	}
 	return out
+}
+
+
+// applySpawn uses the same fenced Lua transaction as Apply. All validation
+// and key-type checks precede any writes. Standalone Redis only.
+func(s Store) applySpawn(ctx context.Context,job queue.Job,change queue.Transition)error{
+	if err:=change.Validate();err!=nil{return err}
+	spawn:=change.Spawn
+	if !validGroupID(spawn.GroupID){return errors.New("queue redis: invalid group ID")}
+	change.Spawn=nil
+	req,err:=applyRequest(job,change);if err!=nil{return err}
+	req.GroupID=spawn.GroupID
+	tx:=&storeTx{store:s}
+	size:=len(change.Payload)
+	for i,child:=range spawn.Children{
+		if child.ID!=fmt.Sprintf("child:%s:%d",req.GroupID,i)||child.ID==job.ID{return errors.New("queue redis: invalid child identity")}
+		size+=len(child.Payload)
+		if size>16<<20{return errors.New("queue redis: spawn payload exceeds 16 MiB")}
+		if err:=s.Enqueue(ctx,tx,child);err!=nil{return err}
+	}
+	for _,u:=range tx.updates{req.Children=append(req.Children,*u.Job);req.ChildPayloads=append(req.ChildPayloads,u.Payload)}
+	_,err=s.run(ctx,"spawn",req)
+	return err
+}
+
+func validGroupID(id string)bool{
+	if len(id)!=64{return false}
+	for _,r:=range id{if !(r>='0'&&r<='9'||r>='a'&&r<='f'){return false}}
+	return true
+}
+
+// ApplyChild is used only by a dedicated child worker. A nested spawn is
+// supported; a terminal transition updates the join receipt atomically.
+func(s Store) ApplyChild(ctx context.Context,job queue.Job,change queue.Transition)error{
+	if !change.Complete{return s.Apply(ctx,job,change)}
+	req,err:=applyRequest(job,change);if err!=nil{return err}
+	_,err=s.run(ctx,"child_apply",req)
+	return err
+}
+func(s Store) FailChild(ctx context.Context,job queue.Job,cause error)error{
+	if cause==nil{return errors.New("queue redis: failure cause required")}
+	reason:=cause.Error();if len(reason)>2048{reason=reason[:2048]}
+	return s.update(ctx,"child_fail",job,request{Cause:reason})
+}
+
+// JoinReceipts returns the full immutable ordered set after every member
+// terminates. The parent identity must match the persisted group.
+func(s Store) JoinReceipts(ctx context.Context,parent,group string)([]queue.ChildReceipt,error){
+	if !validText(parent,128)||!validGroupID(group){return nil,errors.New("queue redis: invalid join lookup")}
+	reply,err:=s.run(ctx,"join_results",request{ID:parent,GroupID:group})
+	if err!=nil{return nil,err}
+	rows,ok:=reply.([]interface{});if !ok{return nil,errors.New("queue redis: invalid join response")}
+	out:=make([]queue.ChildReceipt,len(rows))
+	for i,row:=range rows{
+		fields,ok:=row.([]interface{});if !ok||len(fields)!=4{return nil,errors.New("queue redis: invalid receipt")}
+		id,a:=fields[0].(string);failed,b:=fields[1].(int64);reason,c:=fields[2].(string);payload,d:=fields[3].(string)
+		if !a||!b||!c||!d{return nil,errors.New("queue redis: invalid receipt fields")}
+		out[i]=queue.ChildReceipt{ID:id,Index:i,Failed:failed==1,Error:reason,Payload:[]byte(payload)}
+	}
+	return out,nil
 }

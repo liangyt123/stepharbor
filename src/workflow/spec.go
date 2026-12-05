@@ -29,6 +29,7 @@ type StepContext struct {
 }
 
 type Outcome[S any] struct {
+	Spawn *queue.Spawn
 	State    S
 	Next     string
 	Complete bool

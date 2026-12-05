@@ -110,13 +110,13 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 				return queue.Transition{}, err
 			}
 			if n >= p.maxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
-				outcome.Effect != nil || outcome.Wait != nil || outcome.Complete ||
+				outcome.Effect != nil || outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete ||
 				!p.steps[step].ReplaySafe || !p.steps[outcome.Next].ReplaySafe {
 				break
 			}
 			step, state = outcome.Next, outcome.State
 		}
-		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect}
+		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect, Spawn: outcome.Spawn}
 		if outcome.Next != "" {
 			transition.Next = p.Kind(outcome.Next)
 		}

@@ -275,7 +275,7 @@ func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatch
 			} else {
 				err = w.cfg.Store.Retry(persistCtx, job, decision.RetryAt, runErr)
 			}
-		} else if applier != nil && transition.Effect == nil {
+		} else if applier != nil && transition.Effect == nil && transition.Spawn == nil {
 			err = applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
 		} else {
 			err = w.cfg.Store.Apply(persistCtx, job, transition)
