@@ -1,16 +1,11 @@
-package autotest
+package main
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/http"
 	"net/http/httptest"
-	"strconv"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,91 +16,6 @@ import (
 	"stepharbor/src/workflow"
 )
 
-// parseCheck is a fixture assertion, not an orchestration API.
-func parseCheck(c TestCase) (Outcome, string) {
-	got, err := strconv.Atoi(c.Input)
-	if err != nil {
-		return AssertionFailure, err.Error()
-	}
-	if got != c.Want {
-		return AssertionFailure, fmt.Sprintf("got %d; want %d", got, c.Want)
-	}
-	return Pass, "matched expected result"
-}
-
-// The trusted fixture retains one immutable execution per ID. It is
-// intentionally in-memory; it is not a production execution ledger.
-type testExecution struct {
-	Spec    executor.Spec
-	Status  executor.Status
-	Request Request
-}
-type matrixRunner struct {
-	mu      sync.Mutex
-	records map[string]testExecution
-	blobs   artifact.Store
-}
-
-func (r *matrixRunner) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	id := strings.TrimPrefix(req.URL.Path, "/executions/")
-	if !executor.ValidID(id) {
-		w.WriteHeader(400)
-		return
-	}
-	old, exists := r.records[id]
-	switch req.Method {
-	case http.MethodPut:
-		var spec executor.Spec
-		if json.NewDecoder(req.Body).Decode(&spec) != nil || spec.ID != id || spec.Kind != "regression-check" || spec.Validate() != nil {
-			w.WriteHeader(400)
-			return
-		}
-		if exists {
-			if old.Spec.Parameter != spec.Parameter || !old.Spec.Deadline.Equal(spec.Deadline) {
-				w.WriteHeader(409)
-				return
-			}
-			json.NewEncoder(w).Encode(old.Status)
-			return
-		}
-		var input Request
-		if json.Unmarshal([]byte(spec.Parameter), &input) != nil || input.Revision == "" {
-			w.WriteHeader(400)
-			return
-		}
-		m := input.Case
-		outcome, detail := parseCheck(m.Case)
-		if m.Case.ID == "transient" && m.Environment == "linux" && m.Attempt == 1 {
-			outcome, detail = InfrastructureFailure, "fixture service unavailable"
-		}
-		if m.Case.ID == "unavailable" {
-			outcome, detail = InfrastructureFailure, "fixture persistent outage"
-		}
-		raw, err := json.Marshal(Evidence{ExecutionID: id, Outcome: outcome, Detail: detail})
-		if err != nil {
-			w.WriteHeader(500)
-			return
-		}
-		ref, err := r.blobs.Put(req.Context(), bytes.NewReader(raw), "application/json")
-		if err != nil {
-			w.WriteHeader(500)
-			return
-		}
-		status := executor.Status{ID: id, State: executor.Succeeded, Output: []artifact.Ref{ref}}
-		r.records[id] = testExecution{spec, status, input}
-		json.NewEncoder(w).Encode(status)
-	case http.MethodGet:
-		if !exists {
-			w.WriteHeader(404)
-			return
-		}
-		json.NewEncoder(w).Encode(old.Status)
-	default:
-		w.WriteHeader(405)
-	}
-}
 func TestTestingPlatformScenario(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres", "mysql", "redis"} {
 		t.Run(backend, func(t *testing.T) {

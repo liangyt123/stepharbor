@@ -25,6 +25,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Go formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+      - name: Runnable automated testing demo
+        run: |
+          go run ./examples/automated-testing > demo.txt
+          cat demo.txt
+          grep -F 'Release: APPROVED' demo.txt
+          grep -F 'attempts: 15' demo.txt
+          if go run ./examples/automated-testing -regression > blocked.txt; then
+            echo "Regression incorrectly allowed release"
+            exit 1
+          fi
+          grep -F 'Release: BLOCKED' blocked.txt
+          grep -E '^integration +SKIPPED' blocked.txt
       - name: Vet
         run: go vet ./...
       - name: Fast unit tests (no external services)

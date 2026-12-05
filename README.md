@@ -75,7 +75,7 @@ This is an assembly snippet; see the examples for complete programs. Auto conser
 | [Streaming ETL](examples/streaming-etl/README.md) | Batching and backpressure | `go test -v ./examples/streaming-etl` |
 | [Multi-agent](examples/multi-agent/README.md) | Review and revision | `go test -v ./examples/multi-agent` |
 | [Model training](examples/model-training/README.md) | Async resource admission | `go test -v ./examples/model-training` |
-| [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go test -v ./examples/automated-testing` |
+| [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
 
 ## Validation
 

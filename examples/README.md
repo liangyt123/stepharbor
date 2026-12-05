@@ -21,7 +21,7 @@ Sixteen executable examples demonstrate distinct computation patterns. Each incl
 | [Streaming ETL](streaming-etl/README.md) | Batching and backpressure | `go test -v ./examples/streaming-etl` |
 | [Multi-agent](multi-agent/README.md) | Review and revision | `go test -v ./examples/multi-agent` |
 | [Model training](model-training/README.md) | Async resource admission | `go test -v ./examples/model-training` |
-| [Automated testing](automated-testing/README.md) | Test matrices and release gates | `go test -v ./examples/automated-testing` |
+| [Automated testing](automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
 
 `internal/exampletest` is shared example-test glue built on the repository's `internal/scenariotest`; it is neither an application nor a public API. Use disposable test databases only.
 

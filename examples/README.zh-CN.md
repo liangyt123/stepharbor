@@ -21,7 +21,7 @@
 | [流式处理](streaming-etl/README.zh-CN.md) | 批处理与背压 | `go test -v ./examples/streaming-etl` |
 | [多智能体](multi-agent/README.zh-CN.md) | 审核与修订 | `go test -v ./examples/multi-agent` |
 | [模型训练](model-training/README.zh-CN.md) | 异步资源准入 | `go test -v ./examples/model-training` |
-| [自动化测试](automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go test -v ./examples/automated-testing` |
+| [自动化测试](automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
 
 `internal/exampletest` 是示例专用测试辅助包，复用根目录 `internal/scenariotest`，不是业务示例或公开 API。仅使用专用测试数据库。
 

@@ -20,20 +20,43 @@ flowchart TD
   F -->|No| G["Release allowed"]
 ```
 
-## Run
+## Quickstart
+
+Run from the repository root (Go 1.24+, CGO and a C compiler for SQLite):
+
+```sh
+go run ./examples/automated-testing
+go run ./examples/automated-testing -regression
+go run ./examples/automated-testing -outage
+```
+
+The default run succeeds. The other commands demonstrate a blocked release and return nonzero. The CLI prints attempts, stage summaries and an evidence directory. Expected successful summary:
+
+```text
+Pipeline: commit-001 (simulated runner)
+unit         8/8 passed
+integration  4/4 passed
+e2e          2/2 passed
+Rounds: 4; attempts: 15; search status: converged
+Release: APPROVED
+```
+
+The environments and stage names are demonstration labels; the actual checks parse integers. The default run injects one initial Linux infrastructure failure and retries only that case. Assertions block subsequent stages; persistent infrastructure failure blocks release after one retry. SQLite checkpoints and artifacts are retained in the printed temporary directory; remove it after inspection.
+
+## Reading order
+
+- `main.go`: declare the revision, stages and environment matrix, call runPipeline and print the report.
+- `pipeline.go`: domain orchestration policy, Executor and Artifact integration.
+- `runner.go`: simulated runner served over loopback HTTP.
+- `pipeline_test.go`: original four-backend scenarios, execution replay, callbacks and timeout checks.
+
+Run the original integration coverage:
 
 ```sh
 go test -v ./examples/automated-testing
 ```
 
-Configure disposable services as described in [scenario validation](../SCENARIOS.md).
-
-## Implementation
-
-- `platform.go`: domain types, matrix expansion, stage gates, bounded retry, Executor and Artifact integration.
-- `platform_test.go`: actual HTTP client with a trusted local fixture, four-backend scenarios, duplicate execution replay, callback and timeout checks.
-
-Search and Workflow own orchestration; Worker and ChildStore own execution and durable joins. No additional test scheduler or legacy harness is needed. The scenarios verify seven green attempts, four blocked attempts and two attempts for a persistent outage (thirteen unique remote executions per backend).
+For other backends see [scenario validation](../SCENARIOS.md). The CLI does not expose a cross-process recovery command; a production runner needs a durable ledger.
 
 ## Boundaries
 
