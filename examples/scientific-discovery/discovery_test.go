@@ -21,7 +21,9 @@ type research struct { Count int; Group orchestration.Group; Best int; Score int
 
 // A deterministic optimization objective makes the result independently
 // verifiable. Real model proposals and isolated executors can replace it.
-func plans(store *orchestration.SQL)(*workflow.Plan[research,research],*workflow.Plan[experiment,int],error){
+type joinReader interface { Results(context.Context,orchestration.Group)([]orchestration.ChildResult,error) }
+
+func plans(store joinReader)(*workflow.Plan[research,research],*workflow.Plan[experiment,int],error){
  child,err:=workflow.Build(workflow.Spec[experiment,int]{Name:"experiment",Version:"1",Start:"evaluate",Result:func(s experiment)int{return (s.Candidate-7)*(s.Candidate-7)},
  Steps:map[string]workflow.Step[experiment]{"evaluate":{Run:func(_ context.Context,_ workflow.StepContext,s experiment)(workflow.Outcome[experiment],error){return workflow.Complete(s),nil}}}})
  if err!=nil{return nil,nil,err}
@@ -38,7 +40,9 @@ func plans(store *orchestration.SQL)(*workflow.Plan[research,research],*workflow
  s.Group=orchestration.NewGroup(info.JobID,info.Generation,info.ReplayCount,time.Now().Add(time.Minute))
  jobs:=make([]queue.Job,s.Count)
  for i:=range jobs{j,err:=child.NewJob(ctx,s.Group.ChildID(i),info.Subject,experiment{i},time.Now());if err!=nil{return workflow.Outcome[research]{},err};jobs[i]=j}
- out:=workflow.Wait(s,s.Group.Key(),s.Group.Deadline);out.Effect=orchestration.SpawnEffect(store,s.Group,jobs);return out,nil
+ out:=workflow.Wait(s,s.Group.Key(),s.Group.Deadline)
+ if sql,ok:=store.(orchestration.Store);ok {out.Effect=orchestration.SpawnEffect(sql,s.Group,jobs)} else {out.Spawn=s.Group.Spawn(jobs)}
+ return out,nil
  }}}})
  return parent,child,err
 }
