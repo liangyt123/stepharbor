@@ -89,7 +89,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          go test -v -count=1 -timeout=5m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch)$' ./src/orchestration | tee scope-cancel-load.txt
+          go test -v -count=1 -timeout=5m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch)$' ./src/orchestration | tee scope-cancel-load.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
