@@ -104,3 +104,19 @@ unit tests cover growth, shrinkage, cooldown, mixed groups, error handling and
 hard limits; the dispatcher integration test checks that capacity changes do
 not drop or duplicate queued submissions. Sustained performance comparison
 remains manual; ordinary CI is unchanged.
+
+### Sustained Auto validation (opt-in)
+
+Persistence Sustained runs real Agent Harness workflows with immediate mock
+approval and durable tool receipts: 6s low (1 client), 24s high (24 clients),
+6s recovery (1 client). The worker remains alive across phases. Auto, Direct
+and Throughput use identical concurrency (8), fixture and client counts,
+executed twice in reversed order on each isolated backend runner. Each phase
+drains and verifies results, and the test checks exactly two tool receipts per
+completed job. Reports include completed jobs/s, end-to-end P50/P95/P99,
+per-second actual dispatch route, and observed batch capacity bounds. These
+are closed-loop workloads; throughput is not an external offered QPS. The
+summary compares Auto to the best fixed mode in each paired round, with no
+flaky performance pass/fail threshold. Ordinary CI skips this opt-in test.
+Trigger manually after the workflow exists on main, or apply the
+`performance-test` label to a PR to run the experiment explicitly.
