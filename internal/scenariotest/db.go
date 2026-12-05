@@ -29,7 +29,13 @@ func Open(t *testing.T, backend string, tables ...any) *gorm.DB {
 		dialector=mysql.Open(dsn)
 	default: t.Fatalf("unknown backend %q",backend)
 	}
-	db,err:=gorm.Open(dialector,&gorm.Config{Logger:logger.Default.LogMode(logger.Silent)})
+	var log logger.Interface=logger.Default.LogMode(logger.Silent)
+	var profile *sqlProfile
+	if os.Getenv("STEPHARBOR_SCENARIO_PROFILE")=="1"{
+		profile=&sqlProfile{rows:make(map[string]statement)}
+		log=profile
+	}
+	db,err:=gorm.Open(dialector,&gorm.Config{Logger:log})
 	if err!=nil { t.Fatal(err) }
 	conn,err:=db.DB()
 	if err!=nil { t.Fatal(err) }
@@ -39,6 +45,7 @@ func Open(t *testing.T, backend string, tables ...any) *gorm.DB {
 	// Do not point test DSNs at a production database.
 	if err:=db.Migrator().DropTable(tables...);err!=nil{t.Fatal(err)}
 	t.Cleanup(func(){if err:=db.Migrator().DropTable(tables...);err!=nil{t.Error(err)}})
+	if profile!=nil{startSQLProfile(t,backend,conn,profile)}
 	return db
 }
 

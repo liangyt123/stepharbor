@@ -75,6 +75,14 @@ jobs:
         with:
           name: example-scenario-load
           path: scenario-load.txt
+      - name: Profile each business scenario and backend
+        shell: bash
+        run: bash scripts/profile-scenarios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: business-scenario-profiles
+          path: scenario-profiles/
       - name: Coverage summary
         run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
