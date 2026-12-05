@@ -57,9 +57,11 @@ type Transition struct {
 	// BatchEffect opts independent database-only effects into a shared
 	// transaction. Any effect error rolls back the entire eligible chunk.
 	BatchEffect bool
+	GroupedEffect *GroupedEffect // optional typed bulk operation; Effect is the single-item fallback
 }
 
 func (t Transition) Validate() error {
+	if t.GroupedEffect != nil && (!t.BatchEffect || t.GroupedEffect.group == nil) { return errors.New("queue: invalid grouped effect") }
 	if t.BatchEffect && (t.Effect == nil || t.Wait != nil) { return errors.New("queue: batch effect requires a Next or Complete effect") }
 	choices := 0
 	if t.Next != "" {

@@ -79,8 +79,7 @@ func(s Store) applyChunk(ctx context.Context,t queue.TableNames,items []queue.Ap
 		fenceMismatch:=false
 		err:=s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
 			if err:=applyBulk(tx,t,items,ids);err!=nil{fenceMismatch=errors.Is(err,errBulkFenceMismatch);return err}
-			for _,i:=range ids{if effect:=items[i].Transition.Effect;effect!=nil{if err:=effect(tx);err!=nil{return err}}}
-			return nil
+			return runBatchEffects(tx,items,ids,nil)
 		})
 		if err==nil{return}
 		if !fenceMismatch||!errors.Is(err,errBulkFenceMismatch){
@@ -108,10 +107,7 @@ func(s Store) applyIndividually(ctx context.Context,t queue.TableNames,items []q
 			if row!=nil{results=append(results,*row)}
 		}
 		if len(results)>0{if err:=tx.Table(t.Results).Create(&results).Error;err!=nil{return err}}
-		for _,i:=range ids{
-			if errs[i]==nil&&items[i].Transition.Effect!=nil{if err:=items[i].Transition.Effect(tx);err!=nil{return err}}
-		}
-		return nil
+		return runBatchEffects(tx,items,ids,errs)
 	})
 	if err!=nil{for _,i:=range ids{if errs[i]==nil{errs[i]=err}}}
 }

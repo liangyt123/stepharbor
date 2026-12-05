@@ -62,8 +62,7 @@ func(s Store) advanceChunk(ctx context.Context,t queue.TableNames,items []queue.
 			for _,i:=range group{out[i].Job=successor(items[i],now,lease)}
 			start=end
 		}
-		for _,i:=range ids{if effect:=items[i].Transition.Effect;effect!=nil{if err:=effect(tx);err!=nil{return err}}}
-		return nil
+		return runBatchEffects(tx,items,ids,nil)
 	})
 	if err==nil{return}
 	for _,i:=range ids{out[i]=queue.AdvanceResult{Err:err}}

@@ -24,6 +24,7 @@ type applyBatcher struct {
 	input chan applyCall
 	resources *scheduler.Resources
 	adaptive bool
+	observe func(PersistenceBatch)
 }
 
 func newApplyBatcher(store queue.BatchApplier, size int, delay time.Duration, capacity int) *applyBatcher {
@@ -61,6 +62,7 @@ func(b *applyBatcher) submitAdvance(ctx context.Context,item queue.ApplyItem,lea
 func (b *applyBatcher) run(ctx context.Context) {
 	calls:=make([]applyCall,0,b.size)
 	items:=make([]queue.ApplyItem,0,b.size)
+	ordered:=make([]applyCall,0,b.size)
 	timer:=time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
@@ -99,35 +101,37 @@ func (b *applyBatcher) run(ctx context.Context) {
 			if err:=call.ctx.Err();err!=nil{call.finish(queue.AdvanceResult{Err:err});continue}
 			if d,ok:=call.ctx.Deadline();ok&&(deadline.IsZero()||d.Before(deadline)){deadline=d}
 			calls[n]=call;n++
-			items=append(items,call.item)
 		}
 		clear(calls[n:])
 		calls=calls[:n]
 		if n>0{
+			ordered=groupPersistenceCalls(ordered[:0],calls)
+			for _,call:=range ordered{items=append(items,call.item)}
 			batchCtx:=ctx
 			cancel:=func(){}
 			if !deadline.IsZero(){batchCtx,cancel=context.WithDeadline(ctx,deadline)}
-			// Adjacent operations share a dispatch. Different operations or
-			// lease durations remain ordered; only actual storage calls hold
-			// the database permit.
+			// Independent calls are grouped by operation. Duplicate job IDs,
+			// waits and non-opt-in effects are conservative order barriers.
 			err:=b.resources.Database(batchCtx,func()error{
 				for start:=0;start<n;{
 					end:=start+1
-					for end<n&&calls[end].lease==calls[start].lease{end++}
-					if calls[start].lease>0{
+					for end<n&&ordered[end].lease==ordered[start].lease{end++}
+					started:=time.Now()
+					if ordered[start].lease>0{
 						store,ok:=b.store.(queue.BatchAdvancer)
-						if !ok{for _,call:=range calls[start:end]{call.finish(queue.AdvanceResult{Err:errors.New("worker: batch advance unsupported")})}}else{
-							results:=store.AdvanceBatch(batchCtx,items[start:end],calls[start].lease)
-							for i,call:=range calls[start:end]{
+						if !ok{for _,call:=range ordered[start:end]{call.finish(queue.AdvanceResult{Err:errors.New("worker: batch advance unsupported")})}}else{
+							results:=store.AdvanceBatch(batchCtx,items[start:end],ordered[start].lease)
+							for i,call:=range ordered[start:end]{
 								if len(results)!=end-start{call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid advance batch response")})}else{call.finish(results[i])}
 							}
 						}
 					}else{
 						results:=b.store.ApplyBatch(batchCtx,items[start:end])
-						for i,call:=range calls[start:end]{
+						for i,call:=range ordered[start:end]{
 							if len(results)!=end-start{call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid batch response")})}else{call.finish(queue.AdvanceResult{Err:results[i]})}
 						}
 					}
+					if b.observe!=nil{b.observe(PersistenceBatch{Advance:ordered[start].lease>0,Size:end-start,Capacity:b.size,Duration:time.Since(started)})}
 					start=end
 				}
 				return nil
@@ -137,7 +141,7 @@ func (b *applyBatcher) run(ctx context.Context) {
 			lastDispatch=time.Now()
 			if b.adaptive{policy.observe(n,b.size)}
 		}
-		clear(calls);clear(items)
+		clear(calls);clear(items);clear(ordered)
 		calls=calls[:0];items=items[:0]
 	}
 }

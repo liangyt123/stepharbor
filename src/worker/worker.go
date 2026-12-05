@@ -50,6 +50,7 @@ type Config struct {
 	Propagator  tracing.Propagator
 	OnError     func(error)
 	Observe     func(Observation)
+	ObservePersistence func(PersistenceBatch)
 }
 
 type Worker struct{ cfg Config }
@@ -133,6 +134,7 @@ func (w *Worker) Run(ctx context.Context) {
 		applier = newApplyBatcher(store, w.cfg.ApplyBatch, w.cfg.ApplyDelay, w.cfg.Concurrency)
 		applier.resources = w.cfg.Resources
 		applier.adaptive = w.cfg.AdaptiveApply
+		applier.observe = w.cfg.ObservePersistence
 		workers.Add(1)
 		go func() { defer workers.Done(); applier.run(ctx) }()
 	}
