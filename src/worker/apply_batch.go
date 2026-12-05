@@ -48,7 +48,7 @@ func(b *applyBatcher) lane(id string)*applyBatcher{
 func (b *applyBatcher) submit(ctx context.Context, item queue.ApplyItem) error {
 	b=b.lane(item.Job.ID)
 	call:=applyCall{ctx:ctx,item:item,done:make(chan error,1)}
-	if b.observe!=nil{call.queuedAt=time.Now()}
+	if b.observe!=nil||b.controller!=nil{call.queuedAt=time.Now()}
 	select {
 	case <-ctx.Done(): return ctx.Err()
 	case b.input<-call:
@@ -68,7 +68,7 @@ func(c applyCall) finish(result queue.AdvanceResult){
 func(b *applyBatcher) submitAdvance(ctx context.Context,item queue.ApplyItem,lease time.Duration)(queue.Job,error){
 	b=b.lane(item.Job.ID)
 	call:=applyCall{ctx:ctx,item:item,lease:lease,advanced:make(chan queue.AdvanceResult,1)}
-	if b.observe!=nil{call.queuedAt=time.Now()}
+	if b.observe!=nil||b.controller!=nil{call.queuedAt=time.Now()}
 	select{case <-ctx.Done():return queue.Job{},ctx.Err();case b.input<-call:}
 	select{
 	case result:=<-call.advanced:return result.Job,result.Err
@@ -85,23 +85,26 @@ func (b *applyBatcher) run(ctx context.Context) {
 	timer.Stop()
 	defer timer.Stop()
 	policy:=newBatchDelay(b.delay)
+	capacityPolicy:=newBatchCapacity(b.size,b.delay)
 	var lastDispatch time.Time
 	for {
 		select {
 		case <-ctx.Done(): return
 		case first:=<-b.input: calls=append(calls,first)
 		}
+		limit:=b.size
+		if b.controller!=nil{limit=capacityPolicy.current}
 		// Drain already queued submissions without paying a timer delay.
 	drain:
-		for len(calls)<b.size{
+		for len(calls)<limit{
 			select{case call:=<-b.input:calls=append(calls,call);default:break drain}
 		}
 		wait:=b.delay
-		if b.adaptive{wait=policy.wait(time.Since(lastDispatch),len(calls))}
-		if len(calls)<b.size&&wait>0{
+		if b.controller!=nil{wait=capacityPolicy.wait(time.Since(lastDispatch),len(calls))}else if b.adaptive{wait=policy.wait(time.Since(lastDispatch),len(calls))}
+		if len(calls)<limit&&wait>0{
 			timer.Reset(wait)
 	collect:
-		for len(calls)<b.size {
+		for len(calls)<limit {
 			select {
 			case <-ctx.Done(): return
 			case <-timer.C: break collect
@@ -128,6 +131,7 @@ func (b *applyBatcher) run(ctx context.Context) {
 			batchCtx:=ctx
 			cancel:=func(){}
 			if !deadline.IsZero(){batchCtx,cancel=context.WithDeadline(ctx,deadline)}
+			sample:=batchCapacitySample{items:n,capacity:limit}
 			// Independent calls are grouped by operation. Duplicate job IDs,
 			// waits and non-opt-in effects are conservative order barriers.
 			err:=b.resources.Database(batchCtx,func()error{
@@ -137,31 +141,37 @@ func (b *applyBatcher) run(ctx context.Context) {
 					started:=time.Now()
 					if ordered[start].lease>0{
 						store,ok:=b.store.(queue.BatchAdvancer)
-						if !ok{for _,call:=range ordered[start:end]{call.finish(queue.AdvanceResult{Err:errors.New("worker: batch advance unsupported")})}}else{
+						if !ok{sample.failed=true;for _,call:=range ordered[start:end]{call.finish(queue.AdvanceResult{Err:errors.New("worker: batch advance unsupported")})}}else{
 							results:=store.AdvanceBatch(batchCtx,items[start:end],ordered[start].lease)
 							for i,call:=range ordered[start:end]{
-								if len(results)!=end-start{call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid advance batch response")})}else{call.finish(results[i])}
+								if len(results)!=end-start{sample.failed=true;call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid advance batch response")})}else{if results[i].Err!=nil{sample.failed=true};call.finish(results[i])}
 							}
 						}
 					}else{
 						results:=b.store.ApplyBatch(batchCtx,items[start:end])
 						for i,call:=range ordered[start:end]{
-							if len(results)!=end-start{call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid batch response")})}else{call.finish(queue.AdvanceResult{Err:results[i]})}
+							if len(results)!=end-start{sample.failed=true;call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid batch response")})}else{if results[i]!=nil{sample.failed=true};call.finish(queue.AdvanceResult{Err:results[i]})}
 						}
 					}
-					if b.observe!=nil{
+					if b.observe!=nil||b.controller!=nil{
+						duration:=time.Since(started)
 						var wait time.Duration
 						for _,call:=range ordered[start:end]{if !call.queuedAt.IsZero(){wait+=started.Sub(call.queuedAt)}}
-						b.observe(PersistenceBatch{Advance:ordered[start].lease>0,Size:end-start,Capacity:b.size,Duration:time.Since(started),QueueWait:wait/time.Duration(end-start)})
+						if b.controller!=nil{
+							sample.groups++
+							sample.service+=duration
+							sample.elapsed+=wait+duration*time.Duration(end-start)
+						}
+						if b.observe!=nil{b.observe(PersistenceBatch{Advance:ordered[start].lease>0,Size:end-start,Capacity:limit,Duration:duration,QueueWait:wait/time.Duration(end-start)})}
 					}
 					start=end
 				}
 				return nil
 			})
 			cancel()
-			if err!=nil{for _,call:=range calls{call.finish(queue.AdvanceResult{Err:err})}}
+			if err!=nil{sample.failed=true;for _,call:=range calls{call.finish(queue.AdvanceResult{Err:err})}}
 			lastDispatch=time.Now()
-			if b.adaptive{policy.observe(n,b.size)}
+			if b.controller!=nil{capacityPolicy.observe(sample)}else if b.adaptive{policy.observe(n,b.size)}
 		}
 		clear(calls);clear(items);clear(ordered)
 		calls=calls[:0];items=items[:0]

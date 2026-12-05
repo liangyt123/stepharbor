@@ -612,3 +612,25 @@ SQL dialect branches, new configuration options or long automatic A/B job.
 Renew and RenewBatch handle zero changed rows due to timestamp precision
 by checking the same live fence on that connection/transaction, rather than
 misreporting a valid unchanged renewal as lease loss.
+
+
+### Auto batch capacity and delay
+
+Auto owns a dispatcher-local collection policy in addition to the two route
+controllers. It starts at min(4, maximum), stays between min(2, maximum) and
+min(16, Concurrency), and evaluates eight actual collections per window.
+Sustained homogeneous full batches grow by one; sparse collections, observed
+errors or disproportionate service/acknowledgement cost shrink capacity by
+half. Two windows of cooldown follow a decrease. Collection delay starts at
+up to 100us, shortens for full/idle/sparse or regressing batches, and may
+increase in moderate-fill windows only if cost and latency are not worsening
+(maximum remains ApplyDelay). The reported Capacity is now the actual
+collection limit for that dispatch. Mixed Apply/Advance groups cannot count
+as a full homogeneous batch. The route controller continues to judge the
+resulting end-to-end completion rate and estimated tail latency.
+
+No new public settings; explicit profiles/legacy tuning retain their existing
+fixed limits and delay behavior. This is a bounded heuristic, not a proven
+optimal capacity search. Both operation types share one dispatcher capacity
+policy; adapter chunk limits, Claim/Renew batching and DB concurrency are
+unchanged. No already-admitted writes are replayed on a capacity change.

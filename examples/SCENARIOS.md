@@ -98,3 +98,9 @@ probe expiry without sleeping. For a longer dedicated scenario run, the test
 variant `STEPHARBOR_PERSISTENCE_VARIANT=auto` forces Auto even in the agent and
 Redis benchmarks that intentionally specify a fixed throughput policy. The
 short CI alone is not a claim of online convergence or universal optimality.
+
+Auto batch capacity and delay now adapt inside the dispatcher. Deterministic
+unit tests cover growth, shrinkage, cooldown, mixed groups, error handling and
+hard limits; the dispatcher integration test checks that capacity changes do
+not drop or duplicate queued submissions. Sustained performance comparison
+remains manual; ordinary CI is unchanged.
