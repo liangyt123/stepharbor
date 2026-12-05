@@ -121,7 +121,7 @@ w, err := plan.NewWorker(store, events, worker.Config{
 
 | 性能偏好 | 适用场景 | 当前实现 |
 | --- | --- | --- |
-| Auto（默认） | 通用业务，不确定如何选 | 支持 durable continuation 的 Store 默认直接提交；其他支持合批的 Store 默认批处理 |
+| Auto（默认） | 通用业务，不确定如何选 | 所有可自适应的 Store 默认直接提交，持续并发后探测合批 |
 | Latency | 在线业务、实时交互 | 直接持久化，避免人为合批等待 |
 | Throughput | 持续高负载、AI Harness、批量任务 | 使用有界合批；不支持 BatchApplier 的 Store 仍直接执行 |
 
@@ -571,8 +571,8 @@ callback must be concurrency-safe and non-blocking.
 Same-runner A/B showed direct commits leading three PostgreSQL/MySQL business
 scenarios; the agent loop and Redis load retain advantages from batching.
 Worker Performance now defaults to Auto: a continuation-capable store
-uses direct commits unless legacy batch tuning is explicitly set; other batch
-stores retain their prior batching defaults. Latency and Throughput select
+uses direct commits; eligible non-continuation stores also start direct in Auto.
+Explicit legacy tuning retains its configured behavior. Latency and Throughput select
 the paths explicitly. The agent example opts into Throughput;
 other SQL examples use direct-first Auto. This is a capability/workload policy,
 not a database dialect branch. Do not automatically switch shared-effect
@@ -583,8 +583,7 @@ manual A/B retains a GORM Exec diagnostic variant.
 ### Adaptive persistence controller (Auto)
 
 Auto without explicit advanced tuning uses two bounded, per-worker-run
-controllers for effect-free Apply and Advance. Continuation stores start
-direct; other batch stores start batched Apply. Explicit Latency, Throughput,
+controllers for effect-free Apply and Advance. All eligible Auto workers start direct, including Redis. Legacy/fixed modes keep their configured starting path. Explicit Latency, Throughput,
 legacy tuning, single-concurrency and outbox workers do not explore. Wait,
 Effect (including opt-in grouped effects), Retry, Fail and Renew are not
 experimented on. Auto uses isolated Apply/Advance for Wait and Effect.
@@ -634,3 +633,15 @@ fixed limits and delay behavior. This is a bounded heuristic, not a proven
 optimal capacity search. Both operation types share one dispatcher capacity
 policy; adapter chunk limits, Claim/Renew batching and DB concurrency are
 unchanged. No already-admitted writes are replayed on a capacity change.
+
+### Sustained-load controller refinement
+
+All eligible Auto workers start direct. Sixteen consecutive non-overlapping
+completions or a long idle gap restore direct without waiting for 128 samples.
+Rejected probes back off 15/30/60 seconds; a genuine sparse regime clears
+stale evidence. A Batch route probe uses the configured bounded full capacity
+and coalescing delay for a stable comparison, rather than testing a moving
+2–4-item candidate. Once accepted, dispatcher capacity tuning resumes from
+the tested limit. Fixed profiles are unchanged. No dialect-specific policy,
+new public knob, or repeat execution is introduced. This improves the search
+procedure, not a guarantee of 95% throughput; long-run tests must verify it.

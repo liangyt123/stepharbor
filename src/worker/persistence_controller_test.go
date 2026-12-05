@@ -18,7 +18,7 @@ func TestPersistenceControllerStableProbeAndRollback(t *testing.T){
 	if p.probing||p.route.Load()&1!=0||c.apply.route.Load()!=0{t.Fatal("tail guard failed")}
 	for i:=0;i<3;i++{now=now.Add(time.Second);p.evaluate(base,now)}
 	if p.probing{t.Fatal("cooldown ignored")}
-	now=now.Add(5*time.Second)
+	now=now.Add(persistenceRejectBase)
 	for i:=0;i<3;i++{now=now.Add(time.Second);p.evaluate(base,now)}
 	for i:=0;i<3;i++{
 		now=now.Add(time.Second);p.evaluate(goodScore(1200,1100,2200),now)
@@ -102,4 +102,39 @@ func TestPersistenceControllerSerialTrafficDoesNotProbe(t *testing.T){
 	if c.advance.probing||c.advance.route.Load()!=0||c.advance.stable!=0{
 		t.Fatal("serial traffic must not trigger a probe")
 	}
+}
+
+
+func TestPersistenceRejectedProbeBackoffAndRegimeChange(t *testing.T){
+	c:=newPersistenceController(false)
+	p:=&c.advance
+	now:=time.Unix(100,0)
+	base:=goodScore(1000,1000,2000)
+	for attempt:=0;attempt<3;attempt++{
+		for range persistenceConfirm{now=now.Add(time.Second);p.evaluate(base,now)}
+		if !p.probing||!c.batchProbe(){t.Fatal("probe did not start")}
+		now=now.Add(time.Second)
+		p.evaluate(goodScore(800,1000,2000),now)
+		want:=min(persistenceRejectMax,persistenceRejectBase<<uint(attempt))
+		if p.probing||p.cooldown.Sub(now)!=want||c.batchProbe(){t.Fatalf("rejection %d cooldown=%v",attempt,p.cooldown.Sub(now))}
+		for range 6{now=now.Add(time.Second);p.evaluate(base,now)}
+		if p.probing{t.Fatal("repeated rejected probe too soon")}
+		now=p.cooldown
+	}
+	p.evaluate(persistenceScore{rate:100,p95:100,p99:200,pressure:0},now)
+	if p.rejections!=0||p.champion||p.probing{t.Fatal("new demand regime retained stale decision")}
+}
+
+func TestPersistenceBatchReturnsToDirectBeforeFullWindow(t *testing.T){
+	c:=newPersistenceController(true)
+	now:=time.Unix(100,0)
+	for range persistenceSparseLimit{
+		ticket:=c.admit(false,now)
+		if !ticket.batch(){t.Fatal("premature switch")}
+		ticket.finish(now.Add(time.Millisecond),true,false)
+		now=now.Add(2*time.Millisecond)
+	}
+	next:=c.admit(false,now)
+	if next.batch()||c.apply.champion{t.Fatal("sparse workload retained Batch")}
+	next.finish(now.Add(time.Millisecond),true,false)
 }

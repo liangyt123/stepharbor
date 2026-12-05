@@ -147,7 +147,7 @@ func (w *Worker) Run(ctx context.Context) {
 		size:=w.cfg.ApplyBatch
 		if w.autoPersistence{size=min(16,w.cfg.Concurrency)}
 		applier = newApplyBatcher(store, size, w.cfg.ApplyDelay, w.cfg.Concurrency)
-		if w.autoPersistence{applier.controller=newPersistenceController(w.cfg.ApplyBatch>1)}
+		if w.autoPersistence{applier.controller=newPersistenceController(false)}
 		applier.shards=make([]*applyBatcher,w.cfg.PersistenceShards)
 		for i:=range applier.shards{
 			lane:=applier

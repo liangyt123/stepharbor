@@ -12,6 +12,9 @@ const (
 	persistenceCooldown=5*time.Second
 	persistenceProbeLimit=10*time.Second
 	persistenceConfirm=3
+	persistenceSparseLimit=16
+	persistenceRejectBase=15*time.Second
+	persistenceRejectMax=60*time.Second
 )
 
 // Two bounded controllers per run: Apply/Complete and Advance. Decisions are
@@ -61,6 +64,8 @@ type persistencePolicy struct{
 	mu sync.Mutex
 	champion,probing bool
 	stable int
+	sparse int // consecutive completions without observed overlap
+	rejections int
 	baseline persistenceScore
 	window persistenceWindowStats
 	cooldown,lastCompletion time.Time
@@ -124,8 +129,32 @@ func(p *persistencePolicy)settle(batch bool,now time.Time){
 	p.champion,p.probing=batch,false
 	p.probeDeadline.Store(0)
 	p.baseline=persistenceScore{}
+	p.sparse=0
 	p.cooldown=now.Add(persistenceCooldown)
 	p.publish(batch)
+}
+
+// A rejected probe is evidence, not a timer for trying the same thing
+// every few seconds. Back off exponentially under unchanged demand.
+func(p *persistencePolicy)reject(now time.Time){
+	p.rejections=min(p.rejections+1,3)
+	p.settle(p.champion,now)
+	p.cooldown=now.Add(min(persistenceRejectMax,persistenceRejectBase<<uint(p.rejections-1)))
+}
+
+// A genuine load-regime change invalidates old comparisons. Return to the
+// low-latency route even before a full measurement window completes.
+func(p *persistencePolicy)lowDemand(now time.Time){
+	p.rejections=0
+	p.settle(false,now)
+}
+
+// During a Batch probe use a full-size bounded collection window as the
+// candidate. The dispatcher resumes capacity tuning after the probe.
+// Read only atomics; transient races can affect one collection, never fences.
+func(c *persistenceController)batchProbe()bool{
+	return (c.apply.probeDeadline.Load()!=0&&c.apply.route.Load()&1!=0)||
+		(c.advance.probeDeadline.Load()!=0&&c.advance.route.Load()&1!=0)
 }
 // No periodic goroutine is needed. The first admission/completion after
 // an expired probe returns future calls to the champion, including after idle.
@@ -134,7 +163,7 @@ func(p *persistencePolicy)expireProbe(now time.Time){
 	if deadline==0||now.UnixNano()<deadline{return}
 	p.mu.Lock();defer p.mu.Unlock()
 	if deadline=p.probeDeadline.Load();deadline!=0&&now.UnixNano()>=deadline{
-		p.settle(p.champion,now)
+		p.reject(now)
 	}
 }
 func(p *persistencePolicy)record(t persistenceTicket,now time.Time,success bool){
@@ -145,16 +174,26 @@ func(p *persistencePolicy)record(t persistenceTicket,now time.Time,success bool)
 	if !success{
 		// Do not reissue the failed write. Prefer future direct writes after
 		// an observed batch failure; direct-probe failure returns to champion.
-		if t.batch(){p.settle(false,now)}else if p.probing{p.settle(p.champion,now)}else{
+		if t.batch(){
+			// An actual write failure is stronger than a slow probe.
+			p.champion=false;p.reject(now)
+		}else if p.probing{p.reject(now)}else{
 			p.baseline=persistenceScore{};p.cooldown=now.Add(persistenceCooldown);p.publish(false)
 		}
 		return
 	}
 	if !p.lastCompletion.IsZero()&&now.Sub(p.lastCompletion)>2*persistenceWindow{
-		p.window=persistenceWindowStats{};p.stable=0;p.baseline=persistenceScore{}
-		if p.probing{p.settle(p.champion,now);p.lastCompletion=now;return}
+		p.lowDemand(now);p.lastCompletion=now;return
 	}
 	if now.After(p.lastCompletion){p.lastCompletion=now}
+	if t.pressure{p.sparse=0}else{p.sparse++}
+	if p.sparse>=persistenceSparseLimit{
+		// Reset once per sparse streak, not on every isolated completion.
+		if p.champion||p.probing||p.rejections>0||p.stable>0{
+			p.lowDemand(now);return
+		}
+		p.sparse=persistenceSparseLimit
+	}
 	p.window.add(t,now)
 	if p.window.count<persistenceMinSamples||now.Sub(p.window.start)<persistenceWindow{return}
 	score:=p.window.score(now)
@@ -165,7 +204,7 @@ func(p *persistencePolicy)evaluate(score persistenceScore,now time.Time){
 	// A sparse workload cannot establish a throughput advantage. Do not
 	// compare windows with inadequate parallel demand.
 	if score.pressure<.5{
-		if p.probing{p.settle(p.champion,now)}else{p.stable=0;p.baseline=persistenceScore{}}
+		if p.probing||p.champion||p.rejections>0{p.lowDemand(now)}else{p.stable=0;p.baseline=persistenceScore{}}
 		return
 	}
 	if now.Before(p.cooldown){return}
@@ -180,7 +219,7 @@ func(p *persistencePolicy)evaluate(score persistenceScore,now time.Time){
 		return
 	}
 	base:=p.baseline
-	if base.rate<=0{p.settle(p.champion,now);return}
+	if base.rate<=0{p.reject(now);return}
 	batchCandidate:=!p.champion
 	// A batch must earn its queueing cost through a material completion
 	// rate gain, while preserving the tail-latency guardrail. Direct can
@@ -188,7 +227,7 @@ func(p *persistencePolicy)evaluate(score persistenceScore,now time.Time){
 	tailOK:=score.p95<=1.25*base.p95&&score.p99<=1.5*base.p99
 	better:=score.rate>=1.15*base.rate&&tailOK
 	if !batchCandidate{better=better||(score.rate>=.95*base.rate&&score.p95<=.85*base.p95&&score.p99<=base.p99)}
-	if !better{p.settle(p.champion,now);return}
+	if !better{p.reject(now);return}
 	p.stable++
-	if p.stable>=persistenceConfirm{p.settle(batchCandidate,now)}
+	if p.stable>=persistenceConfirm{p.rejections=0;p.settle(batchCandidate,now)}
 }

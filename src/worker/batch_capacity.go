@@ -103,3 +103,12 @@ func (p *batchCapacity) observe(s batchCapacitySample) {
 	p.lastCost,p.lastLatency=cost,latency
 	p.resetWindow()
 }
+
+
+// Adopt the tested full-size candidate before attempting local tuning.
+func(p *batchCapacity)startFull(){
+	p.current,p.delay=p.maximum,p.maxDelay
+	p.windowsToGrow=0
+	p.lastCost,p.lastLatency=0,0
+	p.resetWindow()
+}

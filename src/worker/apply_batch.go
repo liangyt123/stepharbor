@@ -87,20 +87,34 @@ func (b *applyBatcher) run(ctx context.Context) {
 	policy:=newBatchDelay(b.delay)
 	capacityPolicy:=newBatchCapacity(b.size,b.delay)
 	var lastDispatch time.Time
+	wasProbe:=false
 	for {
 		select {
 		case <-ctx.Done(): return
 		case first:=<-b.input: calls=append(calls,first)
 		}
 		limit:=b.size
-		if b.controller!=nil{limit=capacityPolicy.current}
+		probe:=b.controller!=nil&&b.controller.batchProbe()
+		if b.controller!=nil{
+			if wasProbe&&!probe{
+				// A surviving Batch route was tested at this capacity.
+				// If no route survived, next probe still starts full-size.
+				if b.controller.apply.route.Load()&1!=0||b.controller.advance.route.Load()&1!=0{
+					capacityPolicy.startFull()
+				}
+			}
+			if !probe{limit=capacityPolicy.current}
+		}
+		wasProbe=probe
 		// Drain already queued submissions without paying a timer delay.
 	drain:
 		for len(calls)<limit{
 			select{case call:=<-b.input:calls=append(calls,call);default:break drain}
 		}
 		wait:=b.delay
-		if b.controller!=nil{wait=capacityPolicy.wait(time.Since(lastDispatch),len(calls))}else if b.adaptive{wait=policy.wait(time.Since(lastDispatch),len(calls))}
+		if b.controller!=nil{
+			if !probe{wait=capacityPolicy.wait(time.Since(lastDispatch),len(calls))}
+		}else if b.adaptive{wait=policy.wait(time.Since(lastDispatch),len(calls))}
 		if len(calls)<limit&&wait>0{
 			timer.Reset(wait)
 	collect:
@@ -171,7 +185,7 @@ func (b *applyBatcher) run(ctx context.Context) {
 			cancel()
 			if err!=nil{sample.failed=true;for _,call:=range calls{call.finish(queue.AdvanceResult{Err:err})}}
 			lastDispatch=time.Now()
-			if b.controller!=nil{capacityPolicy.observe(sample)}else if b.adaptive{policy.observe(n,b.size)}
+			if b.controller!=nil{if !probe{capacityPolicy.observe(sample)}}else if b.adaptive{policy.observe(n,b.size)}
 		}
 		clear(calls);clear(items);clear(ordered)
 		calls=calls[:0];items=items[:0]

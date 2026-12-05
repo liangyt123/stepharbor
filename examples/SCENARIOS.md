@@ -120,3 +120,10 @@ summary compares Auto to the best fixed mode in each paired round, with no
 flaky performance pass/fail threshold. Ordinary CI skips this opt-in test.
 Trigger manually after the workflow exists on main, or apply the
 `performance-test` label to a PR to run the experiment explicitly.
+
+The first sustained run exposed Redis cold-start overhead, repeated failed
+probes and underfilled Batch probes. Auto now starts direct, backs off failed
+probes and evaluates a stable full-capacity candidate before local tuning.
+Redis fixture cleanup uses namespace-only batched UNLINK with a bounded
+30-second timeout, rather than per-key round trips. Re-run the same paired
+experiment to quantify any improvement.

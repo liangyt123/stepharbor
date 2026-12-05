@@ -40,11 +40,19 @@ func agentFixture(t *testing.T,backend string)(agentStore,Tool,func()int64){
 		prefix:=fmt.Sprintf("agent-scenario-%d",time.Now().UnixNano())
 		root:="stepharbor:store:v3:"+base64.RawURLEncoding.EncodeToString([]byte(prefix))
 		t.Cleanup(func(){
-			ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
-			iter:=client.Scan(ctx,0,root+":*",0).Iterator()
-			for iter.Next(ctx){if err:=client.Unlink(ctx,iter.Val()).Err();err!=nil{t.Error(err)}}
-			if err:=iter.Err();err!=nil{t.Error(err)}
-			_=client.Del(ctx,prefix+":tool-receipts").Err();_=client.Close()
+			ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
+			defer client.Close()
+			var cursor uint64
+			for {
+				keys,next,err:=client.Scan(ctx,cursor,root+":*",512).Result()
+				if err!=nil{t.Error(err);break}
+				if len(keys)>0{
+					if err:=client.Unlink(ctx,keys...).Err();err!=nil{t.Error(err);break}
+				}
+				cursor=next
+				if cursor==0{break}
+			}
+			if err:=client.Unlink(ctx,prefix+":tool-receipts").Err();err!=nil{t.Error(err)}
 		})
 		return redisqueue.Store{Client:client,Prefix:prefix,Wakeup:&queue.Wakeup{}},RedisTool{client,prefix},func()int64{
 			n,err:=client.HLen(context.Background(),prefix+":tool-receipts").Result();if err!=nil{t.Error(err)};return n

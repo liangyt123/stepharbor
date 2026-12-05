@@ -82,5 +82,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: persistence-ab-${{ matrix.backend }}
+          name: persistence-sustained-${{ matrix.backend }}
           path: sustained-results/
