@@ -89,6 +89,13 @@ jobs:
           set -o pipefail
           go test -v -count=1 -timeout=3m -run '^Test(ScientificDiscovery|ScientificDiscoveryRedis|ScientificExecutor|ScientificMultiround)Scenario$' ./examples/scientific-discovery | tee scientific-load.txt
           grep 'SCENARIO_REPORT ' scientific-load.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Additional example scenarios
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=4m ./examples/market-intelligence ./examples/auto-optimizer ./examples/deep-research ./examples/streaming-etl ./examples/multi-agent ./examples/model-training | tee additional-scenarios.txt
+          grep 'SCENARIO_REPORT ' additional-scenarios.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Orchestration and budget load
         shell: bash
         env:
@@ -103,6 +110,7 @@ jobs:
           name: orchestration-load
           path: |
             scientific-load.txt
+            additional-scenarios.txt
             orchestration-load.txt
       - name: Coverage summary (core tests)
         run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"

@@ -127,3 +127,20 @@ probes and evaluates a stable full-capacity candidate before local tuning.
 Redis fixture cleanup uses namespace-only batched UNLINK with a bounded
 30-second timeout, rather than per-key round trips. Re-run the same paired
 experiment to quantify any improvement.
+
+## Additional computation patterns
+
+| Example | Validated behavior | Backend |
+|---|---|---|
+| market-intelligence | Three evidence rounds, transmission, opposing evidence, deduplication, availability cutoff | SQLite, PostgreSQL, MySQL, Redis |
+| auto-optimizer | Five measured workflow trials, two search rounds and correctness checks | SQLite |
+| deep-research | Nested fan-out/fan-in, ordered lineage, one recursive worker | SQLite, PostgreSQL, MySQL, Redis |
+| streaming-etl | Bounded admission, batched transformation, exact aggregate and backpressure | SQLite |
+| multi-agent | Parallel review roles, feedback revision and consensus | SQLite, PostgreSQL, MySQL, Redis |
+| model-training | Durable asynchronous waits, duplicate callbacks, weighted simulated memory, artifact verification | SQLite |
+
+Run `go test -v ./examples/...`. These are executable demonstration tests,
+not production integrations; models, news, data and training are synthetic.
+The optimizer measures actual local queue work but is not a statistical
+performance study. No recursive cancellation, real GPU scheduler, live
+market predictions or continuous production streaming is claimed.
