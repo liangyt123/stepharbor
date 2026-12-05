@@ -1,12 +1,59 @@
-# Scientific discovery scenario
+# Scientific discovery / 科学发现
 
-This example searches a deterministic objective in parallel and verifies the optimum. It uses the real durable parent/child queue, not an in-memory WaitGroup. The test is the runnable example: `go test -v ./examples/scientific-discovery`. Set STEPHARBOR_SCENARIO_LOAD=1 for 1,000 child experiments; configure the dedicated SQL test DSNs described in examples/SCENARIOS.md for PostgreSQL and MySQL.
+[Examples / 示例索引](../README.md) · [Architecture / 总架构](../../ARCHITECTURE.md)
+
+## Overview / 概述
+
+One-round parallel experiments and a four-round adaptive search integrate Rank, Budget, HTTP Executor and immutable Artifacts.
+
+单轮并行实验与四轮自适应搜索，复用 Rank、Budget、HTTP Executor 与不可变 Artifact。
+
+## Architecture / 架构流程
+
+```mermaid
+flowchart TD
+  A[Generate hypotheses 生成假设] --> B[Spawn experiments 并行实验]
+  B --> C[Reserve budget 预留预算]
+  C --> D[Executor and Artifact 执行与证据]
+  D --> E[Settle and Join 结算汇聚]
+  E --> F{Verified 已验证}
+  F -->|No 否| A
+  F -->|Yes 是| G[Report 报告]
+```
+
+**Reusable packages / 复用模块:** search, orchestration, rank, budget, executor, artifact.
+
+## Run / 运行
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+所有命令从仓库根目录运行；涉及 SQLite 的示例需要 CGO 与 C 编译器。
+
+```sh
+go test -v ./examples/scientific-discovery
+```
+
+## Expected behavior / 预期结果
+
+Multi-round fixture: ten experiments, optimum 7, score 0, stable replay without duplicate accounting.
+
+多轮场景：10 次实验、最优参数 7、误差 0，重放不重复结算。
+
+## Boundaries / 能力边界
+
+Deterministic local executor; repeat evaluation is not independent scientific proof; no GPU or real model.
+
+确定性本地执行器；重复实验不等于独立科学证明；无真实 GPU 或模型。
+
+## Detailed instructions / 详细使用说明
+
+This example searches a deterministic objective in parallel and verifies the optimum. It uses the real durable parent/child queue, not an in-memory WaitGroup. The test is the runnable example: `go test -v ./examples/scientific-discovery`. Set STEPHARBOR_SCENARIO_LOAD=1 for 1,000 child experiments; configure the dedicated SQL test DSNs described in [SCENARIOS.md](../SCENARIOS.md) for PostgreSQL and MySQL.
 
 The parent atomically persists a Wait and spawns children. Separate child workers evaluate candidates, atomically record results, and wake the parent when all children terminate. The scenario recreates the adapter after spawn to exercise persisted state across restart. A real model/executor may replace the deterministic objective; this is not an autonomous scientific discovery system.
 
 ## Current limitations
 
-SQL and standalone Redis, WaitAll, WaitAny, WaitFirstSuccess and WaitQuorum. Child workers must use the opt-in ChildStore and a dedicated workflow kind; ordinary workers must not claim those kinds. Parent and children share one SQL transaction domain. Terminal failures count toward completion; terminal child replay is disabled through ChildStore. Deadline does not cancel children. Direct-child Scope.Cancel is supported; recursive cancellation, automatic budget integration, GPU sandbox and distributed artifact storage are not yet implemented. Groups and receipts support explicit release after the parent completes and every direct child terminates; automatic discovery and retention scheduling are not provided. Redis parent spawn uses the structured Outcome.Spawn field; normal Redis workers still use existing Apply. Child workers must use orchestration.Redis.ChildStore(), which deliberately does not expose the ordinary BatchApplier. Configure STEPHARBOR_REDIS_TEST_ADDR for the Redis scenario. New child results have one canonical copy: SQL queue result rows or Redis join receipts. Keep payloads bounded. SQL consumers must retain referenced result rows for the lifetime of their group. Redis ordinary result lookup expires when the child job is purged, while group history retains its payload. Prototype SQL receipts with inline payloads remain readable; existing duplicate bytes are not automatically migrated or deleted.
+SQL and standalone Redis, WaitAll, WaitAny, WaitFirstSuccess and WaitQuorum. Child workers must use the opt-in ChildStore and a dedicated workflow kind; ordinary workers must not claim those kinds. Parent and children share one SQL transaction domain. Terminal failures count toward completion; terminal child replay is disabled through ChildStore. Deadline does not cancel children. Direct-child Scope.Cancel is supported; recursive cancellation, automatic budget integration, GPU sandbox and distributed artifact storage are not yet implemented. Groups and receipts support explicit release after the parent completes and every direct child terminates; automatic discovery and retention scheduling are not provided. Redis parent spawn uses the structured Outcome.Spawn field; normal Redis workers still use existing Apply. Child workers must use orchestration.Redis.ChildStore(), which exposes a join-aware BatchApplier rather than forwarding ordinary terminal writes. Configure STEPHARBOR_REDIS_TEST_ADDR for the Redis scenario. New child results have one canonical copy: SQL queue result rows or Redis join receipts. Keep payloads bounded. SQL consumers must retain referenced result rows for the lifetime of their group. Redis ordinary result lookup expires when the child job is purged, while group history retains its payload. Prototype SQL receipts with inline payloads remain readable; existing duplicate bytes are not automatically migrated or deleted.
 
 ## Explicit cancellation
 
@@ -18,7 +65,7 @@ Set group.Policy to orchestration.WaitAny (first terminal result), WaitFirstSucc
 
 ## Remote executor and immutable artifacts
 
-Run `go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery`. This separate scenario uses a loopback HTTP execution service, SQLite execution ledger and local artifact storage. It submits 20 (200 in load mode) experiments with duplicate requests, recreates service/client, verifies artifacts and selects the correct optimum. It does not yet connect this executor to the durable parent/child workflow. See src/executor/README.md for the adapter contract and limitations.
+Run `go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery`. This separate scenario uses a loopback HTTP execution service, SQLite execution ledger and local artifact storage. It submits 20 (200 in load mode) experiments with duplicate requests, recreates service/client, verifies artifacts and selects the correct optimum. The separate multi-round scenario below integrates the same executor contract with the durable parent/child workflow. See [executor contract](../../src/executor/README.md) for the adapter contract and limitations.
 
 ## SQL child completion batching
 
