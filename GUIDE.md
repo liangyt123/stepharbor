@@ -310,3 +310,17 @@ Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取�
 ## 阶梯负载测试
 
 设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。CI 收集 JSONL、CPU/Heap/Mutex/Block profiles。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。
+
+## SQL fast paths and batch semantics
+
+SQL Claim locks eligible rows and updates up to 100 fenced rows per SQL
+statement inside the same transaction. SQL Next/Complete without outbox uses
+a conditional UPDATE as the row lock and fence check, avoiding a redundant
+SELECT; the result and any application effect remain atomic with the state.
+Worker ApplyBatch coalesces independent, effect-free Next/Complete transitions
+into bounded transactions (up to 32 items); results use bulk INSERT. Wait,
+application effects and outbox transitions retain their existing isolated
+transaction. Stale fences and invalid items are reported independently. A SQL
+statement or commit error may affect the whole shared transaction; every
+unacknowledged item is returned as an error, not retried blindly.
+Set worker.Config.ApplyBatch=1 to disable coalescing.

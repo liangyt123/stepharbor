@@ -40,7 +40,7 @@ func Open(t *testing.T, backend string, tables ...any) *gorm.DB {
 	conn,err:=db.DB()
 	if err!=nil { t.Fatal(err) }
 	t.Cleanup(func(){_=conn.Close()})
-	if backend=="sqlite" { conn.SetMaxOpenConns(1) } else { conn.SetMaxOpenConns(24) }
+	if backend=="sqlite" { conn.SetMaxOpenConns(1) } else { conn.SetMaxOpenConns(24); conn.SetMaxIdleConns(24) }
 	// These are example-owned tables in the dedicated CI test database.
 	// Do not point test DSNs at a production database.
 	if err:=db.Migrator().DropTable(tables...);err!=nil{t.Fatal(err)}

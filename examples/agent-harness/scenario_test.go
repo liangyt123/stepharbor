@@ -78,7 +78,7 @@ func TestAgentHarnessScenario(t *testing.T){
 			if err!=nil{t.Fatal(err)}
 			startWorker:=func()func(){
 				runCtx,stop:=context.WithCancel(ctx)
-				w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:8,Poll:5*time.Millisecond,
+				w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:8,Poll:100*time.Millisecond,
 					Recovery:recovery.Policy{MaxAttempts:4,BaseDelay:5*time.Millisecond,MaxDelay:20*time.Millisecond},
 					OnError:func(err error){t.Error(err)}})
 				if err!=nil{t.Fatal(err)}
@@ -95,7 +95,7 @@ func TestAgentHarnessScenario(t *testing.T){
 				for{
 					out,err:=plan.LoadResult(ctx,store,id)
 					if err==nil{if out.Status!=want{t.Fatalf("%s: status=%s want=%s",id,out.Status,want)};return out}
-					select{case <-ctx.Done():t.Fatal(ctx.Err());case <-time.After(5*time.Millisecond):}
+					select{case <-ctx.Done():t.Fatal(ctx.Err());case <-time.After(20*time.Millisecond):}
 				}
 			}
 			approve:=func(id,key string,yes bool){
