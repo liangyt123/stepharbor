@@ -94,7 +94,7 @@ jobs:
           STEPHARBOR_SCENARIO_LOAD: "1"
         run: |
           set -o pipefail
-          go test -v -count=1 -timeout=4m ./examples/market-intelligence ./examples/auto-optimizer ./examples/deep-research ./examples/streaming-etl ./examples/multi-agent ./examples/model-training | tee additional-scenarios.txt
+          go test -v -count=1 -timeout=4m ./examples/market-intelligence ./examples/auto-optimizer ./examples/deep-research ./examples/streaming-etl ./examples/multi-agent ./examples/model-training ./examples/automated-testing | tee additional-scenarios.txt
           grep 'SCENARIO_REPORT ' additional-scenarios.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Orchestration and budget load
         shell: bash
