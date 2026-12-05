@@ -315,14 +315,21 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 	if err != nil {
 		return err
 	}
-	until := time.Now().UTC().Add(lease)
-	result := s.DB.WithContext(ctx).Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Update("lease_until", until)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return queue.ErrLeaseLost
-	}
+	return renewFenced(s.DB.WithContext(ctx),t.Jobs,job,lease,time.Now().UTC())
+}
+
+// A matched renewal may be a no-op at the stored timestamp precision.
+// Some drivers report changed rather than matched rows. Only on a zero
+// update, recheck the live fence; never weaken expiry or identity checks.
+func renewFenced(tx *gorm.DB,table string,job queue.Job,lease time.Duration,now time.Time)error{
+	rows,err:=fencedUpdate(tx,table,"lease_until = ?",[]any{now.Add(lease)},job,now)
+	if err!=nil{return err}
+	if rows==1{return nil}
+	if rows!=0{return queue.ErrLeaseLost}
+	var matched []struct{ID string}
+	err=tx.Table(table).Select("id").Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,time.Now().UTC()).Limit(1).Find(&matched).Error
+	if err!=nil{return err}
+	if len(matched)!=1{return queue.ErrLeaseLost}
 	return nil
 }
 
@@ -342,13 +349,18 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 		return err
 	}
 	if change.Wait == nil && !s.EnableOutbox {
+		if change.Effect==nil&&(!change.Complete||len(change.Result)==0){
+			// A single fenced statement needs no explicit transaction.
+			_,err:=applyDirect(s.DB.WithContext(ctx),t,job,change)
+			return err
+		}
 		// UPDATE itself locks and fences the row. No payload read is needed
 		// before a Next or Complete; effects remain in the same transaction.
 		return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			row, err := applyDirect(tx, t, job, change)
 			if err != nil { return err }
 			if row != nil {
-				if err := tx.Table(t.Results).Create(row).Error; err != nil { return err }
+				if err := insertResults(tx,t.Results,[]resultRow{*row}); err != nil { return err }
 			}
 			if change.Effect != nil { return change.Effect(tx) }
 			return nil

@@ -11,6 +11,8 @@ failed=0
 for spec in 'activity-task:TestActivitySQLScenario' 'voice-room:TestVoiceRoomSQLScenario' 'postmatch:TestPostmatchSQLScenario' 'agent-harness:TestAgentHarnessScenario'; do
   scenario="${spec%%:*}"
   test_name="${spec#*:}"
+  # Redis currently has only the agent scenario.
+  if [[ "${STEPHARBOR_PROFILE_BACKEND:-}" == redis && "$scenario" != agent-harness ]]; then continue; fi
   dir="$out/$scenario"
   mkdir -p "$dir"
   binary="$dir/scenario.test"
@@ -21,6 +23,7 @@ for spec in 'activity-task:TestActivitySQLScenario' 'voice-room:TestVoiceRoomSQL
   backends=(sqlite postgres mysql)
   if [[ "$scenario" == agent-harness ]]; then backends+=(redis); fi
   for backend in "${backends[@]}"; do
+    if [[ -n "${STEPHARBOR_PROFILE_BACKEND:-}" && "$backend" != "$STEPHARBOR_PROFILE_BACKEND" ]]; then continue; fi
     target="$dir/$backend"
     mkdir -p "$target"
     echo "===== PROFILE $scenario/$backend ====="
@@ -48,7 +51,7 @@ for spec in 'activity-task:TestActivitySQLScenario' 'voice-room:TestVoiceRoomSQL
     if [[ -s "$target/heap.pprof" ]]; then
       if ! go tool pprof -top -nodecount=20 -sample_index=inuse_space "$binary" "$target/heap.pprof" > "$target/heap-inuse-top.txt"; then failed=1; fi
     fi
-    grep -E 'SCENARIO_REPORT|SQL_PROFILE|SQL_HOTSPOT|SQL_SERVER_COUNTERS|SQL_WAIT_SAMPLES' "$target/load.txt" > "$target/metrics.txt" || true
+    grep -E 'SCENARIO_REPORT|PERSISTENCE_REPORT|SQL_PROFILE|SQL_HOTSPOT|SQL_SERVER_COUNTERS|SQL_WAIT_SAMPLES' "$target/load.txt" > "$target/metrics.txt" || true
   done
 done
 exit "$failed"

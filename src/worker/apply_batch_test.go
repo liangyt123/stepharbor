@@ -67,3 +67,30 @@ func TestApplyBatcherSkipsCancelledBeforeDispatch(t *testing.T){
 	store.mu.Lock();defer store.mu.Unlock()
 	if len(store.sizes)!=1||store.sizes[0]!=1{t.Fatalf("unexpected batch sizes %v",store.sizes)}
 }
+
+
+// Exercise the real collection loop: queued work is not dropped or repeated
+// when Auto changes the active capacity. The explicit fixed path is covered
+// by the existing coalescing test.
+func TestAutoDispatcherUsesBoundedAdaptiveCapacity(t *testing.T){
+	ctx,cancel:=context.WithCancel(context.Background())
+	store:=&recordingBatch{}
+	b:=newApplyBatcher(store,8,0,96)
+	b.controller=newPersistenceController(true)
+	const total=96
+	results:=make([]chan error,total)
+	for i:=range results{
+		results[i]=make(chan error,1)
+		b.input<-applyCall{ctx:ctx,item:queue.ApplyItem{Job:queue.Job{ID:string(rune(1000+i))}},done:results[i],queuedAt:time.Now()}
+	}
+	done:=make(chan struct{})
+	go func(){defer close(done);b.run(ctx)}()
+	defer func(){cancel();<-done}()
+	deadline:=time.After(2*time.Second)
+	for _,r:=range results{select{case err:=<-r:if err!=nil{t.Fatal(err)};case <-deadline:t.Fatal("lost submission")}}
+	store.mu.Lock();defer store.mu.Unlock()
+	sum:=0
+	if len(store.sizes)==0||store.sizes[0]!=4{t.Fatalf("initial batches: %v",store.sizes)}
+	for _,n:=range store.sizes{if n<1||n>8{t.Fatalf("capacity exceeded: %d",n)};sum+=n}
+	if sum!=total{t.Fatalf("dispatched %d want %d",sum,total)}
+}

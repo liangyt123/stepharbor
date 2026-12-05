@@ -28,16 +28,12 @@ func (s Store) Advance(ctx context.Context, job queue.Job, change queue.Transiti
 	advance:=func(tx *gorm.DB)error{
 		now:=time.Now().UTC()
 		until:=now.Add(lease)
-		updates:=map[string]any{
-				"state":"running","kind":change.Next,
-				"ready_at":now,"lease_until":until,"attempt":1,
-				"fence":gorm.Expr("fence + 2"),"generation":gorm.Expr("generation + 1"),
-				"last_error":"","wait_key":"","wait_until":nil,
-		}
-		if !change.KeepPayload { updates["payload"]=change.Payload }
-		r:=tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,now).Updates(updates)
-		if r.Error!=nil{return r.Error}
-		if r.RowsAffected!=1{return queue.ErrLeaseLost}
+		set:="state = ?, kind = ?, ready_at = ?, lease_until = ?, attempt = 1, fence = fence + 2, generation = generation + 1, last_error = ?, wait_key = ?, wait_until = NULL"
+		args:=[]any{"running",change.Next,now,until,"",""}
+		if !change.KeepPayload{set+=", payload = ?";args=append(args,change.Payload)}
+		rows,err:=fencedUpdate(tx,t.Jobs,set,args,job,now)
+		if err!=nil{return err}
+		if rows!=1{return queue.ErrLeaseLost}
 		if change.Effect!=nil{
 			if err:=change.Effect(tx);err!=nil{return err}
 		}

@@ -16,22 +16,20 @@ import (
 // any application effect before committing. Wait/outbox transitions use the
 // existing locked read path because they depend on current inbox metadata.
 func applyDirect(tx *gorm.DB, t queue.TableNames, job queue.Job, change queue.Transition) (*resultRow,error) {
-	updates:=map[string]any{"state":"ready","lease_until":nil,"attempt":0,"last_error":"","wait_key":"","wait_until":nil}
-	if change.Complete {
-		updates["state"]="done"
-		updates["payload"]=[]byte{}
-	} else {
-		updates["kind"]=change.Next
-		updates["generation"]=gorm.Expr("generation + 1")
-		// The claimed payload may be caller-modified; write the authoritative
-		// new checkpoint rather than relying on an unverified equality check.
-		if !change.KeepPayload { updates["payload"]=change.Payload }
-		updates["ready_at"]=time.Now().UTC()
-		updates["fence"]=gorm.Expr("fence + 1")
+	now:=time.Now().UTC()
+	set:="state = ?, lease_until = NULL, attempt = 0, last_error = ?, wait_key = ?, wait_until = NULL"
+	state:="ready";if change.Complete{state="done"}
+	args:=[]any{state,"",""}
+	if change.Complete{
+		set+=", payload = ?";args=append(args,[]byte{})
+	}else{
+		set+=", kind = ?, generation = generation + 1, ready_at = ?, fence = fence + 1"
+		args=append(args,change.Next,now)
+		if !change.KeepPayload{set+=", payload = ?";args=append(args,change.Payload)}
 	}
-	result:=tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,time.Now().UTC()).Updates(updates)
-	if result.Error!=nil{return nil,result.Error}
-	if result.RowsAffected!=1{return nil,queue.ErrLeaseLost}
+	rows,err:=fencedUpdate(tx,t.Jobs,set,args,job,now)
+	if err!=nil{return nil,err}
+	if rows!=1{return nil,queue.ErrLeaseLost}
 	if change.Complete&&len(change.Result)>0{return &resultRow{JobID:job.ID,Payload:change.Result},nil}
 	return nil,nil
 }
@@ -57,7 +55,7 @@ func(s Store) ApplyBatch(ctx context.Context,items []queue.ApplyItem)[]error{
 			item:=items[i]
 			if item.Job.ID==""||item.Job.Fence==0{errs[i]=errors.New("queue gorm: invalid transition job");continue}
 			if err:=item.Transition.Validate();err!=nil{errs[i]=err;continue}
-			if s.EnableOutbox||item.Transition.Wait!=nil||item.Transition.Effect!=nil||seen[item.Job.ID]{
+			if s.EnableOutbox||item.Transition.Wait!=nil||(item.Transition.Effect!=nil&&!item.Transition.BatchEffect)||seen[item.Job.ID]{
 				// Flush pending work before an ordered same-job or special
 				// transition. Do not reorder a later operation before it.
 				s.applyChunk(ctx,t,items,ids,errs)
@@ -78,11 +76,13 @@ func(s Store) applyChunk(ctx context.Context,t queue.TableNames,items []queue.Ap
 	if len(ids)==0{return}
 	sort.Slice(ids,func(i,j int)bool{return items[ids[i]].Job.ID<items[ids[j]].Job.ID})
 	if len(ids)>1{
+		fenceMismatch:=false
 		err:=s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
-			return applyBulk(tx,t,items,ids)
+			if err:=applyBulk(tx,t,items,ids);err!=nil{fenceMismatch=errors.Is(err,errBulkFenceMismatch);return err}
+			return runBatchEffects(tx,items,ids,nil)
 		})
 		if err==nil{return}
-		if !errors.Is(err,errBulkFenceMismatch){
+		if !fenceMismatch||!errors.Is(err,errBulkFenceMismatch){
 			// An infrastructure or commit error may have an unknown outcome.
 			// Do not replay it as though the transaction definitely rolled back.
 			for _,i:=range ids{errs[i]=err}
@@ -106,8 +106,8 @@ func(s Store) applyIndividually(ctx context.Context,t queue.TableNames,items []q
 			if err!=nil{return err}
 			if row!=nil{results=append(results,*row)}
 		}
-		if len(results)>0{return tx.Table(t.Results).Create(&results).Error}
-		return nil
+		if err:=insertResults(tx,t.Results,results);err!=nil{return err}
+		return runBatchEffects(tx,items,ids,errs)
 	})
 	if err!=nil{for _,i:=range ids{if errs[i]==nil{errs[i]=err}}}
 }

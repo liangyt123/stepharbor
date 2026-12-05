@@ -16,6 +16,7 @@ import (
 func TestVoiceRoomSQLScenario(t *testing.T) {
 	for _,backend:=range []string{"sqlite","postgres","mysql"} {
 		t.Run(backend,func(t *testing.T){
+			persistence:=scenariotest.TrackPersistence(t,"voice-room",backend)
 			db:=scenariotest.Open(t,backend,&room{},&speaker{},&session{},&award{},"workflow_jobs","workflow_events","workflow_results")
 			ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second)
 			defer cancel()
@@ -34,7 +35,7 @@ func TestVoiceRoomSQLScenario(t *testing.T) {
 			}
 			var mu sync.Mutex
 			var failures []error
-			w,err:=a.plan.NewWorker(a.store,a.store,worker.Config{Concurrency:8,Poll:5*time.Millisecond,OnError:func(err error){mu.Lock();failures=append(failures,err);mu.Unlock()}})
+			w,err:=a.plan.NewWorker(a.store,a.store,scenariotest.PersistenceVariant(t,worker.Config{Concurrency:8,ObservePersistence:persistence,Poll:5*time.Millisecond,OnError:func(err error){mu.Lock();failures=append(failures,err);mu.Unlock()}}))
 			if err!=nil{t.Fatal(err)}
 			done:=make(chan struct{})
 			go func(){defer close(done);w.Run(ctx)}()

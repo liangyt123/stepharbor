@@ -16,6 +16,7 @@ import (
 func TestActivitySQLScenario(t *testing.T) {
 	for _,backend:=range []string{"sqlite","postgres","mysql"}{
 		t.Run(backend,func(t *testing.T){
+			persistence:=scenariotest.TrackPersistence(t,"activity-task",backend)
 			db:=scenariotest.Open(t,backend,&award{},"activity_test_jobs","activity_test_events","activity_test_results")
 			ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second)
 			defer cancel()
@@ -38,7 +39,7 @@ func TestActivitySQLScenario(t *testing.T) {
 				})
 				if err!=nil{t.Fatal(err)}
 			}
-			w,err:=plan.NewWorker(store,nil,worker.Config{Concurrency:8,Poll:5*time.Millisecond,OnError:func(err error){t.Error(err)}})
+			w,err:=plan.NewWorker(store,nil,scenariotest.PersistenceVariant(t,worker.Config{Concurrency:8,ObservePersistence:persistence,Poll:5*time.Millisecond,OnError:func(err error){t.Error(err)}}))
 			if err!=nil{t.Fatal(err)}
 			done:=make(chan struct{})
 			go func(){defer close(done);w.Run(ctx)}()
