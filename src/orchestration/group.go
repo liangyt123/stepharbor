@@ -1,0 +1,109 @@
+// Package orchestration defines opt-in durable fan-out/fan-in primitives.
+// Domain policies and model providers belong in workflows, not this package.
+package orchestration
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"time"
+
+	"stepharbor/src/queue"
+)
+
+const MaxChildren = 1000
+
+var ErrPending = errors.New("orchestration: join pending")
+
+// Group identifies a logical visit of the parent workflow. The deadline is
+// chosen once when spawning, then persisted with the parent's Wait.
+type Group struct {
+	Policy JoinPolicy
+	Quorum int
+	ID string
+	ParentID string
+	Deadline time.Time
+}
+
+func NewGroup(parentID string, generation uint64, replay int, deadline time.Time) Group {
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q:%d:%d",parentID,generation,replay))))
+	return Group{ID:id,ParentID:parentID,Deadline:deadline.UTC()}
+}
+func (g Group) Key() string { return "join:"+g.ID }
+func (g Group) ChildID(index int) string { return fmt.Sprintf("child:%s:%d",g.ID,index) }
+func (g Group) Wait() *queue.Wait { return &queue.Wait{Key:g.Key(),Deadline:g.Deadline} }
+
+// ChildResult and the queue transport receipt are the same immutable value.
+type ChildResult = queue.ChildReceipt
+
+// Store is optional. Spawn must participate in the parent's fenced Apply
+// transaction; Results returns immutable results in spawn order only after
+// all children have reached a terminal state. WaitAll counts failures too.
+type Store interface {
+	Spawn(queue.Transaction, Group, []queue.Job) error
+	Results(context.Context, Group) ([]ChildResult,error)
+}
+
+// SpawnEffect deliberately does not capture a handler context. Worker
+// persistence has a separate context, supplied by the transaction adapter.
+func SpawnEffect(store Store, g Group, children []queue.Job) func(queue.Transaction) error {
+	return func(tx queue.Transaction) error { return store.Spawn(tx,g,children) }
+}
+
+
+// Scope is a bounded, durable group of direct children. Cancellation is
+// explicit and idempotent; it does not claim to interrupt external side
+// effects or recursively cancel descendant groups.
+type Scope struct { Group Group }
+type ScopeStore interface {
+    Results(context.Context, Group) ([]ChildResult,error)
+    Cancel(context.Context, Group, string) (int,error)
+}
+func(s Scope) Cancel(ctx context.Context,store ScopeStore,reason string)(int,error){
+    if store==nil||reason==""||len(reason)>2048{return 0,errors.New("orchestration: invalid cancellation")}
+    return store.Cancel(ctx,s.Group,reason)
+}
+
+
+type JoinPolicy = queue.JoinPolicy
+const(
+	WaitAll=queue.WaitAll
+	WaitAny=queue.WaitAny
+	WaitFirstSuccess=queue.WaitFirstSuccess
+	WaitQuorum=queue.WaitQuorum
+)
+
+// Decision is the immutable prefix of terminal receipts at the moment a
+// policy is satisfied or becomes impossible. Results still waits for all.
+type Decision struct {
+	Satisfied bool
+	Receipts []ChildResult
+}
+type DecisionReader interface{
+	Decision(context.Context,Group)(Decision,error)
+}
+
+// decide returns ready and satisfied. WaitAll/WaitAny accept any terminal
+// state, while the success-based policies require successful receipts.
+func decide(policy JoinPolicy,quorum,expected,finished,successes int)(bool,bool){
+	switch policy{
+	case WaitAll:return finished==expected,finished==expected
+	case WaitAny:return finished>0,finished>0
+	case WaitFirstSuccess,WaitQuorum:
+		if successes>=quorum{return true,true}
+		if successes+expected-finished<quorum{return true,false}
+	}
+	return false,false
+}
+
+
+// RetentionStore removes completed group history explicitly. Callers must
+// ensure that no external consumer still needs Results or Decision.
+// The parent must be irreversibly complete and all direct children terminal.
+// Ordinary child result lookup retains its existing lifetime. Returns false
+// when the group is already absent; IDs must never be reused.
+type RetentionStore interface {
+    ReleaseGroup(context.Context,Group)(bool,error)
+}
+var ErrGroupBusy=errors.New("orchestration: group or parent not terminal")

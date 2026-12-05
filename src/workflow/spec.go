@@ -29,6 +29,7 @@ type StepContext struct {
 }
 
 type Outcome[S any] struct {
+	Spawn *queue.Spawn
 	State    S
 	// KeepState declares State is unchanged from this step's input, including
 	// nested maps, slices and pointers. It permits checkpoint reuse only when

@@ -35,7 +35,7 @@ end
 
 local function group(job)
     if job.state == 'failed' then return 'failed' end
-    if job.state ~= 'done' then return 'active' end
+    if job.state ~= 'done' and job.state ~= 'cancelled' then return 'active' end
 end
 
 local writes, expected = {}, {}
@@ -88,6 +88,158 @@ local function readEvent(id, key)
     if raw then return cmsgpack.unpack(raw) end
 end
 
+local joinGroups = root .. ':join:groups'
+local joinMembers = root .. ':join:members'
+local joinReceipts = root .. ':join:receipts'
+local function readGroup(id)
+    local raw = redis.call('HGET', joinGroups, id)
+    if raw then return cjson.decode(raw) end
+end
+local function decideJoin(g)
+    local policy = g.policy or 0
+    local successes = g.successes or 0
+    if policy == 0 then return g.finished == g.expected, g.finished == g.expected end
+    if policy == 1 then return g.finished > 0, g.finished > 0 end
+    if successes >= g.quorum then return true,true end
+    if successes + g.expected - g.finished < g.quorum then return true,false end
+    return false,false
+end
+local function markDecision(g)
+    if g.decision_at then return false end
+    local ready,satisfied=decideJoin(g)
+    if ready then g.decision_at,g.satisfied=g.finished,satisfied;return true end
+    return false
+end
+local function wakeJoin(gid,g)
+    if g.decision_at then
+        local parent = read(g.parent)
+        local key = 'join:' .. gid
+        -- Only wake the exact live wait. A timed-out or completed parent
+        -- is not resurrected, but late child receipts remain durable.
+        if parent and parent.wait_key == key and now < g.deadline
+            and (parent.state == 'ready' or parent.state == 'running') then
+            local prior = readEvent(parent.id,key)
+            local eventPayload = (g.policy or 0)==0 and 'all-terminal' or 'join-ready'
+            if prior and prior.payload ~= eventPayload then return redis.error_reply('SH_EVENT_CONFLICT') end
+            if not prior then
+                stage(eventHash(parent.id),'hash','HSET',key,cmsgpack.pack({payload=eventPayload,at=now}))
+            end
+            if parent.state == 'ready' then
+                parent.ready_at = now
+                save(parent)
+            end
+        end
+    end
+end
+
+local function recordTerminal(child, failed, reason, payload)
+    local gid = redis.call('HGET', joinMembers, child.id)
+    if not gid then return redis.error_reply('SH_JOIN_MEMBER_MISSING') end
+    local g = readGroup(gid)
+    if not g or g.finished >= g.expected or redis.call('HEXISTS',joinReceipts,child.id)==1 then
+        return redis.error_reply('SH_JOIN_INCONSISTENT')
+    end
+    g.finished = g.finished + 1
+    if not failed then g.successes=(g.successes or 0)+1 end
+    stage(joinReceipts,'hash','HSET',child.id,cmsgpack.pack({failed=failed,reason=reason,payload=payload,sequence=g.finished}))
+    local notify=markDecision(g)
+    stage(joinGroups,'hash','HSET',gid,cjson.encode(g))
+    if notify then return wakeJoin(gid,g) end
+end
+
+if op == 'cancel_group' then
+    local g = readGroup(arg.group_id)
+    if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
+    if g.expected < 1 or g.expected > 1000 then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    local count, notify = 0, false
+    local initialFinished = g.finished
+    for i=0,g.expected-1 do
+        local id = 'child:' .. arg.group_id .. ':' .. i
+        if redis.call('HGET',joinMembers,id) ~= arg.group_id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        if redis.call('HEXISTS',joinReceipts,id)==0 then
+            local child = read(id)
+            if not child or (child.state ~= 'ready' and child.state ~= 'running') then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+            local before = {kind=child.kind,version=child.version,state=child.state}
+            child.state, child.fence, child.last_error = 'cancelled',child.fence+1,arg.cause
+            child.lease_until,child.wait_key,child.wait_until = nil,nil,nil
+            save(child,before)
+            stage(payloads,'hash','HDEL',id)
+            count = count + 1
+            stage(joinReceipts,'hash','HSET',id,cmsgpack.pack({failed=true,cancelled=true,reason=arg.cause,payload='',sequence=initialFinished+count}))
+            g.finished = initialFinished+count
+            if markDecision(g) then notify=true end
+        end
+    end
+    if initialFinished + count ~= g.expected then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    if count==0 then return 0 end
+    g.finished = g.expected
+    stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode(g))
+    if notify then
+        local err = wakeJoin(arg.group_id,g)
+        if err then return err end
+    end
+    return flush() or count
+end
+
+if op == 'release_group' then
+    local g=readGroup(arg.group_id)
+    if not g then return 0 end
+    if g.parent~=arg.id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    if g.expected<1 or g.expected>1000 or g.finished~=g.expected then
+        return redis.error_reply('SH_JOIN_BUSY')
+    end
+    -- Missing parent is allowed only under the ordinary store invariant:
+    -- a spawned parent exists and only completed jobs can be purged.
+    local parent=read(g.parent)
+    if parent and parent.state~='done' then return redis.error_reply('SH_JOIN_BUSY') end
+    for i=0,g.expected-1 do
+        local id='child:' .. arg.group_id .. ':' .. i
+        if redis.call('HGET',joinMembers,id)~=arg.group_id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        local raw=redis.call('HGET',joinReceipts,id)
+        if not raw then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        local receipt=cmsgpack.unpack(raw)
+        local child=read(id)
+        if child and child.state~='done' and child.state~='failed' and child.state~='cancelled' then
+            return redis.error_reply('SH_JOIN_BUSY')
+        end
+        -- Receipts own the canonical successful payload. Move it back to
+        -- the ordinary result hash for an unpurged child, not for a purged
+        -- one. Validate existing prototype copies before replacing them.
+        if child and child.state=='done' and not receipt.failed and receipt.payload and receipt.payload~='' then
+            local prior=redis.call('HGET',results,id)
+            if prior and prior~=receipt.payload then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+            if not prior then stage(results,'hash','HSET',id,receipt.payload) end
+        end
+        stage(joinReceipts,'hash','HDEL',id)
+        stage(joinMembers,'hash','HDEL',id)
+    end
+    stage(joinGroups,'hash','HDEL',arg.group_id)
+    return flush() or 1
+end
+
+if op == 'join_results' or op == 'join_decision' then
+    local g = readGroup(arg.group_id)
+    if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
+    if op=='join_results' and g.finished ~= g.expected then return redis.error_reply('SH_EVENT_PENDING') end
+    if op=='join_decision' and not g.decision_at then return redis.error_reply('SH_EVENT_PENDING') end
+    local result = {}
+    for i=0,g.expected-1 do
+        local id = 'child:' .. arg.group_id .. ':' .. i
+        local raw = redis.call('HGET',joinReceipts,id)
+        if raw then
+            local receipt = cmsgpack.unpack(raw)
+            if op=='join_results' or (receipt.sequence and receipt.sequence<=g.decision_at) then
+                result[#result+1] = {id,receipt.failed and 1 or 0,receipt.reason,receipt.payload,receipt.cancelled and 1 or 0,i}
+            end
+        elseif op=='join_results' then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    end
+    if op=='join_decision' then
+        if #result~=g.decision_at then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        return {g.satisfied and 1 or 0,result}
+    end
+    return result
+end
+
 local function matches(job, kind, version)
     if job.version ~= version then return false end
     if kind:sub(-2) == '.*' then
@@ -115,7 +267,7 @@ if op == 'commit' then
             if prior then
                 if prior.payload ~= payload then return redis.error_reply('SH_EVENT_CONFLICT') end
             else
-                if job.state == 'done' or job.state == 'failed' then
+                if job.state == 'done' or job.state == 'failed' or job.state == 'cancelled' then
                     return redis.error_reply('SH_EVENT_CLOSED')
                 end
                 if job.wait_key == item.key and now >= job.wait_until then
@@ -197,6 +349,18 @@ end
 if op == 'result' then
     local result = redis.call('HGET', results, arg.id)
     if result and result ~= '' then return result end
+    -- Child receipts own their result bytes. Keep ordinary job lookup
+    -- unchanged; a purged child still has join history, not a live result.
+    if arg.id:sub(1,6)=='child:' then
+        local child=read(arg.id)
+        if child and child.state=='done' then
+            local raw=redis.call('HGET',joinReceipts,arg.id)
+            if raw then
+                local receipt=cmsgpack.unpack(raw)
+                if not receipt.failed and receipt.payload and receipt.payload~='' then return receipt.payload end
+            end
+        end
+    end
     return redis.error_reply('SH_RESULT_MISSING')
 end
 
@@ -234,7 +398,7 @@ else
     end
     if op == 'renew' then
         job.lease_until = now + arg.lease
-    elseif op == 'apply' then
+    elseif op == 'apply' or op == 'spawn' or op == 'child_apply' then
         job.state, job.ready_at = 'ready', now
         job.lease_until, job.wait_key, job.wait_until, job.last_error = nil, nil, nil, nil
         job.attempt, job.fence = 0, job.fence + 1
@@ -247,18 +411,38 @@ else
             if not arg.keep_payload then stage(payloads, 'hash', 'HSET', job.id, ARGV[3]) end
             local event = readEvent(job.id, arg.key)
             if not event or event.at >= arg.deadline then job.ready_at = arg.deadline end
+            if op == 'spawn' then
+                if event or arg.deadline <= now or readGroup(arg.group_id) then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+                local seen = {}
+                for i,child in ipairs(arg.children) do
+                    if seen[child.id] or read(child.id) or redis.call('HEXISTS',joinMembers,child.id)==1 then return redis.error_reply('SH_JOB_EXISTS') end
+                    seen[child.id]=true
+                    stage(payloads,'hash','HSET',child.id,ARGV[4+i])
+                    stage(joinMembers,'hash','HSET',child.id,arg.group_id)
+                    save(child)
+                end
+                stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode({parent=job.id,deadline=arg.deadline,expected=#arg.children,finished=0,policy=arg.policy or 0,quorum=arg.quorum or 0,successes=0}))
+            end
         else
             job.state = 'done'
             stage(completed, 'zset', 'ZADD', now, job.id)
             stage(payloads, 'hash', 'HDEL', job.id)
-            if ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
+            if op ~= 'child_apply' and ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
+            if op == 'child_apply' then
+                local err = recordTerminal(job,false,'',ARGV[4])
+                if err then return err end
+            end
         end
-    elseif op == 'retry' or op == 'fail' then
+    elseif op == 'retry' or op == 'fail' or op == 'child_fail' then
         job.lease_until, job.last_error = nil, arg.cause
         if op == 'retry' then
             job.state, job.ready_at = 'ready', arg.ready_at
         else
             job.state = 'failed'
+            if op == 'child_fail' then
+                local err = recordTerminal(job,true,arg.cause,'')
+                if err then return err end
+            end
         end
     end
 end

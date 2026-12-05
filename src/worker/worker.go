@@ -384,7 +384,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	// persistence completes. An acknowledged commit is authoritative even
 	// if a concurrent renewal observes its now-stale fence.
 	willAdvance := runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)
-	canBatch := applier != nil && (transition.Effect == nil || (transition.BatchEffect&&!w.cfg.DisableBatchEffects))
+	canBatch := applier != nil && transition.Spawn == nil && (transition.Effect == nil || (transition.BatchEffect&&!w.cfg.DisableBatchEffects))
 	isolated:=false
 	if applier!=nil&&runErr==nil&&w.cfg.AdaptiveAdvance{
 		isolated=applier.pending.Add(1)==1
@@ -398,7 +398,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 		// Auto explores only effect-free, non-Wait transitions. Explicit
 		// effects and waits retain isolated transaction semantics.
 		useBatch,useAdvanceBatch=false,false
-		if transition.Effect==nil&&transition.Wait==nil&&(!willAdvance||supportsBatchAdvance){
+		if transition.Spawn==nil&&transition.Effect==nil&&transition.Wait==nil&&(!willAdvance||supportsBatchAdvance){
 			ticket=applier.controller.admit(willAdvance,time.Now())
 			useAdvanceBatch=willAdvance&&ticket.batch()
 			useBatch=!willAdvance&&ticket.batch()

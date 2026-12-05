@@ -32,7 +32,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     services:
       redis:
         image: redis:7.4
@@ -81,6 +81,29 @@ jobs:
           cache: true
       - name: Unit and integration tests
         run: go test -count=1 -coverprofile=coverage.out -timeout=5m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+      - name: Scientific discovery scenario load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=3m -run '^Test(ScientificDiscovery|ScientificDiscoveryRedis|ScientificExecutor|ScientificMultiround)Scenario$' ./examples/scientific-discovery | tee scientific-load.txt
+          grep 'SCENARIO_REPORT ' scientific-load.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Orchestration and budget load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./src/orchestration ./src/budget | tee orchestration-load.txt
+          grep 'SCENARIO_REPORT ' orchestration-load.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orchestration-load
+          path: |
+            scientific-load.txt
+            orchestration-load.txt
       - name: Coverage summary (core tests)
         run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

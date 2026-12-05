@@ -89,6 +89,12 @@ func (r record) job() queue.Job {
 }
 
 type request struct {
+	GroupID string `json:"group_id,omitempty"`
+	Policy queue.JoinPolicy `json:"policy,omitempty"`
+	Quorum int `json:"quorum,omitempty"`
+	Children []record `json:"children,omitempty"`
+	ChildPayloads [][]byte `json:"-"`
+
 	ClaimID  string  `json:"claim_id,omitempty"`
 	ID       string  `json:"id,omitempty"`
 	Job      *record `json:"job,omitempty"`
@@ -135,8 +141,9 @@ func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
 			args = append(args, item.Payload)
 		}
 	case request:
-		if op == "apply" {
+		if op == "apply" || op == "spawn" || op == "child_apply" {
 			args = append(args, value.Payload, value.Result)
+			for _, payload := range value.ChildPayloads { args = append(args,payload) }
 		}
 	}
 	result, err := storeScript.Run(ctx, s.Client, []string{s.root()}, args...).Result()
@@ -153,6 +160,8 @@ func storeError(op string, err error) error {
 		return queue.ErrLeaseLost
 	case "SH_EVENT_PENDING":
 		return queue.ErrEventPending
+	case "SH_JOIN_BUSY":
+		return ErrJoinBusy
 	case "SH_EVENT_EXPIRED":
 		return queue.ErrEventExpired
 	case "SH_INVALID_KEY_TYPE":
@@ -271,6 +280,7 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 }
 
 func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+	if change.Spawn != nil { return s.applySpawn(ctx,job,change) }
 	req, err := applyRequest(job, change)
 	if err != nil { return err }
 	_, err = s.run(ctx, "apply", req)
@@ -288,7 +298,7 @@ func applyRequest(job queue.Job, change queue.Transition) (request, error) {
 	if err := change.Validate(); err != nil {
 		return request{}, err
 	}
-	if change.Effect != nil {
+	if change.Effect != nil || change.Spawn != nil {
 		return request{}, ErrUnsupportedEffect
 	}
 	req := request{ID: job.ID, Fence: job.Fence, Next: change.Next, Payload: change.Payload, Result: change.Result, KeepPayload:change.KeepPayload}
@@ -436,6 +446,43 @@ func (s Store) RunRetention(ctx context.Context, retention, interval time.Durati
 // On NOSCRIPT only, retry the command via the normal script loader; other
 // transport failures may have committed and are left for lease recovery.
 func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	return s.applyBatch(ctx,items,false)
+}
+
+// ApplyChildBatch pipelines independently fenced child transitions. Each
+// terminal script commits the queue checkpoint and join receipt together.
+// Keep nested spawns and repeated IDs ordered by flushing before them.
+func (s Store) ApplyChildBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	out:=make([]error,len(items))
+	for start:=0;start<len(items);{
+		item:=items[start]
+		if item.Transition.Spawn!=nil||item.Transition.Effect!=nil {
+			out[start]=s.ApplyChild(ctx,item.Job,item.Transition)
+			start++
+			continue
+		}
+		end:=start+1
+		size:=len(item.Transition.Result)+len(item.Transition.Payload)
+		seen:=map[string]bool{item.Job.ID:true}
+		for end<len(items)&&end-start<64 {
+			next:=items[end]
+			n:=len(next.Transition.Result)+len(next.Transition.Payload)
+			if next.Transition.Spawn!=nil||next.Transition.Effect!=nil||seen[next.Job.ID]||size>1<<20||n>1<<20-size{break}
+			seen[next.Job.ID]=true
+			size+=n
+			end++
+		}
+		if end-start==1{
+			out[start]=s.ApplyChild(ctx,item.Job,item.Transition)
+		}else{
+			copy(out[start:end],s.applyBatch(ctx,items[start:end],true))
+		}
+		start=end
+	}
+	return out
+}
+
+func (s Store) applyBatch(ctx context.Context, items []queue.ApplyItem, children bool) []error {
 	out := make([]error, len(items))
 	if s.Client == nil {
 		for i := range out { out[i] = errors.New("queue redis: client is required") }
@@ -446,29 +493,142 @@ func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error 
 		pipe := s.Client.Pipeline()
 		cmds := make(map[int]*redis.Cmd, end-start)
 		requests := make(map[int]request, end-start)
+		ops := make(map[int]string, end-start)
 		for i := start; i < end; i++ {
 			req, err := applyRequest(items[i].Job, items[i].Transition)
 			if err != nil { out[i] = err; continue }
 			body, err := json.Marshal(req)
 			if err != nil { out[i] = err; continue }
-			requests[i] = req
-			cmds[i] = pipe.EvalSha(ctx, storeScript.Hash(), []string{s.root()}, "apply", body, req.Payload, req.Result)
+			op:="apply"
+			if children&&items[i].Transition.Complete{op="child_apply"}
+			requests[i],ops[i]=req,op
+			cmds[i] = pipe.EvalSha(ctx, storeScript.Hash(), []string{s.root()}, op, body, req.Payload, req.Result)
 		}
 		if len(cmds) == 0 { continue }
 		_, execErr := pipe.Exec(ctx)
-		for i, cmd := range cmds {
+		// Iterate in submission order, including cache-miss fallbacks.
+		for i:=start;i<end;i++ {
+			cmd,ok:=cmds[i];if !ok{continue}
 			err := cmd.Err()
 			if err != nil && strings.HasPrefix(strings.TrimPrefix(err.Error(), "ERR "), "NOSCRIPT") {
-				_, out[i] = s.run(ctx, "apply", requests[i])
+				_, out[i] = s.run(ctx, ops[i], requests[i])
 				continue
 			}
 			// Per-command errors are authoritative after a Redis reply. A
 			// transport failure can leave a command outcome unknown.
 			if err == nil && cmd.Val() == nil && execErr != nil { err = execErr }
-			out[i] = storeError("apply", err)
+			out[i] = storeError(ops[i], err)
 		}
 	}
 	for i,err:=range out{if err==nil&&items[i].Transition.Complete{s.Wakeup.NotifyResult(items[i].Job.ID)}}
 	for _,err:=range out{if err==nil{s.Wakeup.Notify();break}}
 	return out
 }
+
+
+// applySpawn uses the same fenced Lua transaction as Apply. All validation
+// and key-type checks precede any writes. Standalone Redis only.
+func(s Store) applySpawn(ctx context.Context,job queue.Job,change queue.Transition)error{
+	if err:=change.Validate();err!=nil{return err}
+	spawn:=change.Spawn
+	if !validGroupID(spawn.GroupID){return errors.New("queue redis: invalid group ID")}
+	change.Spawn=nil
+	req,err:=applyRequest(job,change);if err!=nil{return err}
+	req.GroupID=spawn.GroupID
+	req.Policy=spawn.Policy
+	req.Quorum,err=queue.JoinThreshold(spawn.Policy,spawn.Quorum,len(spawn.Children));if err!=nil{return err}
+	tx:=&storeTx{store:s}
+	size:=len(change.Payload)
+	for i,child:=range spawn.Children{
+		if child.ID!=fmt.Sprintf("child:%s:%d",req.GroupID,i)||child.ID==job.ID{return errors.New("queue redis: invalid child identity")}
+		size+=len(child.Payload)
+		if size>16<<20{return errors.New("queue redis: spawn payload exceeds 16 MiB")}
+		if err:=s.Enqueue(ctx,tx,child);err!=nil{return err}
+	}
+	for _,u:=range tx.updates{req.Children=append(req.Children,*u.Job);req.ChildPayloads=append(req.ChildPayloads,u.Payload)}
+	_,err=s.run(ctx,"spawn",req)
+	if err==nil{s.Wakeup.Notify()}
+	return err
+}
+
+func validGroupID(id string)bool{
+	if len(id)!=64{return false}
+	for _,r:=range id{if !(r>='0'&&r<='9'||r>='a'&&r<='f'){return false}}
+	return true
+}
+
+// ApplyChild is used only by a dedicated child worker. A nested spawn is
+// supported; a terminal transition updates the join receipt atomically.
+func(s Store) ApplyChild(ctx context.Context,job queue.Job,change queue.Transition)error{
+	if !change.Complete{return s.Apply(ctx,job,change)}
+	req,err:=applyRequest(job,change);if err!=nil{return err}
+	_,err=s.run(ctx,"child_apply",req)
+	if err==nil{s.Wakeup.NotifyResult(job.ID);s.Wakeup.Notify()}
+	return err
+}
+func(s Store) FailChild(ctx context.Context,job queue.Job,cause error)error{
+	if cause==nil{return errors.New("queue redis: failure cause required")}
+	reason:=cause.Error();if len(reason)>2048{reason=reason[:2048]}
+	err:=s.update(ctx,"child_fail",job,request{Cause:reason})
+	if err==nil{s.Wakeup.Notify()}
+	return err
+}
+
+// JoinReceipts returns the full immutable ordered set after every member
+// terminates. The parent identity must match the persisted group.
+func(s Store) JoinReceipts(ctx context.Context,parent,group string)([]queue.ChildReceipt,error){
+	if !validText(parent,128)||!validGroupID(group){return nil,errors.New("queue redis: invalid join lookup")}
+	reply,err:=s.run(ctx,"join_results",request{ID:parent,GroupID:group})
+	if err!=nil{return nil,err}
+	return parseReceipts(reply)
+}
+func parseReceipts(reply any)([]queue.ChildReceipt,error){
+	rows,ok:=reply.([]interface{});if !ok{return nil,errors.New("queue redis: invalid join response")}
+	out:=make([]queue.ChildReceipt,len(rows))
+	for i,row:=range rows{
+		fields,ok:=row.([]interface{});if !ok||len(fields)!=6{return nil,errors.New("queue redis: invalid receipt")}
+		id,a:=fields[0].(string);failed,b:=fields[1].(int64);reason,c:=fields[2].(string);payload,d:=fields[3].(string)
+		cancelled,e:=fields[4].(int64)
+		index,f:=fields[5].(int64)
+		if !a||!b||!c||!d||!e||!f{return nil,errors.New("queue redis: invalid receipt fields")}
+		out[i]=queue.ChildReceipt{ID:id,Index:int(index),Failed:failed==1,Cancelled:cancelled==1,Error:reason,Payload:[]byte(payload)}
+	}
+	return out,nil
+}
+
+
+// CancelGroup atomically revokes unfinished direct child leases and records
+// immutable cancellation receipts. It does not cancel external operations.
+func(s Store) CancelGroup(ctx context.Context,parent,group,reason string)(int,error){
+    if !validText(parent,128)||!validGroupID(group)||!validText(reason,2048){return 0,errors.New("queue redis: invalid cancellation")}
+    reply,err:=s.run(ctx,"cancel_group",request{ID:parent,GroupID:group,Cause:reason})
+    if err!=nil{return 0,err}
+    n,ok:=reply.(int64);if !ok{return 0,errors.New("queue redis: invalid cancellation response")}
+    if n>0{s.Wakeup.Notify()}
+    return int(n),nil
+}
+
+
+// JoinDecision returns the immutable early-decision snapshot.
+func(s Store) JoinDecision(ctx context.Context,parent,group string)(bool,[]queue.ChildReceipt,error){
+	if !validText(parent,128)||!validGroupID(group){return false,nil,errors.New("queue redis: invalid decision lookup")}
+	reply,err:=s.run(ctx,"join_decision",request{ID:parent,GroupID:group})
+	if err!=nil{return false,nil,err}
+	fields,ok:=reply.([]interface{});if !ok||len(fields)!=2{return false,nil,errors.New("queue redis: invalid decision response")}
+	satisfied,ok:=fields[0].(int64);if !ok{return false,nil,errors.New("queue redis: invalid decision status")}
+	rows,err:=parseReceipts(fields[1])
+	return satisfied==1,rows,err
+}
+
+
+// ReleaseJoinGroup removes terminal join metadata and preserves ordinary
+// result lookup for children that have not been purged.
+func(s Store) ReleaseJoinGroup(ctx context.Context,parent,group string)(bool,error){
+ if !validText(parent,128)||!validGroupID(group){return false,errors.New("queue redis: invalid group identity")}
+ reply,err:=s.run(ctx,"release_group",request{ID:parent,GroupID:group})
+ if err!=nil{return false,err}
+ n,ok:=reply.(int64);if !ok||(n!=0&&n!=1){return false,errors.New("queue redis: invalid release reply")}
+ return n==1,nil
+}
+
+var ErrJoinBusy=errors.New("queue redis: group or parent not terminal")
