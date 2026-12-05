@@ -151,6 +151,8 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 	finished := make(chan struct{}, w.cfg.Concurrency)
 	inFlight := 0
 	idleDelay := w.cfg.PollMin
+	idle := false
+	probe,_:=w.cfg.Store.(queue.ReadyProbe)
 	for ctx.Err() == nil {
 		for inFlight > 0 {
 			select {
@@ -177,6 +179,16 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 			if source,ok:=w.cfg.Store.(queue.ReadySource);ok{ready=source.ReadySignal()}
 		}
 		limit := min(w.cfg.ClaimBatch, w.cfg.Concurrency-inFlight)
+		claimJobs:=func(capacity int)([]queue.Job,error){
+			if idle&&probe!=nil&&w.cfg.Notifier==nil{
+				select{case <-ready: // a local notification bypasses the probe
+				default:
+					ok,err:=probe.HasReady(ctx,w.cfg.Kind,w.cfg.Version)
+					if err!=nil||!ok{return nil,err}
+				}
+			}
+			return w.cfg.Store.Claim(ctx,w.cfg.Kind,w.cfg.Version,capacity,w.cfg.Lease)
+		}
 		var jobs []queue.Job
 		var err error
 		if w.cfg.Resources != nil {
@@ -184,13 +196,13 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 				var claimed []queue.Job
 				err := w.cfg.Resources.Database(ctx,func() error {
 					var e error
-					claimed,e = w.cfg.Store.Claim(ctx,w.cfg.Kind,w.cfg.Version,capacity(),w.cfg.Lease)
+					claimed,e = claimJobs(capacity())
 					return e
 				})
 				return claimed,err
 			})
 		} else {
-			jobs, err = w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, limit, w.cfg.Lease)
+			jobs, err = claimJobs(limit)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -205,6 +217,7 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 			continue
 		}
 		if len(jobs) == 0 {
+			idle=true
 			if w.cfg.Notifier != nil {
 				if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, idleDelay); err != nil && ctx.Err() == nil {
 					w.report(fmt.Errorf("worker: wait for notification: %w", err))
@@ -221,11 +234,13 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 					timer.Stop()
 					return
 				case <-ready:
+					idle=false
 					idleDelay = w.cfg.PollMin
 					timer.Stop()
 					continue
 				case <-finished:
 					inFlight--
+					idle=false
 					idleDelay = w.cfg.PollMin
 					timer.Stop()
 					continue
@@ -236,6 +251,7 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 			idleDelay = nextPollDelay(idleDelay, w.cfg.Poll)
 			continue
 		}
+		idle=false
 		idleDelay = w.cfg.PollMin
 		for _, job := range jobs {
 			inFlight++

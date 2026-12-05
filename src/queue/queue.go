@@ -104,6 +104,13 @@ type Store interface {
 	Fail(context.Context, Job, error) error
 }
 
+// ReadyProbe is a non-locking scheduling hint. False means no candidate
+// was visible at the probe instant, not that a future claim cannot succeed.
+// Workers must retain bounded polling and ordinary fenced Claim semantics.
+type ReadyProbe interface {
+	HasReady(context.Context,string,string)(bool,error)
+}
+
 // BatchEnqueuer stages multiple jobs in the caller's transaction. The
 // caller must return any error to Transact so that partial writes roll back.
 // Implementations must preserve Enqueue validation and outbox atomicity.

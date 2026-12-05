@@ -471,3 +471,26 @@ isolated submissions after idle flush immediately, queued items are drained
 first, and the delay shrinks for singleton batches and grows for filled batches
 between min(25us, ApplyDelay) and ApplyDelay. Hard concurrency, batch size,
 and timeout limits do not change. This is not dynamic live-slot resizing.
+
+## Persistence v2
+
+BatchAdvancer shares the bounded worker persistence dispatcher; the SQL
+adapter commits independent Next transitions using fenced multi-row UPDATEs
+and returns successor leases only after acknowledged commit. DisableBatchAdvance
+restores individual continuation writes. Mixed Apply/Advance groups retain
+queue order. BatchEffect (workflow.GoToWithBatchEffect and
+CompleteWithBatchEffect) explicitly opts independent database-only effects
+into shared transactions. Effect failure may roll back unrelated eligible
+jobs in that chunk; use ordinary Effect when independent rollback or ordering
+is required. Stale-fence fallback occurs before effects. Advance fallback
+commits each valid lease independently. The activity award example opts in
+because its unique-key insert is independent and idempotent.
+
+Fixed parameterized SQL on single-row Apply/Advance/Renew bypasses GORM's
+model update builder while retaining dialect quoting, placeholders and native
+transaction handles. No backend-specific SQL branch is added. The optional
+ReadyProbe uses a metadata-only non-locking SELECT after empty Claim; it skips
+empty transactions but positive hints still require ordinary fenced Claim.
+Local wakeups bypass probing; polling remains bounded. Redis RenewBatch uses
+64-command EVALSHA pipelines with definite NOSCRIPT fallback only. Actual
+performance must be verified by CI and repeated profiles.

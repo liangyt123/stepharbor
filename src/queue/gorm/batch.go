@@ -16,20 +16,18 @@ import (
 // any application effect before committing. Wait/outbox transitions use the
 // existing locked read path because they depend on current inbox metadata.
 func applyDirect(tx *gorm.DB, t queue.TableNames, job queue.Job, change queue.Transition) (*resultRow,error) {
-	updates:=map[string]any{"state":"ready","lease_until":nil,"attempt":0,"last_error":"","wait_key":"","wait_until":nil}
-	if change.Complete {
-		updates["state"]="done"
-		updates["payload"]=[]byte{}
-	} else {
-		updates["kind"]=change.Next
-		updates["generation"]=gorm.Expr("generation + 1")
-		// The claimed payload may be caller-modified; write the authoritative
-		// new checkpoint rather than relying on an unverified equality check.
-		if !change.KeepPayload { updates["payload"]=change.Payload }
-		updates["ready_at"]=time.Now().UTC()
-		updates["fence"]=gorm.Expr("fence + 1")
+	now:=time.Now().UTC()
+	set:="state = ?, lease_until = NULL, attempt = 0, last_error = ?, wait_key = ?, wait_until = NULL"
+	state:="ready";if change.Complete{state="done"}
+	args:=[]any{state,"",""}
+	if change.Complete{
+		set+=", payload = ?";args=append(args,[]byte{})
+	}else{
+		set+=", kind = ?, generation = generation + 1, ready_at = ?, fence = fence + 1"
+		args=append(args,change.Next,now)
+		if !change.KeepPayload{set+=", payload = ?";args=append(args,change.Payload)}
 	}
-	result:=tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,time.Now().UTC()).Updates(updates)
+	result:=fencedUpdate(tx,t.Jobs,set,args,job,now)
 	if result.Error!=nil{return nil,result.Error}
 	if result.RowsAffected!=1{return nil,queue.ErrLeaseLost}
 	if change.Complete&&len(change.Result)>0{return &resultRow{JobID:job.ID,Payload:change.Result},nil}

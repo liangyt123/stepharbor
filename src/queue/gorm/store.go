@@ -315,8 +315,8 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 	if err != nil {
 		return err
 	}
-	until := time.Now().UTC().Add(lease)
-	result := s.DB.WithContext(ctx).Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Update("lease_until", until)
+	now:=time.Now().UTC()
+	result := fencedUpdate(s.DB.WithContext(ctx),t.Jobs,"lease_until = ?",[]any{now.Add(lease)},job,now)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -342,6 +342,11 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 		return err
 	}
 	if change.Wait == nil && !s.EnableOutbox {
+		if change.Effect==nil&&(!change.Complete||len(change.Result)==0){
+			// A single fenced statement needs no explicit transaction.
+			_,err:=applyDirect(s.DB.WithContext(ctx),t,job,change)
+			return err
+		}
 		// UPDATE itself locks and fences the row. No payload read is needed
 		// before a Next or Complete; effects remain in the same transaction.
 		return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
