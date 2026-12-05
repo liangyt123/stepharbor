@@ -23,3 +23,10 @@ and latency as well as throughput. This change to the workload/connection
 configuration must be separated from engine-only gains. Real business
 effects and wait callbacks are not coalesced. Voice room lock ordering is
 preserved; further optimization needs focused contention measurements.
+
+Second framework iteration: bounded local durable continuation skips a second
+Claim after Next (including transactional effects), without skipping the
+checkpoint. PostgreSQL Claim now uses a single CTE UPDATE RETURNING with
+SKIP LOCKED. Other SQL backends keep the portable fenced batch update.
+Compare full scenario performance and SQL counts in the next CI; the new
+implementation has not yet been measured.

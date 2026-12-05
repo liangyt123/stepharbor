@@ -1,0 +1,33 @@
+package gorm
+
+import(
+	"context"
+	"testing"
+	"time"
+
+	"stepharbor/internal/scenariotest"
+	"stepharbor/src/queue"
+)
+
+func TestPostgresClaimReturning(t *testing.T){
+	db:=scenariotest.Open(t,"postgres","pg_claim_jobs","pg_claim_events","pg_claim_results")
+	s:=Store{DB:db,Tables:queue.TableNames{Jobs:"pg_claim_jobs",Events:"pg_claim_events",Results:"pg_claim_results"}}
+	ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
+	if err:=s.EnsureTables(ctx);err!=nil{t.Fatal(err)}
+	now:=time.Now().UTC()
+	if err:=s.Transact(ctx,func(tx queue.Transaction)error{
+		for _,j:=range []queue.Job{
+			{ID:"b",Kind:"test.a",Version:"1",Subject:"test",Payload:[]byte("b"),ReadyAt:now.Add(-time.Second)},
+			{ID:"a",Kind:"test.a",Version:"1",Subject:"test",Payload:[]byte("a"),ReadyAt:now.Add(-time.Second)},
+			{ID:"future",Kind:"test.a",Version:"1",Subject:"test",Payload:[]byte("future"),ReadyAt:now.Add(time.Hour)},
+			{ID:"other",Kind:"other.a",Version:"1",Subject:"test",Payload:[]byte("other"),ReadyAt:now},
+		}{if err:=s.Enqueue(ctx,tx,j);err!=nil{return err}}
+		return nil
+	});err!=nil{t.Fatal(err)}
+	jobs,err:=s.Claim(ctx,"test.*","1",2,time.Minute)
+	if err!=nil||len(jobs)!=2||jobs[0].ID!="a"||jobs[1].ID!="b"{t.Fatalf("claim=%v err=%v",jobs,err)}
+	for _,job:=range jobs{if job.Fence!=1||job.Attempt!=1||string(job.Payload)!=job.ID{t.Fatal(job)}}
+	if err:=db.Table(s.Tables.Jobs).Where("id = ?","b").Update("lease_until",now.Add(-time.Second)).Error;err!=nil{t.Fatal(err)}
+	again,err:=s.Claim(ctx,"test.*","1",2,time.Minute)
+	if err!=nil||len(again)!=1||again[0].ID!="b"||again[0].Fence!=2||again[0].Attempt!=2{t.Fatalf("reclaim=%v err=%v",again,err)}
+}
