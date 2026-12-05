@@ -444,6 +444,43 @@ func (s Store) RunRetention(ctx context.Context, retention, interval time.Durati
 // On NOSCRIPT only, retry the command via the normal script loader; other
 // transport failures may have committed and are left for lease recovery.
 func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	return s.applyBatch(ctx,items,false)
+}
+
+// ApplyChildBatch pipelines independently fenced child transitions. Each
+// terminal script commits the queue checkpoint and join receipt together.
+// Keep nested spawns and repeated IDs ordered by flushing before them.
+func (s Store) ApplyChildBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	out:=make([]error,len(items))
+	for start:=0;start<len(items);{
+		item:=items[start]
+		if item.Transition.Spawn!=nil||item.Transition.Effect!=nil {
+			out[start]=s.ApplyChild(ctx,item.Job,item.Transition)
+			start++
+			continue
+		}
+		end:=start+1
+		size:=len(item.Transition.Result)+len(item.Transition.Payload)
+		seen:=map[string]bool{item.Job.ID:true}
+		for end<len(items)&&end-start<64 {
+			next:=items[end]
+			n:=len(next.Transition.Result)+len(next.Transition.Payload)
+			if next.Transition.Spawn!=nil||next.Transition.Effect!=nil||seen[next.Job.ID]||size>1<<20||n>1<<20-size{break}
+			seen[next.Job.ID]=true
+			size+=n
+			end++
+		}
+		if end-start==1{
+			out[start]=s.ApplyChild(ctx,item.Job,item.Transition)
+		}else{
+			copy(out[start:end],s.applyBatch(ctx,items[start:end],true))
+		}
+		start=end
+	}
+	return out
+}
+
+func (s Store) applyBatch(ctx context.Context, items []queue.ApplyItem, children bool) []error {
 	out := make([]error, len(items))
 	if s.Client == nil {
 		for i := range out { out[i] = errors.New("queue redis: client is required") }
@@ -454,26 +491,31 @@ func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error 
 		pipe := s.Client.Pipeline()
 		cmds := make(map[int]*redis.Cmd, end-start)
 		requests := make(map[int]request, end-start)
+		ops := make(map[int]string, end-start)
 		for i := start; i < end; i++ {
 			req, err := applyRequest(items[i].Job, items[i].Transition)
 			if err != nil { out[i] = err; continue }
 			body, err := json.Marshal(req)
 			if err != nil { out[i] = err; continue }
-			requests[i] = req
-			cmds[i] = pipe.EvalSha(ctx, storeScript.Hash(), []string{s.root()}, "apply", body, req.Payload, req.Result)
+			op:="apply"
+			if children&&items[i].Transition.Complete{op="child_apply"}
+			requests[i],ops[i]=req,op
+			cmds[i] = pipe.EvalSha(ctx, storeScript.Hash(), []string{s.root()}, op, body, req.Payload, req.Result)
 		}
 		if len(cmds) == 0 { continue }
 		_, execErr := pipe.Exec(ctx)
-		for i, cmd := range cmds {
+		// Iterate in submission order, including cache-miss fallbacks.
+		for i:=start;i<end;i++ {
+			cmd,ok:=cmds[i];if !ok{continue}
 			err := cmd.Err()
 			if err != nil && strings.HasPrefix(strings.TrimPrefix(err.Error(), "ERR "), "NOSCRIPT") {
-				_, out[i] = s.run(ctx, "apply", requests[i])
+				_, out[i] = s.run(ctx, ops[i], requests[i])
 				continue
 			}
 			// Per-command errors are authoritative after a Redis reply. A
 			// transport failure can leave a command outcome unknown.
 			if err == nil && cmd.Val() == nil && execErr != nil { err = execErr }
-			out[i] = storeError("apply", err)
+			out[i] = storeError(ops[i], err)
 		}
 	}
 	for i,err:=range out{if err==nil&&items[i].Transition.Complete{s.Wakeup.NotifyResult(items[i].Job.ID)}}

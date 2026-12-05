@@ -10,7 +10,7 @@ import (
 )
 
 // Redis is opt-in. Parent workers use the base Store; spawned children use
-// ChildStore, which cannot accidentally inherit the ordinary BatchApplier.
+// ChildStore, which exposes only join-aware terminal batch persistence.
 type Redis struct{Base redisqueue.Store}
 func(g Group) Spawn(children []queue.Job)*queue.Spawn{return &queue.Spawn{GroupID:g.ID,Children:children,Policy:g.Policy,Quorum:g.Quorum}}
 func(s Redis) Results(ctx context.Context,g Group)([]ChildResult,error){
@@ -43,3 +43,7 @@ func(s Redis) Decision(ctx context.Context,g Group)(Decision,error){
 	for i,row:=range rows{out.Receipts[i]=ChildResult(row)}
 	return out,nil
 }
+
+// ApplyBatch never forwards terminal items to the ordinary queue batch path.
+func(s RedisChildStore) ApplyBatch(ctx context.Context,items []queue.ApplyItem)[]error{return s.base.ApplyChildBatch(ctx,items)}
+var _ queue.BatchApplier=RedisChildStore{}
