@@ -37,14 +37,14 @@ func (award) TableName() string { return "activity_awards" }
 
 func buildPlan() (*workflow.Plan[task, string], error) {
 	return workflow.Build(workflow.Spec[task, string]{
-		Name: "activity-task", Version: "1", Start: "check-progress",
+		Name: "activity-task", Version: "1", Start: "check-progress", ReuseLocalState: true,
 		Steps: map[string]workflow.Step[task]{
 			"check-progress": {Next: []string{"award-points"}, Run: func(_ context.Context, _ workflow.StepContext, state task) (workflow.Outcome[task], error) {
 				if state.CompletedActions < 3 {
 					state.Status = "goal not met"
 					return workflow.Complete(state), nil
 				}
-				return workflow.Continue(state), nil
+				return workflow.ContinueUnchanged(state), nil
 			}},
 			"award-points": {Run: func(_ context.Context, _ workflow.StepContext, state task) (workflow.Outcome[task], error) {
 				state.Status = "goal met"

@@ -42,6 +42,7 @@ var storeScript = redis.NewScript(storeLua)
 type Store struct {
 	Client *redis.Client
 	Prefix string
+	Wakeup *queue.Wakeup // optional in-process commit hints
 }
 
 var (
@@ -93,6 +94,7 @@ type request struct {
 	Quorum int `json:"quorum,omitempty"`
 	Children []record `json:"children,omitempty"`
 	ChildPayloads [][]byte `json:"-"`
+
 	ClaimID  string  `json:"claim_id,omitempty"`
 	ID       string  `json:"id,omitempty"`
 	Job      *record `json:"job,omitempty"`
@@ -107,6 +109,7 @@ type request struct {
 	Deadline int64   `json:"deadline"`
 	ReadyAt  int64   `json:"ready_at"`
 	Payload  []byte  `json:"-"`
+	KeepPayload bool `json:"keep_payload,omitempty"`
 	Result   []byte  `json:"-"`
 	Cause    string  `json:"cause,omitempty"`
 }
@@ -179,6 +182,9 @@ func storeError(op string, err error) error {
 	return fmt.Errorf("queue redis %s: %w", op, err)
 }
 
+func (s Store) ReadySignal() <-chan struct{} {return s.Wakeup.ReadySignal()}
+func (s Store) SubscribeResult(id string)(<-chan struct{},func()){return s.Wakeup.SubscribeResult(id)}
+
 func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
 	if s.Client == nil || fn == nil {
 		return errors.New("queue redis: client and transaction callback are required")
@@ -192,6 +198,7 @@ func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) e
 		return ctx.Err()
 	}
 	_, err := s.run(ctx, "commit", tx.updates)
+	if err==nil{s.Wakeup.Notify()}
 	return err
 }
 
@@ -275,6 +282,10 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 	req, err := applyRequest(job, change)
 	if err != nil { return err }
 	_, err = s.run(ctx, "apply", req)
+	if err==nil{
+		if change.Complete{s.Wakeup.NotifyResult(job.ID)}
+		s.Wakeup.Notify()
+	}
 	return err
 }
 
@@ -288,7 +299,8 @@ func applyRequest(job queue.Job, change queue.Transition) (request, error) {
 	if change.Effect != nil || change.Spawn != nil {
 		return request{}, ErrUnsupportedEffect
 	}
-	req := request{ID: job.ID, Fence: job.Fence, Next: change.Next, Payload: change.Payload, Result: change.Result}
+	req := request{ID: job.ID, Fence: job.Fence, Next: change.Next, Payload: change.Payload, Result: change.Result, KeepPayload:change.KeepPayload}
+	if req.KeepPayload{req.Payload=nil}
 	if change.Next != "" && !utf8.ValidString(change.Next) {
 		return request{}, errors.New("queue redis: invalid next kind encoding")
 	}
@@ -365,6 +377,7 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 	}
 	payload, err := s.readPayload(ctx, "result", request{ID: jobID})
 	if err != nil {
+		if errors.Is(err,ErrResultMissing){return errors.Join(queue.ErrResultPending,err)}
 		return err
 	}
 	return codec.UnmarshalRecord(payload, target)
@@ -463,6 +476,8 @@ func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error 
 			out[i] = storeError("apply", err)
 		}
 	}
+	for i,err:=range out{if err==nil&&items[i].Transition.Complete{s.Wakeup.NotifyResult(items[i].Job.ID)}}
+	for _,err:=range out{if err==nil{s.Wakeup.Notify();break}}
 	return out
 }
 
@@ -488,6 +503,7 @@ func(s Store) applySpawn(ctx context.Context,job queue.Job,change queue.Transiti
 	}
 	for _,u:=range tx.updates{req.Children=append(req.Children,*u.Job);req.ChildPayloads=append(req.ChildPayloads,u.Payload)}
 	_,err=s.run(ctx,"spawn",req)
+	if err==nil{s.Wakeup.Notify()}
 	return err
 }
 
@@ -503,12 +519,15 @@ func(s Store) ApplyChild(ctx context.Context,job queue.Job,change queue.Transiti
 	if !change.Complete{return s.Apply(ctx,job,change)}
 	req,err:=applyRequest(job,change);if err!=nil{return err}
 	_,err=s.run(ctx,"child_apply",req)
+	if err==nil{s.Wakeup.NotifyResult(job.ID);s.Wakeup.Notify()}
 	return err
 }
 func(s Store) FailChild(ctx context.Context,job queue.Job,cause error)error{
 	if cause==nil{return errors.New("queue redis: failure cause required")}
 	reason:=cause.Error();if len(reason)>2048{reason=reason[:2048]}
-	return s.update(ctx,"child_fail",job,request{Cause:reason})
+	err:=s.update(ctx,"child_fail",job,request{Cause:reason})
+	if err==nil{s.Wakeup.Notify()}
+	return err
 }
 
 // JoinReceipts returns the full immutable ordered set after every member
@@ -541,6 +560,7 @@ func(s Store) CancelGroup(ctx context.Context,parent,group,reason string)(int,er
     reply,err:=s.run(ctx,"cancel_group",request{ID:parent,GroupID:group,Cause:reason})
     if err!=nil{return 0,err}
     n,ok:=reply.(int64);if !ok{return 0,errors.New("queue redis: invalid cancellation response")}
+    if n>0{s.Wakeup.Notify()}
     return int(n),nil
 }
 

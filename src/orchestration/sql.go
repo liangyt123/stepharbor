@@ -137,10 +137,11 @@ func(s *SQL) terminal(tx *gorm.DB,id string,failed,cancelled bool,reason string,
 // Ordinary workers continue using the original queue store without any new
 // queries or tables. The child terminal receipt shares its fenced transaction.
 type ChildStore struct {
-	gormqueue.Store
+	queue.Store
+	base gormqueue.Store
 	join *SQL
 }
-func(s *SQL) ChildStore() ChildStore{return ChildStore{Store:s.base,join:s}}
+func(s *SQL) ChildStore() ChildStore{return ChildStore{Store:s.base,base:s.base,join:s}}
 var _ queue.Store = ChildStore{}
 
 func(s ChildStore) Apply(ctx context.Context,job queue.Job,change queue.Transition)error{
@@ -157,7 +158,7 @@ func(s ChildStore) Fail(ctx context.Context,job queue.Job,cause error)error{
 	if cause==nil{return errors.New("orchestration: failure cause required")}
 	reason:=cause.Error()
 	if len(reason)>2048{reason=reason[:2048]}
-	return s.Store.FailWithEffect(ctx,job,cause,func(tx queue.Transaction)error{
+	return s.base.FailWithEffect(ctx,job,cause,func(tx queue.Transaction)error{
 		db,ok:=tx.(*gorm.DB);if !ok{return errors.New("orchestration: invalid child transaction")}
 		return s.join.terminal(db,job.ID,true,false,reason,nil)
 	})

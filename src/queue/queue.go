@@ -13,6 +13,7 @@ var (
 	ErrNoJobs       = errors.New("queue: no jobs ready")
 	ErrEventPending = errors.New("queue: event pending")
 	ErrEventExpired = errors.New("queue: event deadline passed")
+	ErrResultPending = errors.New("queue: result not available")
 )
 
 // Transaction is an opaque handle owned by the configured Store. It may be a
@@ -86,6 +87,10 @@ type Transition struct {
 	Complete bool
 	Wait     *Wait
 	Payload  []byte
+	// KeepPayload preserves the stored checkpoint for Next or Wait. Payload
+	// must still contain the original immutable checkpoint for legacy adapters
+	// and local continuation. Never set this on a changed state.
+	KeepPayload bool
 	Result   []byte
 	Effect   func(Transaction) error
 }
@@ -100,6 +105,9 @@ func (t Transition) Validate() error {
 	}
 	if t.Wait != nil {
 		choices++
+	}
+	if t.KeepPayload && t.Complete {
+		return errors.New("queue: complete cannot keep checkpoint")
 	}
 	if t.Spawn != nil && (t.Wait == nil || t.Effect != nil || len(t.Spawn.Children) == 0 || len(t.Spawn.Children) > 1000 || t.Wait.Key != "join:"+t.Spawn.GroupID) {
 		return errors.New("queue: spawn requires a matching wait, 1 to 1000 children and no effect")
@@ -135,6 +143,30 @@ type Store interface {
 	Fail(context.Context, Job, error) error
 }
 
+// BatchEnqueuer stages multiple jobs in the caller's transaction. The
+// caller must return any error to Transact so that partial writes roll back.
+// Implementations must preserve Enqueue validation and outbox atomicity.
+type BatchEnqueuer interface {
+	EnqueueBatch(context.Context, Transaction, []Job) error
+}
+
+// BatchRenewer renews independently fenced leases. Results are in input order.
+// Missing, expired or stale leases return ErrLeaseLost; a failed shared
+// statement/transaction returns errors for every unacknowledged renewal.
+type BatchRenewer interface {
+	RenewBatch(context.Context, []Job, time.Duration) []error
+}
+
+// ContinuationStore optionally commits a durable Next checkpoint and leases
+// it to the same worker in one operation. Advance must fence the old lease,
+// reset the attempt for the next step and atomically commit any Effect.
+// SupportsContinuation must be false when dispatch side effects (e.g. outbox)
+// would be bypassed. A returned job is valid only after acknowledged commit.
+type ContinuationStore interface {
+	SupportsContinuation() bool
+	Advance(context.Context, Job, Transition, time.Duration) (Job, error)
+}
+
 // ApplyItem represents one independently fenced transition.
 type ApplyItem struct {
 	Job        Job
@@ -142,8 +174,10 @@ type ApplyItem struct {
 }
 
 // BatchApplier is an optional optimization. Results are in input order,
-// one error per item; successful siblings are not rolled back on failure.
-// Each transition retains Store.Apply's atomicity and fence semantics.
+// one error per item. Invalid or stale items are isolated. A shared database
+// transaction may roll back multiple items on an infrastructure error; all
+// unacknowledged items must then return errors. Each transition retains
+// Store.Apply's atomicity and fence semantics.
 type BatchApplier interface {
 	ApplyBatch(context.Context, []ApplyItem) []error
 }

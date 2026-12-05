@@ -43,3 +43,27 @@ func TestApplyBatcherCoalescesAndIsolatesErrors(t *testing.T){
 	defer store.mu.Unlock()
 	if len(store.sizes)!=1||store.sizes[0]!=3{t.Fatalf("batch sizes %v",store.sizes)}
 }
+
+func TestApplyBatcherSkipsCancelledBeforeDispatch(t *testing.T){
+	ctx,cancel:=context.WithCancel(context.Background())
+	store:=&recordingBatch{}
+	b:=newApplyBatcher(store,2,time.Second,2)
+	expired,stop:=context.WithCancel(ctx)
+	stop()
+	a:=applyCall{ctx:expired,item:queue.ApplyItem{Job:queue.Job{ID:"cancelled"}},done:make(chan error,1)}
+	valid:=applyCall{ctx:ctx,item:queue.ApplyItem{Job:queue.Job{ID:"valid"}},done:make(chan error,1)}
+	b.input<-a;b.input<-valid
+	done:=make(chan struct{})
+	go func(){defer close(done);b.run(ctx)}()
+	defer func(){cancel();<-done}()
+	select{
+	case err:=<-a.done:if !errors.Is(err,context.Canceled){t.Fatal(err)}
+	case <-time.After(2*time.Second):t.Fatal("cancelled item did not finish")
+	}
+	select{
+	case err:=<-valid.done:if err!=nil{t.Fatal(err)}
+	case <-time.After(2*time.Second):t.Fatal("valid item did not finish")
+	}
+	store.mu.Lock();defer store.mu.Unlock()
+	if len(store.sizes)!=1||store.sizes[0]!=1{t.Fatalf("unexpected batch sizes %v",store.sizes)}
+}

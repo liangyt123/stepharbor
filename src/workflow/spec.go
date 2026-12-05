@@ -31,6 +31,10 @@ type StepContext struct {
 type Outcome[S any] struct {
 	Spawn *queue.Spawn
 	State    S
+	// KeepState declares State is unchanged from this step's input, including
+	// nested maps, slices and pointers. It permits checkpoint reuse only when
+	// all fused steps also preserve state. Do not set it after mutation.
+	KeepState bool
 	Next     string
 	Complete bool
 	Wait     *queue.Wait
@@ -38,6 +42,17 @@ type Outcome[S any] struct {
 }
 
 func Continue[S any](state S) Outcome[S] { return Outcome[S]{State: state} }
+// ContinueUnchanged preserves the input checkpoint if no preceding fused
+// step changed it. Pass the original, unmodified state.
+func ContinueUnchanged[S any](state S) Outcome[S] {
+	return Outcome[S]{State:state,KeepState:true}
+}
+func GoToUnchanged[S any](state S,next string) Outcome[S]{
+	return Outcome[S]{State:state,Next:next,KeepState:true}
+}
+func WaitUnchanged[S any](state S,key string,deadline time.Time) Outcome[S]{
+	return Outcome[S]{State:state,Wait:&queue.Wait{Key:key,Deadline:deadline},KeepState:true}
+}
 func GoTo[S any](state S, next string) Outcome[S] {
 	return Outcome[S]{State: state, Next: next}
 }
@@ -98,6 +113,10 @@ type Spec[S, R any] struct {
 	Propagator    tracing.Propagator
 	Encoding      codec.RecordOptions
 	MaxInlineSteps int // zero defaults to 8; one disables chaining
+	// ReuseLocalState opts into typed state reuse after an acknowledged Next.
+	// State must round-trip losslessly through the selected codec, and handlers
+	// must not retain/mutate state after returning. See the durability guide.
+	ReuseLocalState bool
 }
 
 type Plan[S, R any] struct {
@@ -107,6 +126,7 @@ type Plan[S, R any] struct {
 	propagator           tracing.Propagator
 	encoding             codec.RecordOptions
 	maxInlineSteps       int
+	reuseLocalState      bool
 }
 
 var mermaidPage = template.Must(template.New("workflow").Parse(`<!doctype html>
@@ -168,7 +188,7 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if err := spec.Encoding.Validate(); err != nil {
 		return nil, err
 	}
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, maxInlineSteps: spec.MaxInlineSteps}, nil
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, maxInlineSteps: spec.MaxInlineSteps, reuseLocalState: spec.ReuseLocalState}, nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }

@@ -24,3 +24,18 @@ The load test is a bounded concurrent burst, not a paced QPS benchmark.
 SCENARIO_REPORT lines include measured throughput. CI also runs the tests
 under the race detector at normal scale. Local provider calls simulate AI
 services; no real LLM latency or external API rate limits are included.
+
+## Per-scenario profiling
+
+Run `bash scripts/profile-scenarios.sh` with the same dedicated databases.
+Each of the 13 scenario/backend pairs runs in a separate test process and
+produces CPU, heap, mutex and block profiles, flat and cumulative top reports,
+heap in-use report and scenario/SQL metrics. The uninstrumented load step is
+retained as the throughput baseline. SQL logger measures client-observed
+statement time, not server execution time; pool waits are separate. SQL stats
+include fixture setup and result validation. PostgreSQL server counters are
+database-wide, MySQL counters server-wide, and PostgreSQL wait samples are
+observations rather than exact lock durations. SQLite exposes pool wait stats
+but no server lock counters. Agent approval timeouts and test polling are part
+of profiles; distinguish those from framework costs. Profile overhead means
+profiled throughput is not directly comparable with the uninstrumented baseline.
