@@ -19,6 +19,8 @@ var ErrPending = errors.New("orchestration: join pending")
 // Group identifies a logical visit of the parent workflow. The deadline is
 // chosen once when spawning, then persisted with the parent's Wait.
 type Group struct {
+	Policy JoinPolicy
+	Quorum int
 	ID string
 	ParentID string
 	Deadline time.Time
@@ -67,4 +69,36 @@ type ScopeStore interface {
 func(s Scope) Cancel(ctx context.Context,store ScopeStore,reason string)(int,error){
     if store==nil||reason==""||len(reason)>2048{return 0,errors.New("orchestration: invalid cancellation")}
     return store.Cancel(ctx,s.Group,reason)
+}
+
+
+type JoinPolicy = queue.JoinPolicy
+const(
+	WaitAll=queue.WaitAll
+	WaitAny=queue.WaitAny
+	WaitFirstSuccess=queue.WaitFirstSuccess
+	WaitQuorum=queue.WaitQuorum
+)
+
+// Decision is the immutable prefix of terminal receipts at the moment a
+// policy is satisfied or becomes impossible. Results still waits for all.
+type Decision struct {
+	Satisfied bool
+	Receipts []ChildResult
+}
+type DecisionReader interface{
+	Decision(context.Context,Group)(Decision,error)
+}
+
+// decide returns ready and satisfied. WaitAll/WaitAny accept any terminal
+// state, while the success-based policies require successful receipts.
+func decide(policy JoinPolicy,quorum,expected,finished,successes int)(bool,bool){
+	switch policy{
+	case WaitAll:return finished==expected,finished==expected
+	case WaitAny:return finished>0,finished>0
+	case WaitFirstSuccess,WaitQuorum:
+		if successes>=quorum{return true,true}
+		if successes+expected-finished<quorum{return true,false}
+	}
+	return false,false
 }

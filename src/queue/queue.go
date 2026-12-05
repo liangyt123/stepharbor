@@ -44,7 +44,30 @@ type Wait struct {
 // fenced state transition and must contain database writes only.
 // Spawn is an optional structured effect, committed with a Wait transition.
 // Adapters without dynamic orchestration must reject it, never ignore it.
+type JoinPolicy uint8
+const (
+	WaitAll JoinPolicy = iota
+	WaitAny
+	WaitFirstSuccess
+	WaitQuorum
+)
+// JoinThreshold validates the policy and returns the required success
+// count for success-based policies. Zero is valid only for non-quorum.
+func JoinThreshold(policy JoinPolicy, quorum, count int)(int,error){
+	if count<1||count>1000{return 0,errors.New("queue: invalid child count")}
+	switch policy {
+	case WaitAll,WaitAny:
+		if quorum==0{return 0,nil}
+	case WaitFirstSuccess:
+		if quorum==0{return 1,nil}
+	case WaitQuorum:
+		if quorum>=1&&quorum<=count{return quorum,nil}
+	}
+	return 0,errors.New("queue: invalid join policy")
+}
 type Spawn struct {
+	Policy JoinPolicy
+	Quorum int
 	GroupID string
 	Children []Job
 }
@@ -81,6 +104,7 @@ func (t Transition) Validate() error {
 	if t.Spawn != nil && (t.Wait == nil || t.Effect != nil || len(t.Spawn.Children) == 0 || len(t.Spawn.Children) > 1000 || t.Wait.Key != "join:"+t.Spawn.GroupID) {
 		return errors.New("queue: spawn requires a matching wait, 1 to 1000 children and no effect")
 	}
+	if t.Spawn != nil {if _,err:=JoinThreshold(t.Spawn.Policy,t.Spawn.Quorum,len(t.Spawn.Children));err!=nil{return err}}
 	if choices != 1 {
 		return errors.New("queue: transition must select exactly one of next, complete, or wait")
 	}

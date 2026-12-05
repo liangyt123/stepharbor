@@ -89,6 +89,8 @@ func (r record) job() queue.Job {
 
 type request struct {
 	GroupID string `json:"group_id,omitempty"`
+	Policy queue.JoinPolicy `json:"policy,omitempty"`
+	Quorum int `json:"quorum,omitempty"`
 	Children []record `json:"children,omitempty"`
 	ChildPayloads [][]byte `json:"-"`
 	ClaimID  string  `json:"claim_id,omitempty"`
@@ -474,6 +476,8 @@ func(s Store) applySpawn(ctx context.Context,job queue.Job,change queue.Transiti
 	change.Spawn=nil
 	req,err:=applyRequest(job,change);if err!=nil{return err}
 	req.GroupID=spawn.GroupID
+	req.Policy=spawn.Policy
+	req.Quorum,err=queue.JoinThreshold(spawn.Policy,spawn.Quorum,len(spawn.Children));if err!=nil{return err}
 	tx:=&storeTx{store:s}
 	size:=len(change.Payload)
 	for i,child:=range spawn.Children{
@@ -513,14 +517,18 @@ func(s Store) JoinReceipts(ctx context.Context,parent,group string)([]queue.Chil
 	if !validText(parent,128)||!validGroupID(group){return nil,errors.New("queue redis: invalid join lookup")}
 	reply,err:=s.run(ctx,"join_results",request{ID:parent,GroupID:group})
 	if err!=nil{return nil,err}
+	return parseReceipts(reply)
+}
+func parseReceipts(reply any)([]queue.ChildReceipt,error){
 	rows,ok:=reply.([]interface{});if !ok{return nil,errors.New("queue redis: invalid join response")}
 	out:=make([]queue.ChildReceipt,len(rows))
 	for i,row:=range rows{
-		fields,ok:=row.([]interface{});if !ok||len(fields)!=5{return nil,errors.New("queue redis: invalid receipt")}
+		fields,ok:=row.([]interface{});if !ok||len(fields)!=6{return nil,errors.New("queue redis: invalid receipt")}
 		id,a:=fields[0].(string);failed,b:=fields[1].(int64);reason,c:=fields[2].(string);payload,d:=fields[3].(string)
 		cancelled,e:=fields[4].(int64)
-		if !a||!b||!c||!d||!e{return nil,errors.New("queue redis: invalid receipt fields")}
-		out[i]=queue.ChildReceipt{ID:id,Index:i,Failed:failed==1,Cancelled:cancelled==1,Error:reason,Payload:[]byte(payload)}
+		index,f:=fields[5].(int64)
+		if !a||!b||!c||!d||!e||!f{return nil,errors.New("queue redis: invalid receipt fields")}
+		out[i]=queue.ChildReceipt{ID:id,Index:int(index),Failed:failed==1,Cancelled:cancelled==1,Error:reason,Payload:[]byte(payload)}
 	}
 	return out,nil
 }
@@ -534,4 +542,16 @@ func(s Store) CancelGroup(ctx context.Context,parent,group,reason string)(int,er
     if err!=nil{return 0,err}
     n,ok:=reply.(int64);if !ok{return 0,errors.New("queue redis: invalid cancellation response")}
     return int(n),nil
+}
+
+
+// JoinDecision returns the immutable early-decision snapshot.
+func(s Store) JoinDecision(ctx context.Context,parent,group string)(bool,[]queue.ChildReceipt,error){
+	if !validText(parent,128)||!validGroupID(group){return false,nil,errors.New("queue redis: invalid decision lookup")}
+	reply,err:=s.run(ctx,"join_decision",request{ID:parent,GroupID:group})
+	if err!=nil{return false,nil,err}
+	fields,ok:=reply.([]interface{});if !ok||len(fields)!=2{return false,nil,errors.New("queue redis: invalid decision response")}
+	satisfied,ok:=fields[0].(int64);if !ok{return false,nil,errors.New("queue redis: invalid decision status")}
+	rows,err:=parseReceipts(fields[1])
+	return satisfied==1,rows,err
 }

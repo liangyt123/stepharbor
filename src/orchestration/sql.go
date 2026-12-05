@@ -25,12 +25,18 @@ type groupRow struct {
 	Deadline time.Time `gorm:"not null"`
 	Expected int `gorm:"not null"`
 	Finished int `gorm:"not null"`
+	Policy int `gorm:"not null;default:0"`
+	Quorum int `gorm:"not null;default:0"`
+	Successes int `gorm:"not null;default:0"`
+	DecisionAt int `gorm:"not null;default:0"`
+	Satisfied bool `gorm:"not null;default:false"`
 }
 
 type childRow struct {
 	ID string `gorm:"primaryKey;size:128"`
 	GroupID string `gorm:"size:64;index;not null"`
 	Position int `gorm:"not null"`
+	Sequence int `gorm:"not null;default:0"`
 	Terminal bool `gorm:"not null"`
 	Failed bool `gorm:"not null"`
 	Cancelled bool `gorm:"not null;default:false"`
@@ -70,7 +76,8 @@ func(s *SQL) Spawn(transaction queue.Transaction,g Group,jobs []queue.Job)error{
 		return errors.New("orchestration: invalid spawn")
 	}
 	for i,j:=range jobs{if j.ID!=g.ChildID(i)||j.ID==g.ParentID{return errors.New("orchestration: invalid child identity")}}
-	if err:=tx.Table(s.groups).Create(&groupRow{ID:g.ID,ParentID:g.ParentID,Deadline:g.Deadline,Expected:len(jobs)}).Error;err!=nil{return err}
+	threshold,err:=queue.JoinThreshold(g.Policy,g.Quorum,len(jobs));if err!=nil{return err}
+	if err:=tx.Table(s.groups).Create(&groupRow{ID:g.ID,ParentID:g.ParentID,Deadline:g.Deadline,Expected:len(jobs),Policy:int(g.Policy),Quorum:threshold}).Error;err!=nil{return err}
 	members:=make([]childRow,len(jobs))
 	for i,j:=range jobs{members[i]=childRow{ID:j.ID,GroupID:g.ID,Position:i}}
 	if err:=tx.Table(s.children).CreateInBatches(&members,100).Error;err!=nil{return err}
@@ -102,16 +109,26 @@ func(s *SQL) terminal(tx *gorm.DB,id string,failed,cancelled bool,reason string,
 	var group groupRow
 	if err:=tx.Table(s.groups).Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",child.GroupID).Take(&group).Error;err!=nil{return err}
 	// Group lock serializes terminal counters across independent children.
-	res:=tx.Table(s.children).Where("id = ? AND terminal = ?",id,false).Updates(map[string]any{"terminal":true,"failed":failed,"cancelled":cancelled,"error":reason,"payload":payload})
+	res:=tx.Table(s.children).Where("id = ? AND terminal = ?",id,false).Updates(map[string]any{"terminal":true,"failed":failed,"cancelled":cancelled,"error":reason,"payload":payload,"sequence":group.Finished+1})
 	if res.Error!=nil{return res.Error}
 	if res.RowsAffected==0{return nil}
 	if group.Finished>=group.Expected{return errors.New("orchestration: counter overflow")}
-	if err:=tx.Table(s.groups).Where("id = ?",group.ID).Update("finished",gorm.Expr("finished + 1")).Error;err!=nil{return err}
-	if group.Finished+1!=group.Expected{return nil}
+	finished:=group.Finished+1
+	successes:=group.Successes
+	if !failed&&!cancelled{successes++}
+	ready,satisfied:=decide(JoinPolicy(group.Policy),group.Quorum,group.Expected,finished,successes)
+	updates:=map[string]any{"finished":finished,"successes":successes}
+	newDecision:=ready&&group.DecisionAt==0
+	if newDecision{updates["decision_at"]=finished;updates["satisfied"]=satisfied}
+	if err:=tx.Table(s.groups).Where("id = ?",group.ID).Updates(updates).Error;err!=nil{return err}
+	if !newDecision{return nil}
 	// EmitEvent locks the parent row and wakes its existing durable Wait.
 	// A late completion still records the child result; it must not resurrect
 	// a timed-out/terminal parent, nor roll back the child.
-	err:=s.base.EmitEvent(tx.Statement.Context,tx,group.ParentID,"join:"+group.ID,[]byte("all-terminal"))
+	if !time.Now().Before(group.Deadline){return nil}
+	payloadEvent:=[]byte("join-ready")
+	if group.Policy==int(WaitAll){payloadEvent=[]byte("all-terminal")}
+	err:=s.base.EmitEvent(tx.Statement.Context,tx,group.ParentID,"join:"+group.ID,payloadEvent)
 	if errors.Is(err,gormqueue.ErrEventLate)||errors.Is(err,gormqueue.ErrEventClosed){return nil}
 	return err
 }
@@ -176,4 +193,19 @@ func(s *SQL) Cancel(ctx context.Context,g Group,reason string)(int,error){
         return nil
     })
     if err!=nil{return 0,err};return count,nil
+}
+
+
+var _ DecisionReader=(*SQL)(nil)
+func(s *SQL) Decision(ctx context.Context,g Group)(Decision,error){
+	db:=s.base.DB.WithContext(ctx)
+	var group groupRow
+	if err:=db.Table(s.groups).Where("id = ? AND parent_id = ?",g.ID,g.ParentID).Take(&group).Error;err!=nil{return Decision{},err}
+	if group.DecisionAt==0{return Decision{},ErrPending}
+	var rows []childRow
+	if err:=db.Table(s.children).Where("group_id = ? AND terminal = ? AND sequence > ? AND sequence <= ?",g.ID,true,0,group.DecisionAt).Order("position").Find(&rows).Error;err!=nil{return Decision{},err}
+	if len(rows)!=group.DecisionAt{return Decision{},errors.New("orchestration: inconsistent decision snapshot")}
+	out:=Decision{Satisfied:group.Satisfied,Receipts:make([]ChildResult,len(rows))}
+	for i,row:=range rows{out.Receipts[i]=ChildResult{ID:row.ID,Index:row.Position,Failed:row.Failed,Cancelled:row.Cancelled,Error:row.Error,Payload:row.Payload}}
+	return out,nil
 }
