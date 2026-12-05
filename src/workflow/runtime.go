@@ -82,9 +82,28 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 		if err := codec.UnmarshalRecord(job.Payload, &state); err != nil {
 			return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
 		}
-		outcome, err := p.Execute(ctx, step, info, state)
-		if err != nil {
-			return queue.Transition{}, err
+		// Only explicitly replay-safe synchronous steps may share a durable
+		// claim. A retry starts from the original checkpoint; no intermediate
+		// side effect or async boundary may be crossed.
+		var outcome Outcome[S]
+		for n := 1; ; n++ {
+			if err := ctx.Err(); err != nil {
+				return queue.Transition{}, err
+			}
+			var err error
+			outcome, err = p.Execute(ctx, step, info, state)
+			if err != nil {
+				return queue.Transition{}, fmt.Errorf("workflow: step %s: %w", step, err)
+			}
+			if err := ctx.Err(); err != nil {
+				return queue.Transition{}, err
+			}
+			if n >= p.maxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
+				outcome.Effect != nil || outcome.Wait != nil || outcome.Complete ||
+				!p.steps[step].ReplaySafe || !p.steps[outcome.Next].ReplaySafe {
+				break
+			}
+			step, state = outcome.Next, outcome.State
 		}
 		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect}
 		if outcome.Next != "" {

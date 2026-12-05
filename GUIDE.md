@@ -286,3 +286,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ## 持久化记录编码
 
 `workflow.Spec.Encoding` 使用 `codec.RecordOptions`，零值默认 MessagePack + 自适应 Zstd。可独立选择 `codec.JSON`、`codec.MessagePack` 与 `codec.None`、`codec.Gzip`、`codec.Zstd`。例如 `codec.RecordOptions{Encoding: codec.MessagePack, Compression: codec.Gzip, CompressMinBytes: 4096}`。状态与结果使用同一套带版本的二进制记录；队列后端保存原始记录字节，回调事件仍由业务定义。最大解码记录为 64 MiB，解码按记录头选择算法。SQL/Redis 低层结果读取也接受原始 JSON。Redis v2 将调度元数据与原始二进制 checkpoint/result 分开存储；回调通过 Lua cmsgpack 保存二进制数据。Claim/Renew/Retry 不重写 checkpoint，完成时删除 checkpoint。v2 使用独立 Redis key 命名空间，不会自动读取旧版 Redis 任务；新部署无需迁移。运行 `go test -bench BenchmarkRecord -benchmem ./src/codec` 对比格式、存储字节及分配。
+
+## 纯计算步骤直接流转
+
+为无外部副作用、可从上一个持久检查点安全重放的同步步骤设置 `ReplaySafe: true`。连续两个 replay-safe 步骤可共享一次 Claim，在内存传递 typed state，不经过中间编解码或持久化。遇到未标记步骤、异步步骤、Wait、事务 Effect、Complete 或步数上限即停止。默认每次 Claim 最多执行 8 个步骤；`Spec.MaxInlineSteps: 1` 禁用，最大 64。失败或进程退出时从本次 Claim 的起始检查点重放，重试计数属于该检查点；不得将外部 API 写操作或不可重放步骤标记为 ReplaySafe。每个步骤仍需遵守 context deadline。通过 `go test -bench BenchmarkInlineSteps -benchmem ./src/workflow` 比较 handler 开销（非数据库端到端吞吐）。

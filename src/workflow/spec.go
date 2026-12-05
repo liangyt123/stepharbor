@@ -64,6 +64,9 @@ type Async[S any] struct {
 }
 
 type Step[S any] struct {
+	// ReplaySafe opts a synchronous step into in-memory chaining. It must
+	// have no external side effects and tolerate replay from a prior checkpoint.
+	ReplaySafe bool
 	Next  []string
 	Run   func(context.Context, StepContext, S) (Outcome[S], error)
 	Async *Async[S]
@@ -91,6 +94,7 @@ type Spec[S, R any] struct {
 	Result        func(S) R
 	Propagator    tracing.Propagator
 	Encoding      codec.RecordOptions
+	MaxInlineSteps int // zero defaults to 8; one disables chaining
 }
 
 type Plan[S, R any] struct {
@@ -99,6 +103,7 @@ type Plan[S, R any] struct {
 	result               func(S) R
 	propagator           tracing.Propagator
 	encoding             codec.RecordOptions
+	maxInlineSteps       int
 }
 
 var mermaidPage = template.Must(template.New("workflow").Parse(`<!doctype html>
@@ -119,6 +124,12 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if !validName(spec.Name) || len(spec.Name) > 64 || spec.Version == "" || len(spec.Version) > 128 || !validName(spec.Start) || spec.Result == nil || len(spec.Steps) == 0 {
 		return nil, errors.New("workflow: name, version, start, steps, and result are required")
 	}
+	if spec.MaxInlineSteps < 0 || spec.MaxInlineSteps > 64 {
+		return nil, errors.New("workflow: max inline steps must be between 0 and 64")
+	}
+	if spec.MaxInlineSteps == 0 {
+		spec.MaxInlineSteps = 8
+	}
 	steps := make(map[string]Step[S], len(spec.Steps))
 	for name, step := range spec.Steps {
 		if !validName(name) || (step.Run == nil) == (step.Async == nil) {
@@ -126,6 +137,9 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 		}
 		if step.Async != nil && (step.Async.Start == nil || step.Async.OnEvent == nil || step.Async.OnTimeout == nil || step.Async.Timeout <= 0) {
 			return nil, fmt.Errorf("workflow: async step %q requires start, event, timeout handlers and a positive timeout", name)
+		}
+		if step.ReplaySafe && step.Async != nil {
+			return nil, fmt.Errorf("workflow: async step %q cannot be replay-safe inline", name)
 		}
 		step.Next = append([]string(nil), step.Next...)
 		steps[name] = step
@@ -151,7 +165,7 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if err := spec.Encoding.Validate(); err != nil {
 		return nil, err
 	}
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding}, nil
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, maxInlineSteps: spec.MaxInlineSteps}, nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }
