@@ -70,6 +70,7 @@ func(s Store) ApplyBatch(ctx context.Context,items []queue.ApplyItem)[]error{
 		}
 		s.applyChunk(ctx,t,items,ids,errs)
 	}
+	for _,err:=range errs{if err==nil{s.Wakeup.Notify();break}}
 	return errs
 }
 func(s Store) applyChunk(ctx context.Context,t queue.TableNames,items []queue.ApplyItem,ids []int,errs []error){

@@ -347,3 +347,20 @@ handler and persistence. Errors cancel only the affected lease; entries are
 lease-specific so an older renewal cannot cancel a local continuation. This
 reduces goroutine/timer overhead but is not yet a multi-row renewal API;
 slow renewal I/O and very large live windows need further load validation.
+
+## Batch lease renewal and local commit hints
+
+The shared manager uses BatchRenewer when provided. PostgreSQL renews up to
+64 independently fenced leases in one UPDATE RETURNING; other SQL dialects
+use a bounded transaction of individual updates. Stores without BatchRenewer
+retain bounded concurrent individual renewals. Failure outcomes are per lease.
+
+For a single-process SQL application, configure `gormqueue.Store{DB: db,
+Wakeup: &queue.Wakeup{}}` and share that Store (or the same Wakeup pointer)
+with producers and workers. Successful Transact/Apply/ApplyBatch commits
+broadcast a local hint. Workers subscribe before Claim and wake on the hint
+when idle, with adaptive polling retained for deadlines, external writers,
+missed hints and future-ready jobs. If an explicit distributed Notifier is
+configured it takes precedence. Local hints are not a durable message bus;
+external transactions not using Store.Transact must notify after commit or
+rely on polling. Wakeup is opt-in; no global registry or goroutine is added.

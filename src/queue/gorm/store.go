@@ -30,6 +30,7 @@ type Store struct {
 	DB           *gorm.DB
 	Tables       queue.TableNames
 	EnableOutbox bool
+	Wakeup       *queue.Wakeup // optional shared in-process commit hints
 }
 
 var (
@@ -88,6 +89,8 @@ type outboxRow struct {
 	Fence       uint64    `gorm:"not null;default:0"`
 	LeaseUntil  *time.Time
 }
+
+func (s Store) ReadySignal() <-chan struct{} { return s.Wakeup.ReadySignal() }
 
 func (s Store) OutboxEnabled() bool { return s.EnableOutbox }
 
@@ -157,7 +160,9 @@ func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) e
 	if s.DB == nil || fn == nil {
 		return errors.New("queue gorm: database and transaction callback are required")
 	}
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return fn(tx) })
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return fn(tx) })
+	if err == nil { s.Wakeup.Notify() }
+	return err
 }
 
 func (s Store) ClaimOutbox(ctx context.Context, limit int, lease time.Duration) ([]queue.OutboxMessage, error) {
@@ -316,7 +321,8 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 	return nil
 }
 
-func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) (err error) {
+	defer func() { if err == nil { s.Wakeup.Notify() } }()
 	if s.DB == nil || job.ID == "" || job.Fence == 0 {
 		return errors.New("queue gorm: invalid transition job")
 	}

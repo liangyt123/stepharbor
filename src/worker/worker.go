@@ -163,6 +163,12 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 			}
 			continue
 		}
+		// Subscribe before Claim: a commit concurrent with the empty
+		// result closes this channel and cannot be lost before the wait.
+		var ready <-chan struct{}
+		if w.cfg.Notifier == nil {
+			if source,ok:=w.cfg.Store.(queue.ReadySource);ok{ready=source.ReadySignal()}
+		}
 		limit := min(w.cfg.ClaimBatch, w.cfg.Concurrency-inFlight)
 		var jobs []queue.Job
 		var err error
@@ -201,6 +207,10 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 				case <-ctx.Done():
 					timer.Stop()
 					return
+				case <-ready:
+					idleDelay = w.cfg.PollMin
+					timer.Stop()
+					continue
 				case <-finished:
 					inFlight--
 					idleDelay = w.cfg.PollMin
