@@ -4,6 +4,16 @@
 
 [Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
 
+## Run the demo
+
+From the repository root (Go 1.24+, CGO and a C compiler):
+
+```sh
+go run ./examples/scientific-discovery
+```
+
+Four rounds and ten budgeted synthetic experiments, with independent reproduction. Prints the best candidate (7), score (0) and evidence directory. Remove the retained directory after inspection. Start with `main.go`; the scenario tests exercise the same domain implementation.
+
 ## Overview
 
 One-round parallel experiments and a four-round adaptive search integrate Rank, Budget, HTTP Executor and immutable Artifacts.

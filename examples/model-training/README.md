@@ -4,6 +4,16 @@
 
 [Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
 
+## Run the demo
+
+From the repository root (Go 1.24+, CGO and a C compiler):
+
+```sh
+go run ./examples/model-training
+```
+
+Submits four simulated training configurations, admits work through an estimated 8 GiB capacity, waits on durable callbacks, and prints the best model (c). No GPU is required. Remove the printed artifact directory after inspection. Start with `main.go`; the scenario tests exercise the same domain implementation.
+
 ## Overview
 
 Four asynchronous mock jobs persist callback waits. Weighted resource admission permits two 4 GiB simulations under an estimated 8 GiB limit.

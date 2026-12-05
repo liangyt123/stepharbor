@@ -4,6 +4,16 @@
 
 [Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
 
+## Run the demo
+
+From the repository root (Go 1.24+, CGO and a C compiler):
+
+```sh
+go run ./examples/auto-optimizer
+```
+
+Measures five configurations on an identical 48-job SQLite workload, prints measured throughput and selects the observed winner. Measurements are not production SLAs. Start with `main.go`; the scenario tests exercise the same domain implementation.
+
 ## Overview
 
 Run five sequential real SQLite workflow trials in two search rounds; compare Auto, Latency and Throughput and explore concurrency.

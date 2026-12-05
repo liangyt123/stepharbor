@@ -4,6 +4,16 @@
 
 [示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
 
+## 直接运行
+
+从仓库根目录执行（Go 1.24+，需要 CGO 与 C 编译器）：
+
+```sh
+go run ./examples/scientific-discovery
+```
+
+四轮、十次有预算的模拟实验，最后独立复现；输出最优参数 7、分数 0 和证据目录，查看后可自行删除目录。 从 `main.go` 开始阅读；原有场景测试复用相同的业务实现。
+
 ## 概述
 
 单轮并行实验与四轮自适应搜索，复用 Rank、Budget、HTTP Executor 与不可变 Artifact。

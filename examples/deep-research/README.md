@@ -4,6 +4,16 @@
 
 [Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
 
+## Run the demo
+
+From the repository root (Go 1.24+, CGO and a C compiler):
+
+```sh
+go run ./examples/deep-research
+```
+
+Recursive decomposition; prints four leaf topics and a completion report. The topics are illustrative, not retrieved evidence. Start with `main.go`; the scenario tests exercise the same domain implementation.
+
 ## Overview
 
 A bounded root creates two recursive subquestions, each creating two leaves; a single recursive child worker must finish without blocking on joins.

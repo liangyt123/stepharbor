@@ -4,6 +4,16 @@
 
 [Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
 
+## Run the demo
+
+From the repository root (Go 1.24+, CGO and a C compiler):
+
+```sh
+go run ./examples/streaming-etl
+```
+
+Processes 128 synthetic records in three bounded phases with window 16 and batch size up to 8; prints validation counts and aggregate. Start with `main.go`; the scenario tests exercise the same domain implementation.
+
 ## Overview
 
 A bounded source window feeds a persistent workflow and batched typed Operation. Three load phases share one worker service.
