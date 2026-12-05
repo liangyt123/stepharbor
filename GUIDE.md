@@ -378,3 +378,12 @@ required. Database-native diagnostics in tests are allowed only for measuring
 server behavior, not for implementing queue semantics. Every SQL optimization
 must pass the same integration and business scenario tests on all three
 backends.
+
+## Portable batch submission
+
+Use Plan.EnqueueBatch with []workflow.Submission[S] in Store.Transact. Return
+any error from the transaction callback. SQL emits up to 32 jobs per INSERT
+and batches outbox rows in the same transaction. Other stores fall back to
+Enqueue; Redis already stages multiple writes in Transact. Duplicate IDs
+or later chunk failures roll back the SQL transaction. No dialect branch or
+specific SQL extension is required. The Activity Task scenario uses this API.

@@ -36,6 +36,7 @@ type Store struct {
 var (
 	_ queue.Store            = Store{}
 	_ queue.BatchApplier     = Store{}
+	_ queue.BatchEnqueuer    = Store{}
 	_ queue.BatchRenewer     = Store{}
 	_ queue.ContinuationStore = Store{}
 	_ queue.Events           = Store{}
@@ -222,9 +223,7 @@ func (s Store) Enqueue(ctx context.Context, transaction queue.Transaction, job q
 	if err != nil {
 		return err
 	}
-	if job.ID == "" || len(job.ID) > 128 || job.Kind == "" || len(job.Kind) > 255 || job.Version == "" || len(job.Version) > 128 || job.Subject == "" || len(job.Subject) > 255 || len(job.TraceParent) > 128 || len(job.TraceState) > 512 || job.ReadyAt.IsZero() {
-		return errors.New("queue gorm: invalid job")
-	}
+	if err := validateJob(job); err != nil { return err }
 	t, err := s.names()
 	if err != nil {
 		return err

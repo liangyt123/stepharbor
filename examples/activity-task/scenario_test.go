@@ -10,6 +10,7 @@ import (
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/worker"
+	"stepharbor/src/workflow"
 )
 
 func TestActivitySQLScenario(t *testing.T) {
@@ -26,13 +27,14 @@ func TestActivitySQLScenario(t *testing.T) {
 			start:=time.Now()
 			for i:=0;i<n;i+=30{
 				err=store.Transact(ctx,func(tx queue.Transaction)error{
+					items:=make([]workflow.Submission[task],0,30)
 					for j:=i;j<min(i+30,n);j++{
 						participant:=fmt.Sprintf("person%d",j/3)
 						progress:=3
 						if (j/3)%2==1{progress=1}
-						if err:=plan.Enqueue(ctx,store,tx,fmt.Sprint(j),participant,task{Activity:"launch",Participant:participant,CompletedActions:progress},time.Now());err!=nil{return err}
+						items=append(items,workflow.Submission[task]{ID:fmt.Sprint(j),Subject:participant,State:task{Activity:"launch",Participant:participant,CompletedActions:progress},ReadyAt:time.Now()})
 					}
-					return nil
+					return plan.EnqueueBatch(ctx,store,tx,items)
 				})
 				if err!=nil{t.Fatal(err)}
 			}

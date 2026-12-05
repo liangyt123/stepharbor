@@ -92,6 +92,13 @@ type Store interface {
 	Fail(context.Context, Job, error) error
 }
 
+// BatchEnqueuer stages multiple jobs in the caller's transaction. The
+// caller must return any error to Transact so that partial writes roll back.
+// Implementations must preserve Enqueue validation and outbox atomicity.
+type BatchEnqueuer interface {
+	EnqueueBatch(context.Context, Transaction, []Job) error
+}
+
 // BatchRenewer renews independently fenced leases. Results are in input order.
 // Missing, expired or stale leases return ErrLeaseLost; a failed shared
 // statement/transaction returns errors for every unacknowledged renewal.
