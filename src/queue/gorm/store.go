@@ -382,17 +382,24 @@ func (s Store) Retry(ctx context.Context, job queue.Job, ready time.Time, cause 
 	if cause == nil {
 		return errors.New("queue gorm: retry cause is required")
 	}
-	return s.setFailureState(ctx, job, "ready", ready, cause)
+	return s.setFailureState(ctx, job, "ready", ready, cause, nil)
 }
 
 func (s Store) Fail(ctx context.Context, job queue.Job, cause error) error {
 	if cause == nil {
 		return errors.New("queue gorm: failure cause is required")
 	}
-	return s.setFailureState(ctx, job, "failed", time.Time{}, cause)
+	return s.setFailureState(ctx, job, "failed", time.Time{}, cause, nil)
 }
 
-func (s Store) setFailureState(ctx context.Context, job queue.Job, state string, ready time.Time, cause error) error {
+// FailWithEffect atomically persists a terminal failure and an adapter-native
+// database effect. Existing Fail and Retry calls take the same ordinary path.
+func (s Store) FailWithEffect(ctx context.Context, job queue.Job, cause error, effect func(queue.Transaction) error) error {
+	if cause == nil || effect == nil { return errors.New("queue gorm: failure cause and effect required") }
+	return s.setFailureState(ctx, job, "failed", time.Time{}, cause, effect)
+}
+
+func (s Store) setFailureState(ctx context.Context, job queue.Job, state string, ready time.Time, cause error, effect func(queue.Transaction) error) error {
 	if s.DB == nil || job.ID == "" || job.Fence == 0 || state != "ready" && state != "failed" || state == "ready" && ready.IsZero() {
 		return errors.New("queue gorm: invalid failure transition")
 	}
@@ -411,6 +418,9 @@ func (s Store) setFailureState(ctx context.Context, job queue.Job, state string,
 		}
 		if result.RowsAffected != 1 {
 			return queue.ErrLeaseLost
+		}
+		if effect != nil {
+			if err := effect(tx); err != nil { return err }
 		}
 		if state == "ready" && s.EnableOutbox {
 			var row jobRow

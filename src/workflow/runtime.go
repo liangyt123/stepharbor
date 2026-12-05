@@ -17,19 +17,30 @@ func (p *Plan[S, R]) Kind(step string) string { return p.name + "." + step }
 // Enqueue adds a workflow's initial checkpoint inside the adapter's
 // transaction. The application may write its request row in the same callback.
 func (p *Plan[S, R]) Enqueue(ctx context.Context, store queue.Store, tx queue.Transaction, id, subject string, state S, readyAt time.Time) error {
-	if store == nil || tx == nil || id == "" || subject == "" || readyAt.IsZero() {
-		return errors.New("workflow: store, transaction, id, subject, and ready time are required")
+	if store == nil || tx == nil {
+		return errors.New("workflow: store and transaction are required")
+	}
+	job, err := p.NewJob(ctx, id, subject, state, readyAt)
+	if err != nil { return err }
+	return store.Enqueue(ctx, tx, job)
+}
+
+// NewJob prepares a typed initial checkpoint without performing I/O.
+// It can be enlisted in an adapter's atomic dynamic fan-out transaction.
+func (p *Plan[S, R]) NewJob(ctx context.Context, id, subject string, state S, readyAt time.Time) (queue.Job, error) {
+	if id == "" || subject == "" || readyAt.IsZero() {
+		return queue.Job{}, errors.New("workflow: id, subject and ready time are required")
 	}
 	payload, err := p.encoding.Marshal(state)
 	if err != nil {
-		return err
+		return queue.Job{}, err
 	}
 	job := queue.Job{ID: id, Kind: p.Kind(p.start), Version: p.version, Subject: subject, Payload: payload, ReadyAt: readyAt}
 	if p.propagator != nil {
 		carrier := p.propagator.Inject(ctx)
 		job.TraceParent, job.TraceState = carrier.TraceParent, carrier.TraceState
 	}
-	return store.Enqueue(ctx, tx, job)
+	return job, nil
 }
 
 func (p *Plan[S, R]) LoadResult(ctx context.Context, store queue.ResultReader, jobID string) (R, error) {
