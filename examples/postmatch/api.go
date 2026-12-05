@@ -68,6 +68,10 @@ func newRouter(db *gorm.DB, store gormqueue.Store, plan *workflow.Plan[state, re
 			httpkit.WriteError(c, status, err.Error())
 			return
 		}
+		if strings.TrimSpace(req.Text) == "" && len(req.Media) == 0 {
+			httpkit.WriteError(c, 400, "post requires text or media")
+			return
+		}
 		if len(req.Media) > 16 || len(req.Text) > 20000 {
 			httpkit.WriteError(c, 413, "post exceeds limits")
 			return

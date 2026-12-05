@@ -137,7 +137,11 @@ func openDB(demo bool) (*gorm.DB, error) {
 	}
 	driver, dsn := env("DB_DRIVER", "postgres"), os.Getenv("DB_DSN")
 	if dsn == "" {
-		dsn = "postgres://postmatch:local-only@127.0.0.1:5432/postmatch?sslmode=disable"
+		if driver == "mysql" {
+			dsn = "postmatch:local-only@tcp(127.0.0.1:3306)/postmatch?parseTime=true"
+		} else {
+			dsn = "postgres://postmatch:local-only@127.0.0.1:5432/postmatch?sslmode=disable"
+		}
 	}
 	var dialector gorm.Dialector
 	if driver == "postgres" {

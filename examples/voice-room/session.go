@@ -122,7 +122,7 @@ func (a *application) setup(ctx context.Context) error {
 					return workflow.CompleteWithEffect(s, func(transaction queue.Transaction) error {
 						tx := transaction.(*gorm.DB)
 						update := tx.Model(&session{}).
-							Where("id = ? AND status = ? AND joined_first AND joined_peer", s.SessionID, reserved).
+							Where("id = ? AND status = ? AND joined_first = ? AND joined_peer = ?", s.SessionID, reserved, true, true).
 							Update("status", active)
 						return requireUpdate(update)
 					}), nil
@@ -227,8 +227,15 @@ func (a *application) start(ctx context.Context, req startRequest) (session, err
 func (a *application) join(ctx context.Context, id, actor string) error {
 	return a.store.Transact(ctx, func(transaction queue.Transaction) error {
 		tx := transaction.(*gorm.DB)
+		// Match Store.Apply's lock order: workflow row first, session second.
+		// This serializes callbacks against the timeout/completion transaction.
+		var locked struct{ ID string }
+		if err := tx.Table("workflow_jobs").Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", id).Take(&locked).Error; err != nil {
+			return err
+		}
 		var s session
-		if err := tx.First(&s, "id = ?", id).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&s, "id = ?", id).Error; err != nil {
 			return err
 		}
 		if actor != s.Requester && actor != s.Partner {
@@ -240,12 +247,14 @@ func (a *application) join(ctx context.Context, id, actor string) error {
 		if s.Status != reserved || s.CancelAsked || !time.Now().Before(s.Deadline) {
 			return errConflict
 		}
+		field := "joined_peer"
 		if actor == s.Requester {
+			field = "joined_first"
 			s.JoinedFirst = true
 		} else {
 			s.JoinedPeer = true
 		}
-		if err := tx.Model(&s).Updates(map[string]any{"joined_first": s.JoinedFirst, "joined_peer": s.JoinedPeer}).Error; err != nil {
+		if err := tx.Model(&s).Update(field, true).Error; err != nil {
 			return err
 		}
 		if s.JoinedFirst && s.JoinedPeer {
@@ -258,8 +267,15 @@ func (a *application) join(ctx context.Context, id, actor string) error {
 func (a *application) cancel(ctx context.Context, id, actor string) error {
 	return a.store.Transact(ctx, func(transaction queue.Transaction) error {
 		tx := transaction.(*gorm.DB)
+		// Match Store.Apply's lock order: workflow row first, session second.
+		// This serializes callbacks against the timeout/completion transaction.
+		var locked struct{ ID string }
+		if err := tx.Table("workflow_jobs").Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", id).Take(&locked).Error; err != nil {
+			return err
+		}
 		var s session
-		if err := tx.First(&s, "id = ?", id).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&s, "id = ?", id).Error; err != nil {
 			return err
 		}
 		if actor != s.Requester && actor != s.Partner {
