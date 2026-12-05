@@ -39,3 +39,21 @@ observations rather than exact lock durations. SQLite exposes pool wait stats
 but no server lock counters. Agent approval timeouts and test polling are part
 of profiles; distinguish those from framework costs. Profile overhead means
 profiled throughput is not directly comparable with the uninstrumented baseline.
+
+## CI layers
+
+Every pull request and main push runs fast vet/unit checks, core integration
+and race tests, and per-backend scenario jobs concurrently. The scenario jobs
+run uninstrumented load first (reporting QPS in each job summary) and normal
+size race checks afterwards. SQLite, PostgreSQL, MySQL and Redis scenario
+jobs have isolated runners/services. Core jobs exclude the four named scenario
+tests, which are covered by the matrix; core coverage excludes those scenarios.
+The short Redis staircase load remains automatic. Superseded PR CI runs are
+cancelled; the full repeated benchmarks and all 13 business CPU/heap/mutex/block
+profiles are now in the manual Performance workflow. To collect full profiles,
+run Actions > Performance > Run workflow and choose the target branch after
+the workflow is available on the default branch. Local profiling still defaults
+to all backends; STEPHARBOR_PROFILE_BACKEND selects one backend. Full and quick
+load reports should be compared only with equivalent instrumentation and
+runner settings. Parallel jobs reduce wall-clock latency, not total runner
+minutes; actual duration depends on queue and available concurrency.
