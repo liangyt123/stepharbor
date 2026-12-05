@@ -599,7 +599,9 @@ uses EWMA 0.2. Three qualifying probe windows with >~15% completion-rate
 gain and bounded p95/p99 are needed to accept batching; direct can also win
 with comparable throughput and substantially lower p95. Failed probes,
 sparse load and batch write errors stop the experiment; five-second cooldown
-prevents oscillation. Only future submissions change route, never replay an
+prevents oscillation. Probes expire after ten seconds even without enough
+completions; the next admission or completion returns to the prior policy.
+Only future submissions change route, never replay an
 ambiguous write. Old in-flight samples are discarded by policy epoch.
 Batch collection also uses bounded adaptive delay. This first implementation
 uses observed completion rate as a proxy under concurrent demand, not a

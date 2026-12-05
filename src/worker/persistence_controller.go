@@ -10,6 +10,7 @@ const (
 	persistenceMinSamples=128
 	persistenceWindow=time.Second
 	persistenceCooldown=5*time.Second
+	persistenceProbeLimit=10*time.Second
 	persistenceConfirm=3
 )
 
@@ -35,6 +36,7 @@ type persistenceTicket struct{
 }
 func(c *persistenceController)admit(advance bool,now time.Time)persistenceTicket{
 	p:=&c.apply;if advance{p=&c.advance}
+	p.expireProbe(now)
 	n:=p.pending.Add(1)
 	return persistenceTicket{p:p,epoch:p.route.Load(),start:now,pressure:n>=2}
 }
@@ -51,6 +53,7 @@ func(t persistenceTicket)finish(now time.Time,success,shutdown bool){
 type persistencePolicy struct{
 	route atomic.Uint64 // low bit = batch; remaining bits = policy generation
 	pending atomic.Int64
+	probeDeadline atomic.Int64 // zero outside probes
 	mu sync.Mutex
 	champion,probing bool
 	stable int
@@ -115,11 +118,23 @@ func(p *persistencePolicy)publish(batch bool){
 }
 func(p *persistencePolicy)settle(batch bool,now time.Time){
 	p.champion,p.probing=batch,false
+	p.probeDeadline.Store(0)
 	p.baseline=persistenceScore{}
 	p.cooldown=now.Add(persistenceCooldown)
 	p.publish(batch)
 }
+// No periodic goroutine is needed. The first admission/completion after
+// an expired probe returns future calls to the champion, including after idle.
+func(p *persistencePolicy)expireProbe(now time.Time){
+	deadline:=p.probeDeadline.Load()
+	if deadline==0||now.UnixNano()<deadline{return}
+	p.mu.Lock();defer p.mu.Unlock()
+	if deadline=p.probeDeadline.Load();deadline!=0&&now.UnixNano()>=deadline{
+		p.settle(p.champion,now)
+	}
+}
 func(p *persistencePolicy)record(t persistenceTicket,now time.Time,success bool){
+	p.expireProbe(now)
 	if p.route.Load()!=t.epoch{return}
 	p.mu.Lock();defer p.mu.Unlock()
 	if p.route.Load()!=t.epoch{return}
@@ -135,7 +150,7 @@ func(p *persistencePolicy)record(t persistenceTicket,now time.Time,success bool)
 		p.window=persistenceWindowStats{};p.stable=0;p.baseline=persistenceScore{}
 		if p.probing{p.settle(p.champion,now);p.lastCompletion=now;return}
 	}
-	p.lastCompletion=now
+	if now.After(p.lastCompletion){p.lastCompletion=now}
 	p.window.add(t,now)
 	if p.window.count<persistenceMinSamples||now.Sub(p.window.start)<persistenceWindow{return}
 	score:=p.window.score(now)
@@ -155,6 +170,7 @@ func(p *persistencePolicy)evaluate(score persistenceScore,now time.Time){
 		p.stable++
 		if p.stable>=persistenceConfirm{
 			p.probing=true
+			p.probeDeadline.Store(now.Add(persistenceProbeLimit).UnixNano())
 			p.publish(!p.champion)
 		}
 		return

@@ -59,3 +59,18 @@ func TestPerformanceProfilesAndLegacyTuning(t *testing.T){
 		if err!=nil||w.cfg.ApplyBatch!=tc.want{t.Fatalf("worker=%+v err=%v want=%d",w,err,tc.want)}
 	})}
 }
+
+func TestAutomaticPersistenceOnlyWithoutOverrides(t *testing.T){
+	for _,tc:=range []struct{cfg Config;want bool}{
+		{Config{},true},
+		{Config{Performance:Auto},true},
+		{Config{Performance:Latency},false},
+		{Config{Performance:Throughput},false},
+		{Config{ApplyBatch:4},false},
+		{Config{ApplyDelay:time.Millisecond},false},
+		{Config{AdaptiveApply:true},false},
+		{Config{PersistenceMode:PersistenceBatching},false},
+	}{cfg:=tc.cfg;cfg.Store=&laneStore{};cfg.Concurrency=8
+		if got:=automaticPersistence(cfg);got!=tc.want{t.Fatalf("cfg=%+v auto=%t want=%t",cfg,got,tc.want)}
+	}
+}

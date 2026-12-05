@@ -13,6 +13,7 @@ func PersistenceVariant(t *testing.T,cfg worker.Config)worker.Config{
 	t.Helper()
 	switch mode:=os.Getenv("STEPHARBOR_PERSISTENCE_VARIANT");mode{
 	case "", "current", "gorm":
+	case "auto":cfg.Performance=worker.Auto;cfg.ApplyBatch=0
 	case "batch":cfg.Performance=worker.Throughput
 	case "no-advance":cfg.Performance=worker.Throughput;cfg.DisableBatchAdvance=true
 	case "no-effects":cfg.Performance=worker.Throughput;cfg.DisableBatchEffects=true

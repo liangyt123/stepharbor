@@ -56,3 +56,18 @@ func TestPersistenceControllerRealWindows(t *testing.T){
 	}
 	if !c.advance.probing||c.advance.route.Load()&1==0{t.Fatal("completed windows did not trigger probe")}
 }
+
+func TestPersistenceProbeExpiresWithoutCompletions(t *testing.T){
+	c:=newPersistenceController(false)
+	p:=&c.advance
+	now:=time.Unix(100,0)
+	for i:=0;i<3;i++{now=now.Add(time.Second);p.evaluate(goodScore(1000,1000,2000),now)}
+	stalled:=c.admit(true,now)
+	if !stalled.batch(){t.Fatal("expected candidate")}
+	later:=now.Add(persistenceProbeLimit)
+	next:=c.admit(true,later)
+	if next.batch()||p.probing{t.Fatal("expired probe still admitting batch")}
+	stalled.finish(later,true,false)
+	next.finish(later.Add(time.Millisecond),true,false)
+	if p.pending.Load()!=0||p.window.count!=1{t.Fatal("expired epoch was counted or leaked")}
+}

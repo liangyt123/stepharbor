@@ -89,3 +89,12 @@ The application-facing performance selector is now `worker.Config.Performance`
 (Auto, Latency or Throughput). The diagnostic variant helper still exercises
 advanced batch settings internally; normal applications do not need to choose
 them. No change to the manual A/B scope or ordinary CI triggers.
+
+Auto now runs a conservative online persistence controller unless an explicit
+profile or advanced tuning is set. Short CI scenarios may finish before its
+128-completion/one-second observation windows mature; deterministic unit tests
+exercise switching, cooldown, tail rejection, epoch isolation, failure and
+probe expiry without sleeping. For a longer dedicated scenario run, the test
+variant `STEPHARBOR_PERSISTENCE_VARIANT=auto` forces Auto even in the agent and
+Redis benchmarks that intentionally specify a fixed throughput policy. The
+short CI alone is not a claim of online convergence or universal optimality.

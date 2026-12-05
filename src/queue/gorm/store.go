@@ -325,6 +325,7 @@ func renewFenced(tx *gorm.DB,table string,job queue.Job,lease time.Duration,now 
 	rows,err:=fencedUpdate(tx,table,"lease_until = ?",[]any{now.Add(lease)},job,now)
 	if err!=nil{return err}
 	if rows==1{return nil}
+	if rows!=0{return queue.ErrLeaseLost}
 	var matched []struct{ID string}
 	err=tx.Table(table).Select("id").Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,time.Now().UTC()).Limit(1).Find(&matched).Error
 	if err!=nil{return err}
