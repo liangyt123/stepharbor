@@ -291,23 +291,26 @@ func (s *Scope) Park(phase Phase, fn func() error) (err error) {
 	return fn()
 }
 
+// Database acquires the bounded database lane for an actual storage call.
+// It does not park CPU: callers owning a scope must use Scope.Database or
+// park before invoking it. A batch collector must not hold a permit while
+// waiting for submissions.
+func (r *Resources) Database(ctx context.Context, fn func() error) error {
+	if r == nil { return fn() }
+	started := time.Now()
+	if !acquirePermit(ctx, r.database) { return ctx.Err() }
+	r.databaseWaitUS.Add(time.Since(started).Microseconds())
+	defer func() { <-r.database }()
+	if err := ctx.Err(); err != nil { return err }
+	r.databaseCalls.Add(1)
+	started = time.Now()
+	defer func() { r.databaseTimeUS.Add(time.Since(started).Microseconds()) }()
+	return fn()
+}
+
 // Database acquires the bounded database lane while the CPU permit is parked.
 func (s *Scope) Database(ctx context.Context, fn func() error) error {
-	return s.Park(PhaseDatabase, func() error {
-		started := time.Now()
-		if !acquirePermit(ctx, s.resources.database) {
-			return ctx.Err()
-		}
-		s.resources.databaseWaitUS.Add(time.Since(started).Microseconds())
-		defer func() { <-s.resources.database }()
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		s.resources.databaseCalls.Add(1)
-		started = time.Now()
-		defer func() { s.resources.databaseTimeUS.Add(time.Since(started).Microseconds()) }()
-		return fn()
-	})
+	return s.Park(PhaseDatabase, func() error { return s.resources.Database(ctx,fn) })
 }
 
 // Network acquires the global network lane and records wait and service time.

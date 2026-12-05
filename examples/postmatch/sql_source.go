@@ -10,23 +10,23 @@ import (
 )
 
 type personaRow struct {
-	ID        string `gorm:"primaryKey;size:64"`
+	ID        string `gorm:"primaryKey;size:64;index:idx_persona_scan,priority:3"`
 	Name      string `gorm:"size:128"`
 	OwnerID   string `gorm:"size:64;index"`
 	Interests string `gorm:"type:text"`
-	Active    bool   `gorm:"index"`
+	Active    bool   `gorm:"index:idx_persona_scan,priority:1"`
 	Topic     string `gorm:"size:64;index"`
 	Vector    string `gorm:"type:text"`
 	Norm      float64
-	Shard     string `gorm:"size:64;index"`
+	Shard     string `gorm:"size:64;index:idx_persona_scan,priority:2"`
 }
 
 func (personaRow) TableName() string { return "recommend_personas" }
 
 type memoryRow struct {
 	PersonaID string `gorm:"primaryKey;size:64"`
-	Version   int    `gorm:"primaryKey"`
-	Ordinal   int    `gorm:"primaryKey"`
+	Version   int    `gorm:"primaryKey;autoIncrement:false"`
+	Ordinal   int    `gorm:"primaryKey;autoIncrement:false"`
 	Vector    string `gorm:"type:text"`
 }
 
@@ -40,9 +40,9 @@ func (s sqlPeopleSource) Shards(ctx context.Context, _ matchQuery) ([]string, er
 	return shards, err
 }
 
-func (s sqlPeopleSource) Page(ctx context.Context, _ matchQuery, shard, cursor string, limit int) ([]persona, string, error) {
+func (s sqlPeopleSource) Page(ctx context.Context, q matchQuery, shard, cursor string, limit int) ([]persona, string, error) {
 	var rows []personaRow
-	query := s.db.WithContext(ctx).Where("active = ? AND shard = ?", true, shard)
+	query := s.db.WithContext(ctx).Where("active = ? AND shard = ? AND owner_id <> ?", true, shard, q.OwnerID)
 	if cursor != "" {
 		query = query.Where("id > ?", cursor)
 	}

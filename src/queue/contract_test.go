@@ -326,7 +326,7 @@ func testWorkflow(t *testing.T, store contractStore) {
 				return err
 			}
 		}
-		return store.EmitEvent(ctx, tx, "with-event", "with-event:review", []byte("accepted"))
+		return store.EmitEvent(ctx, tx, "with-event", workflow.CallbackKey("with-event", "review", 1, 0), []byte("accepted"))
 	}))
 	cfg := worker.Config{
 		Concurrency: 3, ClaimBatch: 3, Poll: 10 * time.Millisecond,

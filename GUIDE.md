@@ -6,7 +6,7 @@
 
 ## 1. 定义可读的推荐流程
 
-状态需要能够 JSON 编解码。步骤边、分支和结束条件都集中在一个 `workflow.Spec` 中。
+状态需要能够被选定的序列化协议编解码。默认使用 MessagePack，达到 1 KiB 时尝试 Zstd 快速压缩，仅当至少节省 12.5% 时保留压缩结果。步骤边、分支和结束条件都集中在一个 `workflow.Spec` 中。
 
 ```go
 type State struct {
@@ -282,3 +282,192 @@ go test -shuffle=on -count=5 ./...
 go test -race ./...
 go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ```
+
+## 持久化记录编码
+
+`workflow.Spec.Encoding` 使用 `codec.RecordOptions`，零值默认 MessagePack + 自适应 Zstd。可独立选择 `codec.JSON`、`codec.MessagePack` 与 `codec.None`、`codec.Gzip`、`codec.Zstd`。例如 `codec.RecordOptions{Encoding: codec.MessagePack, Compression: codec.Gzip, CompressMinBytes: 4096}`。状态与结果使用同一套带版本的二进制记录；队列后端保存原始记录字节，回调事件仍由业务定义。最大解码记录为 64 MiB，解码按记录头选择算法。SQL/Redis 低层结果读取也接受原始 JSON。Redis v3 将调度元数据与原始二进制 checkpoint/result 分开存储；回调通过 Lua cmsgpack 保存二进制数据。Claim/Renew/Retry 不重写 checkpoint，完成时删除 checkpoint。v3 使用独立 Redis key 命名空间，不会自动读取旧版 Redis 任务；新部署无需迁移。运行 `go test -bench BenchmarkRecord -benchmem ./src/codec` 对比格式、存储字节及分配。
+
+## 纯计算步骤直接流转
+
+为无外部副作用、可从上一个持久检查点安全重放的同步步骤设置 `ReplaySafe: true`。连续两个 replay-safe 步骤可共享一次 Claim，在内存传递 typed state，不经过中间编解码或持久化。遇到未标记步骤、异步步骤、Wait、事务 Effect、Complete 或步数上限即停止。默认每次 Claim 最多执行 8 个步骤；`Spec.MaxInlineSteps: 1` 禁用，最大 64。失败或进程退出时从本次 Claim 的起始检查点重放，重试计数属于该检查点；不得将外部 API 写操作或不可重放步骤标记为 ReplaySafe。每个步骤仍需遵守 context deadline。通过 `go test -bench BenchmarkInlineSteps -benchmem ./src/workflow` 比较 handler 开销（非数据库端到端吞吐）。
+
+## 回调轮次与幂等
+
+默认 Async 回调键为 `workflow.CallbackKey(jobID, step, generation, replayCount)`。Generation 在每次持久 Next 时递增，Lease 重新领取、重试和等待唤醒不会改变；人工 Replay 增加 replayCount。相同轮次的 Start 重试使用相同键，循环重新进入步骤或人工重放使用不同键。外部服务必须使用实际传入的 key 作为幂等键和回调键。自定义 Async.EventKey 与手工 workflow.Wait 的调用方负责轮次隔离。
+
+## Redis 已完成任务保留策略
+
+`store.PurgeCompleted(ctx, cutoff, limit)` 按完成时间删除最多 1000 个任务及对应结果与回调 inbox；不会删除 active/failed 任务。回调按 job 分 Hash，完成索引按时间排序，避免全库扫描。需要定时回收时显式注册 `store.RunRetention(ctx, 7*24*time.Hour, time.Minute, 500)`（业务需处理返回错误）；默认不删除历史结果。开启后必须使用永不复用的全局唯一 job ID，例如 UUID，并确保结果查询和回调重试所需的保留窗口不超过 retention。v3 使用新命名空间，不迁移此前开发版本数据。
+
+## 批量提交
+
+支持 `queue.BatchApplier` 的 Store 自动启用 Worker 成功 transition 合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。`worker.Config.ApplyBatch: 1` 禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 支持无 Effect 的 Next/Complete 共享有界事务；含 Effect、Wait 或 Outbox 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
+
+## 空闲自适应轮询
+
+Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取指数退避至 Poll（默认 100ms）；成功领取时恢复 PollMin。没有 Notifier 时，本地任务提交完成会立即唤醒空闲等待。可通过 PollMin 和 Poll 调节延迟与空转开销，设置相同值恢复固定轮询。仍以 Concurrency、ClaimBatch 和共享 live permit 为领取上限；这不是动态扩容或入口限流。
+
+## 阶梯负载测试
+
+设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。CI 收集 JSONL、CPU/Heap/Mutex/Block profiles。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。
+
+## SQL fast paths and batch semantics
+
+SQL Claim locks eligible rows and updates up to 100 fenced rows per SQL
+statement inside the same transaction. SQL Next/Complete without outbox uses
+a conditional UPDATE as the row lock and fence check, avoiding a redundant
+SELECT; the result and any application effect remain atomic with the state.
+Worker ApplyBatch coalesces independent, effect-free Next/Complete transitions
+into bounded transactions (up to 32 items); results use bulk INSERT. Wait,
+application effects and outbox transitions retain their existing isolated
+transaction. Stale fences and invalid items are reported independently. A SQL
+statement or commit error may affect the whole shared transaction; every
+unacknowledged item is returned as an error, not retried blindly.
+Set worker.Config.ApplyBatch=1 to disable coalescing.
+
+## Durable local continuation
+
+On SQL stores without outbox, a worker may commit a Next checkpoint and
+immediately execute it under the same live permit, eliminating the subsequent
+Claim round trip. Each checkpoint remains durable; any Effect is still
+committed atomically. A new fence invalidates stale workers, attempt resets
+for the next step, and generation increases once. The default local execution
+window is four steps; set MaxLocalSteps=1 to disable. Wait, Complete, retries,
+foreign worker kinds and the end of a window use the ordinary queue path.
+Outbox-enabled stores and adapters without ContinuationStore retain their
+existing dispatch behavior. This is distinct from replay-safe Step Fusion:
+local continuation keeps every checkpoint and does not replay completed effects.
+
+## Shared lease manager
+
+Each Worker.Run now uses one shared renewal ticker and a registry of active
+leases instead of a goroutine and ticker per step. Short steps never issue a
+renewal; due renewals use at most eight concurrent RPCs. Registration covers
+handler and persistence. Errors cancel only the affected lease; entries are
+lease-specific so an older renewal cannot cancel a local continuation. This
+reduces goroutine/timer overhead. Slow renewal I/O and very large live
+windows need further load validation.
+
+## Batch lease renewal and local commit hints
+
+The shared manager uses BatchRenewer when provided. All SQL backends use the
+same bounded transaction of up to 64 individually fenced UPDATE statements;
+no dialect-specific RETURNING is used. Stores without BatchRenewer retain
+bounded concurrent individual renewals. Stale fences are isolated; a failed
+transaction reports errors for all unacknowledged items.
+
+For a single-process SQL application, configure `gormqueue.Store{DB: db,
+Wakeup: &queue.Wakeup{}}` and share that Store (or the same Wakeup pointer)
+with producers and workers. Successful Transact/Apply/ApplyBatch commits
+broadcast a local hint. Workers subscribe before Claim and wake on the hint
+when idle, with adaptive polling retained for deadlines, external writers,
+missed hints and future-ready jobs. If an explicit distributed Notifier is
+configured it takes precedence. Local hints are not a durable message bus;
+external transactions not using Store.Transact must notify after commit or
+rely on polling. Wakeup is opt-in; no global registry or goroutine is added.
+
+## SQL portability contract
+
+The SQL queue adapter uses one shared implementation for SQLite, PostgreSQL
+and MySQL. Do not branch on the database dialect to implement Claim, Apply,
+Advance or Renew. Use parameterized common SQL expressions, transactions,
+conditional updates and GORM's portable lock abstraction. Driver-specific
+SQL rendering is handled by GORM (SQLite does not provide row-level locks).
+No database-specific CTE/RETURNING optimization or mandatory extension is
+required. Database-native diagnostics in tests are allowed only for measuring
+server behavior, not for implementing queue semantics. Every SQL optimization
+must pass the same integration and business scenario tests on all three
+backends.
+
+## Portable batch submission
+
+Use Plan.EnqueueBatch with []workflow.Submission[S] in Store.Transact. Return
+any error from the transaction callback. SQL emits up to 32 jobs per INSERT
+and batches outbox rows in the same transaction. Other stores fall back to
+Enqueue; Redis already stages multiple writes in Transact. Duplicate IDs
+or later chunk failures roll back the SQL transaction. No dialect branch or
+specific SQL extension is required. The Activity Task scenario uses this API.
+
+## Await workflow results
+
+Plan.AwaitResult(ctx, store, jobID, 0) uses a targeted in-process completion
+hint when the store has a shared queue.Wakeup and falls back to 500ms polling.
+It subscribes before reading the durable result, releases the subscription
+on every exit, retries only ErrResultPending, and never trusts hints as
+results. SQL and Redis implement the same API. Failed/missing jobs with no
+result wait until context cancellation; always provide a bounded context.
+Other adapters must wrap their not-ready result error in queue.ErrResultPending
+for polling; genuine DB and decoding failures are returned immediately.
+Agent Harness and Voice Room scenario tests exercise this path.
+
+## Unchanged checkpoints
+
+ContinueUnchanged, GoToUnchanged and WaitUnchanged explicitly declare that
+state is identical to the current step input (including nested references).
+Only use these helpers for truly read-only state transitions. The runtime
+reuses encoded bytes only if every step in a fused execution window preserves
+state. SQL and Redis omit checkpoint writes for such Next/Wait transitions;
+legacy adapters can still use Transition.Payload. A pending callback re-wait
+also preserves the original checkpoint. Fence, generation and lease updates
+remain durable. This does not implement arbitrary state deltas or alter the
+schema. BenchmarkUnchangedCheckpoint compares a 64 KiB pseudo-random state.
+
+## Typed state within durable continuation
+
+Spec.ReuseLocalState is opt-in. A private handler per claimed execution
+window retains a single decoded successor state, consumed only after the
+worker acknowledges Advance and the next job's ID, kind, version, generation,
+replay, attempt and encoded bytes match. The durable checkpoint is still
+serialized and committed before the next step. Effects and asynchronous
+boundaries discard the candidate; retries and new claims decode storage.
+Only opt in if state round-trips without semantic loss under the configured
+codec, including custom serialization, ignored fields, pointer aliasing and
+map/slice semantics. Handlers must not retain mutable references or modify
+returned state asynchronously. Default behavior remains decode-on-step.
+The activity example opts in with a value-only state and unchanged check.
+
+## Portable multi-row Apply
+
+Independent Next/Complete transitions without effects or outbox share one
+transaction. Consecutive primary-key-ordered rows of the same update shape
+use one multi-row conditional UPDATE, with ordinary CASE expressions for
+per-job next kind and changed payload. KeepPayload groups omit payload writes.
+Large payload groups are bounded to a 1 MiB budget (individual larger payloads
+use the existing single-row path). Every UPDATE includes state, lease expiry,
+and individual fence checks. A mismatch in affected row count aborts the
+speculative transaction and falls back to individually fenced updates;
+no successful result is published before commit. Infrastructure/commit
+errors are returned without speculative replay. Wait, effect and outbox
+transitions retain the existing path. The implementation is shared by all
+SQL backends; no RETURNING or dialect-specific branching is required.
+
+## Metadata-only control operations
+
+Callback delivery locks only job identity, state, wait and dispatch fields;
+callback/result reads project only their payload. Replay without outbox is a
+single conditional UPDATE; with outbox it locks only replay/dispatch metadata.
+Claim still loads the durable checkpoint needed for execution in the same
+query. Outbox Claim updates bounded groups of up to 100 fenced rows instead
+of one statement per row. All use the same portable SQL adapter. No physical
+schema migration or extra query on the ordinary Claim path is required.
+BenchmarkLargeCheckpointProjection compares whole-row and metadata-only reads
+for a 1 MiB SQLite checkpoint, not production workflow throughput. Physical
+checkpoint separation remains a separate design decision: measure the benefit
+against extra reads, transactional writes and migration costs first.
+
+## Bounded persistence I/O and adaptive batching
+
+When Resources is configured, worker Claim and actual Apply/Advance/Retry/Fail
+or ApplyBatch calls use the shared DatabaseSlots limit. A batch submitter
+parks CPU but does not acquire the database lane while waiting for collection;
+only the dispatcher acquires one permit for the actual batch. Explicit business
+Scope.Database calls share the same lane. Renewal and outbox maintenance keep
+their existing independent scheduling to avoid delaying lease safety behind
+ordinary work; this is not a global database connection limit. Effects must
+use the provided transaction rather than recursively acquiring the lane.
+Set DatabaseSlots explicitly for workloads previously relying on unbounded
+worker persistence concurrency (default is one). AdaptiveApply is opt-in:
+isolated submissions after idle flush immediately, queued items are drained
+first, and the delay shrinks for singleton batches and grows for filled batches
+between min(25us, ApplyDelay) and ApplyDelay. Hard concurrency, batch size,
+and timeout limits do not change. This is not dynamic live-slot resizing.

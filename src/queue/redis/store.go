@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"stepharbor/src/codec"
 	"stepharbor/src/queue"
 )
 
@@ -41,6 +42,7 @@ var storeScript = redis.NewScript(storeLua)
 type Store struct {
 	Client *redis.Client
 	Prefix string
+	Wakeup *queue.Wakeup // optional in-process commit hints
 }
 
 var (
@@ -58,7 +60,7 @@ type record struct {
 	Subject     string `json:"subject"`
 	TraceParent string `json:"trace_parent,omitempty"`
 	TraceState  string `json:"trace_state,omitempty"`
-	Payload     []byte `json:"payload"`
+	Payload     []byte `json:"-"`
 	State       string `json:"state"`
 	ReadyAt     int64  `json:"ready_at"`
 	LeaseUntil  int64  `json:"lease_until,omitempty"`
@@ -66,6 +68,7 @@ type record struct {
 	WaitKey     string `json:"wait_key,omitempty"`
 	Attempt     int    `json:"attempt"`
 	ReplayCount int    `json:"replay_count"`
+	Generation  uint64 `json:"generation"`
 	Fence       uint64 `json:"fence"`
 }
 
@@ -73,7 +76,7 @@ func (r record) job() queue.Job {
 	job := queue.Job{
 		ID: r.ID, Kind: r.Kind, Version: r.Version, Subject: r.Subject,
 		TraceParent: r.TraceParent, TraceState: r.TraceState, Payload: r.Payload,
-		Attempt: r.Attempt, ReplayCount: r.ReplayCount, Fence: r.Fence,
+		Attempt: r.Attempt, ReplayCount: r.ReplayCount, Generation: r.Generation, Fence: r.Fence,
 		ReadyAt: time.UnixMilli(r.ReadyAt).UTC(), WaitKey: r.WaitKey,
 	}
 	if r.LeaseUntil != 0 {
@@ -99,8 +102,9 @@ type request struct {
 	Key      string  `json:"key,omitempty"`
 	Deadline int64   `json:"deadline"`
 	ReadyAt  int64   `json:"ready_at"`
-	Payload  string  `json:"payload"`
-	Result   string  `json:"result,omitempty"`
+	Payload  []byte  `json:"-"`
+	KeepPayload bool `json:"keep_payload,omitempty"`
+	Result   []byte  `json:"-"`
 	Cause    string  `json:"cause,omitempty"`
 }
 
@@ -111,7 +115,7 @@ type storeTx struct {
 }
 
 func (s Store) root() string {
-	return "stepharbor:store:" + base64.RawURLEncoding.EncodeToString([]byte(s.Prefix))
+	return "stepharbor:store:v3:" + base64.RawURLEncoding.EncodeToString([]byte(s.Prefix))
 }
 
 func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
@@ -122,36 +126,57 @@ func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := storeScript.Run(ctx, s.Client, []string{s.root()}, op, body).Result()
+	args := []any{op, body}
+	// Binary arguments bypass JSON and base64. Transaction items each have
+	// one payload argument; an apply carries the checkpoint and result.
+	switch value := arg.(type) {
+	case []request:
+		for _, item := range value {
+			args = append(args, item.Payload)
+		}
+	case request:
+		if op == "apply" {
+			args = append(args, value.Payload, value.Result)
+		}
+	}
+	result, err := storeScript.Run(ctx, s.Client, []string{s.root()}, args...).Result()
 	if err == nil {
 		return result, nil
 	}
+	return nil, storeError(op, err)
+}
+
+func storeError(op string, err error) error {
+	if err == nil { return nil }
 	switch strings.TrimPrefix(err.Error(), "ERR ") {
 	case "SH_LEASE_LOST":
-		return nil, queue.ErrLeaseLost
+		return queue.ErrLeaseLost
 	case "SH_EVENT_PENDING":
-		return nil, queue.ErrEventPending
+		return queue.ErrEventPending
 	case "SH_EVENT_EXPIRED":
-		return nil, queue.ErrEventExpired
+		return queue.ErrEventExpired
 	case "SH_INVALID_KEY_TYPE":
-		return nil, ErrInvalidKeyType
+		return ErrInvalidKeyType
 	case "SH_EVENT_CONFLICT":
-		return nil, ErrEventConflict
+		return ErrEventConflict
 	case "SH_EVENT_CLOSED":
-		return nil, ErrEventClosed
+		return ErrEventClosed
 	case "SH_EVENT_LATE":
-		return nil, ErrEventLate
+		return ErrEventLate
 	case "SH_JOB_EXISTS":
-		return nil, ErrJobExists
+		return ErrJobExists
 	case "SH_JOB_MISSING":
-		return nil, ErrJobMissing
+		return ErrJobMissing
 	case "SH_JOB_NOT_FAILED":
-		return nil, ErrJobNotFailed
+		return ErrJobNotFailed
 	case "SH_RESULT_MISSING":
-		return nil, ErrResultMissing
+		return ErrResultMissing
 	}
-	return nil, fmt.Errorf("queue redis %s: %w", op, err)
+	return fmt.Errorf("queue redis %s: %w", op, err)
 }
+
+func (s Store) ReadySignal() <-chan struct{} {return s.Wakeup.ReadySignal()}
+func (s Store) SubscribeResult(id string)(<-chan struct{},func()){return s.Wakeup.SubscribeResult(id)}
 
 func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
 	if s.Client == nil || fn == nil {
@@ -166,6 +191,7 @@ func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) e
 		return ctx.Err()
 	}
 	_, err := s.run(ctx, "commit", tx.updates)
+	if err==nil{s.Wakeup.Notify()}
 	return err
 }
 
@@ -193,11 +219,11 @@ func (s Store) Enqueue(ctx context.Context, tx queue.Transaction, job queue.Job)
 	r := record{
 		ID: job.ID, Kind: job.Kind, Version: job.Version, Subject: job.Subject,
 		TraceParent: job.TraceParent, TraceState: job.TraceState, Payload: job.Payload,
-		State: "ready", ReadyAt: job.ReadyAt.UnixMilli(), ReplayCount: job.ReplayCount,
+		State: "ready", ReadyAt: job.ReadyAt.UnixMilli(), ReplayCount: job.ReplayCount, Generation: job.Generation,
 	}
 	// Capture the queued payload as it exists at enqueue time.
 	r.Payload = append([]byte{}, r.Payload...)
-	return s.stage(ctx, tx, request{ID: job.ID, Job: &r})
+	return s.stage(ctx, tx, request{ID: job.ID, Job: &r, Payload: r.Payload})
 }
 
 func (s Store) list(ctx context.Context, op string, req request) ([]queue.Job, error) {
@@ -211,14 +237,20 @@ func (s Store) list(ctx context.Context, op string, req request) ([]queue.Job, e
 	}
 	jobs := make([]queue.Job, 0, len(rows))
 	for _, row := range rows {
-		raw, ok := row.(string)
-		if !ok {
+		pair, ok := row.([]interface{})
+		if !ok || len(pair) != 2 {
 			return nil, fmt.Errorf("queue redis %s: unexpected record %T", op, row)
+		}
+		raw, metaOK := pair[0].(string)
+		payload, payloadOK := pair[1].(string)
+		if !metaOK || !payloadOK {
+			return nil, fmt.Errorf("queue redis %s: invalid metadata or missing checkpoint", op)
 		}
 		var r record
 		if err := json.Unmarshal([]byte(raw), &r); err != nil {
 			return nil, fmt.Errorf("queue redis %s: decode job: %w", op, err)
 		}
+		r.Payload = []byte(payload)
 		jobs = append(jobs, r.job())
 	}
 	return jobs, nil
@@ -239,24 +271,38 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 }
 
 func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+	req, err := applyRequest(job, change)
+	if err != nil { return err }
+	_, err = s.run(ctx, "apply", req)
+	if err==nil{
+		if change.Complete{s.Wakeup.NotifyResult(job.ID)}
+		s.Wakeup.Notify()
+	}
+	return err
+}
+
+func applyRequest(job queue.Job, change queue.Transition) (request, error) {
+	if !validText(job.ID, 128) || job.Fence == 0 {
+		return request{}, errors.New("queue redis: invalid leased job")
+	}
 	if err := change.Validate(); err != nil {
-		return err
+		return request{}, err
 	}
 	if change.Effect != nil {
-		return ErrUnsupportedEffect
+		return request{}, ErrUnsupportedEffect
 	}
-	req := request{Next: change.Next, Payload: base64.StdEncoding.EncodeToString(change.Payload),
-		Result: base64.StdEncoding.EncodeToString(change.Result)}
+	req := request{ID: job.ID, Fence: job.Fence, Next: change.Next, Payload: change.Payload, Result: change.Result, KeepPayload:change.KeepPayload}
+	if req.KeepPayload{req.Payload=nil}
 	if change.Next != "" && !utf8.ValidString(change.Next) {
-		return errors.New("queue redis: invalid next kind encoding")
+		return request{}, errors.New("queue redis: invalid next kind encoding")
 	}
 	if change.Wait != nil {
 		if !utf8.ValidString(change.Wait.Key) {
-			return errors.New("queue redis: invalid wait key encoding")
+			return request{}, errors.New("queue redis: invalid wait key encoding")
 		}
 		req.Key, req.Deadline = change.Wait.Key, change.Wait.Deadline.UnixMilli()
 	}
-	return s.update(ctx, "apply", job, req)
+	return req, nil
 }
 
 func (s Store) update(ctx context.Context, op string, job queue.Job, req request) error {
@@ -286,7 +332,7 @@ func (s Store) EmitEvent(ctx context.Context, tx queue.Transaction, jobID, key s
 	if !validText(jobID, 128) || !validText(key, 255) {
 		return errors.New("queue redis: invalid callback")
 	}
-	return s.stage(ctx, tx, request{ID: jobID, Key: key, Payload: base64.StdEncoding.EncodeToString(payload)})
+	return s.stage(ctx, tx, request{ID: jobID, Key: key, Payload: append([]byte{}, payload...)})
 }
 
 func (s Store) Event(ctx context.Context, jobID, key string, deadline time.Time) ([]byte, error) {
@@ -314,7 +360,7 @@ func (s Store) readPayload(ctx context.Context, op string, req request) ([]byte,
 	if !ok {
 		return nil, fmt.Errorf("queue redis %s: unexpected response %T", op, reply)
 	}
-	return base64.StdEncoding.DecodeString(payload)
+	return []byte(payload), nil
 }
 
 func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
@@ -323,9 +369,10 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 	}
 	payload, err := s.readPayload(ctx, "result", request{ID: jobID})
 	if err != nil {
+		if errors.Is(err,ErrResultMissing){return errors.Join(queue.ErrResultPending,err)}
 		return err
 	}
-	return json.Unmarshal(payload, target)
+	return codec.UnmarshalRecord(payload, target)
 }
 
 func (s Store) Failed(ctx context.Context, kind, version, afterID string, limit int) ([]queue.Job, error) {
@@ -341,4 +388,87 @@ func (s Store) ReplayFailed(ctx context.Context, kind, version, jobID string, re
 	}
 	_, err := s.run(ctx, "replay", request{ID: jobID, Kind: kind, Version: version, ReadyAt: readyAt.UnixMilli()})
 	return err
+}
+
+
+// PurgeCompleted removes at most limit completed jobs, their results and
+// callback inboxes. IDs must never be reused after deletion. Active and
+// failed jobs are not eligible. A cutoff after Redis server time is clamped.
+func (s Store) PurgeCompleted(ctx context.Context, before time.Time, limit int) (int, error) {
+	if before.IsZero() || limit < 1 || limit > 1000 {
+		return 0, errors.New("queue redis: invalid completed purge")
+	}
+	reply, err := s.run(ctx, "purge", request{ReadyAt: before.UnixMilli(), Limit: limit})
+	if err != nil {
+		return 0, err
+	}
+	n, ok := reply.(int64)
+	if !ok {
+		return 0, fmt.Errorf("queue redis: unexpected purge response %T", reply)
+	}
+	return int(n), nil
+}
+
+// RunRetention periodically removes one bounded batch of completed jobs.
+// Enable only when result and callback retention requirements allow deletion
+// and job IDs are globally unique. Cancel ctx to stop the maintenance loop.
+func (s Store) RunRetention(ctx context.Context, retention, interval time.Duration, batch int) error {
+	if retention <= 0 || interval <= 0 || batch < 1 || batch > 1000 {
+		return errors.New("queue redis: invalid retention configuration")
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case now := <-ticker.C:
+			if _, err := s.PurgeCompleted(ctx, now.Add(-retention), batch); err != nil {
+				if ctx.Err() != nil { return nil }
+				return err
+			}
+		}
+	}
+}
+
+
+// ApplyBatch pipelines independent atomic Lua transitions in bounded chunks.
+// On NOSCRIPT only, retry the command via the normal script loader; other
+// transport failures may have committed and are left for lease recovery.
+func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	out := make([]error, len(items))
+	if s.Client == nil {
+		for i := range out { out[i] = errors.New("queue redis: client is required") }
+		return out
+	}
+	for start := 0; start < len(items); start += 64 {
+		end := min(start+64, len(items))
+		pipe := s.Client.Pipeline()
+		cmds := make(map[int]*redis.Cmd, end-start)
+		requests := make(map[int]request, end-start)
+		for i := start; i < end; i++ {
+			req, err := applyRequest(items[i].Job, items[i].Transition)
+			if err != nil { out[i] = err; continue }
+			body, err := json.Marshal(req)
+			if err != nil { out[i] = err; continue }
+			requests[i] = req
+			cmds[i] = pipe.EvalSha(ctx, storeScript.Hash(), []string{s.root()}, "apply", body, req.Payload, req.Result)
+		}
+		if len(cmds) == 0 { continue }
+		_, execErr := pipe.Exec(ctx)
+		for i, cmd := range cmds {
+			err := cmd.Err()
+			if err != nil && strings.HasPrefix(strings.TrimPrefix(err.Error(), "ERR "), "NOSCRIPT") {
+				_, out[i] = s.run(ctx, "apply", requests[i])
+				continue
+			}
+			// Per-command errors are authoritative after a Redis reply. A
+			// transport failure can leave a command outcome unknown.
+			if err == nil && cmd.Val() == nil && execErr != nil { err = execErr }
+			out[i] = storeError("apply", err)
+		}
+	}
+	for i,err:=range out{if err==nil&&items[i].Transition.Complete{s.Wakeup.NotifyResult(items[i].Job.ID)}}
+	for _,err:=range out{if err==nil{s.Wakeup.Notify();break}}
+	return out
 }

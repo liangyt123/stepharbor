@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,11 +31,19 @@ type Config struct {
 	Kind        string
 	Version     string
 	Handler     Handler
+	// LocalHandler creates a private sequential handler for one acknowledged
+	// continuation window. It is never shared across claims or goroutines.
+	LocalHandler func() Handler
 	Concurrency int
 	ClaimBatch  int
+	ApplyBatch  int // zero selects up to 16 if the store supports batching
+	ApplyDelay  time.Duration // zero selects 500 microseconds
+	AdaptiveApply bool // opt in to bounded load-sensitive coalescing delay
+	MaxLocalSteps int // zero selects 4; one disables durable continuation
 	Lease       time.Duration
 	Timeout     time.Duration
-	Poll        time.Duration
+	Poll        time.Duration // maximum idle polling delay
+	PollMin     time.Duration // zero selects min(2ms, Poll)
 	Recovery    recovery.Policy
 	Tracer      tracing.Tracer
 	Propagator  tracing.Propagator
@@ -78,6 +87,25 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.Poll == 0 {
 		cfg.Poll = 100 * time.Millisecond
 	}
+	if cfg.PollMin == 0 {
+		cfg.PollMin = min(2*time.Millisecond, cfg.Poll)
+	}
+	if cfg.PollMin <= 0 || cfg.PollMin > cfg.Poll {
+		return nil, errors.New("worker: invalid polling limits")
+	}
+	if cfg.ApplyBatch == 0 {
+		cfg.ApplyBatch = min(16, cfg.Concurrency)
+	}
+	if cfg.ApplyDelay == 0 {
+		cfg.ApplyDelay = 500 * time.Microsecond
+	}
+	if cfg.ApplyBatch < 1 || cfg.ApplyBatch > cfg.Concurrency || cfg.ApplyDelay < 0 || cfg.ApplyDelay > cfg.Lease/10 {
+		return nil, errors.New("worker: invalid apply batch limits")
+	}
+	if cfg.MaxLocalSteps == 0 { cfg.MaxLocalSteps = 4 }
+	if cfg.MaxLocalSteps < 1 || cfg.MaxLocalSteps > 64 {
+		return nil, errors.New("worker: invalid local continuation limit")
+	}
 	cfg.Recovery = cfg.Recovery.Normalized()
 	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.ClaimBatch < 1 || cfg.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
 		return nil, errors.New("worker: invalid worker limits")
@@ -99,20 +127,69 @@ func (w *Worker) Run(ctx context.Context) {
 			}
 		}()
 	}
-	w.loop(ctx)
+	var applier *applyBatcher
+	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && w.cfg.ApplyBatch > 1 {
+		applier = newApplyBatcher(store, w.cfg.ApplyBatch, w.cfg.ApplyDelay, w.cfg.Concurrency)
+		applier.resources = w.cfg.Resources
+		applier.adaptive = w.cfg.AdaptiveApply
+		workers.Add(1)
+		go func() { defer workers.Done(); applier.run(ctx) }()
+	}
+	leases := newLeaseManager(w.cfg.Store, w.cfg.Lease)
+	workers.Add(1)
+	go func() { defer workers.Done(); leases.run(ctx) }()
+	w.loop(ctx, applier, leases)
 	workers.Wait()
 }
 
-func (w *Worker) loop(ctx context.Context) {
+// loop maintains a rolling window of claimed jobs. Only the claim loop
+// mutates inFlight; completions return capacity after releasing resources.
+func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseManager) {
+	var active sync.WaitGroup
+	defer active.Wait()
+	finished := make(chan struct{}, w.cfg.Concurrency)
+	inFlight := 0
+	idleDelay := w.cfg.PollMin
 	for ctx.Err() == nil {
+		for inFlight > 0 {
+			select {
+			case <-finished:
+				inFlight--
+			default:
+				goto claim
+			}
+		}
+	claim:
+		if inFlight == w.cfg.Concurrency {
+			select {
+			case <-ctx.Done():
+				return
+			case <-finished:
+				inFlight--
+			}
+			continue
+		}
+		// Subscribe before Claim: a commit concurrent with the empty
+		// result closes this channel and cannot be lost before the wait.
+		var ready <-chan struct{}
+		if w.cfg.Notifier == nil {
+			if source,ok:=w.cfg.Store.(queue.ReadySource);ok{ready=source.ReadySignal()}
+		}
+		limit := min(w.cfg.ClaimBatch, w.cfg.Concurrency-inFlight)
 		var jobs []queue.Job
 		var err error
 		if w.cfg.Resources != nil {
-			jobs, err = scheduler.ClaimReserved(ctx, w.cfg.Resources, w.cfg.ClaimBatch, func(limit func() int) ([]queue.Job, error) {
-				return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, limit(), w.cfg.Lease)
+			jobs, err = scheduler.ClaimReserved(ctx, w.cfg.Resources, limit, func(capacity func() int) ([]queue.Job, error) {
+				var claimed []queue.Job
+				err := w.cfg.Resources.Database(ctx,func() error {
+					var e error
+					claimed,e = w.cfg.Store.Claim(ctx,w.cfg.Kind,w.cfg.Version,capacity(),w.cfg.Lease)
+					return e
+				})
+				return claimed,err
 			})
 		} else {
-			jobs, err = w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, w.cfg.ClaimBatch, w.cfg.Lease)
+			jobs, err = w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, limit, w.cfg.Lease)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -128,48 +205,130 @@ func (w *Worker) loop(ctx context.Context) {
 		}
 		if len(jobs) == 0 {
 			if w.cfg.Notifier != nil {
-				if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, w.cfg.Poll); err != nil && ctx.Err() == nil {
+				if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, idleDelay); err != nil && ctx.Err() == nil {
 					w.report(fmt.Errorf("worker: wait for notification: %w", err))
-					if !pause(ctx, w.cfg.Poll) {
+					if !pause(ctx, idleDelay) {
 						return
 					}
 				}
-			} else if !pause(ctx, w.cfg.Poll) {
-				return
+			} else {
+				// A local completion may have made the next step ready.
+				// Wake early rather than waiting for a full idle poll.
+				timer := time.NewTimer(idleDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-ready:
+					idleDelay = w.cfg.PollMin
+					timer.Stop()
+					continue
+				case <-finished:
+					inFlight--
+					idleDelay = w.cfg.PollMin
+					timer.Stop()
+					continue
+				case <-timer.C:
+				}
+				timer.Stop()
 			}
+			idleDelay = nextPollDelay(idleDelay, w.cfg.Poll)
 			continue
 		}
-		scheduler.ParallelEach(ctx, jobs, w.cfg.Concurrency, func(jobCtx context.Context, job queue.Job) {
-			if w.cfg.Resources != nil {
-				w.cfg.Resources.RunReserved(jobCtx, func(scoped context.Context) { w.process(scoped, job) })
-			} else {
-				w.process(jobCtx, job)
-			}
-		})
+		idleDelay = w.cfg.PollMin
+		for _, job := range jobs {
+			inFlight++
+			active.Add(1)
+			go func(job queue.Job) {
+				defer active.Done()
+				defer func() { finished <- struct{}{} }()
+				if w.cfg.Resources != nil {
+					w.cfg.Resources.RunReserved(ctx, func(scoped context.Context) { w.processManaged(scoped, job, applier, leases) })
+				} else {
+					w.processManaged(ctx, job, applier, leases)
+				}
+			}(job)
+		}
 	}
 }
 
-func (w *Worker) process(ctx context.Context, job queue.Job) {
-	jobCtx, cancel := context.WithTimeout(ctx, w.cfg.Timeout)
-	defer cancel()
+// process keeps a bounded execution window under one live permit. Each
+// successful Advance is still a durable checkpoint, so a crash resumes the
+// next step, not the entire window. Yield after MaxLocalSteps for fairness.
+func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatcher) {
+	w.processManaged(ctx, job, applier, nil)
+}
+
+func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *applyBatcher, leases *leaseManager) {
+	store, ok := w.cfg.Store.(queue.ContinuationStore)
+	if !ok || w.cfg.Outbox != nil || !store.SupportsContinuation() {
+		store = nil
+	}
+	handler := w.cfg.Handler
+	if store != nil && w.cfg.MaxLocalSteps > 1 && w.cfg.LocalHandler != nil {
+		if local := w.cfg.LocalHandler(); local != nil { handler = local }
+	}
+	for step := 1; ; step++ {
+		if ctx.Err() != nil { return }
+		if step > 1 && !time.Now().Before(job.LeaseUntil) { return }
+		var advance queue.ContinuationStore
+		if step < w.cfg.MaxLocalSteps { advance = store }
+		next := w.processStep(ctx, job, applier, advance, leases, handler)
+		if next == nil { return }
+		job = *next
+	}
+}
+
+func (w *Worker) acceptsKind(kind string) bool {
+	if prefix, wildcard := strings.CutSuffix(w.cfg.Kind, ".*"); wildcard {
+		return strings.HasPrefix(kind, prefix+".")
+	}
+	return w.cfg.Kind == kind
+}
+
+func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyBatcher, advance queue.ContinuationStore, leases *leaseManager, handler Handler) (next *queue.Job) {
+	// The lease must survive handler completion and queueing for persistence.
+	// Handler and persistence each have bounded deadlines; renewal failure
+	// cancels both through their common lease context.
+	leaseCtx, cancelLease := context.WithCancel(ctx)
+	defer cancelLease()
+	jobCtx, cancelHandler := context.WithTimeout(leaseCtx, w.cfg.Timeout)
+	defer cancelHandler()
 	if w.cfg.Propagator != nil {
 		jobCtx = w.cfg.Propagator.Extract(jobCtx, tracing.Carrier{TraceParent: job.TraceParent, TraceState: job.TraceState})
 	}
 	jobCtx, endSpan := tracing.Start(jobCtx, w.cfg.Tracer, "workflow/"+job.Kind)
-	renewStop := make(chan struct{})
-	renewDone := make(chan error, 1)
-	go w.renew(jobCtx, cancel, job, renewStop, renewDone)
+	var finishRenewal func() error
+	if leases != nil {
+		finishRenewal = leases.register(leaseCtx, cancelLease, job)
+	} else {
+		// Direct execution in tests retains the standalone renewal path.
+		renewStop := make(chan struct{})
+		renewDone := make(chan error, 1)
+		go w.renew(leaseCtx, cancelLease, job, renewStop, renewDone)
+		finishRenewal = func() error {
+			close(renewStop)
+			cancelLease()
+			return <-renewDone
+		}
+	}
+	persisted := false
+	defer func() {
+		err := finishRenewal()
+		cancelLease()
+		if err != nil && !persisted && ctx.Err() == nil {
+			w.report(fmt.Errorf("worker: renew job %s: %w", job.ID, err))
+		}
+	}()
 
 	started := time.Now()
-	transition, runErr := w.cfg.Handler(jobCtx, job)
+	transition, runErr := handler(jobCtx, job)
+	if runErr == nil {
+		runErr = jobCtx.Err()
+	}
 	endSpan(runErr)
-	close(renewStop)
-	renewErr := <-renewDone
-	if ctx.Err() != nil {
-		return
-	} // Leave the lease for recovery on shutdown.
-	if renewErr != nil {
-		w.report(fmt.Errorf("worker: renew job %s: %w", job.ID, renewErr))
+	cancelHandler()
+	if leaseCtx.Err() != nil {
 		return
 	}
 	if runErr == nil {
@@ -178,22 +337,51 @@ func (w *Worker) process(ctx context.Context, job queue.Job) {
 	if w.cfg.Observe != nil {
 		w.cfg.Observe(Observation{Kind: job.Kind, Duration: time.Since(started), Err: runErr})
 	}
-	if runErr != nil {
-		decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
+	persistCtx, cancelPersist := context.WithTimeout(leaseCtx, w.cfg.Timeout)
+	defer cancelPersist()
+	// Park CPU while waiting for the store, but keep the live permit until
+	// persistence completes. An acknowledged commit is authoritative even
+	// if a concurrent renewal observes its now-stale fence.
+	useBatch := runErr == nil && !(advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)) &&
+		applier != nil && transition.Effect == nil
+	commit := func() error {
 		var err error
-		if decision.Fail {
-			err = w.cfg.Store.Fail(ctx, job, runErr)
+		if useBatch {
+			// Only the batch dispatcher acquires a database permit.
+			err = applier.submit(persistCtx,queue.ApplyItem{Job:job,Transition:transition})
 		} else {
-			err = w.cfg.Store.Retry(ctx, job, decision.RetryAt, runErr)
+			err = w.cfg.Resources.Database(persistCtx,func() error {
+				var err error
+				if runErr != nil {
+			decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
+			if decision.Fail {
+				err = w.cfg.Store.Fail(persistCtx, job, runErr)
+			} else {
+				err = w.cfg.Store.Retry(persistCtx, job, decision.RetryAt, runErr)
+			}
+		} else if advance != nil && transition.Next != "" && w.acceptsKind(transition.Next) {
+			var leased queue.Job
+			leased, err = advance.Advance(persistCtx, job, transition, w.cfg.Lease)
+			if err == nil { next = &leased }
+		} else {
+			err = w.cfg.Store.Apply(persistCtx, job, transition)
 		}
-		if err != nil {
-			w.report(fmt.Errorf("worker: persist job %s failure: %w", job.ID, err))
+				return err
+			})
 		}
-		return
+		persisted = err == nil
+		return err
 	}
-	if err := w.cfg.Store.Apply(ctx, job, transition); err != nil {
-		w.report(fmt.Errorf("worker: apply job %s transition: %w", job.ID, err))
+	var err error
+	if park := scheduler.Wait(ctx, scheduler.PhaseDatabase); park != nil {
+		err = park(commit)
+	} else {
+		err = commit()
 	}
+	if err != nil && !persisted && ctx.Err() == nil {
+		w.report(fmt.Errorf("worker: persist job %s: %w", job.ID, err))
+	}
+	return next
 }
 
 func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job queue.Job, stop <-chan struct{}, done chan<- error) {
@@ -209,7 +397,7 @@ func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job qu
 			done <- nil
 			return
 		case <-ticker.C:
-			renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interval)
+			renewCtx, cancel := context.WithTimeout(ctx, interval)
 			err := w.cfg.Store.Renew(renewCtx, job, w.cfg.Lease)
 			cancel()
 			if err != nil {
@@ -236,4 +424,12 @@ func pause(ctx context.Context, delay time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+// nextPollDelay backs off empty claims without overflow and resets on work.
+func nextPollDelay(current, maximum time.Duration) time.Duration {
+	if current >= maximum-current {
+		return maximum
+	}
+	return current * 2
 }

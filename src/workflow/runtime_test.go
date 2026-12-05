@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"stepharbor/src/codec"
 	"stepharbor/src/queue"
 )
 
@@ -75,5 +76,33 @@ func TestHandlerUsesStoreClockForCallbackExpiry(t *testing.T) {
 				t.Fatalf("unexpected transition: %+v", out)
 			}
 		})
+	}
+}
+
+// Completed jobs persist only the typed result. The transient final state
+// need not be serializable because it will never be resumed.
+func TestCompletionSkipsCheckpointEncoding(t *testing.T) {
+	type state struct {
+		Unsupported chan int
+	}
+	plan, err := Build(Spec[state, string]{
+		Name: "demo", Version: "1", Start: "finish",
+		Steps: map[string]Step[state]{
+			"finish": {Run: func(context.Context, StepContext, state) (Outcome[state], error) {
+				return Complete(state{Unsupported: make(chan int)}), nil
+			}},
+		},
+		Encoding: codec.RecordOptions{Encoding: codec.JSON, Compression: codec.None},
+		Result: func(state) string { return "done" },
+	})
+	if err != nil { t.Fatal(err) }
+	handler, err := plan.Handler(nil)
+	if err != nil { t.Fatal(err) }
+	out, err := handler(context.Background(), queue.Job{ID:"job", Kind:"demo.finish", Payload: []byte("{}")})
+	if err != nil { t.Fatal(err) }
+	if !out.Complete || len(out.Payload) != 0 { t.Fatalf("unexpected transition: %+v", out) }
+	var result string
+	if err := codec.UnmarshalRecord(out.Result, &result); err != nil || result != "done" {
+		t.Fatalf("unexpected result: %q, %v", result, err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"stepharbor/src/codec"
 	"stepharbor/src/operation"
 	"stepharbor/src/queue"
 	"stepharbor/src/tracing"
@@ -18,6 +19,8 @@ import (
 type StepContext struct {
 	JobID, Subject string
 	Attempt        int
+	Generation     uint64
+	ReplayCount    int
 	WaitKey        string
 	WaitDeadline   time.Time
 	Event          []byte
@@ -27,6 +30,10 @@ type StepContext struct {
 
 type Outcome[S any] struct {
 	State    S
+	// KeepState declares State is unchanged from this step's input, including
+	// nested maps, slices and pointers. It permits checkpoint reuse only when
+	// all fused steps also preserve state. Do not set it after mutation.
+	KeepState bool
 	Next     string
 	Complete bool
 	Wait     *queue.Wait
@@ -34,6 +41,17 @@ type Outcome[S any] struct {
 }
 
 func Continue[S any](state S) Outcome[S] { return Outcome[S]{State: state} }
+// ContinueUnchanged preserves the input checkpoint if no preceding fused
+// step changed it. Pass the original, unmodified state.
+func ContinueUnchanged[S any](state S) Outcome[S] {
+	return Outcome[S]{State:state,KeepState:true}
+}
+func GoToUnchanged[S any](state S,next string) Outcome[S]{
+	return Outcome[S]{State:state,Next:next,KeepState:true}
+}
+func WaitUnchanged[S any](state S,key string,deadline time.Time) Outcome[S]{
+	return Outcome[S]{State:state,Wait:&queue.Wait{Key:key,Deadline:deadline},KeepState:true}
+}
 func GoTo[S any](state S, next string) Outcome[S] {
 	return Outcome[S]{State: state, Next: next}
 }
@@ -63,6 +81,9 @@ type Async[S any] struct {
 }
 
 type Step[S any] struct {
+	// ReplaySafe opts a synchronous step into in-memory chaining. It must
+	// have no external side effects and tolerate replay from a prior checkpoint.
+	ReplaySafe bool
 	Next  []string
 	Run   func(context.Context, StepContext, S) (Outcome[S], error)
 	Async *Async[S]
@@ -89,6 +110,12 @@ type Spec[S, R any] struct {
 	Steps         map[string]Step[S]
 	Result        func(S) R
 	Propagator    tracing.Propagator
+	Encoding      codec.RecordOptions
+	MaxInlineSteps int // zero defaults to 8; one disables chaining
+	// ReuseLocalState opts into typed state reuse after an acknowledged Next.
+	// State must round-trip losslessly through the selected codec, and handlers
+	// must not retain/mutate state after returning. See the durability guide.
+	ReuseLocalState bool
 }
 
 type Plan[S, R any] struct {
@@ -96,6 +123,9 @@ type Plan[S, R any] struct {
 	steps                map[string]Step[S]
 	result               func(S) R
 	propagator           tracing.Propagator
+	encoding             codec.RecordOptions
+	maxInlineSteps       int
+	reuseLocalState      bool
 }
 
 var mermaidPage = template.Must(template.New("workflow").Parse(`<!doctype html>
@@ -116,6 +146,12 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if !validName(spec.Name) || len(spec.Name) > 64 || spec.Version == "" || len(spec.Version) > 128 || !validName(spec.Start) || spec.Result == nil || len(spec.Steps) == 0 {
 		return nil, errors.New("workflow: name, version, start, steps, and result are required")
 	}
+	if spec.MaxInlineSteps < 0 || spec.MaxInlineSteps > 64 {
+		return nil, errors.New("workflow: max inline steps must be between 0 and 64")
+	}
+	if spec.MaxInlineSteps == 0 {
+		spec.MaxInlineSteps = 8
+	}
 	steps := make(map[string]Step[S], len(spec.Steps))
 	for name, step := range spec.Steps {
 		if !validName(name) || (step.Run == nil) == (step.Async == nil) {
@@ -123,6 +159,9 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 		}
 		if step.Async != nil && (step.Async.Start == nil || step.Async.OnEvent == nil || step.Async.OnTimeout == nil || step.Async.Timeout <= 0) {
 			return nil, fmt.Errorf("workflow: async step %q requires start, event, timeout handlers and a positive timeout", name)
+		}
+		if step.ReplaySafe && step.Async != nil {
+			return nil, fmt.Errorf("workflow: async step %q cannot be replay-safe inline", name)
 		}
 		step.Next = append([]string(nil), step.Next...)
 		steps[name] = step
@@ -145,7 +184,10 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if !reachable(spec.Start, steps) {
 		return nil, errors.New("workflow: every declared step must be reachable from start")
 	}
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator}, nil
+	if err := spec.Encoding.Validate(); err != nil {
+		return nil, err
+	}
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, maxInlineSteps: spec.MaxInlineSteps, reuseLocalState: spec.ReuseLocalState}, nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }
@@ -196,6 +238,12 @@ func (p *Plan[S, R]) Execute(ctx context.Context, name string, info StepContext,
 	return Outcome[S]{}, fmt.Errorf("workflow: undeclared transition %q -> %q", name, outcome.Next)
 }
 
+// CallbackKey identifies a durable visit, not a lease attempt. A retry of
+// the same visit reuses its idempotency key; a new visit or replay does not.
+func CallbackKey(jobID, step string, generation uint64, replayCount int) string {
+	return fmt.Sprintf("%s:%s:%d:%d", jobID, step, generation, replayCount)
+}
+
 func executeAsync[S any](ctx context.Context, name string, step Step[S], info StepContext, state S) (Outcome[S], error) {
 	async := step.Async
 	key := info.WaitKey
@@ -204,7 +252,7 @@ func executeAsync[S any](ctx context.Context, name string, step Step[S], info St
 			key = async.EventKey(info, state)
 		}
 		if key == "" {
-			key = info.JobID + ":" + name
+			key = CallbackKey(info.JobID, name, info.Generation, info.ReplayCount)
 		}
 	}
 	if key == "" || len(key) > 255 {

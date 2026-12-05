@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -68,11 +69,27 @@ func newRouter(db *gorm.DB, store gormqueue.Store, plan *workflow.Plan[state, re
 			httpkit.WriteError(c, status, err.Error())
 			return
 		}
+		if strings.TrimSpace(req.Text) == "" && len(req.Media) == 0 {
+			httpkit.WriteError(c, 400, "post requires text or media")
+			return
+		}
 		if len(req.Media) > 16 || len(req.Text) > 20000 {
 			httpkit.WriteError(c, 413, "post exceeds limits")
 			return
 		}
 		id := fmt.Sprintf("%x", sha256.Sum256([]byte(owner+"\x00"+key)))[:32]
+		// Most idempotency retries arrive after the first transaction
+		// commits. Avoid a failed INSERT and rollback for those requests.
+		var prior post
+		lookup := db.WithContext(c.Request.Context()).Where("id = ? AND owner_id = ? AND idempotency_key = ?", id, owner, key).Take(&prior).Error
+		if lookup == nil {
+			c.JSON(202, gin.H{"id": prior.ID, "status": prior.Status})
+			return
+		}
+		if !errors.Is(lookup, gorm.ErrRecordNotFound) {
+			httpkit.WriteError(c, 500, "post could not be accepted")
+			return
+		}
 		p := post{ID: id, OwnerID: owner, IdempotencyKey: key, Status: "queued", CreatedAt: time.Now().UTC()}
 		s := state{PostID: id, OwnerID: owner, Text: req.Text, Media: req.Media}
 		err := db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
