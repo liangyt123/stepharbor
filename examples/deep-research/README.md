@@ -54,3 +54,5 @@ Tests check complete, ordered lineage on SQLite, PostgreSQL, MySQL and Redis.
 Depth is explicitly bounded; recursive cancellation and shared budget
 propagation are not claimed. No live model or web retrieval is used.
 Run `go test -v ./examples/deep-research`.
+
+The recursive workflow uses `orchestration.SpawnWait`, the same typed fan-out helper as Search. It supplies only domain questions and validates evidence lineage.

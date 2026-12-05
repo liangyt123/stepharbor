@@ -14,3 +14,5 @@ Search 把调用方的类型化 Generate / Update / Stop 策略与既有子工�
 - 父子使用不同 kind；子 Worker 使用感知汇聚的 ChildStore，与父任务同一事务域。支持 SQL 事务派生与单实例 Redis 结构化派生。
 
 本包不实现科学模型、束搜索策略、打分函数、重试调度器或预算/产物生命周期。参见[科研示例](../../examples/scientific-discovery/README.zh-CN.md)。
+
+类型化派生复用 `orchestration.SpawnWait`，与递归工作流共用原子派生适配，不引入新调度器。

@@ -111,7 +111,7 @@ func TestPostmatchSQLScenario(t *testing.T) {
 			}{if err:=db.Table(entry.table).Count(entry.count).Error;err!=nil{t.Fatal(err)}}
 			if posts!=int64(n)||jobs!=int64(n)||interactions!=int64(2*(n-n/3)){t.Fatalf("posts=%d jobs=%d interactions=%d",posts,jobs,interactions)}
 			for i,id:=range ids{
-				out,err:=plan.LoadResult(ctx,store,id)
+				out,err:=plan.AwaitResult(ctx,store,id,10*time.Millisecond)
 				want:="completed";if i%3==0{want="rejected"}
 				if err!=nil||out["status"]!=want{t.Fatalf("post %s result=%+v expected %s error=%v",id,out,want,err)}
 				var p post

@@ -11,14 +11,12 @@ import(
  "stepharbor/examples/internal/exampletest"
  "stepharbor/src/codec"
  "stepharbor/src/orchestration"
- "stepharbor/src/queue"
- "stepharbor/src/search"
  "stepharbor/src/workflow"
 )
 
 type question struct{Path string;Depth int;Group orchestration.Group;Evidence []string}
 type answer struct{Leaves []string}
-func plans(backend search.JoinBackend)(*workflow.Plan[question,answer],*workflow.Plan[question,answer],error){
+func plans(backend orchestration.JoinReader)(*workflow.Plan[question,answer],*workflow.Plan[question,answer],error){
  var node *workflow.Plan[question,answer]
  run:=func(ctx context.Context,info workflow.StepContext,s question)(workflow.Outcome[question],error){
   var zero workflow.Outcome[question]
@@ -40,14 +38,8 @@ func plans(backend search.JoinBackend)(*workflow.Plan[question,answer],*workflow
   }
   now:=time.Now().UTC()
   s.Group=orchestration.NewGroup(info.JobID,info.Generation,info.ReplayCount,now.Add(time.Minute))
-  jobs:=make([]queue.Job,2)
-  for i:=range jobs{
-   next:=question{Path:s.Path+string(rune('a'+i)),Depth:s.Depth-1}
-   j,err:=node.NewJob(ctx,s.Group.ChildID(i),info.Subject,next,now);if err!=nil{return zero,err};jobs[i]=j
-  }
-  out:=workflow.Wait(s,s.Group.Key(),s.Group.Deadline)
-  if sql,ok:=backend.(orchestration.Store);ok{out.Effect=orchestration.SpawnEffect(sql,s.Group,jobs)}else{out.Spawn=s.Group.Spawn(jobs)}
-  return out,nil
+  candidates:=[]question{{Path:s.Path+"a",Depth:s.Depth-1},{Path:s.Path+"b",Depth:s.Depth-1}}
+  return orchestration.SpawnWait(ctx,backend,s.Group,info.Subject,now,s,node,candidates)
  }
  build:=func(name string)(*workflow.Plan[question,answer],error){
   return workflow.Build(workflow.Spec[question,answer]{Name:name,Version:"1",Start:"investigate",Result:func(q question)answer{return answer{q.Evidence}},Steps:map[string]workflow.Step[question]{"investigate":{Run:run}}})

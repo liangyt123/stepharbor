@@ -53,3 +53,5 @@ execution ledger is implemented. The mock provider is in-memory, while
 the workflow queue is durable. Production execution requires a real
 idempotent provider and distributed resource/usage reconciliation.
 Run `go test -v ./examples/model-training`.
+
+The simulator now implements `executor.Executor`, the same boundary as automated testing and scientific discovery. It records a stable execution ID and immutable specification, publishes a report artifact, and emits duplicate wake-up callbacks. The workflow reads the trusted status via Inspect; the callback cannot supply a verdict. The simulator does not provide actual remote cancellation or a persistent provider ledger.

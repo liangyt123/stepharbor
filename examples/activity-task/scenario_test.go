@@ -55,7 +55,7 @@ func TestActivitySQLScenario(t *testing.T) {
 			if len(rows)!=n/6{t.Fatalf("expected %d unique awards, got %d",n/6,len(rows))}
 			for _,row:=range rows{if row.Points!=100{t.Fatal(row)}}
 			for i:=0;i<n;i++{
-				result,err:=plan.LoadResult(ctx,store,fmt.Sprint(i))
+				result,err:=plan.AwaitResult(ctx,store,fmt.Sprint(i),10*time.Millisecond)
 				want:="goal met";if (i/3)%2==1{want="goal not met"}
 				if err!=nil||result!=want{t.Fatalf("result %s want %s err=%v",result,want,err)}
 			}

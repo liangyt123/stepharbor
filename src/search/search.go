@@ -10,7 +10,6 @@ import (
 
  "stepharbor/src/codec"
  "stepharbor/src/orchestration"
- "stepharbor/src/queue"
  "stepharbor/src/workflow"
 )
 
@@ -66,9 +65,7 @@ type Strategy[S,C,R any] struct {
 
 // JoinBackend is the existing durable join reader. SQL additionally exposes
 // transactional Spawn; Redis uses the structured Spawn transition.
-type JoinBackend interface {
- Results(context.Context,orchestration.Group)([]orchestration.ChildResult,error)
-}
+type JoinBackend = orchestration.JoinReader
 
 // Build creates a parent workflow around an arbitrary child workflow.
 // The child may execute multiple durable steps or external async operations.
@@ -81,10 +78,7 @@ func Build[S,C,R any](name,version string,limits Limits,strategy Strategy[S,C,R]
   return nil,errors.New("search: invalid strategy or limits")
  }
  if name==child.Name(){return nil,errors.New("search: parent and child need distinct workflow names")}
- sql,sqlOK:=backend.(orchestration.Store)
- if !sqlOK{
-  switch backend.(type){case orchestration.Redis,*orchestration.Redis:default:return nil,errors.New("search: unsupported spawn backend")}
- }
+ if !orchestration.SupportsSpawn(backend){return nil,errors.New("search: unsupported spawn backend")}
  type checkpoint=State[S,C]
  finish:=func(s checkpoint,status Status)workflow.Outcome[checkpoint]{
   s.Status=status
@@ -130,15 +124,8 @@ func Build[S,C,R any](name,version string,limits Limits,strategy Strategy[S,C,R]
   if len(candidates)==0{return finish(s,NoCandidates),nil}
   now:=time.Now().UTC()
   group:=orchestration.NewGroup(info.JobID,info.Generation,info.ReplayCount,now.Add(limits.RoundTimeout))
-  jobs:=make([]queue.Job,len(candidates))
-  for i,candidate:=range candidates{
-   job,err:=child.NewJob(ctx,group.ChildID(i),info.Subject,candidate,now);if err!=nil{return zero,err}
-   jobs[i]=job
-  }
   s.Group=group;s.Pending=candidates;s.Issued+=len(candidates)
-  out:=workflow.Wait(s,group.Key(),group.Deadline)
-  if sqlOK{out.Effect=orchestration.SpawnEffect(sql,group,jobs)}else{out.Spawn=group.Spawn(jobs)}
-  return out,nil
+  return orchestration.SpawnWait(ctx,backend,group,info.Subject,now,s,child,candidates)
  }
  return workflow.Build(workflow.Spec[checkpoint,checkpoint]{
   Name:name,Version:version,Start:"round",Result:func(s checkpoint)checkpoint{return s},

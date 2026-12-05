@@ -1,0 +1,56 @@
+package orchestration
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"stepharbor/src/queue"
+	"stepharbor/src/workflow"
+)
+
+// JoinReader reads terminal receipts without owning execution or scheduling.
+type JoinReader interface {
+	Results(context.Context, Group) ([]ChildResult, error)
+}
+
+// SupportsSpawn reports whether the reader also implements a supported
+// atomic spawn contract. SQL uses a transaction effect; standalone Redis
+// uses a structured transition.
+func SupportsSpawn(backend JoinReader) bool {
+	switch b := backend.(type) {
+	case *SQL:
+		return b != nil
+	case *Redis:
+		return b != nil
+	case Store, Redis:
+		return true
+	default:
+		return false
+	}
+}
+
+// SpawnWait constructs a typed fan-out and its parent wait. The caller must
+// include group identity in state and commit the outcome through the
+// parent's fenced worker. Child workers must use the join-aware store.
+func SpawnWait[S, C, R any](ctx context.Context, backend JoinReader, group Group, subject string, readyAt time.Time, state S, child *workflow.Plan[C, R], candidates []C) (workflow.Outcome[S], error) {
+	var zero workflow.Outcome[S]
+	if !SupportsSpawn(backend) || child == nil || len(candidates) == 0 || len(candidates) > MaxChildren {
+		return zero, errors.New("orchestration: invalid spawn workflow")
+	}
+	jobs := make([]queue.Job, len(candidates))
+	for i, candidate := range candidates {
+		job, err := child.NewJob(ctx, group.ChildID(i), subject, candidate, readyAt)
+		if err != nil {
+			return zero, err
+		}
+		jobs[i] = job
+	}
+	out := workflow.Wait(state, group.Key(), group.Deadline)
+	if sql, ok := backend.(Store); ok {
+		out.Effect = SpawnEffect(sql, group, jobs)
+	} else {
+		out.Spawn = group.Spawn(jobs)
+	}
+	return out, nil
+}
