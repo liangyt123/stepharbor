@@ -85,8 +85,12 @@ func(s *SQL) recordTerminals(tx *gorm.DB,group groupRow,receipts []terminalRecei
   // for multiple rows. Failed/cancelled receipts have no canonical result.
   ids:=make([]string,0,len(chunk))
   var seq,size strings.Builder
-  seqArgs,sizeArgs:=make([]any,0,2*len(chunk)),make([]any,0,2*len(chunk))
-  if len(chunk)>1{seq.WriteString("CASE id");if success{size.WriteString("CASE id")}}
+  var seqArgs,sizeArgs []any
+  if len(chunk)>1{
+   seqArgs=make([]any,0,2*len(chunk))
+   seq.WriteString("CASE id")
+   if success{sizeArgs=make([]any,0,2*len(chunk));size.WriteString("CASE id")}
+  }
   for _,receipt:=range chunk{
    finished++
    if success{successes++}

@@ -3,6 +3,7 @@ package orchestration
 import(
  "context"
  "errors"
+ "sort"
  "testing"
  "time"
 
@@ -33,19 +34,24 @@ func TestSQLChildCompletionBatch(t *testing.T){
  makeItem:=func(j queue.Job)queue.ApplyItem{return queue.ApplyItem{Job:j,Transition:queue.Transition{Complete:true,Result:[]byte(j.ID)}}}
  // Interleave a stale fence, then retry with the legitimate lease.
  stale:=claimed[0];stale.Fence++
- first:=[]queue.ApplyItem{makeItem(stale),makeItem(claimed[1]),makeItem(claimed[2]),makeItem(claimed[3])}
+ valid:=append([]queue.Job(nil),claimed[1:5]...)
+ sort.Slice(valid,func(i,j int)bool{return valid[i].ID>valid[j].ID})
+ // Reverse primary-key order intentionally: locking order must not
+ // determine which three successful receipts satisfy the quorum.
+ first:=[]queue.ApplyItem{makeItem(stale)}
+ for _,j:=range valid{first=append(first,makeItem(j))}
  result:=children.ApplyBatch(ctx,first)
- if len(result)!=4||!errors.Is(result[0],queue.ErrLeaseLost){t.Fatalf("unexpected result %v",result)}
+ if len(result)!=5||!errors.Is(result[0],queue.ErrLeaseLost){t.Fatalf("unexpected result %v",result)}
  for _,e:=range result[1:]{must(e)}
  decision,err:=s.Decision(ctx,g);must(err);if !decision.Satisfied||len(decision.Receipts)!=3{t.Fatal(decision)}
  winners:=map[string]bool{}
- for _,j:=range claimed[1:4]{winners[j.ID]=true}
+ for _,j:=range valid[:3]{winners[j.ID]=true}
  for _,r:=range decision.Receipts{if !winners[r.ID]{t.Fatal(r)}}
  // Duplicate valid ID is isolated; remaining receipts are immutable.
  result=children.ApplyBatch(ctx,[]queue.ApplyItem{makeItem(claimed[0]),makeItem(claimed[0])})
  if len(result)!=2||result[0]!=nil||!errors.Is(result[1],queue.ErrLeaseLost){t.Fatal(result)}
  start:=time.Now()
- for i:=4;i<n;i+=32{
+ for i:=5;i<n;i+=32{
  end:=min(i+32,n)
  items:=make([]queue.ApplyItem,0,end-i)
  for _,j:=range claimed[i:end]{items=append(items,makeItem(j))}
@@ -74,7 +80,7 @@ func TestSQLChildCompletionBatch(t *testing.T){
  if err:=db.Table("batch_join_groups").Where("id = ?",g2.ID).Take(&group).Error;err!=nil||group.Finished!=0{t.Fatal(group,err)}
  var count int64
  if err:=db.Table("batch_join_results").Where("job_id IN ?",[]string{cs[0].ID,cs[1].ID}).Count(&count).Error;err!=nil||count!=0{t.Fatal(count,err)}
- t.Logf("SCENARIO_REPORT scenario=child-complete-batch backend=%s children=%d measured=%d elapsed=%s completions_per_second=%.2f",backend,n,n-4,elapsed,float64(n-4)/elapsed.Seconds())
+ t.Logf("SCENARIO_REPORT scenario=child-complete-batch backend=%s children=%d measured=%d elapsed=%s completions_per_second=%.2f",backend,n,n-5,elapsed,float64(n-5)/elapsed.Seconds())
  })}
 }
 

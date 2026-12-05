@@ -143,6 +143,9 @@ var _ queue.Store = ChildStore{}
 
 func(s ChildStore) Apply(ctx context.Context,job queue.Job,change queue.Transition)error{
 	if !change.Complete{return s.Store.Apply(ctx,job,change)}
+	// Validate before injecting the internal effect so invalid caller
+	// BatchEffect flags cannot become valid merely by wrapping them.
+	if err:=change.Validate();err!=nil{return err}
 	prior:=change.Effect
 	change.Effect=func(tx queue.Transaction)error{
 		if prior!=nil{if err:=prior(tx);err!=nil{return err}}

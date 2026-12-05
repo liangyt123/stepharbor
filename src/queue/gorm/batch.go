@@ -85,8 +85,11 @@ func finishBatch(tx *gorm.DB,items []queue.ApplyItem,ids []int,errs []error,effe
 	if effect==nil{return runBatchEffects(tx,items,ids,errs)}
 	// SQL locks are acquired by primary key; orchestration decisions use the
 	// original submission order, including the stale-fence fallback.
+	if errs==nil&&len(ids)==len(items){return effect(tx,items)}
+	order:=append([]int(nil),ids...)
+	sort.Ints(order)
 	accepted:=make([]queue.ApplyItem,0,len(ids))
-	for i,item:=range items{if errs==nil||errs[i]==nil{accepted=append(accepted,item)}}
+	for _,i:=range order{if errs==nil||errs[i]==nil{accepted=append(accepted,items[i])}}
 	if len(accepted)==0{return nil}
 	return effect(tx,accepted)
 }
