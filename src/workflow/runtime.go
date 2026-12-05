@@ -56,7 +56,7 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 		if step == job.Kind {
 			return queue.Transition{}, fmt.Errorf("workflow: job kind %q is outside %q", job.Kind, p.name)
 		}
-		info := StepContext{JobID: job.ID, Subject: job.Subject, Attempt: job.Attempt, WaitKey: job.WaitKey, WaitDeadline: job.WaitUntil}
+		info := StepContext{JobID: job.ID, Subject: job.Subject, Attempt: job.Attempt, Generation: job.Generation, ReplayCount: job.ReplayCount, WaitKey: job.WaitKey, WaitDeadline: job.WaitUntil}
 		if job.WaitKey != "" {
 			if events == nil {
 				return queue.Transition{}, errors.New("workflow: waiting job requires an event store")

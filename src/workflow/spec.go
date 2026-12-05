@@ -19,6 +19,8 @@ import (
 type StepContext struct {
 	JobID, Subject string
 	Attempt        int
+	Generation     uint64
+	ReplayCount    int
 	WaitKey        string
 	WaitDeadline   time.Time
 	Event          []byte
@@ -216,6 +218,12 @@ func (p *Plan[S, R]) Execute(ctx context.Context, name string, info StepContext,
 	return Outcome[S]{}, fmt.Errorf("workflow: undeclared transition %q -> %q", name, outcome.Next)
 }
 
+// CallbackKey identifies a durable visit, not a lease attempt. A retry of
+// the same visit reuses its idempotency key; a new visit or replay does not.
+func CallbackKey(jobID, step string, generation uint64, replayCount int) string {
+	return fmt.Sprintf("%s:%s:%d:%d", jobID, step, generation, replayCount)
+}
+
 func executeAsync[S any](ctx context.Context, name string, step Step[S], info StepContext, state S) (Outcome[S], error) {
 	async := step.Async
 	key := info.WaitKey
@@ -224,7 +232,7 @@ func executeAsync[S any](ctx context.Context, name string, step Step[S], info St
 			key = async.EventKey(info, state)
 		}
 		if key == "" {
-			key = info.JobID + ":" + name
+			key = CallbackKey(info.JobID, name, info.Generation, info.ReplayCount)
 		}
 	}
 	if key == "" || len(key) > 255 {

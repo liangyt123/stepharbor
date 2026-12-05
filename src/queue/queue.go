@@ -26,6 +26,7 @@ type Job struct {
 	Payload                    []byte
 	Attempt                    int
 	ReplayCount                int
+	Generation                 uint64 // increments only on durable Next transitions
 	Fence                      uint64
 	ReadyAt                    time.Time
 	LeaseUntil                 time.Time

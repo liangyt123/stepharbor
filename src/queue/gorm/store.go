@@ -57,6 +57,7 @@ type jobRow struct {
 	Fence       uint64 `gorm:"not null;default:0"`
 	Attempt     int    `gorm:"not null;default:0"`
 	ReplayCount int    `gorm:"not null;default:0"`
+	Generation  uint64 `gorm:"not null;default:0"`
 	LastError   string `gorm:"type:text"`
 	WaitKey     string `gorm:"size:255"`
 	WaitUntil   *time.Time
@@ -323,6 +324,7 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 		switch {
 		case change.Next != "":
 			updates["kind"] = change.Next
+			updates["generation"] = gorm.Expr("generation + 1")
 			if !bytes.Equal(current.Payload, change.Payload) {
 				updates["payload"] = change.Payload
 			}
@@ -575,11 +577,11 @@ func gormTx(tx queue.Transaction) (*gorm.DB, error) {
 }
 
 func jobToRow(job queue.Job) *jobRow {
-	return &jobRow{ID: job.ID, Kind: job.Kind, Version: job.Version, Subject: job.Subject, TraceParent: job.TraceParent, TraceState: job.TraceState, Payload: job.Payload, State: "ready", ReadyAt: job.ReadyAt, ReplayCount: job.ReplayCount}
+	return &jobRow{ID: job.ID, Kind: job.Kind, Version: job.Version, Subject: job.Subject, TraceParent: job.TraceParent, TraceState: job.TraceState, Payload: job.Payload, State: "ready", ReadyAt: job.ReadyAt, ReplayCount: job.ReplayCount, Generation: job.Generation}
 }
 
 func rowToJob(row jobRow) queue.Job {
-	job := queue.Job{ID: row.ID, Kind: row.Kind, Version: row.Version, Subject: row.Subject, TraceParent: row.TraceParent, TraceState: row.TraceState, Payload: row.Payload, Attempt: row.Attempt, ReplayCount: row.ReplayCount, Fence: row.Fence, ReadyAt: row.ReadyAt, WaitKey: row.WaitKey}
+	job := queue.Job{ID: row.ID, Kind: row.Kind, Version: row.Version, Subject: row.Subject, TraceParent: row.TraceParent, TraceState: row.TraceState, Payload: row.Payload, Attempt: row.Attempt, ReplayCount: row.ReplayCount, Generation: row.Generation, Fence: row.Fence, ReadyAt: row.ReadyAt, WaitKey: row.WaitKey}
 	if row.LeaseUntil != nil {
 		job.LeaseUntil = *row.LeaseUntil
 	}

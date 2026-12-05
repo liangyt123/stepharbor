@@ -290,3 +290,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ## 纯计算步骤直接流转
 
 为无外部副作用、可从上一个持久检查点安全重放的同步步骤设置 `ReplaySafe: true`。连续两个 replay-safe 步骤可共享一次 Claim，在内存传递 typed state，不经过中间编解码或持久化。遇到未标记步骤、异步步骤、Wait、事务 Effect、Complete 或步数上限即停止。默认每次 Claim 最多执行 8 个步骤；`Spec.MaxInlineSteps: 1` 禁用，最大 64。失败或进程退出时从本次 Claim 的起始检查点重放，重试计数属于该检查点；不得将外部 API 写操作或不可重放步骤标记为 ReplaySafe。每个步骤仍需遵守 context deadline。通过 `go test -bench BenchmarkInlineSteps -benchmem ./src/workflow` 比较 handler 开销（非数据库端到端吞吐）。
+
+## 回调轮次与幂等
+
+默认 Async 回调键为 `workflow.CallbackKey(jobID, step, generation, replayCount)`。Generation 在每次持久 Next 时递增，Lease 重新领取、重试和等待唤醒不会改变；人工 Replay 增加 replayCount。相同轮次的 Start 重试使用相同键，循环重新进入步骤或人工重放使用不同键。外部服务必须使用实际传入的 key 作为幂等键和回调键。自定义 Async.EventKey 与手工 workflow.Wait 的调用方负责轮次隔离。

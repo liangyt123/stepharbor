@@ -67,6 +67,7 @@ type record struct {
 	WaitKey     string `json:"wait_key,omitempty"`
 	Attempt     int    `json:"attempt"`
 	ReplayCount int    `json:"replay_count"`
+	Generation  uint64 `json:"generation"`
 	Fence       uint64 `json:"fence"`
 }
 
@@ -74,7 +75,7 @@ func (r record) job() queue.Job {
 	job := queue.Job{
 		ID: r.ID, Kind: r.Kind, Version: r.Version, Subject: r.Subject,
 		TraceParent: r.TraceParent, TraceState: r.TraceState, Payload: r.Payload,
-		Attempt: r.Attempt, ReplayCount: r.ReplayCount, Fence: r.Fence,
+		Attempt: r.Attempt, ReplayCount: r.ReplayCount, Generation: r.Generation, Fence: r.Fence,
 		ReadyAt: time.UnixMilli(r.ReadyAt).UTC(), WaitKey: r.WaitKey,
 	}
 	if r.LeaseUntil != 0 {
@@ -207,7 +208,7 @@ func (s Store) Enqueue(ctx context.Context, tx queue.Transaction, job queue.Job)
 	r := record{
 		ID: job.ID, Kind: job.Kind, Version: job.Version, Subject: job.Subject,
 		TraceParent: job.TraceParent, TraceState: job.TraceState, Payload: job.Payload,
-		State: "ready", ReadyAt: job.ReadyAt.UnixMilli(), ReplayCount: job.ReplayCount,
+		State: "ready", ReadyAt: job.ReadyAt.UnixMilli(), ReplayCount: job.ReplayCount, Generation: job.Generation,
 	}
 	// Capture the queued payload as it exists at enqueue time.
 	r.Payload = append([]byte{}, r.Payload...)
