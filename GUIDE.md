@@ -306,3 +306,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ## 空闲自适应轮询
 
 Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取指数退避至 Poll（默认 100ms）；成功领取时恢复 PollMin。没有 Notifier 时，本地任务提交完成会立即唤醒空闲等待。可通过 PollMin 和 Poll 调节延迟与空转开销，设置相同值恢复固定轮询。仍以 Concurrency、ClaimBatch 和共享 live permit 为领取上限；这不是动态扩容或入口限流。
+
+## 阶梯负载测试
+
+设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。CI 收集 JSONL、CPU/Heap/Mutex/Block profiles。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。

@@ -95,7 +95,27 @@ jobs:
         run: |
           set -o pipefail
           go test -run '^$' -bench . -benchmem -benchtime=1s -count=3 ./src/... | tee benchmark.txt
+      - name: End-to-end Redis workflow load
+        shell: bash
+        env:
+          STEPHARBOR_LOAD_TEST: "1"
+          GOMEMLIMIT: 1GiB
+        run: |
+          set -o pipefail
+          go test -v -count=1 -run '^TestRedisWorkflowLoad
+ -timeout=3m -cpuprofile=cpu.pprof -memprofile=heap.pprof -mutexprofile=mutex.pprof -blockprofile=block.pprof ./src/queue/redis | tee load.txt
+          grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
+          cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: benchmark
-          path: benchmark.txt
+          path: |
+            benchmark.txt
+            load.txt
+            load.jsonl
+            cpu.pprof
+            heap.pprof
+            mutex.pprof
+            block.pprof
+            redis.test
