@@ -99,8 +99,10 @@ type ApplyItem struct {
 }
 
 // BatchApplier is an optional optimization. Results are in input order,
-// one error per item; successful siblings are not rolled back on failure.
-// Each transition retains Store.Apply's atomicity and fence semantics.
+// one error per item. Invalid or stale items are isolated. A shared database
+// transaction may roll back multiple items on an infrastructure error; all
+// unacknowledged items must then return errors. Each transition retains
+// Store.Apply's atomicity and fence semantics.
 type BatchApplier interface {
 	ApplyBatch(context.Context, []ApplyItem) []error
 }

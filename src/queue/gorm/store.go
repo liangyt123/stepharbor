@@ -34,6 +34,7 @@ type Store struct {
 
 var (
 	_ queue.Store            = Store{}
+	_ queue.BatchApplier     = Store{}
 	_ queue.Events           = Store{}
 	_ queue.TableScopedStore = Store{}
 	_ queue.TableInitializer = Store{}
@@ -260,22 +261,35 @@ func (s Store) Claim(ctx context.Context, kind, version string, limit int, lease
 		if err := query.Find(&rows).Error; err != nil {
 			return err
 		}
-		for _, row := range rows {
-			until := now.Add(lease)
-			result := tx.Table(t.Jobs).Where("id = ? AND fence = ? AND state = ?", row.ID, row.Fence, row.State).
-				Updates(map[string]any{"state": "running", "fence": row.Fence + 1, "attempt": row.Attempt + 1, "lease_until": until})
+		// Rows were locked by the claim query. Keep each fence predicate
+		// while updating a bounded chunk in a single statement.
+		until := now.Add(lease)
+		for start := 0; start < len(rows); start += 100 {
+			end := min(start+100, len(rows))
+			conditions := make([]string, 0, end-start)
+			args := make([]any, 0, 3*(end-start))
+			for _, row := range rows[start:end] {
+				conditions = append(conditions, "(id = ? AND fence = ? AND state = ?)")
+				args = append(args, row.ID, row.Fence, row.State)
+			}
+			result := tx.Table(t.Jobs).Where(strings.Join(conditions, " OR "), args...).
+				Updates(map[string]any{"state": "running", "fence": gorm.Expr("fence + 1"), "attempt": gorm.Expr("attempt + 1"), "lease_until": until})
 			if result.Error != nil {
 				return result.Error
 			}
-			if result.RowsAffected != 1 {
+			if result.RowsAffected != int64(end-start) {
 				return queue.ErrLeaseLost
 			}
+		}
+		jobs = make([]queue.Job, 0, len(rows))
+		for _, row := range rows {
 			row.State, row.Fence, row.Attempt, row.LeaseUntil = "running", row.Fence+1, row.Attempt+1, &until
 			jobs = append(jobs, rowToJob(row))
 		}
 		return nil
 	})
-	return jobs, err
+	if err != nil { return nil, err }
+	return jobs, nil
 }
 
 func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) error {
@@ -307,6 +321,19 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 	t, err := s.names()
 	if err != nil {
 		return err
+	}
+	if change.Wait == nil && !s.EnableOutbox {
+		// UPDATE itself locks and fences the row. No payload read is needed
+		// before a Next or Complete; effects remain in the same transaction.
+		return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			row, err := applyDirect(tx, t, job, change)
+			if err != nil { return err }
+			if row != nil {
+				if err := tx.Table(t.Results).Create(row).Error; err != nil { return err }
+			}
+			if change.Effect != nil { return change.Effect(tx) }
+			return nil
+		})
 	}
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current jobRow
