@@ -222,26 +222,37 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher) {
 }
 
 func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatcher) {
-	jobCtx, cancel := context.WithTimeout(ctx, w.cfg.Timeout)
-	defer cancel()
+	// The lease must survive handler completion and queueing for persistence.
+	// Handler and persistence each have bounded deadlines; renewal failure
+	// cancels both through their common lease context.
+	leaseCtx, cancelLease := context.WithCancel(ctx)
+	defer cancelLease()
+	jobCtx, cancelHandler := context.WithTimeout(leaseCtx, w.cfg.Timeout)
+	defer cancelHandler()
 	if w.cfg.Propagator != nil {
 		jobCtx = w.cfg.Propagator.Extract(jobCtx, tracing.Carrier{TraceParent: job.TraceParent, TraceState: job.TraceState})
 	}
 	jobCtx, endSpan := tracing.Start(jobCtx, w.cfg.Tracer, "workflow/"+job.Kind)
 	renewStop := make(chan struct{})
 	renewDone := make(chan error, 1)
-	go w.renew(jobCtx, cancel, job, renewStop, renewDone)
+	go w.renew(leaseCtx, cancelLease, job, renewStop, renewDone)
+	persisted := false
+	defer func() {
+		close(renewStop)
+		cancelLease()
+		if err := <-renewDone; err != nil && !persisted && ctx.Err() == nil {
+			w.report(fmt.Errorf("worker: renew job %s: %w", job.ID, err))
+		}
+	}()
 
 	started := time.Now()
 	transition, runErr := w.cfg.Handler(jobCtx, job)
+	if runErr == nil {
+		runErr = jobCtx.Err()
+	}
 	endSpan(runErr)
-	close(renewStop)
-	renewErr := <-renewDone
-	if ctx.Err() != nil {
-		return
-	} // Leave the lease for recovery on shutdown.
-	if renewErr != nil {
-		w.report(fmt.Errorf("worker: renew job %s: %w", job.ID, renewErr))
+	cancelHandler()
+	if leaseCtx.Err() != nil {
 		return
 	}
 	if runErr == nil {
@@ -250,33 +261,36 @@ func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatch
 	if w.cfg.Observe != nil {
 		w.cfg.Observe(Observation{Kind: job.Kind, Duration: time.Since(started), Err: runErr})
 	}
-	if runErr != nil {
-		decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
+	persistCtx, cancelPersist := context.WithTimeout(leaseCtx, w.cfg.Timeout)
+	defer cancelPersist()
+	// Park CPU while waiting for the store, but keep the live permit until
+	// persistence completes. An acknowledged commit is authoritative even
+	// if a concurrent renewal observes its now-stale fence.
+	commit := func() error {
 		var err error
-		if decision.Fail {
-			err = w.cfg.Store.Fail(ctx, job, runErr)
+		if runErr != nil {
+			decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
+			if decision.Fail {
+				err = w.cfg.Store.Fail(persistCtx, job, runErr)
+			} else {
+				err = w.cfg.Store.Retry(persistCtx, job, decision.RetryAt, runErr)
+			}
+		} else if applier != nil && transition.Effect == nil {
+			err = applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
 		} else {
-			err = w.cfg.Store.Retry(ctx, job, decision.RetryAt, runErr)
+			err = w.cfg.Store.Apply(persistCtx, job, transition)
 		}
-		if err != nil {
-			w.report(fmt.Errorf("worker: persist job %s failure: %w", job.ID, err))
-		}
-		return
+		persisted = err == nil
+		return err
 	}
-	apply := func() error {
-		if applier != nil && transition.Effect == nil {
-			return applier.submit(ctx, queue.ApplyItem{Job: job, Transition: transition})
-		}
-		return w.cfg.Store.Apply(ctx, job, transition)
-	}
-	var applyErr error
+	var err error
 	if park := scheduler.Wait(ctx, scheduler.PhaseDatabase); park != nil {
-		applyErr = park(apply)
+		err = park(commit)
 	} else {
-		applyErr = apply()
+		err = commit()
 	}
-	if err := applyErr; err != nil {
-		w.report(fmt.Errorf("worker: apply job %s transition: %w", job.ID, err))
+	if err != nil && !persisted && ctx.Err() == nil {
+		w.report(fmt.Errorf("worker: persist job %s: %w", job.ID, err))
 	}
 }
 
@@ -293,7 +307,7 @@ func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job qu
 			done <- nil
 			return
 		case <-ticker.C:
-			renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interval)
+			renewCtx, cancel := context.WithTimeout(ctx, interval)
 			err := w.cfg.Store.Renew(renewCtx, job, w.cfg.Lease)
 			cancel()
 			if err != nil {
