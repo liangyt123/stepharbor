@@ -54,12 +54,12 @@ flowchart TD
   A["Revision and test matrix"] --> B["Unit stage"]
   B --> C["Parallel runner executions"]
   C --> D["Durable join and evidence"]
-  D -->|Confirmed infrastructure failure /| C
-  D -->|Assertion or unresolved /| F["Block release"]
-  D -->|All pass /| E["Integration stage"]
+  D -->|Confirmed infrastructure failure| C
+  D -->|Assertion or unresolved| F["Block release"]
+  D -->|All pass| E["Integration stage"]
   E --> G["Parallel executions and gate"]
-  G -->|All pass /| H["Report and release allowed"]
-  G -->|Not pass /| F
+  G -->|All pass| H["Report and release allowed"]
+  G -->|Not pass| F
 ```
 
 - `platform.go`: matrix expansion, stage gating, selective retry, Executor
@@ -67,3 +67,7 @@ flowchart TD
 - `platform_test.go`: four-backend HTTP fixture integration, replay of a
   completed remote call, seven green attempts and four blocked attempts,
   plus queued-execution callback/timeout unit checks.
+
+The HTTP fixture runs a real parser assertion but simulates the environment labels and infrastructure outages. Its execution ledger is in memory. Production runners require durable idempotency, isolation, authenticated callbacks and an explicit timeout/cancellation protocol. A callback is only a wake-up signal; Inspect determines execution status. No real Go Test, Pytest, Playwright, container or deployment process is launched.
+
+[CI run 47534958843](https://github.com/liangyt123/stepharbor/actions/runs/47534958843) verified both scenarios on all four backends at commit `e1f4b80`.

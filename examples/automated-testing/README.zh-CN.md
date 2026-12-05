@@ -40,3 +40,5 @@ go test -v ./examples/automated-testing
 ## 能力边界
 
 示例实际校验整数解析，基础设施故障为模拟。不会执行任意命令、自动发现仓库测试、启动浏览器或真正发布。生产执行器可通过 Check 接入白名单隔离服务；超时或未完成的搜索不得作为发布许可。
+
+[CI 47534958843](https://github.com/liangyt123/stepharbor/actions/runs/47534958843) 在提交 e1f4b80 上验证了两种场景及四种后端。

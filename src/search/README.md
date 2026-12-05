@@ -1,5 +1,7 @@
 # Durable iterative search
 
+[简体中文](README.zh-CN.md)
+
 Search composes a caller's typed Generate / Update / Stop strategy with an
 existing child workflow. It reuses the ordinary workflow worker and durable
 Spawn/WaitAll/Join. No scheduler, storage or ranking implementation is added.

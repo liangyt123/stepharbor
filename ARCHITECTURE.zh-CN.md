@@ -10,7 +10,7 @@
 flowchart TB
   subgraph APP["应用策略"]
     A["推荐"]
-    B["研究与测试"]
+    B["研究、智能体与测试"]
     C["数据与服务"]
   end
   subgraph COMP["通用计算组合"]
@@ -22,14 +22,14 @@ flowchart TB
     S --> O
   end
   subgraph RUN["统一运行时"]
-    W["workflow.Spec and Plan"]
+    W["workflow.Spec 与 Plan"]
     WK["worker + recovery"]
     P["Auto / Latency / Throughput"]
     SC["scheduler + resource"]
     OP["operation + batch"]
     W --> WK --> P
     WK --> SC
-    W -. optional .-> OP
+    W -. 可选 .-> OP
     OP --> SC
   end
   subgraph DATA["持久化"]
@@ -105,7 +105,7 @@ sequenceDiagram
   P->>Q: 下一检查点或完成
 ```
 
-Group ID 由父任务 ID、代次和重放次数生成。WaitAll 等待全部终态；其余三种策略固化提前决策。Results 仍需全部终态。显式 ReleaseGroup 要求父任务完成及直接子任务全部终态。取消不递归，超时不自动取消。
+Group ID 由父任务 ID、代次和重放次数生成。WaitAll 等待全部终态；WaitAny、WaitFirstSuccess、WaitQuorum 固化提前决策。Results 仍需全部终态。显式 ReleaseGroup 要求父任务完成及直接子任务全部终态。取消不递归，超时不自动取消。
 
 ## 多轮搜索
 

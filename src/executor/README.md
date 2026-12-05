@@ -1,5 +1,7 @@
 # Executor and artifact boundaries
 
+[简体中文](README.zh-CN.md)
+
 An Executor submits, inspects and requests cancellation of a service-defined
 operation. The HTTP adapter uses PUT /executions/{id} (JSON Spec),
 GET /executions/{id}, and DELETE /executions/{id}, returning JSON Status.

@@ -1,5 +1,7 @@
 # Durable cumulative budget
 
+[简体中文](README.zh-CN.md)
+
 Use this optional package when an agent must bound token counts, money
 (in integer micro-units of a caller-selected currency), experiments or
 compute milliseconds across concurrent workers. The scheduler controls

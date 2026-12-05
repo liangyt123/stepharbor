@@ -159,7 +159,7 @@ Async steps submit external work, persist a wait and resume on an event or timeo
 	Name: "review", Next: []string{"rank"},
 	Async: &workflow.Async[State]{
 		Start: func(ctx context.Context, step workflow.StepContext, state State, key string) error {
-			// 将 key 作为外部请求的幂等键。
+			// Use key as the external request's idempotency key.
 			return submitReview(ctx, state, key)
 		},
 		OnEvent: func(ctx context.Context, step workflow.StepContext, state State, event []byte) (workflow.Outcome[State], error) {
