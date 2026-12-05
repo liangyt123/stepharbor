@@ -26,7 +26,7 @@ func TestSQLChildContinuation(t *testing.T){
   p,err:=base.Claim(ctx,"parent","1",1,time.Minute);must(err);if len(p)!=1{t.Fatal(len(p))}
   group:=NewGroup("parent",0,0,time.Now().Add(time.Minute))
   ready:=child.ReadySignal()
-  must(base.Apply(ctx,p[0],queue.Transition{Wait:group.Wait(),Effect:SpawnEffect(store,group,[]queue.Job{job(group.ChildID(0),"child.a"),job(group.ChildID(1),"child.a")})}))
+  must(base.Apply(ctx,p[0],queue.Transition{Wait:group.Wait(),KeepPayload:true,Effect:SpawnEffect(store,group,[]queue.Job{job(group.ChildID(0),"child.a"),job(group.ChildID(1),"child.a")})}))
   select{case <-ready:default:t.Fatal("missing ready notification")}
   exists,err:=child.HasReady(ctx,"child.a","1");must(err);if !exists{t.Fatal("missing ready child")}
   jobs,err:=child.Claim(ctx,"child.a","1",2,time.Minute);must(err);if len(jobs)!=2{t.Fatal(len(jobs))}
