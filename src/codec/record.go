@@ -41,8 +41,8 @@ type RecordOptions struct {
 }
 
 const (
-	headerSize = 10
-	maxRecordSize = 64 << 20
+	headerSize       = 10
+	maxRecordSize    = 64 << 20
 	defaultThreshold = 1024
 )
 

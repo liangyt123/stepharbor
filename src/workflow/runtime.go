@@ -22,7 +22,9 @@ func (p *Plan[S, R]) Enqueue(ctx context.Context, store queue.Store, tx queue.Tr
 		return errors.New("workflow: store and transaction are required")
 	}
 	job, err := p.NewJob(ctx, id, subject, state, readyAt)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	return store.Enqueue(ctx, tx, job)
 }
 
@@ -56,21 +58,21 @@ func (p *Plan[S, R]) LoadResult(ctx context.Context, store queue.ResultReader, j
 // Handler adapts the typed graph to the generic durable worker. Async plans
 // require a durable event inbox from the same store transaction domain.
 func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
-	return p.handler(events,nil)
+	return p.handler(events, nil)
 }
 
 // A single-use candidate scoped to one worker continuation window. It is
 // only consumed by a matching durable successor; there is no global cache.
 type localState[S any] struct {
-	valid bool
-	id,kind,version string
-	generation uint64
-	replay int
-	payload []byte
-	state S
+	valid             bool
+	id, kind, version string
+	generation        uint64
+	replay            int
+	payload           []byte
+	state             S
 }
 
-func(p *Plan[S,R]) handler(events queue.Events, cached *localState[S]) (worker.Handler,error) {
+func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker.Handler, error) {
 	needsEvents := false
 	for _, step := range p.steps {
 		needsEvents = needsEvents || step.Async != nil
@@ -85,8 +87,8 @@ func(p *Plan[S,R]) handler(events queue.Events, cached *localState[S]) (worker.H
 			if cached.valid && job.ID == cached.id && job.Kind == cached.kind &&
 				job.Version == cached.version && job.Generation == cached.generation &&
 				job.ReplayCount == cached.replay && job.WaitKey == "" &&
-				job.Attempt == 1 && bytes.Equal(job.Payload,cached.payload) {
-				state,reused = cached.state,true
+				job.Attempt == 1 && bytes.Equal(job.Payload, cached.payload) {
+				state, reused = cached.state, true
 			}
 			// Consume exactly once; failures cannot reuse a mutated candidate.
 			*cached = localState[S]{}
@@ -112,7 +114,7 @@ func(p *Plan[S,R]) handler(events queue.Events, cached *localState[S]) (worker.H
 			case errors.Is(err, queue.ErrEventExpired), !usesStoreClock && errors.Is(err, queue.ErrEventPending) && !time.Now().Before(job.WaitUntil):
 				info.TimedOut = true
 			case errors.Is(err, queue.ErrEventPending):
-				return queue.Transition{Wait: &queue.Wait{Key: job.WaitKey, Deadline: job.WaitUntil}, Payload: job.Payload, KeepPayload:true}, nil
+				return queue.Transition{Wait: &queue.Wait{Key: job.WaitKey, Deadline: job.WaitUntil}, Payload: job.Payload, KeepPayload: true}, nil
 			default:
 				return queue.Transition{}, err
 			}
@@ -147,7 +149,7 @@ func(p *Plan[S,R]) handler(events queue.Events, cached *localState[S]) (worker.H
 			}
 			step, state = outcome.Next, outcome.State
 		}
-		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect, BatchEffect:outcome.BatchEffect, GroupedEffect:outcome.GroupedEffect, Spawn:outcome.Spawn}
+		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect, BatchEffect: outcome.BatchEffect, GroupedEffect: outcome.GroupedEffect, Spawn: outcome.Spawn}
 		if outcome.Next != "" {
 			transition.Next = p.Kind(outcome.Next)
 		}
@@ -172,8 +174,8 @@ func(p *Plan[S,R]) handler(events queue.Events, cached *localState[S]) (worker.H
 		// effects may mutate captured references after serialization.
 		if cached != nil && transition.Next != "" && transition.Effect == nil &&
 			info.WaitKey == "" && p.steps[step].Async == nil && p.steps[outcome.Next].Async == nil {
-			*cached = localState[S]{valid:true,id:job.ID,kind:transition.Next,version:job.Version,
-				generation:job.Generation+1,replay:job.ReplayCount,payload:transition.Payload,state:outcome.State}
+			*cached = localState[S]{valid: true, id: job.ID, kind: transition.Next, version: job.Version,
+				generation: job.Generation + 1, replay: job.ReplayCount, payload: transition.Payload, state: outcome.State}
 		}
 		return transition, nil
 	}, nil
@@ -189,8 +191,10 @@ func (p *Plan[S, R]) NewWorker(store queue.Store, events queue.Events, config wo
 	config.Store, config.Kind, config.Version, config.Handler = store, p.name+".*", p.version, handler
 	if p.reuseLocalState {
 		config.LocalHandler = func() worker.Handler {
-			local,err:=p.handler(events,&localState[S]{})
-			if err!=nil{return nil} // already validated by Handler above
+			local, err := p.handler(events, &localState[S]{})
+			if err != nil {
+				return nil
+			} // already validated by Handler above
 			return local
 		}
 	}

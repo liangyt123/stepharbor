@@ -9,10 +9,10 @@ import (
 )
 
 var (
-	ErrLeaseLost    = errors.New("queue: lease lost")
-	ErrNoJobs       = errors.New("queue: no jobs ready")
-	ErrEventPending = errors.New("queue: event pending")
-	ErrEventExpired = errors.New("queue: event deadline passed")
+	ErrLeaseLost     = errors.New("queue: lease lost")
+	ErrNoJobs        = errors.New("queue: no jobs ready")
+	ErrEventPending  = errors.New("queue: event pending")
+	ErrEventExpired  = errors.New("queue: event deadline passed")
 	ErrResultPending = errors.New("queue: result not available")
 )
 
@@ -46,43 +46,54 @@ type Wait struct {
 // Spawn is an optional structured effect, committed with a Wait transition.
 // Adapters without dynamic orchestration must reject it, never ignore it.
 type JoinPolicy uint8
+
 const (
 	WaitAll JoinPolicy = iota
 	WaitAny
 	WaitFirstSuccess
 	WaitQuorum
 )
+
 // JoinThreshold validates the policy and returns the required success
 // count for success-based policies. Zero is valid only for non-quorum.
-func JoinThreshold(policy JoinPolicy, quorum, count int)(int,error){
-	if count<1||count>1000{return 0,errors.New("queue: invalid child count")}
-	switch policy {
-	case WaitAll,WaitAny:
-		if quorum==0{return 0,nil}
-	case WaitFirstSuccess:
-		if quorum==0{return 1,nil}
-	case WaitQuorum:
-		if quorum>=1&&quorum<=count{return quorum,nil}
+func JoinThreshold(policy JoinPolicy, quorum, count int) (int, error) {
+	if count < 1 || count > 1000 {
+		return 0, errors.New("queue: invalid child count")
 	}
-	return 0,errors.New("queue: invalid join policy")
+	switch policy {
+	case WaitAll, WaitAny:
+		if quorum == 0 {
+			return 0, nil
+		}
+	case WaitFirstSuccess:
+		if quorum == 0 {
+			return 1, nil
+		}
+	case WaitQuorum:
+		if quorum >= 1 && quorum <= count {
+			return quorum, nil
+		}
+	}
+	return 0, errors.New("queue: invalid join policy")
 }
+
 type Spawn struct {
-	Policy JoinPolicy
-	Quorum int
-	GroupID string
+	Policy   JoinPolicy
+	Quorum   int
+	GroupID  string
 	Children []Job
 }
 type ChildReceipt struct {
-	ID string
-	Index int
-	Failed bool
+	ID        string
+	Index     int
+	Failed    bool
 	Cancelled bool
-	Error string
-	Payload []byte
+	Error     string
+	Payload   []byte
 }
 
 type Transition struct {
-	Spawn *Spawn
+	Spawn    *Spawn
 	Next     string
 	Complete bool
 	Wait     *Wait
@@ -91,17 +102,21 @@ type Transition struct {
 	// must still contain the original immutable checkpoint for legacy adapters
 	// and local continuation. Never set this on a changed state.
 	KeepPayload bool
-	Result   []byte
-	Effect   func(Transaction) error
+	Result      []byte
+	Effect      func(Transaction) error
 	// BatchEffect opts independent database-only effects into a shared
 	// transaction. Any effect error rolls back the entire eligible chunk.
-	BatchEffect bool
+	BatchEffect   bool
 	GroupedEffect *GroupedEffect // optional typed bulk operation; Effect is the single-item fallback
 }
 
 func (t Transition) Validate() error {
-	if t.GroupedEffect != nil && (!t.BatchEffect || t.GroupedEffect.group == nil) { return errors.New("queue: invalid grouped effect") }
-	if t.BatchEffect && (t.Effect == nil || t.Wait != nil) { return errors.New("queue: batch effect requires a Next or Complete effect") }
+	if t.GroupedEffect != nil && (!t.BatchEffect || t.GroupedEffect.group == nil) {
+		return errors.New("queue: invalid grouped effect")
+	}
+	if t.BatchEffect && (t.Effect == nil || t.Wait != nil) {
+		return errors.New("queue: batch effect requires a Next or Complete effect")
+	}
 	choices := 0
 	if t.Next != "" {
 		choices++
@@ -118,7 +133,11 @@ func (t Transition) Validate() error {
 	if t.Spawn != nil && (t.Wait == nil || t.Effect != nil || len(t.Spawn.Children) == 0 || len(t.Spawn.Children) > 1000 || t.Wait.Key != "join:"+t.Spawn.GroupID) {
 		return errors.New("queue: spawn requires a matching wait, 1 to 1000 children and no effect")
 	}
-	if t.Spawn != nil {if _,err:=JoinThreshold(t.Spawn.Policy,t.Spawn.Quorum,len(t.Spawn.Children));err!=nil{return err}}
+	if t.Spawn != nil {
+		if _, err := JoinThreshold(t.Spawn.Policy, t.Spawn.Quorum, len(t.Spawn.Children)); err != nil {
+			return err
+		}
+	}
 	if choices != 1 {
 		return errors.New("queue: transition must select exactly one of next, complete, or wait")
 	}
@@ -153,7 +172,7 @@ type Store interface {
 // was visible at the probe instant, not that a future claim cannot succeed.
 // Workers must retain bounded polling and ordinary fenced Claim semantics.
 type ReadyProbe interface {
-	HasReady(context.Context,string,string)(bool,error)
+	HasReady(context.Context, string, string) (bool, error)
 }
 
 // BatchEnqueuer stages multiple jobs in the caller's transaction. The

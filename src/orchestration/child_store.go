@@ -1,11 +1,11 @@
 package orchestration
 
 import (
- "context"
- "errors"
- "time"
+	"context"
+	"errors"
+	"time"
 
- "stepharbor/src/queue"
+	"stepharbor/src/queue"
 )
 
 // Deliberate allowlist of base capabilities shared by child adapters.
@@ -13,28 +13,32 @@ import (
 // Do not embed the concrete adapter: future optional write methods could
 // otherwise bypass terminal join accounting.
 type childQueue interface {
- queue.Store
- queue.BatchRenewer
- queue.ReadySource
- queue.ResultSource
- queue.ResultReader
- queue.Events
- Failed(context.Context,string,string,string,int)([]queue.Job,error)
+	queue.Store
+	queue.BatchRenewer
+	queue.ReadySource
+	queue.ResultSource
+	queue.ResultReader
+	queue.Events
+	Failed(context.Context, string, string, string, int) ([]queue.Job, error)
 }
 
-var ErrChildReplay=errors.New("orchestration: terminal child replay requires a new group")
+var ErrChildReplay = errors.New("orchestration: terminal child replay requires a new group")
 
 // Terminal receipt history is immutable. A replay creates a new group.
-func(s ChildStore) ReplayFailed(context.Context,string,string,string,time.Time)error{return ErrChildReplay}
-func(s RedisChildStore) ReplayFailed(context.Context,string,string,string,time.Time)error{return ErrChildReplay}
+func (s ChildStore) ReplayFailed(context.Context, string, string, string, time.Time) error {
+	return ErrChildReplay
+}
+func (s RedisChildStore) ReplayFailed(context.Context, string, string, string, time.Time) error {
+	return ErrChildReplay
+}
 
 var (
- _ queue.RecoveryStore=ChildStore{}
- _ queue.RecoveryStore=RedisChildStore{}
- _ queue.BatchRenewer=ChildStore{}
- _ queue.BatchRenewer=RedisChildStore{}
- _ queue.ReadySource=ChildStore{}
- _ queue.ReadySource=RedisChildStore{}
- _ queue.ResultSource=ChildStore{}
- _ queue.ResultSource=RedisChildStore{}
+	_ queue.RecoveryStore = ChildStore{}
+	_ queue.RecoveryStore = RedisChildStore{}
+	_ queue.BatchRenewer  = ChildStore{}
+	_ queue.BatchRenewer  = RedisChildStore{}
+	_ queue.ReadySource   = ChildStore{}
+	_ queue.ReadySource   = RedisChildStore{}
+	_ queue.ResultSource  = ChildStore{}
+	_ queue.ResultSource  = RedisChildStore{}
 )

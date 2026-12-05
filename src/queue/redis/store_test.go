@@ -127,14 +127,18 @@ func TestStoreIntegration(t *testing.T) {
 	must(store.Renew(ctx, leaseHolder, time.Second))
 	stored, err = client.HGet(ctx, store.root()+":payloads", first.ID).Bytes()
 	must(err)
-	if string(stored) != string(first.Payload) { t.Fatal("renew changed checkpoint") }
+	if string(stored) != string(first.Payload) {
+		t.Fatal("renew changed checkpoint")
+	}
 	must(emit(first.ID, "yes"))
 	must(store.Transact(ctx, func(tx queue.Transaction) error {
 		return store.EmitEvent(ctx, tx, first.ID, "binary", []byte{0, 255, 128, 10})
 	}))
 	binaryEvent, err := store.Event(ctx, first.ID, "binary", time.Now().Add(time.Second))
 	must(err)
-	if string(binaryEvent) != string([]byte{0, 255, 128, 10}) { t.Fatal("binary callback corrupted") }
+	if string(binaryEvent) != string([]byte{0, 255, 128, 10}) {
+		t.Fatal("binary callback corrupted")
+	}
 	wait := time.Now().Add(time.Second)
 	must(store.Apply(ctx, leaseHolder, queue.Transition{Wait: &queue.Wait{Key: "approval", Deadline: wait}}))
 	resumed := one(claim("demo.*", "1", time.Second))
@@ -149,7 +153,9 @@ func TestStoreIntegration(t *testing.T) {
 	}
 	storedResult, err := client.HGet(ctx, store.root()+":results", resumed.ID).Result()
 	must(err)
-	if storedResult != `"approved"` { t.Fatal("result is not native bytes") }
+	if storedResult != `"approved"` {
+		t.Fatal("result is not native bytes")
+	}
 	var result string
 	must(store.LoadResult(ctx, resumed.ID, &result))
 	if result != "approved" {
