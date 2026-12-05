@@ -92,6 +92,16 @@ type Store interface {
 	Fail(context.Context, Job, error) error
 }
 
+// ContinuationStore optionally commits a durable Next checkpoint and leases
+// it to the same worker in one operation. Advance must fence the old lease,
+// reset the attempt for the next step and atomically commit any Effect.
+// SupportsContinuation must be false when dispatch side effects (e.g. outbox)
+// would be bypassed. A returned job is valid only after acknowledged commit.
+type ContinuationStore interface {
+	SupportsContinuation() bool
+	Advance(context.Context, Job, Transition, time.Duration) (Job, error)
+}
+
 // ApplyItem represents one independently fenced transition.
 type ApplyItem struct {
 	Job        Job

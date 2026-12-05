@@ -324,3 +324,16 @@ transaction. Stale fences and invalid items are reported independently. A SQL
 statement or commit error may affect the whole shared transaction; every
 unacknowledged item is returned as an error, not retried blindly.
 Set worker.Config.ApplyBatch=1 to disable coalescing.
+
+## Durable local continuation
+
+On SQL stores without outbox, a worker may commit a Next checkpoint and
+immediately execute it under the same live permit, eliminating the subsequent
+Claim round trip. Each checkpoint remains durable; any Effect is still
+committed atomically. A new fence invalidates stale workers, attempt resets
+for the next step, and generation increases once. The default local execution
+window is four steps; set MaxLocalSteps=1 to disable. Wait, Complete, retries,
+foreign worker kinds and the end of a window use the ordinary queue path.
+Outbox-enabled stores and adapters without ContinuationStore retain their
+existing dispatch behavior. This is distinct from replay-safe Step Fusion:
+local continuation keeps every checkpoint and does not replay completed effects.

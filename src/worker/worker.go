@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,6 +35,7 @@ type Config struct {
 	ClaimBatch  int
 	ApplyBatch  int // zero selects up to 16 if the store supports batching
 	ApplyDelay  time.Duration // zero selects 500 microseconds
+	MaxLocalSteps int // zero selects 4; one disables durable continuation
 	Lease       time.Duration
 	Timeout     time.Duration
 	Poll        time.Duration // maximum idle polling delay
@@ -95,6 +97,10 @@ func New(cfg Config) (*Worker, error) {
 	}
 	if cfg.ApplyBatch < 1 || cfg.ApplyBatch > cfg.Concurrency || cfg.ApplyDelay < 0 || cfg.ApplyDelay > cfg.Lease/10 {
 		return nil, errors.New("worker: invalid apply batch limits")
+	}
+	if cfg.MaxLocalSteps == 0 { cfg.MaxLocalSteps = 4 }
+	if cfg.MaxLocalSteps < 1 || cfg.MaxLocalSteps > 64 {
+		return nil, errors.New("worker: invalid local continuation limit")
 	}
 	cfg.Recovery = cfg.Recovery.Normalized()
 	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.ClaimBatch < 1 || cfg.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
@@ -221,7 +227,33 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher) {
 	}
 }
 
+// process keeps a bounded execution window under one live permit. Each
+// successful Advance is still a durable checkpoint, so a crash resumes the
+// next step, not the entire window. Yield after MaxLocalSteps for fairness.
 func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatcher) {
+	store, ok := w.cfg.Store.(queue.ContinuationStore)
+	if !ok || w.cfg.Outbox != nil || !store.SupportsContinuation() {
+		store = nil
+	}
+	for step := 1; ; step++ {
+		if ctx.Err() != nil { return }
+		if step > 1 && !time.Now().Before(job.LeaseUntil) { return }
+		var advance queue.ContinuationStore
+		if step < w.cfg.MaxLocalSteps { advance = store }
+		next := w.processStep(ctx, job, applier, advance)
+		if next == nil { return }
+		job = *next
+	}
+}
+
+func (w *Worker) acceptsKind(kind string) bool {
+	if prefix, wildcard := strings.CutSuffix(w.cfg.Kind, ".*"); wildcard {
+		return strings.HasPrefix(kind, prefix+".")
+	}
+	return w.cfg.Kind == kind
+}
+
+func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyBatcher, advance queue.ContinuationStore) (next *queue.Job) {
 	// The lease must survive handler completion and queueing for persistence.
 	// Handler and persistence each have bounded deadlines; renewal failure
 	// cancels both through their common lease context.
@@ -275,6 +307,10 @@ func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatch
 			} else {
 				err = w.cfg.Store.Retry(persistCtx, job, decision.RetryAt, runErr)
 			}
+		} else if advance != nil && transition.Next != "" && w.acceptsKind(transition.Next) {
+			var leased queue.Job
+			leased, err = advance.Advance(persistCtx, job, transition, w.cfg.Lease)
+			if err == nil { next = &leased }
 		} else if applier != nil && transition.Effect == nil {
 			err = applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
 		} else {
@@ -292,6 +328,7 @@ func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatch
 	if err != nil && !persisted && ctx.Err() == nil {
 		w.report(fmt.Errorf("worker: persist job %s: %w", job.ID, err))
 	}
+	return next
 }
 
 func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job queue.Job, stop <-chan struct{}, done chan<- error) {

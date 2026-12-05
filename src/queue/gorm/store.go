@@ -35,6 +35,7 @@ type Store struct {
 var (
 	_ queue.Store            = Store{}
 	_ queue.BatchApplier     = Store{}
+	_ queue.ContinuationStore = Store{}
 	_ queue.Events           = Store{}
 	_ queue.TableScopedStore = Store{}
 	_ queue.TableInitializer = Store{}
