@@ -204,6 +204,7 @@ jobs:
           set -o pipefail
           go test -v -count=1 -timeout=4m -run "^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$/^${BACKEND}$" ./examples/... | tee scenario-load.txt
           grep 'SCENARIO_REPORT ' scenario-load.txt >> "$GITHUB_STEP_SUMMARY"
+          grep 'PERSISTENCE_REPORT ' scenario-load.txt >> "$GITHUB_STEP_SUMMARY" || true
       - name: Business scenario race checks
         shell: bash
         env:

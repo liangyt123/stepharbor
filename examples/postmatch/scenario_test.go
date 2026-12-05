@@ -24,6 +24,7 @@ import (
 func TestPostmatchSQLScenario(t *testing.T) {
 	for _,backend:=range []string{"sqlite","postgres","mysql"}{
 		t.Run(backend,func(t *testing.T){
+			persistence:=scenariotest.TrackPersistence(t,"postmatch",backend)
 			db:=scenariotest.Open(t,backend,&post{},&interaction{},&personaRow{},&memoryRow{},"postmatch_v2_jobs","postmatch_v2_events","postmatch_v2_results")
 			ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second)
 			defer cancel()
@@ -63,7 +64,7 @@ func TestPostmatchSQLScenario(t *testing.T) {
 			server.Config.Handler=newRouter(db,store,plan,app,map[string]*metrics.Duration{})
 			server.Start()
 			defer server.Close()
-			w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:8,ClaimBatch:8,Poll:5*time.Millisecond,Resources:app.Resources(),OnError:func(err error){t.Error(err)}})
+			w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:8,ObservePersistence:persistence,ClaimBatch:8,Poll:5*time.Millisecond,Resources:app.Resources(),OnError:func(err error){t.Error(err)}})
 			if err!=nil{t.Fatal(err)}
 			done:=make(chan struct{})
 			go func(){defer close(done);w.Run(ctx)}()

@@ -60,6 +60,7 @@ func agentFixture(t *testing.T,backend string)(agentStore,Tool,func()int64){
 func TestAgentHarnessScenario(t *testing.T){
 	for _,backend:=range []string{"sqlite","postgres","mysql","redis"}{
 		t.Run(backend,func(t *testing.T){
+			persistence:=scenariotest.TrackPersistence(t,"agent-harness",backend)
 			store,tool,count:=agentFixture(t,backend)
 			ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel()
 			rt:=&retryTool{Tool:tool}
@@ -78,7 +79,7 @@ func TestAgentHarnessScenario(t *testing.T){
 			if err!=nil{t.Fatal(err)}
 			startWorker:=func()func(){
 				runCtx,stop:=context.WithCancel(ctx)
-				w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:8,Poll:100*time.Millisecond,
+				w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:8,ObservePersistence:persistence,Poll:100*time.Millisecond,
 					Recovery:recovery.Policy{MaxAttempts:4,BaseDelay:5*time.Millisecond,MaxDelay:20*time.Millisecond},
 					OnError:func(err error){t.Error(err)}})
 				if err!=nil{t.Fatal(err)}

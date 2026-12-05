@@ -51,7 +51,7 @@ for spec in 'activity-task:TestActivitySQLScenario' 'voice-room:TestVoiceRoomSQL
     if [[ -s "$target/heap.pprof" ]]; then
       if ! go tool pprof -top -nodecount=20 -sample_index=inuse_space "$binary" "$target/heap.pprof" > "$target/heap-inuse-top.txt"; then failed=1; fi
     fi
-    grep -E 'SCENARIO_REPORT|SQL_PROFILE|SQL_HOTSPOT|SQL_SERVER_COUNTERS|SQL_WAIT_SAMPLES' "$target/load.txt" > "$target/metrics.txt" || true
+    grep -E 'SCENARIO_REPORT|PERSISTENCE_REPORT|SQL_PROFILE|SQL_HOTSPOT|SQL_SERVER_COUNTERS|SQL_WAIT_SAMPLES' "$target/load.txt" > "$target/metrics.txt" || true
   done
 done
 exit "$failed"

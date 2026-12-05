@@ -29,6 +29,7 @@ func execFixed(tx *gorm.DB,query string,args ...any)(rows int64,err error){
 	sqlText:=stmt.SQL.String()
 	result,err:=tx.Statement.ConnPool.ExecContext(ctx,sqlText,stmt.Vars...)
 	if err==nil{rows,err=result.RowsAffected()}
+	if err!=nil&&tx.TranslateError{if translator,ok:=tx.Dialector.(interface{Translate(error)error});ok{err=translator.Translate(err)}}
 	tx.Logger.Trace(ctx,begin,func()(string,int64){
 		query,vars:=sqlText,stmt.Vars
 		if filter,ok:=tx.Logger.(interface{ParamsFilter(context.Context,string,...interface{})(string,[]interface{})});ok{
