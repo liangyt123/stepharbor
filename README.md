@@ -8,6 +8,7 @@ Define workflow state and permitted transitions in `workflow.Spec`. Run the grap
 
 | Example | What it demonstrates |
 | --- | --- |
+| [Agent Harness](examples/agent-harness/README.md) | Durable model/tool loop, human approval, retry and idempotent tool receipts |
 | [Quickstart](examples/quickstart) | A typed workflow with branches and no external services |
 | [Durable review](examples/durable-review/README.md) | Worker restart and HTTP callback resumption with SQLite or Redis |
 | [Room recommendation](examples/room-recommendation) | Rank rooms by catalog popularity, then rerank using live seats and latency |

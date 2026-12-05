@@ -1,0 +1,31 @@
+# AI Agent Harness
+
+A small durable model/tool loop. The model proposes actions, but the harness
+enforces a whitelist, turn budget and human approval before publishing.
+The mock tool's durable receipt is its entire side effect; real tools must
+implement their own idempotency contract. No API key or live model required.
+
+Open two terminals from the repository root (Go 1.24+, CGO for SQLite):
+
+```sh
+go run ./examples/agent-harness serve
+```
+
+```sh
+go run ./examples/agent-harness enqueue demo-1 "Research Go worker scheduling"
+# Copy the approval key printed by serve.
+go run ./examples/agent-harness approve demo-1 <KEY> yes
+go run ./examples/agent-harness result demo-1
+```
+
+Stop/restart serve with the same AGENT_DB file to resume. Use a fresh ID for
+each new task. The CLI is a local trusted operator interface, not a public
+authenticated service. The example uses SQLite; the tests exercise SQLite,
+PostgreSQL, MySQL and Redis. Implement Model and Tool to connect a real
+provider; never execute arbitrary model-generated commands as tools.
+The turn limit is not a token or spending limit.
+
+```sh
+go test -v -run TestAgentHarnessScenario ./examples/agent-harness
+STEPHARBOR_SCENARIO_LOAD=1 go test -v -run TestAgentHarnessScenario ./examples/agent-harness
+```

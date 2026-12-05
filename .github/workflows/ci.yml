@@ -63,13 +63,13 @@ jobs:
         run: go test -count=1 -coverprofile=coverage.out -timeout=5m ./...
       - name: Race tests
         run: go test -race -count=1 -timeout=8m ./...
-      - name: Example SQL scenario load
+      - name: Example business scenario load
         shell: bash
         env:
           STEPHARBOR_SCENARIO_LOAD: "1"
         run: |
           set -o pipefail
-          go test -v -count=1 -timeout=5m -run 'Test(VoiceRoom|Activity|Postmatch)SQLScenario' ./examples/... | tee scenario-load.txt
+          go test -v -count=1 -timeout=5m -run 'Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario' ./examples/... | tee scenario-load.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

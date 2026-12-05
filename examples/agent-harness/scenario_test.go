@@ -1,0 +1,148 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"stepharbor/internal/scenariotest"
+	"stepharbor/src/queue"
+	gormqueue "stepharbor/src/queue/gorm"
+	redisqueue "stepharbor/src/queue/redis"
+	"stepharbor/src/recovery"
+	"stepharbor/src/worker"
+)
+
+type modelFunc func(context.Context,AgentState)(Action,error)
+func(f modelFunc) Next(ctx context.Context,s AgentState)(Action,error){return f(ctx,s)}
+
+type retryTool struct{ Tool; injected atomic.Int64 }
+func(t *retryTool) Execute(ctx context.Context,key string,a Action)(string,error){
+	out,err:=t.Tool.Execute(ctx,key,a)
+	if err==nil && strings.HasPrefix(key,"retry:") && a.Kind=="publish" && t.injected.Add(1)==1{
+		return "",errors.New("simulated lost tool response after durable commit")
+	}
+	return out,err
+}
+
+func agentFixture(t *testing.T,backend string)(agentStore,Tool,func()int64){
+	t.Helper()
+	if backend=="redis"{
+		addr:=os.Getenv("STEPHARBOR_REDIS_TEST_ADDR");if addr==""{t.Skip("requires Redis")}
+		client:=redis.NewClient(&redis.Options{Addr:addr})
+		prefix:=fmt.Sprintf("agent-scenario-%d",time.Now().UnixNano())
+		root:="stepharbor:store:v3:"+base64.RawURLEncoding.EncodeToString([]byte(prefix))
+		t.Cleanup(func(){
+			ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+			iter:=client.Scan(ctx,0,root+":*",0).Iterator()
+			for iter.Next(ctx){if err:=client.Unlink(ctx,iter.Val()).Err();err!=nil{t.Error(err)}}
+			if err:=iter.Err();err!=nil{t.Error(err)}
+			_=client.Del(ctx,prefix+":tool-receipts").Err();_=client.Close()
+		})
+		return redisqueue.Store{Client:client,Prefix:prefix},RedisTool{client,prefix},func()int64{
+			n,err:=client.HLen(context.Background(),prefix+":tool-receipts").Result();if err!=nil{t.Error(err)};return n
+		}
+	}
+	db:=scenariotest.Open(t,backend,&toolReceipt{},"agent_test_jobs","agent_test_events","agent_test_results")
+	store:=gormqueue.Store{DB:db,Tables:queue.TableNames{Jobs:"agent_test_jobs",Events:"agent_test_events",Results:"agent_test_results"}}
+	if err:=db.AutoMigrate(&toolReceipt{});err!=nil{t.Fatal(err)}
+	if err:=store.EnsureTables(context.Background());err!=nil{t.Fatal(err)}
+	return store,SQLTool{db},func()int64{var n int64;if err:=db.Model(&toolReceipt{}).Count(&n).Error;err!=nil{t.Error(err)};return n}
+}
+
+func TestAgentHarnessScenario(t *testing.T){
+	for _,backend:=range []string{"sqlite","postgres","mysql","redis"}{
+		t.Run(backend,func(t *testing.T){
+			store,tool,count:=agentFixture(t,backend)
+			ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel()
+			rt:=&retryTool{Tool:tool}
+			requested:=make(chan [2]string,256)
+			model:=modelFunc(func(ctx context.Context,s AgentState)(Action,error){
+				switch s.Task{
+				case "blocked":return Action{"shell","not allowed"},nil
+				case "budget":return Action{"lookup","again"},nil
+				default:return (MockModel{}).Next(ctx,s)
+				}
+			})
+			plan,err:=buildHarness(model,rt,func(_ context.Context,id,key string,_ Action)error{
+				select{case requested<-[2]string{id,key}:default:}
+				return nil
+			},10*time.Second)
+			if err!=nil{t.Fatal(err)}
+			startWorker:=func()func(){
+				runCtx,stop:=context.WithCancel(ctx)
+				w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:8,Poll:5*time.Millisecond,
+					Recovery:recovery.Policy{MaxAttempts:4,BaseDelay:5*time.Millisecond,MaxDelay:20*time.Millisecond},
+					OnError:func(err error){t.Error(err)}})
+				if err!=nil{t.Fatal(err)}
+				done:=make(chan struct{})
+				go func(){defer close(done);w.Run(runCtx)}()
+				return func(){stop();<-done}
+			}
+			enqueue:=func(id,task string,turns int){
+				t.Helper()
+				if err:=store.Transact(ctx,func(tx queue.Transaction)error{return plan.Enqueue(ctx,store,tx,id,"test",AgentState{Task:task,MaxTurns:turns},time.Now())});err!=nil{t.Fatal(err)}
+			}
+			result:=func(id,want string)AgentResult{
+				t.Helper()
+				for{
+					out,err:=plan.LoadResult(ctx,store,id)
+					if err==nil{if out.Status!=want{t.Fatalf("%s: status=%s want=%s",id,out.Status,want)};return out}
+					select{case <-ctx.Done():t.Fatal(ctx.Err());case <-time.After(5*time.Millisecond):}
+				}
+			}
+			approve:=func(id,key string,yes bool){
+				t.Helper()
+				body:=[]byte(fmt.Sprintf("{\"approved\":%t}",yes))
+				for range 2{
+					if err:=store.Transact(ctx,func(tx queue.Transaction)error{return store.EmitEvent(ctx,tx,id,key,body)});err!=nil{t.Fatal(err)}
+				}
+			}
+			// Stop the worker after the approval request and resume from the
+			// durable checkpoint. No tool is published before approval.
+			enqueue("retry","restart test",8)
+			stop:=startWorker()
+			var key string
+			select{case req:=<-requested:key=req[1];case <-ctx.Done():stop();t.Fatal(ctx.Err())}
+			stop()
+			if count()!=1{t.Fatal("publish happened before approval")}
+			approve("retry",key,true)
+			stop=startWorker();defer stop()
+			out:=result("retry","completed")
+			if out.Turns!=3||len(out.History)!=2||rt.injected.Load()<2||count()!=2{t.Fatalf("retry result=%+v receipts=%d attempts=%d",out,count(),rt.injected.Load())}
+			enqueue("blocked","blocked",8)
+			enqueue("budget","budget",2)
+			result("blocked","blocked");result("budget","budget-exhausted")
+			if count()!=4{t.Fatal("blocked action executed or budget ignored")}
+			// Concurrent approved/denied requests, repeated callbacks and
+			// exact per-job tool receipts. Timeout is tested independently.
+			n:=scenariotest.Size(12,120)
+			began:=time.Now()
+			for i:=0;i<n;i++{enqueue(fmt.Sprintf("load-%d",i),"research",8)}
+			seen:=map[string]bool{}
+			for len(seen)<n{
+				select{
+				case req:=<-requested:
+					if !strings.HasPrefix(req[0],"load-")||seen[req[0]]{continue}
+					var i int;_,_=fmt.Sscanf(req[0],"load-%d",&i)
+					approve(req[0],req[1],i%2==0);seen[req[0]]=true
+				case <-ctx.Done():t.Fatal(ctx.Err())
+				}
+			}
+			for i:=0;i<n;i++{want:="denied";if i%2==0{want="completed"};result(fmt.Sprintf("load-%d",i),want)}
+			elapsed:=time.Since(began)
+			if count()!=int64(4+n+n/2){t.Fatalf("unexpected tool receipt count %d",count())}
+			enqueue("timeout","no approval",8);result("timeout","approval-timeout")
+			if count()!=int64(5+n+n/2){t.Fatal("timeout published a tool")}
+			t.Logf("SCENARIO_REPORT scenario=agent-harness backend=%s jobs=%d elapsed=%s jobs_per_second=%.2f",backend,n,elapsed,float64(n)/elapsed.Seconds())
+		})
+	}
+}
+
