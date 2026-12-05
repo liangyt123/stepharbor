@@ -48,7 +48,7 @@ func buildPlan() (*workflow.Plan[task, string], error) {
 			}},
 			"award-points": {Run: func(_ context.Context, _ workflow.StepContext, state task) (workflow.Outcome[task], error) {
 				state.Status = "goal met"
-				return workflow.CompleteWithEffect(state, func(tx queue.Transaction) error {
+				return workflow.CompleteWithBatchEffect(state, func(tx queue.Transaction) error {
 					db, ok := tx.(*gorm.DB)
 					if !ok {
 						return errors.New("award requires a GORM transaction")

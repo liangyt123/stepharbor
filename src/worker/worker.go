@@ -39,6 +39,7 @@ type Config struct {
 	ApplyBatch  int // zero selects up to 16 if the store supports batching
 	ApplyDelay  time.Duration // zero selects 500 microseconds
 	AdaptiveApply bool // opt in to bounded load-sensitive coalescing delay
+	DisableBatchAdvance bool // retain individual continuation commits
 	MaxLocalSteps int // zero selects 4; one disables durable continuation
 	Lease       time.Duration
 	Timeout     time.Duration
@@ -342,11 +343,18 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	// Park CPU while waiting for the store, but keep the live permit until
 	// persistence completes. An acknowledged commit is authoritative even
 	// if a concurrent renewal observes its now-stale fence.
-	useBatch := runErr == nil && !(advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)) &&
-		applier != nil && transition.Effect == nil
+	willAdvance := runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)
+	canBatch := applier != nil && (transition.Effect == nil || transition.BatchEffect)
+	_,supportsBatchAdvance:=w.cfg.Store.(queue.BatchAdvancer)
+	useAdvanceBatch:=willAdvance&&canBatch&&supportsBatchAdvance&&!w.cfg.DisableBatchAdvance
+	useBatch := runErr == nil && !willAdvance && canBatch
 	commit := func() error {
 		var err error
-		if useBatch {
+		if useAdvanceBatch {
+			var leased queue.Job
+			leased,err=applier.submitAdvance(persistCtx,queue.ApplyItem{Job:job,Transition:transition},w.cfg.Lease)
+			if err==nil{next=&leased}
+		} else if useBatch {
 			// Only the batch dispatcher acquires a database permit.
 			err = applier.submit(persistCtx,queue.ApplyItem{Job:job,Transition:transition})
 		} else {

@@ -13,6 +13,8 @@ type applyCall struct {
 	ctx context.Context
 	item queue.ApplyItem
 	done chan error
+	lease time.Duration
+	advanced chan queue.AdvanceResult
 }
 
 type applyBatcher struct {
@@ -40,6 +42,19 @@ func (b *applyBatcher) submit(ctx context.Context, item queue.ApplyItem) error {
 		// Prefer a result already acknowledged by the store. A cancellation
 		// after dispatch can still leave the remote commit outcome unknown.
 		select{case err:=<-call.done:return err;default:return ctx.Err()}
+	}
+}
+
+func(c applyCall) finish(result queue.AdvanceResult){
+	if c.advanced!=nil{c.advanced<-result}else{c.done<-result.Err}
+}
+func(b *applyBatcher) submitAdvance(ctx context.Context,item queue.ApplyItem,lease time.Duration)(queue.Job,error){
+	call:=applyCall{ctx:ctx,item:item,lease:lease,advanced:make(chan queue.AdvanceResult,1)}
+	select{case <-ctx.Done():return queue.Job{},ctx.Err();case b.input<-call:}
+	select{
+	case result:=<-call.advanced:return result.Job,result.Err
+	case <-ctx.Done():
+		select{case result:=<-call.advanced:return result.Job,result.Err;default:return queue.Job{},ctx.Err()}
 	}
 }
 
@@ -81,7 +96,7 @@ func (b *applyBatcher) run(ctx context.Context) {
 		n:=0
 		var deadline time.Time
 		for _,call:=range calls {
-			if err:=call.ctx.Err();err!=nil{call.done<-err;continue}
+			if err:=call.ctx.Err();err!=nil{call.finish(queue.AdvanceResult{Err:err});continue}
 			if d,ok:=call.ctx.Deadline();ok&&(deadline.IsZero()||d.Before(deadline)){deadline=d}
 			calls[n]=call;n++
 			items=append(items,call.item)
@@ -92,18 +107,35 @@ func (b *applyBatcher) run(ctx context.Context) {
 			batchCtx:=ctx
 			cancel:=func(){}
 			if !deadline.IsZero(){batchCtx,cancel=context.WithDeadline(ctx,deadline)}
-			var results []error
+			// Adjacent operations share a dispatch. Different operations or
+			// lease durations remain ordered; only actual storage calls hold
+			// the database permit.
 			err:=b.resources.Database(batchCtx,func()error{
-				results=b.store.ApplyBatch(batchCtx,items)
+				for start:=0;start<n;{
+					end:=start+1
+					for end<n&&calls[end].lease==calls[start].lease{end++}
+					if calls[start].lease>0{
+						store,ok:=b.store.(queue.BatchAdvancer)
+						if !ok{for _,call:=range calls[start:end]{call.finish(queue.AdvanceResult{Err:errors.New("worker: batch advance unsupported")})}}else{
+							results:=store.AdvanceBatch(batchCtx,items[start:end],calls[start].lease)
+							for i,call:=range calls[start:end]{
+								if len(results)!=end-start{call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid advance batch response")})}else{call.finish(results[i])}
+							}
+						}
+					}else{
+						results:=b.store.ApplyBatch(batchCtx,items[start:end])
+						for i,call:=range calls[start:end]{
+							if len(results)!=end-start{call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid batch response")})}else{call.finish(queue.AdvanceResult{Err:results[i]})}
+						}
+					}
+					start=end
+				}
 				return nil
 			})
 			cancel()
-			if err!=nil{results=make([]error,n);for i:=range results{results[i]=err}}
+			if err!=nil{for _,call:=range calls{call.finish(queue.AdvanceResult{Err:err})}}
 			lastDispatch=time.Now()
 			if b.adaptive{policy.observe(n,b.size)}
-			for i,call:=range calls {
-				if len(results)!=len(calls) { call.done<-errors.New("worker: invalid batch response") } else { call.done<-results[i] }
-			}
 		}
 		clear(calls);clear(items)
 		calls=calls[:0];items=items[:0]

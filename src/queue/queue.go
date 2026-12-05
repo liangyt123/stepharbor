@@ -54,9 +54,13 @@ type Transition struct {
 	KeepPayload bool
 	Result   []byte
 	Effect   func(Transaction) error
+	// BatchEffect opts independent database-only effects into a shared
+	// transaction. Any effect error rolls back the entire eligible chunk.
+	BatchEffect bool
 }
 
 func (t Transition) Validate() error {
+	if t.BatchEffect && (t.Effect == nil || t.Wait != nil) { return errors.New("queue: batch effect requires a Next or Complete effect") }
 	choices := 0
 	if t.Next != "" {
 		choices++
@@ -122,6 +126,19 @@ type BatchRenewer interface {
 type ContinuationStore interface {
 	SupportsContinuation() bool
 	Advance(context.Context, Job, Transition, time.Duration) (Job, error)
+}
+
+// AdvanceResult is returned only after an acknowledged commit.
+type AdvanceResult struct {
+	Job Job
+	Err error
+}
+
+// BatchAdvancer is optional. Each item retains Advance fence semantics.
+// A transaction failure may roll back an entire chunk; never return a
+// successor job for an unacknowledged commit.
+type BatchAdvancer interface {
+	AdvanceBatch(context.Context, []ApplyItem, time.Duration) []AdvanceResult
 }
 
 // ApplyItem represents one independently fenced transition.

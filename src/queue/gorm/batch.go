@@ -57,7 +57,7 @@ func(s Store) ApplyBatch(ctx context.Context,items []queue.ApplyItem)[]error{
 			item:=items[i]
 			if item.Job.ID==""||item.Job.Fence==0{errs[i]=errors.New("queue gorm: invalid transition job");continue}
 			if err:=item.Transition.Validate();err!=nil{errs[i]=err;continue}
-			if s.EnableOutbox||item.Transition.Wait!=nil||item.Transition.Effect!=nil||seen[item.Job.ID]{
+			if s.EnableOutbox||item.Transition.Wait!=nil||(item.Transition.Effect!=nil&&!item.Transition.BatchEffect)||seen[item.Job.ID]{
 				// Flush pending work before an ordered same-job or special
 				// transition. Do not reorder a later operation before it.
 				s.applyChunk(ctx,t,items,ids,errs)
@@ -78,11 +78,14 @@ func(s Store) applyChunk(ctx context.Context,t queue.TableNames,items []queue.Ap
 	if len(ids)==0{return}
 	sort.Slice(ids,func(i,j int)bool{return items[ids[i]].Job.ID<items[ids[j]].Job.ID})
 	if len(ids)>1{
+		fenceMismatch:=false
 		err:=s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
-			return applyBulk(tx,t,items,ids)
+			if err:=applyBulk(tx,t,items,ids);err!=nil{fenceMismatch=errors.Is(err,errBulkFenceMismatch);return err}
+			for _,i:=range ids{if effect:=items[i].Transition.Effect;effect!=nil{if err:=effect(tx);err!=nil{return err}}}
+			return nil
 		})
 		if err==nil{return}
-		if !errors.Is(err,errBulkFenceMismatch){
+		if !fenceMismatch||!errors.Is(err,errBulkFenceMismatch){
 			// An infrastructure or commit error may have an unknown outcome.
 			// Do not replay it as though the transaction definitely rolled back.
 			for _,i:=range ids{errs[i]=err}
@@ -106,7 +109,10 @@ func(s Store) applyIndividually(ctx context.Context,t queue.TableNames,items []q
 			if err!=nil{return err}
 			if row!=nil{results=append(results,*row)}
 		}
-		if len(results)>0{return tx.Table(t.Results).Create(&results).Error}
+		if len(results)>0{if err:=tx.Table(t.Results).Create(&results).Error;err!=nil{return err}}
+		for _,i:=range ids{
+			if errs[i]==nil&&items[i].Transition.Effect!=nil{if err:=items[i].Transition.Effect(tx);err!=nil{return err}}
+		}
 		return nil
 	})
 	if err!=nil{for _,i:=range ids{if errs[i]==nil{errs[i]=err}}}

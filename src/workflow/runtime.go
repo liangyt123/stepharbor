@@ -136,7 +136,7 @@ func(p *Plan[S,R]) handler(events queue.Events, cached *localState[S]) (worker.H
 			}
 			step, state = outcome.Next, outcome.State
 		}
-		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect}
+		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect, BatchEffect:outcome.BatchEffect}
 		if outcome.Next != "" {
 			transition.Next = p.Kind(outcome.Next)
 		}
