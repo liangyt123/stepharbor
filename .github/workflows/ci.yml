@@ -8,10 +8,31 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded PR runs, but keep main and manual checks independent.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CGO_ENABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet
+        run: go vet ./...
+      - name: Fast unit tests (no external services)
+        run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     services:
       redis:
         image: redis:7.4
@@ -57,65 +78,172 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Vet
-        run: go vet ./...
+          cache: true
       - name: Unit and integration tests
-        run: go test -count=1 -coverprofile=coverage.out -timeout=5m ./...
-      - name: Race tests
-        run: go test -race -count=1 -timeout=8m ./...
-      - name: Example business scenario load
+        run: go test -count=1 -coverprofile=coverage.out -timeout=5m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+      - name: Scientific discovery scenario load
         shell: bash
         env:
           STEPHARBOR_SCENARIO_LOAD: "1"
         run: |
           set -o pipefail
-          go test -v -count=1 -timeout=5m -run 'Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness|ScientificDiscovery|ScientificDiscoveryRedis|ScientificExecutor)Scenario' ./examples/... | tee scenario-load.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: example-scenario-load
-          path: scenario-load.txt
-      - name: Profile each business scenario and backend
+          go test -v -count=1 -timeout=3m -run '^Test(ScientificDiscovery|ScientificDiscoveryRedis|ScientificExecutor)Scenario$' ./examples/scientific-discovery | tee scientific-load.txt
+          grep 'SCENARIO_REPORT ' scientific-load.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Orchestration and budget load
         shell: bash
-        run: bash scripts/profile-scenarios.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: business-scenario-profiles
-          path: scenario-profiles/
-      - name: Large scope cancellation load
         env:
           STEPHARBOR_SCENARIO_LOAD: "1"
-        shell: bash
         run: |
           set -o pipefail
-          go test -v -count=1 -timeout=5m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup)$' ./src/orchestration | tee scope-cancel-load.txt
+          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./src/orchestration ./src/budget | tee orchestration-load.txt
+          grep 'SCENARIO_REPORT ' orchestration-load.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: scope-cancel-load
-          path: scope-cancel-load.txt
-      - name: Budget contention load
-        env:
-          STEPHARBOR_SCENARIO_LOAD: "1"
-        shell: bash
-        run: |
-          set -o pipefail
-          go test -v -count=1 -timeout=3m -run '^TestBudgetConcurrentReservations$' ./src/budget | tee budget-load.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: budget-load
-          path: budget-load.txt
-      - name: Coverage summary
+          name: orchestration-load
+          path: |
+            scientific-load.txt
+            orchestration-load.txt
+      - name: Coverage summary (core tests)
         run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: coverage
           path: coverage.out
-  benchmark:
+
+  race:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_MYSQL_TEST_DSN: root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race tests (core)
+        run: go test -race -count=1 -timeout=8m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+
+  scenario:
+    name: scenario (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres, mysql, redis]
+    services:
+      redis:
+        image: ${{ matrix.backend == 'redis' && 'redis:7.4' || '' }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: ${{ matrix.backend == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: ${{ matrix.backend == 'redis' && '127.0.0.1:6379' || '' }}
+      STEPHARBOR_POSTGRES_TEST_DSN: ${{ matrix.backend == 'postgres' && 'postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable' || '' }}
+      STEPHARBOR_MYSQL_TEST_DSN: ${{ matrix.backend == 'mysql' && 'root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Business scenario load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=4m -run "^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$/^${BACKEND}$" ./examples/... | tee scenario-load.txt
+          grep 'SCENARIO_REPORT ' scenario-load.txt >> "$GITHUB_STEP_SUMMARY"
+          grep 'PERSISTENCE_REPORT ' scenario-load.txt >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Business scenario race checks
+        shell: bash
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: go test -race -count=1 -timeout=4m -run "^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$/^${BACKEND}$" ./examples/...
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: example-scenario-load-${{ matrix.backend }}
+          path: scenario-load.txt
+
+  benchmark:
+    # Keep the endpoint Redis throughput regression on every PR. Full repeated
+    # microbenchmarks and profiles now live in the Performance workflow.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     services:
       redis:
         image: redis:7.4
@@ -134,11 +262,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Benchmarks
-        shell: bash
-        run: |
-          set -o pipefail
-          go test -run '^$' -bench . -benchmem -benchtime=1s -count=3 ./src/... | tee benchmark.txt
+          cache: true
       - name: End-to-end Redis workflow load
         shell: bash
         env:
@@ -146,19 +270,13 @@ jobs:
           GOMEMLIMIT: 1GiB
         run: |
           set -o pipefail
-          go test -v -count=1 -run '^TestRedisWorkflowLoad$' -timeout=3m -cpuprofile=cpu.pprof -memprofile=heap.pprof -mutexprofile=mutex.pprof -blockprofile=block.pprof ./src/queue/redis | tee load.txt
+          go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./src/queue/redis | tee load.txt
           grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
           cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: benchmark
+          name: redis-load
           path: |
-            benchmark.txt
             load.txt
             load.jsonl
-            cpu.pprof
-            heap.pprof
-            mutex.pprof
-            block.pprof
-            redis.test

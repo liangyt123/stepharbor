@@ -36,6 +36,11 @@ type award struct {
 func (award) TableName() string { return "activity_awards" }
 
 func buildPlan() (*workflow.Plan[task, string], error) {
+	awards:=queue.NewEffectGroup(func(tx queue.Transaction,rows []award)error{
+		db,ok:=tx.(*gorm.DB)
+		if !ok{return errors.New("award requires a GORM transaction")}
+		return db.Clauses(clause.OnConflict{DoNothing:true}).Create(&rows).Error
+	})
 	return workflow.Build(workflow.Spec[task, string]{
 		Name: "activity-task", Version: "1", Start: "check-progress", ReuseLocalState: true,
 		Steps: map[string]workflow.Step[task]{
@@ -48,15 +53,9 @@ func buildPlan() (*workflow.Plan[task, string], error) {
 			}},
 			"award-points": {Run: func(_ context.Context, _ workflow.StepContext, state task) (workflow.Outcome[task], error) {
 				state.Status = "goal met"
-				return workflow.CompleteWithEffect(state, func(tx queue.Transaction) error {
-					db, ok := tx.(*gorm.DB)
-					if !ok {
-						return errors.New("award requires a GORM transaction")
-					}
-					return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&award{
-						Activity: state.Activity, Participant: state.Participant, Points: 100,
-					}).Error
-				}), nil
+				return workflow.CompleteWithGroupedEffect(state,awards(award{
+					Activity:state.Activity,Participant:state.Participant,Points:100,
+				})),nil
 			}},
 		},
 		Result: func(state task) string { return state.Status },

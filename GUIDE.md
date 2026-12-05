@@ -107,6 +107,37 @@ if len(failed) > 0 {
 }
 ```
 
+### Worker 性能配置
+
+普通使用者只需要设置 `Concurrency`，并按业务需求设置 Lease、
+Timeout、重试策略等可靠性参数。默认无需调节任何 Batch 参数：
+
+```go
+w, err := plan.NewWorker(store, events, worker.Config{
+    Concurrency: 8,
+    Performance: worker.Auto, // 可省略
+})
+```
+
+| 性能偏好 | 适用场景 | 当前实现 |
+| --- | --- | --- |
+| Auto（默认） | 通用业务，不确定如何选 | 所有可自适应的 Store 默认直接提交，持续并发后探测合批 |
+| Latency | 在线业务、实时交互 | 直接持久化，避免人为合批等待 |
+| Throughput | 持续高负载、AI Harness、批量任务 | 使用有界合批；不支持 BatchApplier 的 Store 仍直接执行 |
+
+Auto 以同 Runner A/B 实验选择的策略启动，并对无 Effect、非 Wait 的 Apply 与 Advance 独立进行保守在线探测，不保证所有负载都获得同样收益。
+选项不会改变 fence、租约、重试、业务 Effect 的单任务原子性，
+也不会自动把普通 Effect 转成共享事务。共享回滚必须由业务显式选择。
+
+高级调优时才需要 `ClaimBatch`、`ApplyBatch`、`ApplyDelay`、
+`AdaptiveApply`、`AdaptiveAdvance`、`PersistenceShards`、
+`DisableBatchAdvance`、`DisableBatchEffects`、`PollMin`、
+`MaxLocalSteps`。旧字段保持源码兼容；显式设置合批参数时 Auto
+会保留该调优意图。已有 `PersistenceMode` 标记为 deprecated，
+迁移时用 Auto / Latency / Throughput 替代，不要同时配置两套入口。
+显式冲突（例如 Latency + ApplyBatch=8、Throughput + ApplyBatch=1）
+在构造 Worker 时返回错误。可靠性相关配置不属于性能预设。
+
 ### Redis 持久化后端
 
 使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `stepharbor/src/queue/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
@@ -301,7 +332,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 
 ## 批量提交
 
-支持 `queue.BatchApplier` 的 Store 自动启用 Worker 成功 transition 合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。`worker.Config.ApplyBatch: 1` 禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 支持无 Effect 的 Next/Complete 共享有界事务；含 Effect、Wait 或 Outbox 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
+在 Performance 选择合批且 Store 支持 `queue.BatchApplier` 时，Worker 对成功 transition 启用合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。普通用户选择 Latency 即可禁用。高级兼容选项 `ApplyBatch: 1` 同样禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 支持无 Effect 的 Next/Complete 共享有界事务；含 Effect、Wait 或 Outbox 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
 
 ## 空闲自适应轮询
 
@@ -323,7 +354,7 @@ application effects and outbox transitions retain their existing isolated
 transaction. Stale fences and invalid items are reported independently. A SQL
 statement or commit error may affect the whole shared transaction; every
 unacknowledged item is returned as an error, not retried blindly.
-Set worker.Config.ApplyBatch=1 to disable coalescing.
+Select Performance: worker.Latency to disable coalescing; the legacy ApplyBatch=1 override remains supported.
 
 ## Durable local continuation
 
@@ -471,3 +502,146 @@ isolated submissions after idle flush immediately, queued items are drained
 first, and the delay shrinks for singleton batches and grows for filled batches
 between min(25us, ApplyDelay) and ApplyDelay. Hard concurrency, batch size,
 and timeout limits do not change. This is not dynamic live-slot resizing.
+
+## Persistence v2
+
+BatchAdvancer shares the bounded worker persistence dispatcher; the SQL
+adapter commits independent Next transitions using fenced multi-row UPDATEs
+and returns successor leases only after acknowledged commit. DisableBatchAdvance
+restores individual continuation writes. Mixed Apply/Advance groups retain
+queue order. BatchEffect (workflow.GoToWithBatchEffect and
+CompleteWithBatchEffect) explicitly opts independent database-only effects
+into shared transactions. Effect failure may roll back unrelated eligible
+jobs in that chunk; use ordinary Effect when independent rollback or ordering
+is required. Stale-fence fallback occurs before effects. Advance fallback
+commits each valid lease independently. The activity award example opts in
+because its unique-key insert is independent and idempotent.
+
+Fixed parameterized SQL on single-row Apply/Advance/Renew bypasses GORM's
+model update builder while retaining dialect quoting, placeholders and native
+transaction handles. No backend-specific SQL branch is added. The optional
+ReadyProbe uses a metadata-only non-locking SELECT after empty Claim; it skips
+empty transactions but positive hints still require ordinary fenced Claim.
+Local wakeups bypass probing; polling remains bounded. Redis RenewBatch uses
+64-command EVALSHA pipelines with definite NOSCRIPT fallback only. Actual
+performance must be verified by CI and repeated profiles.
+
+## Persistence grouping and direct SQL execution
+
+The dispatcher stably groups independent Apply and Advance submissions in a
+bounded collection instead of splitting interleaved operations into singleton
+runs. Duplicate job IDs, Wait, and non-opt-in effects prevent reordering.
+ObservePersistence reports actual adapter dispatch size/capacity, operation
+and duration (not the count of database statements inside that dispatch).
+The callback must be non-blocking and safe across worker instances.
+
+Construct a typed group once with queue.NewEffectGroup(func(tx, []T) error),
+then use workflow.GoToWithGroupedEffect or CompleteWithGroupedEffect. The SQL
+adapter invokes matching adjacent effect groups once, after all valid job
+fences and result writes. Stale items are excluded. Effects execute within the
+same transaction; failure rolls back the chunk. A singleton or a store without
+grouping executes the same function with one item. Groups must be independent,
+immutable database-only writes. The activity award example issues one
+multi-row idempotent INSERT per group rather than one INSERT per job.
+
+Private fixed Apply/Advance/Renew updates, multi-row fenced updates and direct
+result inserts now use the active GORM connection/transaction's ExecContext
+with GORM's dialect binder and quoting. The logger and ParamsFilter remain
+active; model/Raw callbacks are deliberately bypassed for these private queue
+statements. No backend-specific SQL logic or schema change. Other operations
+and user effects retain their existing GORM paths. A cumulative Transaction
+profile includes driver/database I/O and descendants, so a high percentage
+alone is not evidence that ORM reflection is the bottleneck.
+
+### Optional persistence scheduling policies
+
+PersistenceShards=2 permits two concurrent batch dispatchers, using stable
+job-ID routing; the existing database lane remains the hard concurrency bound
+when Resources is supplied. Sharding can fragment batches and is opt-in.
+AdaptiveAdvance bypasses the batch queue for an effect-free continuation when
+no other successful handler is persisting, without bypassing the database lane.
+DisableBatchAdvance and DisableBatchEffects permit direct, isolated commits.
+All policies are opt-in; unchanged defaults preserve previous behavior.
+ObservePersistence now reports direct commits separately and mean per-item
+queue residence for batch dispatches, including database-permit wait. The
+callback must be concurrency-safe and non-blocking.
+
+### Measured direct-first defaults
+
+Same-runner A/B showed direct commits leading three PostgreSQL/MySQL business
+scenarios; the agent loop and Redis load retain advantages from batching.
+Worker Performance now defaults to Auto: a continuation-capable store
+uses direct commits; eligible non-continuation stores also start direct in Auto.
+Explicit legacy tuning retains its configured behavior. Latency and Throughput select
+the paths explicitly. The agent example opts into Throughput;
+other SQL examples use direct-first Auto. This is a capability/workload policy,
+not a database dialect branch. Do not automatically switch shared-effect
+rollback semantics at runtime. Shards and adaptive Advance remain opt-in.
+Native fixed SQL remains unchanged because A/B results were mixed; the full
+manual A/B retains a GORM Exec diagnostic variant.
+
+### Adaptive persistence controller (Auto)
+
+Auto without explicit advanced tuning uses two bounded, per-worker-run
+controllers for effect-free Apply and Advance. All eligible Auto workers start direct, including Redis. Legacy/fixed modes keep their configured starting path. Explicit Latency, Throughput,
+legacy tuning, single-concurrency and outbox workers do not explore. Wait,
+Effect (including opt-in grouped effects), Retry, Fail and Renew are not
+experimented on. Auto uses isolated Apply/Advance for Wait and Effect.
+Throughput still permits explicitly authorized shared-effect batching.
+
+Each controller observes successful acknowledged completions, elapsed
+persistence time including queue/resource wait, bounded histogram tail
+estimates, and concurrent submission pressure (overlap observed at admission or completion). It requires windows of at
+least 128 completions and one second, with at least half seeing competing
+persistence calls, and three qualifying windows before probing. The baseline
+uses EWMA 0.2. Three qualifying probe windows with >~15% completion-rate
+gain and bounded p95/p99 are needed to accept batching; direct can also win
+with comparable throughput and substantially lower p95. Failed probes,
+sparse load and batch write errors stop the experiment; five-second cooldown
+prevents oscillation. Probes expire after ten seconds even without enough
+completions; the next admission or completion returns to the prior policy.
+Only future submissions change route, never replay an
+ambiguous write. Old in-flight samples are discarded by policy epoch.
+Batch collection also uses bounded adaptive delay. This first implementation
+uses observed completion rate as a proxy under concurrent demand, not a
+proof of comparable external offered load or globally optimal throughput.
+Tail estimates are bucketed, not exact. No automatic dispatcher scaling,
+SQL dialect branches, new configuration options or long automatic A/B job.
+
+Renew and RenewBatch handle zero changed rows due to timestamp precision
+by checking the same live fence on that connection/transaction, rather than
+misreporting a valid unchanged renewal as lease loss.
+
+
+### Auto batch capacity and delay
+
+Auto owns a dispatcher-local collection policy in addition to the two route
+controllers. It starts at min(4, maximum), stays between min(2, maximum) and
+min(16, Concurrency), and evaluates eight actual collections per window.
+Sustained homogeneous full batches grow by one; sparse collections, observed
+errors or disproportionate service/acknowledgement cost shrink capacity by
+half. Two windows of cooldown follow a decrease. Collection delay starts at
+up to 100us, shortens for full/idle/sparse or regressing batches, and may
+increase in moderate-fill windows only if cost and latency are not worsening
+(maximum remains ApplyDelay). The reported Capacity is now the actual
+collection limit for that dispatch. Mixed Apply/Advance groups cannot count
+as a full homogeneous batch. The route controller continues to judge the
+resulting end-to-end completion rate and estimated tail latency.
+
+No new public settings; explicit profiles/legacy tuning retain their existing
+fixed limits and delay behavior. This is a bounded heuristic, not a proven
+optimal capacity search. Both operation types share one dispatcher capacity
+policy; adapter chunk limits, Claim/Renew batching and DB concurrency are
+unchanged. No already-admitted writes are replayed on a capacity change.
+
+### Sustained-load controller refinement
+
+All eligible Auto workers start direct. Sixteen consecutive non-overlapping
+completions or a long idle gap restore direct without waiting for 128 samples.
+Rejected probes back off 15/30/60 seconds; a genuine sparse regime clears
+stale evidence. A Batch route probe uses the configured bounded full capacity
+and coalescing delay for a stable comparison, rather than testing a moving
+2–4-item candidate. Once accepted, dispatcher capacity tuning resumes from
+the tested limit. Fixed profiles are unchanged. No dialect-specific policy,
+new public knob, or repeat execution is introduced. This improves the search
+procedure, not a guarantee of 95% throughput; long-run tests must verify it.

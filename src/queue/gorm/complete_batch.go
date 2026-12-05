@@ -48,7 +48,7 @@ func(s Store) CompleteBatchWithEffect(ctx context.Context,items []queue.ApplyIte
     if err!=nil{return err}
     if row!=nil{rows=append(rows,*row)}
    }
-   if len(rows)>0{if err:=tx.Table(t.Results).Create(&rows).Error;err!=nil{return err}}
+   if err:=insertResults(tx,t.Results,rows);err!=nil{return err}
    accepted:=make([]queue.ApplyItem,0,len(items))
    for i,item:=range items{if out[i]==nil{accepted=append(accepted,item)}}
    if len(accepted)==0{return nil}

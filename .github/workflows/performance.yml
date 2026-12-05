@@ -1,0 +1,127 @@
+name: Performance
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  profile:
+    name: profile (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres, mysql, redis]
+    services:
+      redis:
+        image: ${{ matrix.backend == 'redis' && 'redis:7.4' || '' }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: ${{ matrix.backend == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: ${{ matrix.backend == 'redis' && '127.0.0.1:6379' || '' }}
+      STEPHARBOR_POSTGRES_TEST_DSN: ${{ matrix.backend == 'postgres' && 'postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable' || '' }}
+      STEPHARBOR_MYSQL_TEST_DSN: ${{ matrix.backend == 'mysql' && 'root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Profile business scenarios
+        shell: bash
+        env:
+          STEPHARBOR_PROFILE_BACKEND: ${{ matrix.backend }}
+        run: bash scripts/profile-scenarios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: business-scenario-profiles-${{ matrix.backend }}
+          path: scenario-profiles/
+
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Benchmarks
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -run '^$' -bench . -benchmem -benchtime=1s -count=3 ./src/... | tee benchmark.txt
+      - name: End-to-end Redis workflow load
+        shell: bash
+        env:
+          STEPHARBOR_LOAD_TEST: "1"
+          GOMEMLIMIT: 1GiB
+        run: |
+          set -o pipefail
+          go test -v -count=1 -run '^TestRedisWorkflowLoad$' -timeout=3m -cpuprofile=cpu.pprof -memprofile=heap.pprof -mutexprofile=mutex.pprof -blockprofile=block.pprof ./src/queue/redis | tee load.txt
+          grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
+          cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark
+          path: |
+            benchmark.txt
+            load.txt
+            load.jsonl
+            cpu.pprof
+            heap.pprof
+            mutex.pprof
+            block.pprof
+            redis.test

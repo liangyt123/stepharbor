@@ -93,9 +93,15 @@ type Transition struct {
 	KeepPayload bool
 	Result   []byte
 	Effect   func(Transaction) error
+	// BatchEffect opts independent database-only effects into a shared
+	// transaction. Any effect error rolls back the entire eligible chunk.
+	BatchEffect bool
+	GroupedEffect *GroupedEffect // optional typed bulk operation; Effect is the single-item fallback
 }
 
 func (t Transition) Validate() error {
+	if t.GroupedEffect != nil && (!t.BatchEffect || t.GroupedEffect.group == nil) { return errors.New("queue: invalid grouped effect") }
+	if t.BatchEffect && (t.Effect == nil || t.Wait != nil) { return errors.New("queue: batch effect requires a Next or Complete effect") }
 	choices := 0
 	if t.Next != "" {
 		choices++
@@ -143,6 +149,13 @@ type Store interface {
 	Fail(context.Context, Job, error) error
 }
 
+// ReadyProbe is a non-locking scheduling hint. False means no candidate
+// was visible at the probe instant, not that a future claim cannot succeed.
+// Workers must retain bounded polling and ordinary fenced Claim semantics.
+type ReadyProbe interface {
+	HasReady(context.Context,string,string)(bool,error)
+}
+
 // BatchEnqueuer stages multiple jobs in the caller's transaction. The
 // caller must return any error to Transact so that partial writes roll back.
 // Implementations must preserve Enqueue validation and outbox atomicity.
@@ -165,6 +178,19 @@ type BatchRenewer interface {
 type ContinuationStore interface {
 	SupportsContinuation() bool
 	Advance(context.Context, Job, Transition, time.Duration) (Job, error)
+}
+
+// AdvanceResult is returned only after an acknowledged commit.
+type AdvanceResult struct {
+	Job Job
+	Err error
+}
+
+// BatchAdvancer is optional. Each item retains Advance fence semantics.
+// A transaction failure may roll back an entire chunk; never return a
+// successor job for an unacknowledged commit.
+type BatchAdvancer interface {
+	AdvanceBatch(context.Context, []ApplyItem, time.Duration) []AdvanceResult
 }
 
 // ApplyItem represents one independently fenced transition.

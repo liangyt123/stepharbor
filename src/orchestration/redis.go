@@ -55,3 +55,7 @@ func(s Redis) ReleaseGroup(ctx context.Context,g Group)(bool,error){
  if errors.Is(err,redisqueue.ErrJoinBusy){return false,ErrGroupBusy}
  return released,err
 }
+
+// RenewBatch only renews lease fences; terminal writes remain join-aware.
+func(s RedisChildStore) RenewBatch(ctx context.Context,jobs []queue.Job,lease time.Duration)[]error{return s.base.RenewBatch(ctx,jobs,lease)}
+var _ queue.BatchRenewer=RedisChildStore{}

@@ -39,6 +39,8 @@ type Outcome[S any] struct {
 	Complete bool
 	Wait     *queue.Wait
 	Effect   func(queue.Transaction) error
+	BatchEffect bool
+	GroupedEffect *queue.GroupedEffect
 }
 
 func Continue[S any](state S) Outcome[S] { return Outcome[S]{State: state} }
@@ -68,6 +70,22 @@ func CompleteWithEffect[S any](state S, effect func(queue.Transaction) error) Ou
 	out := Complete(state)
 	out.Effect = effect
 	return out
+}
+// GoToWithBatchEffect and CompleteWithBatchEffect opt into shared rollback.
+// Effects must be database-only and independent of other jobs in a batch.
+func GoToWithBatchEffect[S any](state S,next string,effect func(queue.Transaction)error) Outcome[S]{
+	out:=GoToWithEffect(state,next,effect);out.BatchEffect=true;return out
+}
+func CompleteWithBatchEffect[S any](state S,effect func(queue.Transaction)error) Outcome[S]{
+	out:=CompleteWithEffect(state,effect);out.BatchEffect=true;return out
+}
+// Grouped effects can execute a true bulk database operation when combined.
+// Stores without grouping retain the same one-item transactional callback.
+func GoToWithGroupedEffect[S any](state S,next string,effect *queue.GroupedEffect)Outcome[S]{
+	out:=GoToWithBatchEffect(state,next,effect.Apply);out.GroupedEffect=effect;return out
+}
+func CompleteWithGroupedEffect[S any](state S,effect *queue.GroupedEffect)Outcome[S]{
+	out:=CompleteWithBatchEffect(state,effect.Apply);out.GroupedEffect=effect;return out
 }
 func Wait[S any](state S, key string, deadline time.Time) Outcome[S] {
 	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}

@@ -45,7 +45,7 @@ func run()error{
 	if err!=nil{return err}
 	switch{
 	case args[0]=="serve"&&len(args)==1:
-		w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:4,Poll:20*time.Millisecond,OnError:func(err error){log.Print(err)}})
+		w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:4,Performance:worker.Throughput,Poll:20*time.Millisecond,OnError:func(err error){log.Print(err)}})
 		if err!=nil{return err};w.Run(ctx);return nil
 	case args[0]=="enqueue"&&len(args)==3:
 		return store.Transact(ctx,func(tx queue.Transaction)error{
