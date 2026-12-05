@@ -1,6 +1,6 @@
-// Package marketintelligence demonstrates point-in-time news impact research.
+// Package main demonstrates point-in-time news impact research.
 // Its small, synthetic catalog is not a trading signal or a live data feed.
-package marketintelligence
+package main
 
 import (
 	"context"
