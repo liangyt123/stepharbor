@@ -440,3 +440,17 @@ no successful result is published before commit. Infrastructure/commit
 errors are returned without speculative replay. Wait, effect and outbox
 transitions retain the existing path. The implementation is shared by all
 SQL backends; no RETURNING or dialect-specific branching is required.
+
+## Metadata-only control operations
+
+Callback delivery locks only job identity, state, wait and dispatch fields;
+callback/result reads project only their payload. Replay without outbox is a
+single conditional UPDATE; with outbox it locks only replay/dispatch metadata.
+Claim still loads the durable checkpoint needed for execution in the same
+query. Outbox Claim updates bounded groups of up to 100 fenced rows instead
+of one statement per row. All use the same portable SQL adapter. No physical
+schema migration or extra query on the ordinary Claim path is required.
+BenchmarkLargeCheckpointProjection compares whole-row and metadata-only reads
+for a 1 MiB SQLite checkpoint, not production workflow throughput. Physical
+checkpoint separation remains a separate design decision: measure the benefit
+against extra reads, transactional writes and migration costs first.
