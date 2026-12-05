@@ -111,14 +111,20 @@ func TestProcessorResultCountAndClose(t *testing.T) {
 
 func BenchmarkRunFullBatch(b *testing.B) {
 	ctx := context.Background()
-	q := make(chan int, 16)
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
+		q := make(chan int, 16)
 		for j := 0; j < 16; j++ {
 			q <- j
 		}
-		cancelCtx, cancel := context.WithCancel(ctx)
-		Run(cancelCtx, q, Options{MaxSize: 16, MaxWait: time.Millisecond}, func(_ []int) { cancel() })
+		close(q)
+		total := 0
+		Run(ctx, q, Options{MaxSize: 16, MaxWait: time.Millisecond}, func(items []int) {
+			total += len(items)
+		})
+		if total != 16 {
+			b.Fatalf("processed %d items, want 16", total)
+		}
 	}
 }
 
