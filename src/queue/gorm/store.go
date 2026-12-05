@@ -349,7 +349,12 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 	}
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var current jobRow
-		err := tx.Table(t.Jobs).Clauses(clause.Locking{Strength: "UPDATE"}).
+		// Wait/outbox needs the row lock and dispatch metadata, not the
+		// full job. Read the existing checkpoint only for equality comparison
+		// when the caller actually supplies changed state.
+		columns := []string{"kind","version"}
+		if !change.KeepPayload && !change.Complete { columns = append(columns,"payload") }
+		err := tx.Table(t.Jobs).Select(columns).Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Take(&current).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return queue.ErrLeaseLost
