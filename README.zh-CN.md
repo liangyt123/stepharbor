@@ -68,13 +68,13 @@ w, err := plan.NewWorker(store, events, worker.Config{
 | [持久化审批](examples/durable-review/README.zh-CN.md) | 回调与重启 | `go run ./examples/durable-review serve` |
 | [帖子匹配](examples/postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [语音房](examples/voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |
-| [科学发现](examples/scientific-discovery/README.zh-CN.md) | 迭代实验 | `go test -v ./examples/scientific-discovery` |
-| [新闻舆论](examples/market-intelligence/README.zh-CN.md) | 时点证据 | `go test -v ./examples/market-intelligence` |
-| [自动优化](examples/auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go test -v ./examples/auto-optimizer` |
-| [深度研究](examples/deep-research/README.zh-CN.md) | 递归派生汇聚 | `go test -v ./examples/deep-research` |
-| [流式处理](examples/streaming-etl/README.zh-CN.md) | 批处理与背压 | `go test -v ./examples/streaming-etl` |
-| [多智能体](examples/multi-agent/README.zh-CN.md) | 审核与修订 | `go test -v ./examples/multi-agent` |
-| [模型训练](examples/model-training/README.zh-CN.md) | 异步资源准入 | `go test -v ./examples/model-training` |
+| [科学发现](examples/scientific-discovery/README.zh-CN.md) | 迭代实验 | `go run ./examples/scientific-discovery` |
+| [新闻舆论](examples/market-intelligence/README.zh-CN.md) | 时点证据 | `go run ./examples/market-intelligence` |
+| [自动优化](examples/auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go run ./examples/auto-optimizer` |
+| [深度研究](examples/deep-research/README.zh-CN.md) | 递归派生汇聚 | `go run ./examples/deep-research` |
+| [流式处理](examples/streaming-etl/README.zh-CN.md) | 批处理与背压 | `go run ./examples/streaming-etl` |
+| [多智能体](examples/multi-agent/README.zh-CN.md) | 审核与修订 | `go run ./examples/multi-agent` |
+| [模型训练](examples/model-training/README.zh-CN.md) | 异步资源准入 | `go run ./examples/model-training` |
 | [自动化测试](examples/automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
 
 ## 验证

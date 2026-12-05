@@ -14,15 +14,15 @@ Sixteen executable examples demonstrate distinct computation patterns. Each incl
 | [Durable review](durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` |
 | [Postmatch](postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [Voice room](voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |
-| [Scientific discovery](scientific-discovery/README.md) | Iterative experiments | `go test -v ./examples/scientific-discovery` |
-| [Market intelligence](market-intelligence/README.md) | Point-in-time evidence | `go test -v ./examples/market-intelligence` |
-| [Auto optimizer](auto-optimizer/README.md) | Measured configuration search | `go test -v ./examples/auto-optimizer` |
-| [Deep research](deep-research/README.md) | Recursive fan-out and join | `go test -v ./examples/deep-research` |
-| [Streaming ETL](streaming-etl/README.md) | Batching and backpressure | `go test -v ./examples/streaming-etl` |
-| [Multi-agent](multi-agent/README.md) | Review and revision | `go test -v ./examples/multi-agent` |
-| [Model training](model-training/README.md) | Async resource admission | `go test -v ./examples/model-training` |
+| [Scientific discovery](scientific-discovery/README.md) | Iterative experiments | `go run ./examples/scientific-discovery` |
+| [Market intelligence](market-intelligence/README.md) | Point-in-time evidence | `go run ./examples/market-intelligence` |
+| [Auto optimizer](auto-optimizer/README.md) | Measured configuration search | `go run ./examples/auto-optimizer` |
+| [Deep research](deep-research/README.md) | Recursive fan-out and join | `go run ./examples/deep-research` |
+| [Streaming ETL](streaming-etl/README.md) | Batching and backpressure | `go run ./examples/streaming-etl` |
+| [Multi-agent](multi-agent/README.md) | Review and revision | `go run ./examples/multi-agent` |
+| [Model training](model-training/README.md) | Async resource admission | `go run ./examples/model-training` |
 | [Automated testing](automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
 
-`internal/exampletest` is shared example-test glue built on the repository's `internal/scenariotest`; it is neither an application nor a public API. Use disposable test databases only.
+`internal/exampletest` is shared example-test glue built on the repository's `internal/scenariotest`; it is neither an application nor a public API. Use disposable test databases only. `internal/demoruntime` is shared local SQLite and worker assembly for runnable examples; it is not a second execution engine or a public API.
 
 [Architecture](../ARCHITECTURE.md) · [Validation](SCENARIOS.md) · [Performance](PERFORMANCE.md)
