@@ -15,7 +15,20 @@ import (
 	"stepharbor/src/workflow"
 )
 
-const Unresolved Outcome = "unresolved"
+// Outcome distinguishes an assertion from the execution infrastructure.
+type Outcome string
+
+const (
+	Pass                  Outcome = "pass"
+	AssertionFailure      Outcome = "assertion_failure"
+	InfrastructureFailure Outcome = "infrastructure_failure"
+	Unresolved            Outcome = "unresolved"
+)
+
+type TestCase struct {
+	ID, Input string
+	Want      int
+}
 
 // Stage is a release gate. Every case/environment pair must pass before
 // the next stage is admitted. A bounded infrastructure retry is optional

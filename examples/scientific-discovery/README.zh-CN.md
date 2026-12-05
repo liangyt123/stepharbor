@@ -55,3 +55,7 @@ go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery
 ```
 
 详细契约见[外部执行](../../src/executor/README.zh-CN.md)、[累计预算](../../src/budget/README.zh-CN.md)与[迭代搜索](../../src/search/README.zh-CN.md)。
+
+## 统一搜索路径
+
+单轮 10/100/1,000 候选负载与多轮外部执行场景统一使用 `search.Build`。负载测试复用同一后端参数化实现，派生后重建 Plan。单轮仍执行纯目标函数，不是 HTTP 执行器压测。Search 引入候选记录和检查点，应使用相同新工作负载进行性能比较。

@@ -95,3 +95,7 @@ not implement long-running external callback reconciliation; unknown
 execution outcomes retain the reservation. Real research planning,
 remote sandboxing and automated cleanup remain application responsibilities.
 A distinct two-dimensional tuning scenario in src/search tests reuse.
+
+## Shared search path
+
+The single-round 10/100/1,000-candidate load and the adaptive external-executor example both use `search.Build`. The load uses one shared backend-parametric test implementation and reconstructs the plan after spawn. It is still a pure objective, not an HTTP executor benchmark. Search adds its own checkpoint and candidate bookkeeping; compare performance only against an equivalent revised workload.

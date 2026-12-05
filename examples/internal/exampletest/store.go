@@ -3,7 +3,6 @@ package exampletest
 
 import (
  "context"
- "errors"
  "fmt"
  "os"
  "testing"
@@ -50,8 +49,7 @@ func Submit[S,R any](t *testing.T,ctx context.Context,store Store,p *workflow.Pl
 }
 func Await[S,R any](t *testing.T,ctx context.Context,store Store,p *workflow.Plan[S,R],id string)R{
  t.Helper()
- for{r,err:=p.LoadResult(ctx,store,id);if err==nil{return r};if !errors.Is(err,queue.ErrResultPending){t.Fatal(err)}
- select{case <-ctx.Done():t.Fatal(ctx.Err());case <-time.After(5*time.Millisecond):}}
+ r,err:=p.AwaitResult(ctx,store,id,5*time.Millisecond);Must(t,err);return r
 }
 func RunSearch[S,C,R any](t *testing.T,ctx context.Context,f Fixture,id string,p *workflow.Plan[search.State[S,C],search.State[S,C]],child *workflow.Plan[C,R],state S)search.State[S,C]{
  t.Helper();Submit(t,ctx,f.Base,p,id,search.State[S,C]{Data:state})

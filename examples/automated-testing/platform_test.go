@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,6 +20,18 @@ import (
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
+
+// parseCheck is a fixture assertion, not an orchestration API.
+func parseCheck(c TestCase) (Outcome, string) {
+	got, err := strconv.Atoi(c.Input)
+	if err != nil {
+		return AssertionFailure, err.Error()
+	}
+	if got != c.Want {
+		return AssertionFailure, fmt.Sprintf("got %d; want %d", got, c.Want)
+	}
+	return Pass, "matched expected result"
+}
 
 // The trusted fixture retains one immutable execution per ID. It is
 // intentionally in-memory; it is not a production execution ledger.
@@ -44,9 +58,9 @@ func (r *matrixRunner) ServeHTTP(w http.ResponseWriter,req *http.Request){
 		var input Request
 		if json.Unmarshal([]byte(spec.Parameter),&input)!=nil||input.Revision==""{w.WriteHeader(400);return}
 		m:=input.Case
-		outcome,detail,err:=ParseCheck(req.Context(),m.Case,m.Attempt)
-		if err!=nil{w.WriteHeader(500);return}
+		outcome,detail:=parseCheck(m.Case)
 		if m.Case.ID=="transient"&&m.Environment=="linux"&&m.Attempt==1{outcome,detail=InfrastructureFailure,"fixture service unavailable"}
+		if m.Case.ID=="unavailable"{outcome,detail=InfrastructureFailure,"fixture persistent outage"}
 		raw,err:=json.Marshal(Evidence{ExecutionID:id,Outcome:outcome,Detail:detail})
 		if err!=nil{w.WriteHeader(500);return}
 		ref,err:=r.blobs.Put(req.Context(),bytes.NewReader(raw),"application/json")
@@ -110,7 +124,18 @@ func TestTestingPlatformScenario(t *testing.T){
 		for _,r:=range red.Data.History{if r.Stage!="unit"||r.Attempt!=1{t.Fatal("blocked stage or retry executed",r)}}
 		remote.mu.Lock();n=len(remote.records);remote.mu.Unlock()
 		if n!=11{t.Fatal("wrong remote count",n)}
-		t.Logf("SCENARIO_REPORT scenario=testing-platform backend=%s green_attempts=%d blocked_attempts=%d remote_executions=%d",backend,green.Issued,red.Issued,n)
+		// Migrate the former basic harness coverage to the same platform:
+		// persistent infrastructure failure retries once and never releases.
+		outage:=makeSuite(1)
+		outage.Stages[0].Cases=[]TestCase{{ID:"unavailable",Input:"1",Want:1}}
+		outage.Stages[0].Environments=[]string{"linux"}
+		exampletest.Submit(t,ctx,f.Base,p,"outage-matrix",search.State[Pipeline,MatrixCase]{Data:outage})
+		failed:=exampletest.Await(t,ctx,f.Base,p,"outage-matrix")
+		if ReleaseGate(failed)||!failed.Data.Done||failed.Round!=2||failed.Issued!=2||len(failed.Data.History)!=2{t.Fatal(failed)}
+		for i,r:=range failed.Data.History{if r.Stage!="unit"||r.Attempt!=i+1||r.Outcome!=InfrastructureFailure{t.Fatal(r)}}
+		remote.mu.Lock();n=len(remote.records);remote.mu.Unlock()
+		if n!=13{t.Fatal("unexpected execution count",n)}
+		t.Logf("SCENARIO_REPORT scenario=testing-platform backend=%s green_attempts=%d blocked_attempts=%d outage_attempts=%d remote_executions=%d",backend,green.Issued,red.Issued,failed.Issued,n)
 	})}
 }
 
