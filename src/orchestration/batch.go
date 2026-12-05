@@ -62,36 +62,60 @@ func(s *SQL) completeBatch(tx *gorm.DB,gid string,items []queue.ApplyItem)error{
  // Acquire the same group lock as isolated completion and cancellation.
  var group groupRow
  if err:=tx.Table(s.groups).Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",gid).Take(&group).Error;err!=nil{return err}
- if group.Finished+len(items)>group.Expected{return errors.New("orchestration: counter overflow")}
+ receipts:=make([]terminalReceipt,len(items))
+ for i,item:=range items{receipts[i]=terminalReceipt{id:item.Job.ID,size:len(item.Transition.Result)}}
+ return s.recordTerminals(tx,group,receipts,false,false,"")
+}
+
+// All terminal paths share a single receipt writer and decision transition.
+// Caller already holds the child job fences and the group row lock. Input
+// order defines terminal sequence, independent of primary-key lock order.
+type terminalReceipt struct{id string;size int}
+
+func(s *SQL) recordTerminals(tx *gorm.DB,group groupRow,receipts []terminalReceipt,failed,cancelled bool,reason string)error{
+ if len(receipts)==0{return nil}
+ if group.Finished+len(receipts)>group.Expected{return errors.New("orchestration: counter overflow")}
  finished,successes:=group.Finished,group.Successes
  decisionAt,satisfied:=group.DecisionAt,group.Satisfied
- // A batch has one commit instant. Resolve ties by submission order;
- // only the prefix that first meets the policy enters the snapshot.
- ids:=make([]string,0,len(items))
- var seq,size strings.Builder
- seq.WriteString("CASE id");size.WriteString("CASE id")
- seqArgs,sizeArgs:=make([]any,0,2*len(items)),make([]any,0,2*len(items))
- for _,item:=range items{
-  finished++;successes++
-  id:=item.Job.ID
-  ids=append(ids,id)
-  seq.WriteString(" WHEN ? THEN ?");seqArgs=append(seqArgs,id,finished)
-  size.WriteString(" WHEN ? THEN ?");sizeArgs=append(sizeArgs,id,len(item.Transition.Result))
-  if decisionAt==0{
-   ready,ok:=decide(JoinPolicy(group.Policy),group.Quorum,group.Expected,finished,successes)
-   if ready{decisionAt,satisfied=finished,ok}
+ success:=!failed&&!cancelled
+ for start:=0;start<len(receipts);start+=100{
+  end:=min(start+100,len(receipts))
+  chunk:=receipts[start:end]
+  // Use a plain UPDATE for a single receipt and bounded CASE statements
+  // for multiple rows. Failed/cancelled receipts have no canonical result.
+  ids:=make([]string,0,len(chunk))
+  var seq,size strings.Builder
+  seqArgs,sizeArgs:=make([]any,0,2*len(chunk)),make([]any,0,2*len(chunk))
+  if len(chunk)>1{seq.WriteString("CASE id");if success{size.WriteString("CASE id")}}
+  for _,receipt:=range chunk{
+   finished++
+   if success{successes++}
+   ids=append(ids,receipt.id)
+   if len(chunk)>1{
+    seq.WriteString(" WHEN ? THEN ?");seqArgs=append(seqArgs,receipt.id,finished)
+    if success{size.WriteString(" WHEN ? THEN ?");sizeArgs=append(sizeArgs,receipt.id,receipt.size)}
+   }
+   if decisionAt==0{
+    ready,ok:=decide(JoinPolicy(group.Policy),group.Quorum,group.Expected,finished,successes)
+    if ready{decisionAt,satisfied=finished,ok}
+   }
   }
+  updates:=map[string]any{"terminal":true,"failed":failed,"cancelled":cancelled,"error":reason,"payload":nil,"sequence":finished,"result_size":0}
+  if len(chunk)==1{
+   if success{updates["result_size"]=chunk[0].size}
+  }else{
+   seq.WriteString(" ELSE sequence END")
+   updates["sequence"]=gorm.Expr(seq.String(),seqArgs...)
+   if success{size.WriteString(" ELSE result_size END");updates["result_size"]=gorm.Expr(size.String(),sizeArgs...)}
+  }
+  r:=tx.Table(s.children).Where("group_id = ? AND terminal = ? AND id IN ?",group.ID,false,ids).Updates(updates)
+  if r.Error!=nil{return r.Error}
+  if r.RowsAffected!=int64(len(chunk)){return errors.New("orchestration: terminal receipt membership mismatch")}
  }
- seq.WriteString(" ELSE sequence END");size.WriteString(" ELSE result_size END")
- r:=tx.Table(s.children).Where("group_id = ? AND terminal = ? AND id IN ?",gid,false,ids).Updates(map[string]any{
-  "terminal":true,"failed":false,"cancelled":false,"error":"","payload":nil,
-  "sequence":gorm.Expr(seq.String(),seqArgs...),"result_size":gorm.Expr(size.String(),sizeArgs...),
- })
- if r.Error!=nil{return r.Error}
- if r.RowsAffected!=int64(len(items)){return errors.New("orchestration: batch receipt membership mismatch")}
- if err:=tx.Table(s.groups).Where("id = ?",gid).Updates(map[string]any{
-  "finished":finished,"successes":successes,"decision_at":decisionAt,"satisfied":satisfied,
- }).Error;err!=nil{return err}
- if group.DecisionAt==0&&decisionAt>0{return s.wake(tx,group)}
+ updates:=map[string]any{"finished":finished,"successes":successes}
+ newDecision:=group.DecisionAt==0&&decisionAt>0
+ if newDecision{updates["decision_at"]=decisionAt;updates["satisfied"]=satisfied}
+ if err:=tx.Table(s.groups).Where("id = ?",group.ID).Updates(updates).Error;err!=nil{return err}
+ if newDecision{return s.wake(tx,group)}
  return nil
 }

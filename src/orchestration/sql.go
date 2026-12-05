@@ -115,21 +115,7 @@ func(s *SQL) terminal(tx *gorm.DB,id string,failed,cancelled bool,reason string,
 	if err:=tx.Table(s.children).Select("group_id").Where("id = ?",id).Take(&child).Error;err!=nil{return err}
 	var group groupRow
 	if err:=tx.Table(s.groups).Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",child.GroupID).Take(&group).Error;err!=nil{return err}
-	// Group lock serializes terminal counters across independent children.
-	res:=tx.Table(s.children).Where("id = ? AND terminal = ?",id,false).Updates(map[string]any{"terminal":true,"failed":failed,"cancelled":cancelled,"error":reason,"payload":nil,"result_size":len(payload),"sequence":group.Finished+1})
-	if res.Error!=nil{return res.Error}
-	if res.RowsAffected==0{return nil}
-	if group.Finished>=group.Expected{return errors.New("orchestration: counter overflow")}
-	finished:=group.Finished+1
-	successes:=group.Successes
-	if !failed&&!cancelled{successes++}
-	ready,satisfied:=decide(JoinPolicy(group.Policy),group.Quorum,group.Expected,finished,successes)
-	updates:=map[string]any{"finished":finished,"successes":successes}
-	newDecision:=ready&&group.DecisionAt==0
-	if newDecision{updates["decision_at"]=finished;updates["satisfied"]=satisfied}
-	if err:=tx.Table(s.groups).Where("id = ?",group.ID).Updates(updates).Error;err!=nil{return err}
-	if !newDecision{return nil}
-	return s.wake(tx,group)
+	return s.recordTerminals(tx,group,[]terminalReceipt{{id:id,size:len(payload)}},failed,cancelled,reason)
 }
 
 func(s *SQL) wake(tx *gorm.DB,group groupRow)error{
@@ -210,32 +196,9 @@ func(s *SQL) Cancel(ctx context.Context,g Group,reason string)(int,error){
         // Match Redis: cancellation is ordered by original spawn index.
         cancelled=cancelled[:0]
         for _,id:=range ids{if pending[id]{cancelled=append(cancelled,id)}}
-        finished:=group.Finished
-        decisionAt,satisfied:=group.DecisionAt,group.Satisfied
-        for start:=0;start<len(cancelled);start+=100{
-            end:=min(start+100,len(cancelled))
-            var expr strings.Builder
-            expr.WriteString("CASE id")
-            args:=make([]any,0,2*(end-start))
-            for _,id:=range cancelled[start:end]{
-                finished++
-                expr.WriteString(" WHEN ? THEN ?")
-                args=append(args,id,finished)
-                if decisionAt==0{
-                    ready,ok:=decide(JoinPolicy(group.Policy),group.Quorum,group.Expected,finished,group.Successes)
-                    if ready{decisionAt,satisfied=finished,ok}
-                }
-            }
-            expr.WriteString(" ELSE sequence END")
-            result:=tx.Table(s.children).Where("group_id = ? AND terminal = ? AND id IN ?",group.ID,false,cancelled[start:end]).Updates(map[string]any{
-                "terminal":true,"failed":true,"cancelled":true,"error":reason,"payload":[]byte{},"sequence":gorm.Expr(expr.String(),args...),
-            })
-            if result.Error!=nil{return result.Error}
-            if result.RowsAffected!=int64(end-start){return errors.New("orchestration: cancellation receipt mismatch")}
-        }
-        updates:=map[string]any{"finished":finished,"decision_at":decisionAt,"satisfied":satisfied}
-        if err:=tx.Table(s.groups).Where("id = ?",group.ID).Updates(updates).Error;err!=nil{return err}
-        if group.DecisionAt==0&&decisionAt>0{if err:=s.wake(tx,group);err!=nil{return err}}
+        receipts:=make([]terminalReceipt,len(cancelled))
+        for i,id:=range cancelled{receipts[i]=terminalReceipt{id:id}}
+        if err:=s.recordTerminals(tx,group,receipts,true,true,reason);err!=nil{return err}
         count=len(cancelled)
         return nil
     })
