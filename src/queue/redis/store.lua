@@ -151,7 +151,8 @@ if op == 'cancel_group' then
     local g = readGroup(arg.group_id)
     if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
     if g.expected < 1 or g.expected > 1000 then return redis.error_reply('SH_JOIN_INCONSISTENT') end
-    local count = 0
+    local count, notify = 0, false
+    local initialFinished = g.finished
     for i=0,g.expected-1 do
         local id = 'child:' .. arg.group_id .. ':' .. i
         if redis.call('HGET',joinMembers,id) ~= arg.group_id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
@@ -164,13 +165,14 @@ if op == 'cancel_group' then
             save(child,before)
             stage(payloads,'hash','HDEL',id)
             count = count + 1
-            stage(joinReceipts,'hash','HSET',id,cmsgpack.pack({failed=true,cancelled=true,reason=arg.cause,payload='',sequence=g.finished+count}))
+            stage(joinReceipts,'hash','HSET',id,cmsgpack.pack({failed=true,cancelled=true,reason=arg.cause,payload='',sequence=initialFinished+count}))
+            g.finished = initialFinished+count
+            if markDecision(g) then notify=true end
         end
     end
-    if g.finished + count ~= g.expected then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    if initialFinished + count ~= g.expected then return redis.error_reply('SH_JOIN_INCONSISTENT') end
     if count==0 then return 0 end
     g.finished = g.expected
-    local notify=markDecision(g)
     stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode(g))
     if notify then
         local err = wakeJoin(arg.group_id,g)
