@@ -47,3 +47,11 @@ func(s Redis) Decision(ctx context.Context,g Group)(Decision,error){
 // ApplyBatch never forwards terminal items to the ordinary queue batch path.
 func(s RedisChildStore) ApplyBatch(ctx context.Context,items []queue.ApplyItem)[]error{return s.base.ApplyChildBatch(ctx,items)}
 var _ queue.BatchApplier=RedisChildStore{}
+
+
+var _ RetentionStore=Redis{}
+func(s Redis) ReleaseGroup(ctx context.Context,g Group)(bool,error){
+ released,err:=s.Base.ReleaseJoinGroup(ctx,g.ParentID,g.ID)
+ if errors.Is(err,redisqueue.ErrJoinBusy){return false,ErrGroupBusy}
+ return released,err
+}

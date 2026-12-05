@@ -181,6 +181,42 @@ if op == 'cancel_group' then
     return flush() or count
 end
 
+if op == 'release_group' then
+    local g=readGroup(arg.group_id)
+    if not g then return 0 end
+    if g.parent~=arg.id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    if g.expected<1 or g.expected>1000 or g.finished~=g.expected then
+        return redis.error_reply('SH_JOIN_BUSY')
+    end
+    -- Missing parent is allowed only under the ordinary store invariant:
+    -- a spawned parent exists and only completed jobs can be purged.
+    local parent=read(g.parent)
+    if parent and parent.state~='done' then return redis.error_reply('SH_JOIN_BUSY') end
+    for i=0,g.expected-1 do
+        local id='child:' .. arg.group_id .. ':' .. i
+        if redis.call('HGET',joinMembers,id)~=arg.group_id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        local raw=redis.call('HGET',joinReceipts,id)
+        if not raw then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        local receipt=cmsgpack.unpack(raw)
+        local child=read(id)
+        if child and child.state~='done' and child.state~='failed' and child.state~='cancelled' then
+            return redis.error_reply('SH_JOIN_BUSY')
+        end
+        -- Receipts own the canonical successful payload. Move it back to
+        -- the ordinary result hash for an unpurged child, not for a purged
+        -- one. Validate existing prototype copies before replacing them.
+        if child and child.state=='done' and not receipt.failed and receipt.payload and receipt.payload~='' then
+            local prior=redis.call('HGET',results,id)
+            if prior and prior~=receipt.payload then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+            if not prior then stage(results,'hash','HSET',id,receipt.payload) end
+        end
+        stage(joinReceipts,'hash','HDEL',id)
+        stage(joinMembers,'hash','HDEL',id)
+    end
+    stage(joinGroups,'hash','HDEL',arg.group_id)
+    return flush() or 1
+end
+
 if op == 'join_results' or op == 'join_decision' then
     local g = readGroup(arg.group_id)
     if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end

@@ -102,3 +102,14 @@ func decide(policy JoinPolicy,quorum,expected,finished,successes int)(bool,bool)
 	}
 	return false,false
 }
+
+
+// RetentionStore removes completed group history explicitly. Callers must
+// ensure that no external consumer still needs Results or Decision.
+// The parent must be irreversibly complete and all direct children terminal.
+// Ordinary child result lookup retains its existing lifetime. Returns false
+// when the group is already absent; IDs must never be reused.
+type RetentionStore interface {
+    ReleaseGroup(context.Context,Group)(bool,error)
+}
+var ErrGroupBusy=errors.New("orchestration: group or parent not terminal")

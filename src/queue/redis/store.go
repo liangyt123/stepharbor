@@ -160,6 +160,8 @@ func storeError(op string, err error) error {
 		return queue.ErrLeaseLost
 	case "SH_EVENT_PENDING":
 		return queue.ErrEventPending
+	case "SH_JOIN_BUSY":
+		return ErrJoinBusy
 	case "SH_EVENT_EXPIRED":
 		return queue.ErrEventExpired
 	case "SH_INVALID_KEY_TYPE":
@@ -617,3 +619,16 @@ func(s Store) JoinDecision(ctx context.Context,parent,group string)(bool,[]queue
 	rows,err:=parseReceipts(fields[1])
 	return satisfied==1,rows,err
 }
+
+
+// ReleaseJoinGroup removes terminal join metadata and preserves ordinary
+// result lookup for children that have not been purged.
+func(s Store) ReleaseJoinGroup(ctx context.Context,parent,group string)(bool,error){
+ if !validText(parent,128)||!validGroupID(group){return false,errors.New("queue redis: invalid group identity")}
+ reply,err:=s.run(ctx,"release_group",request{ID:parent,GroupID:group})
+ if err!=nil{return false,err}
+ n,ok:=reply.(int64);if !ok||(n!=0&&n!=1){return false,errors.New("queue redis: invalid release reply")}
+ return n==1,nil
+}
+
+var ErrJoinBusy=errors.New("queue redis: group or parent not terminal")

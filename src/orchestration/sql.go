@@ -19,6 +19,7 @@ type SQL struct {
 	groups string
 	children string
 	results string
+	jobs string
 }
 
 type groupRow struct {
@@ -66,7 +67,7 @@ func NewSQL(base gormqueue.Store, prefix string) (*SQL,error) {
 	for _,name:=range []string{names.Jobs,names.Events,names.Results,names.Outbox}{
 		if name==groups||name==children{return nil,errors.New("orchestration: table collision")}
 	}
-	return &SQL{base:base,groups:groups,children:children,results:names.Results},nil
+	return &SQL{base:base,groups:groups,children:children,results:names.Results,jobs:names.Jobs},nil
 }
 
 func(s *SQL) EnsureTables(ctx context.Context)error{
