@@ -285,7 +285,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 
 ## 持久化记录编码
 
-`workflow.Spec.Encoding` 使用 `codec.RecordOptions`，零值默认 MessagePack + 自适应 Zstd。可独立选择 `codec.JSON`、`codec.MessagePack` 与 `codec.None`、`codec.Gzip`、`codec.Zstd`。例如 `codec.RecordOptions{Encoding: codec.MessagePack, Compression: codec.Gzip, CompressMinBytes: 4096}`。状态与结果使用同一套带版本的二进制记录；队列后端保存原始记录字节，回调事件仍由业务定义。最大解码记录为 64 MiB，解码按记录头选择算法。SQL/Redis 低层结果读取也接受原始 JSON。Redis v2 将调度元数据与原始二进制 checkpoint/result 分开存储；回调通过 Lua cmsgpack 保存二进制数据。Claim/Renew/Retry 不重写 checkpoint，完成时删除 checkpoint。v2 使用独立 Redis key 命名空间，不会自动读取旧版 Redis 任务；新部署无需迁移。运行 `go test -bench BenchmarkRecord -benchmem ./src/codec` 对比格式、存储字节及分配。
+`workflow.Spec.Encoding` 使用 `codec.RecordOptions`，零值默认 MessagePack + 自适应 Zstd。可独立选择 `codec.JSON`、`codec.MessagePack` 与 `codec.None`、`codec.Gzip`、`codec.Zstd`。例如 `codec.RecordOptions{Encoding: codec.MessagePack, Compression: codec.Gzip, CompressMinBytes: 4096}`。状态与结果使用同一套带版本的二进制记录；队列后端保存原始记录字节，回调事件仍由业务定义。最大解码记录为 64 MiB，解码按记录头选择算法。SQL/Redis 低层结果读取也接受原始 JSON。Redis v3 将调度元数据与原始二进制 checkpoint/result 分开存储；回调通过 Lua cmsgpack 保存二进制数据。Claim/Renew/Retry 不重写 checkpoint，完成时删除 checkpoint。v3 使用独立 Redis key 命名空间，不会自动读取旧版 Redis 任务；新部署无需迁移。运行 `go test -bench BenchmarkRecord -benchmem ./src/codec` 对比格式、存储字节及分配。
 
 ## 纯计算步骤直接流转
 
@@ -294,3 +294,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ## 回调轮次与幂等
 
 默认 Async 回调键为 `workflow.CallbackKey(jobID, step, generation, replayCount)`。Generation 在每次持久 Next 时递增，Lease 重新领取、重试和等待唤醒不会改变；人工 Replay 增加 replayCount。相同轮次的 Start 重试使用相同键，循环重新进入步骤或人工重放使用不同键。外部服务必须使用实际传入的 key 作为幂等键和回调键。自定义 Async.EventKey 与手工 workflow.Wait 的调用方负责轮次隔离。
+
+## Redis 已完成任务保留策略
+
+`store.PurgeCompleted(ctx, cutoff, limit)` 按完成时间删除最多 1000 个任务及对应结果与回调 inbox；不会删除 active/failed 任务。回调按 job 分 Hash，完成索引按时间排序，避免全库扫描。需要定时回收时显式注册 `store.RunRetention(ctx, 7*24*time.Hour, time.Minute, 500)`（业务需处理返回错误）；默认不删除历史结果。开启后必须使用永不复用的全局唯一 job ID，例如 UUID，并确保结果查询和回调重试所需的保留窗口不超过 retention。v3 使用新命名空间，不迁移此前开发版本数据。

@@ -113,7 +113,7 @@ type storeTx struct {
 }
 
 func (s Store) root() string {
-	return "stepharbor:store:v2:" + base64.RawURLEncoding.EncodeToString([]byte(s.Prefix))
+	return "stepharbor:store:v3:" + base64.RawURLEncoding.EncodeToString([]byte(s.Prefix))
 }
 
 func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
@@ -361,4 +361,45 @@ func (s Store) ReplayFailed(ctx context.Context, kind, version, jobID string, re
 	}
 	_, err := s.run(ctx, "replay", request{ID: jobID, Kind: kind, Version: version, ReadyAt: readyAt.UnixMilli()})
 	return err
+}
+
+
+// PurgeCompleted removes at most limit completed jobs, their results and
+// callback inboxes. IDs must never be reused after deletion. Active and
+// failed jobs are not eligible. A cutoff after Redis server time is clamped.
+func (s Store) PurgeCompleted(ctx context.Context, before time.Time, limit int) (int, error) {
+	if before.IsZero() || limit < 1 || limit > 1000 {
+		return 0, errors.New("queue redis: invalid completed purge")
+	}
+	reply, err := s.run(ctx, "purge", request{ReadyAt: before.UnixMilli(), Limit: limit})
+	if err != nil {
+		return 0, err
+	}
+	n, ok := reply.(int64)
+	if !ok {
+		return 0, fmt.Errorf("queue redis: unexpected purge response %T", reply)
+	}
+	return int(n), nil
+}
+
+// RunRetention periodically removes one bounded batch of completed jobs.
+// Enable only when result and callback retention requirements allow deletion
+// and job IDs are globally unique. Cancel ctx to stop the maintenance loop.
+func (s Store) RunRetention(ctx context.Context, retention, interval time.Duration, batch int) error {
+	if retention <= 0 || interval <= 0 || batch < 1 || batch > 1000 {
+		return errors.New("queue redis: invalid retention configuration")
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case now := <-ticker.C:
+			if _, err := s.PurgeCompleted(ctx, now.Add(-retention), batch); err != nil {
+				if ctx.Err() != nil { return nil }
+				return err
+			}
+		}
+	}
 }

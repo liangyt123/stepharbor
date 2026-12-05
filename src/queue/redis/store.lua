@@ -1,6 +1,7 @@
 local root = KEYS[1]
 local jobs = root .. ':jobs'
-local events = root .. ':events'
+local completed = root .. ':completed'
+local function eventHash(id) return root .. ':events:' .. id end
 local payloads = root .. ':payloads'
 local results = root .. ':results'
 local op = ARGV[1]
@@ -82,8 +83,8 @@ local function eventID(id, key)
     return cjson.encode({id, key})
 end
 
-local function readEvent(id)
-    local raw = redis.call('HGET', events, id)
+local function readEvent(id, key)
+    local raw = redis.call('HGET', eventHash(id), key)
     if raw then return cmsgpack.unpack(raw) end
 end
 
@@ -110,7 +111,7 @@ if op == 'commit' then
         else
             if not job then return redis.error_reply('SH_JOB_MISSING') end
             local eventKey = eventID(id, item.key)
-            local prior = inbox[eventKey] or readEvent(eventKey)
+            local prior = inbox[eventKey] or readEvent(id, item.key)
             if prior then
                 if prior.payload ~= payload then return redis.error_reply('SH_EVENT_CONFLICT') end
             else
@@ -120,7 +121,7 @@ if op == 'commit' then
                 if job.wait_key == item.key and now >= job.wait_until then
                     return redis.error_reply('SH_EVENT_LATE')
                 end
-                inbox[eventKey] = {payload = payload, at = now}
+                inbox[eventKey] = {id = id, key = item.key, payload = payload, at = now}
                 if job.state == 'ready' and job.wait_key == item.key then
                     if not changed[id] then originals[id] = {kind = job.kind, version = job.version, state = job.state} end
                     job.ready_at = now
@@ -130,7 +131,9 @@ if op == 'commit' then
         end
     end
     for id, job in pairs(changed) do save(job, originals[id]) end
-    for id, event in pairs(inbox) do stage(events, 'hash', 'HSET', id, cmsgpack.pack(event)) end
+    for _, event in pairs(inbox) do
+        stage(eventHash(event.id), 'hash', 'HSET', event.key, cmsgpack.pack({payload = event.payload, at = event.at}))
+    end
     return flush() or 'OK'
 end
 
@@ -185,7 +188,7 @@ if op == 'failed' then
 end
 
 if op == 'event' then
-    local event = readEvent(eventID(arg.id, arg.key))
+    local event = readEvent(arg.id, arg.key)
     if event and event.at < arg.deadline then return event.payload end
     if now >= arg.deadline then return redis.error_reply('SH_EVENT_EXPIRED') end
     return redis.error_reply('SH_EVENT_PENDING')
@@ -195,6 +198,23 @@ if op == 'result' then
     local result = redis.call('HGET', results, arg.id)
     if result and result ~= '' then return result end
     return redis.error_reply('SH_RESULT_MISSING')
+end
+
+if op == 'purge' then
+    local ids = redis.call('ZRANGEBYSCORE', completed, '-inf', math.min(arg.ready_at, now), 'LIMIT', 0, arg.limit)
+    for _, id in ipairs(ids) do
+        local job = read(id)
+        if not job or job.state ~= 'done' then
+            return redis.error_reply('SH_INVALID_COMPLETED_INDEX')
+        end
+        stage(jobs, 'hash', 'HDEL', id)
+        stage(results, 'hash', 'HDEL', id)
+        stage(payloads, 'hash', 'HDEL', id)
+        -- One per-job hash; UNLINK frees potentially large inboxes asynchronously.
+        stage(eventHash(id), 'hash', 'UNLINK')
+        stage(completed, 'zset', 'ZREM', id)
+    end
+    return flush() or #ids
 end
 
 local job = read(arg.id)
@@ -225,10 +245,11 @@ else
         elseif arg.key then
             job.wait_key, job.wait_until = arg.key, arg.deadline
             stage(payloads, 'hash', 'HSET', job.id, ARGV[3])
-            local event = readEvent(eventID(job.id, arg.key))
+            local event = readEvent(job.id, arg.key)
             if not event or event.at >= arg.deadline then job.ready_at = arg.deadline end
         else
             job.state = 'done'
+            stage(completed, 'zset', 'ZADD', now, job.id)
             stage(payloads, 'hash', 'HDEL', job.id)
             if ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
         end
