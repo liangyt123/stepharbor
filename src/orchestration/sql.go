@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -81,8 +83,7 @@ func(s *SQL) Spawn(transaction queue.Transaction,g Group,jobs []queue.Job)error{
 	members:=make([]childRow,len(jobs))
 	for i,j:=range jobs{members[i]=childRow{ID:j.ID,GroupID:g.ID,Position:i}}
 	if err:=tx.Table(s.children).CreateInBatches(&members,100).Error;err!=nil{return err}
-	for _,j:=range jobs{if err:=s.base.Enqueue(tx.Statement.Context,tx,j);err!=nil{return err}}
-	return nil
+	return s.base.EnqueueBatch(tx.Statement.Context,tx,jobs)
 }
 
 // Results does not consume a worker while children execute. Call it when
@@ -105,7 +106,7 @@ func(s *SQL) Results(ctx context.Context,g Group)([]ChildResult,error){
 
 func(s *SQL) terminal(tx *gorm.DB,id string,failed,cancelled bool,reason string,payload []byte)error{
 	var child childRow
-	if err:=tx.Table(s.children).Where("id = ?",id).Take(&child).Error;err!=nil{return err}
+	if err:=tx.Table(s.children).Select("group_id").Where("id = ?",id).Take(&child).Error;err!=nil{return err}
 	var group groupRow
 	if err:=tx.Table(s.groups).Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",child.GroupID).Take(&group).Error;err!=nil{return err}
 	// Group lock serializes terminal counters across independent children.
@@ -122,6 +123,10 @@ func(s *SQL) terminal(tx *gorm.DB,id string,failed,cancelled bool,reason string,
 	if newDecision{updates["decision_at"]=finished;updates["satisfied"]=satisfied}
 	if err:=tx.Table(s.groups).Where("id = ?",group.ID).Updates(updates).Error;err!=nil{return err}
 	if !newDecision{return nil}
+	return s.wake(tx,group)
+}
+
+func(s *SQL) wake(tx *gorm.DB,group groupRow)error{
 	// EmitEvent locks the parent row and wakes its existing durable Wait.
 	// A late completion still records the child result; it must not resurrect
 	// a timed-out/terminal parent, nor roll back the child.
@@ -185,11 +190,42 @@ func(s *SQL) Cancel(ctx context.Context,g Group,reason string)(int,error){
         ids:=make([]string,group.Expected)
         for i:=range ids{ids[i]=g.ChildID(i)}
         cancelled,err:=s.base.CancelJobsInTransaction(tx,ids,reason);if err!=nil{return err}
-        for _,id:=range cancelled{if err:=s.terminal(tx,id,true,true,reason,nil);err!=nil{return err}}
         // Current read: MySQL repeatable-read must not inspect a stale
         // snapshot after waiting for concurrent terminal transactions.
         if err:=tx.Table(s.groups).Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",g.ID).Take(&group).Error;err!=nil{return err}
-        if group.Finished!=group.Expected{return errors.New("orchestration: child terminal receipt missing")}
+        if group.Finished+len(cancelled)!=group.Expected{return errors.New("orchestration: child terminal receipt missing")}
+        if len(cancelled)==0{return nil}
+        // All member job rows are already locked. Serialize with terminal
+        // commits by holding the group lock, then allocate deterministic
+        // sequence numbers in primary-key order. Each bounded CASE update
+        // records many receipts without rereading the group.
+        sort.Strings(cancelled)
+        finished:=group.Finished
+        decisionAt,satisfied:=group.DecisionAt,group.Satisfied
+        for start:=0;start<len(cancelled);start+=100{
+            end:=min(start+100,len(cancelled))
+            var expr strings.Builder
+            expr.WriteString("CASE id")
+            args:=make([]any,0,2*(end-start))
+            for _,id:=range cancelled[start:end]{
+                finished++
+                expr.WriteString(" WHEN ? THEN ?")
+                args=append(args,id,finished)
+                if decisionAt==0{
+                    ready,ok:=decide(JoinPolicy(group.Policy),group.Quorum,group.Expected,finished,group.Successes)
+                    if ready{decisionAt,satisfied=finished,ok}
+                }
+            }
+            expr.WriteString(" ELSE sequence END")
+            result:=tx.Table(s.children).Where("group_id = ? AND terminal = ? AND id IN ?",group.ID,false,cancelled[start:end]).Updates(map[string]any{
+                "terminal":true,"failed":true,"cancelled":true,"error":reason,"payload":[]byte{},"sequence":gorm.Expr(expr.String(),args...),
+            })
+            if result.Error!=nil{return result.Error}
+            if result.RowsAffected!=int64(end-start){return errors.New("orchestration: cancellation receipt mismatch")}
+        }
+        updates:=map[string]any{"finished":finished,"decision_at":decisionAt,"satisfied":satisfied}
+        if err:=tx.Table(s.groups).Where("id = ?",group.ID).Updates(updates).Error;err!=nil{return err}
+        if group.DecisionAt==0&&decisionAt>0{if err:=s.wake(tx,group);err!=nil{return err}}
         count=len(cancelled)
         return nil
     })
@@ -210,3 +246,7 @@ func(s *SQL) Decision(ctx context.Context,g Group)(Decision,error){
 	for i,row:=range rows{out.Receipts[i]=ChildResult{ID:row.ID,Index:row.Position,Failed:row.Failed,Cancelled:row.Cancelled,Error:row.Error,Payload:row.Payload}}
 	return out,nil
 }
+
+// RenewBatch only renews fences; it does not commit terminal transitions.
+func(s ChildStore) RenewBatch(ctx context.Context,jobs []queue.Job,lease time.Duration)[]error{return s.base.RenewBatch(ctx,jobs,lease)}
+var _ queue.BatchRenewer=ChildStore{}
