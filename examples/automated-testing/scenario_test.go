@@ -6,7 +6,6 @@ import(
  "time"
 
  "stepharbor/examples/internal/exampletest"
- "stepharbor/src/queue"
  "stepharbor/src/search"
  "stepharbor/src/workflow"
 )
