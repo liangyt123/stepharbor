@@ -34,14 +34,8 @@ func (g Group) Key() string { return "join:"+g.ID }
 func (g Group) ChildID(index int) string { return fmt.Sprintf("child:%s:%d",g.ID,index) }
 func (g Group) Wait() *queue.Wait { return &queue.Wait{Key:g.Key(),Deadline:g.Deadline} }
 
-type ChildResult struct {
-	ID string
-	Index int
-	Failed bool
-	Cancelled bool
-	Error string
-	Payload []byte
-}
+// ChildResult and the queue transport receipt are the same immutable value.
+type ChildResult = queue.ChildReceipt
 
 // Store is optional. Spawn must participate in the parent's fenced Apply
 // transaction; Results returns immutable results in spawn order only after

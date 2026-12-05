@@ -3,7 +3,6 @@ package orchestration
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -134,15 +133,15 @@ func(s *SQL) wake(tx *gorm.DB,group groupRow)error{
 // Ordinary workers continue using the original queue store without any new
 // queries or tables. The child terminal receipt shares its fenced transaction.
 type ChildStore struct {
-	queue.Store
+	childQueue
 	base gormqueue.Store
 	join *SQL
 }
-func(s *SQL) ChildStore() ChildStore{return ChildStore{Store:s.base,base:s.base,join:s}}
+func(s *SQL) ChildStore() ChildStore{return ChildStore{childQueue:s.base,base:s.base,join:s}}
 var _ queue.Store = ChildStore{}
 
 func(s ChildStore) Apply(ctx context.Context,job queue.Job,change queue.Transition)error{
-	if !change.Complete{return s.Store.Apply(ctx,job,change)}
+	if !change.Complete{return s.base.Apply(ctx,job,change)}
 	// Validate before injecting the internal effect so invalid caller
 	// BatchEffect flags cannot become valid merely by wrapping them.
 	if err:=change.Validate();err!=nil{return err}
@@ -152,7 +151,7 @@ func(s ChildStore) Apply(ctx context.Context,job queue.Job,change queue.Transiti
 		db,ok:=tx.(*gorm.DB);if !ok{return errors.New("orchestration: invalid child transaction")}
 		return s.join.terminal(db,job.ID,false,false,"",change.Result)
 	}
-	return s.Store.Apply(ctx,job,change)
+	return s.base.Apply(ctx,job,change)
 }
 func(s ChildStore) Fail(ctx context.Context,job queue.Job,cause error)error{
 	if cause==nil{return errors.New("orchestration: failure cause required")}
@@ -163,11 +162,7 @@ func(s ChildStore) Fail(ctx context.Context,job queue.Job,cause error)error{
 		return s.join.terminal(db,job.ID,true,false,reason,nil)
 	})
 }
-// Terminal children are immutable in WaitAll. To retry a completed group,
-// spawn a new logical group instead of replaying one of its terminal members.
-func(s ChildStore) ReplayFailed(context.Context,string,string,string,time.Time)error{
-	return fmt.Errorf("orchestration: terminal child replay requires a new group")
-}
+
 
 
 var _ ScopeStore=(*SQL)(nil)
@@ -224,8 +219,7 @@ func(s *SQL) Decision(ctx context.Context,g Group)(Decision,error){
 }
 
 // RenewBatch only renews fences; it does not commit terminal transitions.
-func(s ChildStore) RenewBatch(ctx context.Context,jobs []queue.Job,lease time.Duration)[]error{return s.base.RenewBatch(ctx,jobs,lease)}
-var _ queue.BatchRenewer=ChildStore{}
+
 
 
 // hydrate reads canonical results in bounded batches, not one query per
@@ -256,3 +250,25 @@ func(s *SQL) hydrate(db *gorm.DB,rows []childRow)([]ChildResult,error){
 	}
 	return out,nil
 }
+
+// Next-only continuation is safe: no terminal receipt is due until Apply
+// or Fail. The base adapter validates that each transition selects Next
+// and preserves the same fenced continuation and effect semantics.
+func(s ChildStore) SupportsContinuation()bool{return s.base.SupportsContinuation()}
+func(s ChildStore) Advance(ctx context.Context,j queue.Job,t queue.Transition,lease time.Duration)(queue.Job,error){
+ return s.base.Advance(ctx,j,t,lease)
+}
+func(s ChildStore) AdvanceBatch(ctx context.Context,items []queue.ApplyItem,lease time.Duration)[]queue.AdvanceResult{
+ return s.base.AdvanceBatch(ctx,items,lease)
+}
+func(s ChildStore) HasReady(ctx context.Context,kind,version string)(bool,error){return s.base.HasReady(ctx,kind,version)}
+func(s ChildStore) OutboxEnabled()bool{return s.base.OutboxEnabled()}
+func(s ChildStore) ClaimOutbox(ctx context.Context,limit int,lease time.Duration)([]queue.OutboxMessage,error){return s.base.ClaimOutbox(ctx,limit,lease)}
+func(s ChildStore) AckOutbox(ctx context.Context,m queue.OutboxMessage)error{return s.base.AckOutbox(ctx,m)}
+var (
+ _ queue.ContinuationStore=ChildStore{}
+ _ queue.BatchAdvancer=ChildStore{}
+ _ queue.ReadyProbe=ChildStore{}
+ _ queue.OutboxStatus=ChildStore{}
+ _ queue.OutboxStore=ChildStore{}
+)

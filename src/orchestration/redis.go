@@ -17,16 +17,13 @@ func(s Redis) Results(ctx context.Context,g Group)([]ChildResult,error){
  rows,err:=s.Base.JoinReceipts(ctx,g.ParentID,g.ID)
  if errors.Is(err,queue.ErrEventPending){return nil,ErrPending}
  if err!=nil{return nil,err}
- out:=make([]ChildResult,len(rows))
- for i,row:=range rows{out[i]=ChildResult(row)}
- return out,nil
+ return rows,nil
 }
 
-type RedisChildStore struct{queue.Store;base redisqueue.Store}
-func(s Redis) ChildStore()RedisChildStore{return RedisChildStore{Store:s.Base,base:s.Base}}
+type RedisChildStore struct{childQueue;base redisqueue.Store}
+func(s Redis) ChildStore()RedisChildStore{return RedisChildStore{childQueue:s.Base,base:s.Base}}
 func(s RedisChildStore) Apply(ctx context.Context,j queue.Job,t queue.Transition)error{return s.base.ApplyChild(ctx,j,t)}
 func(s RedisChildStore) Fail(ctx context.Context,j queue.Job,err error)error{return s.base.FailChild(ctx,j,err)}
-func(s RedisChildStore) ReplayFailed(context.Context,string,string,string,time.Time)error{return errors.New("orchestration: terminal child replay requires a new group")}
 var _ queue.Store=RedisChildStore{}
 
 
@@ -39,9 +36,7 @@ func(s Redis) Decision(ctx context.Context,g Group)(Decision,error){
 	satisfied,rows,err:=s.Base.JoinDecision(ctx,g.ParentID,g.ID)
 	if errors.Is(err,queue.ErrEventPending){return Decision{},ErrPending}
 	if err!=nil{return Decision{},err}
-	out:=Decision{Satisfied:satisfied,Receipts:make([]ChildResult,len(rows))}
-	for i,row:=range rows{out.Receipts[i]=ChildResult(row)}
-	return out,nil
+	return Decision{Satisfied:satisfied,Receipts:rows},nil
 }
 
 // ApplyBatch never forwards terminal items to the ordinary queue batch path.
@@ -56,6 +51,6 @@ func(s Redis) ReleaseGroup(ctx context.Context,g Group)(bool,error){
  return released,err
 }
 
-// RenewBatch only renews lease fences; terminal writes remain join-aware.
-func(s RedisChildStore) RenewBatch(ctx context.Context,jobs []queue.Job,lease time.Duration)[]error{return s.base.RenewBatch(ctx,jobs,lease)}
-var _ queue.BatchRenewer=RedisChildStore{}
+// Redis uses its server clock for callback expiry.
+func(s RedisChildStore) EventWithDeadline(ctx context.Context,id,key string,deadline time.Time)([]byte,error){return s.base.EventWithDeadline(ctx,id,key,deadline)}
+var _ queue.DeadlineEvents=RedisChildStore{}
