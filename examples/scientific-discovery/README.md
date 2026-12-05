@@ -19,3 +19,7 @@ Set group.Policy to orchestration.WaitAny (first terminal result), WaitFirstSucc
 ## Remote executor and immutable artifacts
 
 Run `go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery`. This separate scenario uses a loopback HTTP execution service, SQLite execution ledger and local artifact storage. It submits 20 (200 in load mode) experiments with duplicate requests, recreates service/client, verifies artifacts and selects the correct optimum. It does not yet connect this executor to the durable parent/child workflow. See src/executor/README.md for the adapter contract and limitations.
+
+## SQL child completion batching
+
+SQL child workers explicitly implement BatchApplier for consecutive plain completions of the same group (up to 32 items and a 1 MiB batch result budget). The adapter atomically commits fenced queue results and one aggregate group update. Stale leases are isolated by the known-rollback fallback; ambiguous infrastructure failures are not automatically replayed. Wait, spawn, effects, duplicate IDs and outbox stores retain isolated Apply. The decision snapshot resolves completions within the same committed batch in submission order. Redis child workers retain isolated terminal Apply. Run `TestSQLChildCompletionBatch` with STEPHARBOR_SCENARIO_LOAD=1 to measure 1,000 children.
