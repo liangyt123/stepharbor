@@ -75,6 +75,18 @@ jobs:
         with:
           name: example-scenario-load
           path: scenario-load.txt
+      - name: Budget contention load
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=3m -run '^TestBudgetConcurrentReservations$' ./src/budget | tee budget-load.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: budget-load
+          path: budget-load.txt
       - name: Coverage summary
         run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

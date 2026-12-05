@@ -83,7 +83,7 @@ type Store interface {
 	Snapshot(context.Context,string)(Snapshot,error)
 }
 
-var identity=regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
+var identity=regexp.MustCompile("^[a-z0-9_-]{1,128}$")
 var prefixPattern=regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,39}$")
 type operation string
 const (
