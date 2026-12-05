@@ -1,0 +1,28 @@
+# 示例索引
+
+[English](README.md)
+
+16 个可执行示例，分别验证通用计算模式。各示例提供运行方式、架构图、预期结果与能力边界。
+
+| 示例 | 计算范式 | 运行入口 |
+|---|---|---|
+| [快速开始](quickstart/README.zh-CN.md) | 类型化分支 | `go run ./examples/quickstart` |
+| [房间推荐](room-recommendation/README.zh-CN.md) | 召回精排 | `go run ./examples/room-recommendation` |
+| [语音匹配](voice-matching/README.zh-CN.md) | 双向匹配 | `go run ./examples/voice-matching` |
+| [活动任务](activity-task/README.zh-CN.md) | 事务积分 | `go run ./examples/activity-task` |
+| [智能体](agent-harness/README.zh-CN.md) | 工具循环与审批 | `go run ./examples/agent-harness serve` |
+| [持久化审批](durable-review/README.zh-CN.md) | 回调与重启 | `go run ./examples/durable-review serve` |
+| [帖子匹配](postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
+| [语音房](voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |
+| [科学发现](scientific-discovery/README.zh-CN.md) | 迭代实验 | `go test -v ./examples/scientific-discovery` |
+| [新闻舆论](market-intelligence/README.zh-CN.md) | 时点证据 | `go test -v ./examples/market-intelligence` |
+| [自动优化](auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go test -v ./examples/auto-optimizer` |
+| [深度研究](deep-research/README.zh-CN.md) | 递归派生汇聚 | `go test -v ./examples/deep-research` |
+| [流式处理](streaming-etl/README.zh-CN.md) | 批处理与背压 | `go test -v ./examples/streaming-etl` |
+| [多智能体](multi-agent/README.zh-CN.md) | 审核与修订 | `go test -v ./examples/multi-agent` |
+| [模型训练](model-training/README.zh-CN.md) | 异步资源准入 | `go test -v ./examples/model-training` |
+| [自动化测试](automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go test -v ./examples/automated-testing` |
+
+`internal/exampletest` 是示例专用测试辅助包，复用根目录 `internal/scenariotest`，不是业务示例或公开 API。仅使用专用测试数据库。
+
+[架构](../ARCHITECTURE.zh-CN.md) · [场景验证](SCENARIOS.zh-CN.md) · [性能](PERFORMANCE.zh-CN.md)

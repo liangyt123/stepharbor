@@ -1,0 +1,133 @@
+# 架构设计
+
+[English](ARCHITECTURE.md)
+
+[首页](README.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [示例](examples/README.zh-CN.md)
+
+## 分层
+
+```mermaid
+flowchart TB
+  subgraph APP["应用策略"]
+    A["推荐"]
+    B["研究与测试"]
+    C["数据与服务"]
+  end
+  subgraph COMP["通用计算组合"]
+    M["matching"]
+    R["retrieval + rank"]
+    S["search"]
+    O["orchestration"]
+    M --> R
+    S --> O
+  end
+  subgraph RUN["统一运行时"]
+    W["workflow.Spec and Plan"]
+    WK["worker + recovery"]
+    P["Auto / Latency / Throughput"]
+    SC["scheduler + resource"]
+    OP["operation + batch"]
+    W --> WK --> P
+    WK --> SC
+    W -. optional .-> OP
+    OP --> SC
+  end
+  subgraph DATA["持久化"]
+    Q["queue.Store"]
+    SQL["queue/gorm"]
+    RED["queue/redis"]
+    Q --> SQL
+    Q --> RED
+  end
+  A --> M
+  B --> S
+  C --> W
+  M --> W
+  S --> W
+  O --> Q
+  P --> Q
+  B -.-> BU["budget"]
+  B -.-> EX["executor"]
+  B -.-> AR["artifact"]
+  A -.-> CA["cache"]
+```
+
+| 模块 | 职责 |
+|---|---|
+| workflow | 类型图、编码、等待 |
+| worker, recovery | 租约、重试、续接、提交策略 |
+| queue/gorm, queue/redis | 权威状态、事件、结果 |
+| orchestration | 派生汇聚、直接取消与回收 |
+| search | 有界迭代搜索 |
+| matching, retrieval, rank | 候选、分页与排序 |
+| scheduler, resource | 瞬时容量与估算内存 |
+| budget | 累计资源记账 |
+| executor, artifact | 外部执行与内容引用 |
+| engine, lifecycle | 可选装配与生命周期 |
+| operation, batch | 类型化操作与合批 |
+| cache, codec, httpkit, metrics, tracing, diagnostics | 支撑组件 |
+
+Search 与 Matching 不是独立引擎；Engine 是可选装配入口，Plan 可以直接构造 Worker。
+
+## 统一持久化
+
+```mermaid
+flowchart TD
+  A["Worker 领取、执行与续租"] --> B{"状态推进"}
+  B --> C["普通任务"]
+  B --> D["子任务"]
+  D --> E["终态汇聚"]
+  D -->|非终态| F["基础适配器"]
+  E --> F
+  C --> F
+  F --> G["SQL 带 Fence 事务"]
+  F --> H["Redis 原子脚本"]
+  G --> I["提交后通知"]
+  H --> I
+```
+
+SQL 共用 Fence 事务、结果写入、已知旧租约回退和通知；Redis 流水线内每个子任务脚本独立原子。普通任务不更新 Group 表，专用子任务 Kind 必须使用 ChildStore。
+
+## 动态编排
+
+```mermaid
+sequenceDiagram
+  participant P as 父任务 Worker
+  participant Q as 持久队列
+  participant C as 子任务 Worker
+  P->>Q: 带 Fence 等待与派生
+  Note over Q: 原子保存检查点和成员关系
+  Q-->>C: 领取子任务并获得 Fence
+  C->>Q: 终态结果与汇聚回执
+  Note over Q: 满足汇聚条件后唤醒父任务
+  Q-->>P: 领取已唤醒父任务
+  P->>Q: 读取完整结果或提前决策
+  P->>Q: 下一检查点或完成
+```
+
+Group ID 由父任务 ID、代次和重放次数生成。WaitAll 等待全部终态；其余三种策略固化提前决策。Results 仍需全部终态。显式 ReleaseGroup 要求父任务完成及直接子任务全部终态。取消不递归，超时不自动取消。
+
+## 多轮搜索
+
+```mermaid
+flowchart TD
+  A["搜索状态"] --> B{"终止条件"}
+  B -->|继续| C["生成候选"]
+  C --> D["派生并等待全部终态"]
+  D --> E["有序评价"]
+  E --> F["更新"]
+  F --> G["下一代次"]
+  G --> A
+  B -->|结束| H["最终状态"]
+  D -->|超时| I["保留待对账组"]
+```
+
+Search 限制派发评价数而非费用；Budget 负责累计预算，Executor 依赖供应商幂等契约。未知结果保留预留待对账，大型证据保存为 Artifact 引用。
+
+## 能力边界
+
+Fence 不代表外部恰好一次；SQL 分组 Effect 共享回滚；Redis pipeline 非整批事务。Auto 是有界启发式，Resource 为估算容量而非 RSS/GPU 硬限制，保留策略显式管理，不自动递归回收。
+
+参见[场景验证](examples/SCENARIOS.zh-CN.md)和[性能](examples/PERFORMANCE.zh-CN.md)。模拟场景不证明生产 SLA、金融 Alpha 或真实 GPU 能力。
+
+持久续接、Fence、合批及自适应策略详见[持久化设计](docs/PERSISTENCE.zh-CN.md)。
