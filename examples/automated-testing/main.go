@@ -86,7 +86,7 @@ func runPipeline(ctx context.Context, p Pipeline) (search.State[Pipeline, Matrix
 		return zero, dir, err
 	}
 	remote := &matrixRunner{records: map[string]testExecution{}, blobs: blobs}
-	url, closeRunner, err := serveRunner(remote)
+	url, closeRunner, err := demoruntime.ServeLoopback(remote)
 	if err != nil {
 		return zero, dir, err
 	}
