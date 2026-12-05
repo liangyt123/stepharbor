@@ -1,0 +1,90 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_MYSQL_TEST_DSN: root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Unit and integration tests
+        run: go test -count=1 -coverprofile=coverage.out -timeout=5m ./...
+      - name: Race tests
+        run: go test -race -count=1 -timeout=8m ./...
+      - name: Coverage summary
+        run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CGO_ENABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Benchmarks
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -run '^$' -bench . -benchmem -benchtime=1s -count=3 ./src/... | tee benchmark.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark
+          path: benchmark.txt
