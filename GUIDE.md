@@ -301,7 +301,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 
 ## 批量提交
 
-支持 `queue.BatchApplier` 的 Store 自动启用 Worker 成功 transition 合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。`worker.Config.ApplyBatch: 1` 禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 和含 Effect 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
+支持 `queue.BatchApplier` 的 Store 自动启用 Worker 成功 transition 合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。`worker.Config.ApplyBatch: 1` 禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 支持无 Effect 的 Next/Complete 共享有界事务；含 Effect、Wait 或 Outbox 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
 
 ## 空闲自适应轮询
 
@@ -345,15 +345,16 @@ leases instead of a goroutine and ticker per step. Short steps never issue a
 renewal; due renewals use at most eight concurrent RPCs. Registration covers
 handler and persistence. Errors cancel only the affected lease; entries are
 lease-specific so an older renewal cannot cancel a local continuation. This
-reduces goroutine/timer overhead but is not yet a multi-row renewal API;
-slow renewal I/O and very large live windows need further load validation.
+reduces goroutine/timer overhead. Slow renewal I/O and very large live
+windows need further load validation.
 
 ## Batch lease renewal and local commit hints
 
-The shared manager uses BatchRenewer when provided. PostgreSQL renews up to
-64 independently fenced leases in one UPDATE RETURNING; other SQL dialects
-use a bounded transaction of individual updates. Stores without BatchRenewer
-retain bounded concurrent individual renewals. Failure outcomes are per lease.
+The shared manager uses BatchRenewer when provided. All SQL backends use the
+same bounded transaction of up to 64 individually fenced UPDATE statements;
+no dialect-specific RETURNING is used. Stores without BatchRenewer retain
+bounded concurrent individual renewals. Stale fences are isolated; a failed
+transaction reports errors for all unacknowledged items.
 
 For a single-process SQL application, configure `gormqueue.Store{DB: db,
 Wakeup: &queue.Wakeup{}}` and share that Store (or the same Wakeup pointer)
@@ -364,3 +365,16 @@ missed hints and future-ready jobs. If an explicit distributed Notifier is
 configured it takes precedence. Local hints are not a durable message bus;
 external transactions not using Store.Transact must notify after commit or
 rely on polling. Wakeup is opt-in; no global registry or goroutine is added.
+
+## SQL portability contract
+
+The SQL queue adapter uses one shared implementation for SQLite, PostgreSQL
+and MySQL. Do not branch on the database dialect to implement Claim, Apply,
+Advance or Renew. Use parameterized common SQL expressions, transactions,
+conditional updates and GORM's portable lock abstraction. Driver-specific
+SQL rendering is handled by GORM (SQLite does not provide row-level locks).
+No database-specific CTE/RETURNING optimization or mandatory extension is
+required. Database-native diagnostics in tests are allowed only for measuring
+server behavior, not for implementing queue semantics. Every SQL optimization
+must pass the same integration and business scenario tests on all three
+backends.

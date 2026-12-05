@@ -26,7 +26,9 @@ preserved; further optimization needs focused contention measurements.
 
 Second framework iteration: bounded local durable continuation skips a second
 Claim after Next (including transactional effects), without skipping the
-checkpoint. PostgreSQL Claim now uses a single CTE UPDATE RETURNING with
-SKIP LOCKED. Other SQL backends keep the portable fenced batch update.
+checkpoint. Claim uses the same portable fenced batch update on all three SQL
+backends. The experimental PostgreSQL-only CTE/RETURNING paths have been removed.
+Lease renewal also shares a bounded transaction of fenced updates, with no
+database-specific implementation.
 Compare full scenario performance and SQL counts in the next CI; the new
 implementation has not yet been measured.

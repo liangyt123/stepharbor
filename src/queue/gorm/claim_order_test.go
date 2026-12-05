@@ -9,9 +9,11 @@ import(
 	"stepharbor/src/queue"
 )
 
-func TestPostgresClaimReturning(t *testing.T){
-	db:=scenariotest.Open(t,"postgres","pg_claim_jobs","pg_claim_events","pg_claim_results")
-	s:=Store{DB:db,Tables:queue.TableNames{Jobs:"pg_claim_jobs",Events:"pg_claim_events",Results:"pg_claim_results"}}
+func TestPortableClaimOrdering(t *testing.T){
+	for _,backend:=range []string{"sqlite","postgres","mysql"}{
+		t.Run(backend,func(t *testing.T){
+	db:=scenariotest.Open(t,backend,"portable_claim_jobs","portable_claim_events","portable_claim_results")
+	s:=Store{DB:db,Tables:queue.TableNames{Jobs:"portable_claim_jobs",Events:"portable_claim_events",Results:"portable_claim_results"}}
 	ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
 	if err:=s.EnsureTables(ctx);err!=nil{t.Fatal(err)}
 	now:=time.Now().UTC()
@@ -30,4 +32,6 @@ func TestPostgresClaimReturning(t *testing.T){
 	if err:=db.Table(s.Tables.Jobs).Where("id = ?","b").Update("lease_until",now.Add(-time.Second)).Error;err!=nil{t.Fatal(err)}
 	again,err:=s.Claim(ctx,"test.*","1",2,time.Minute)
 	if err!=nil||len(again)!=1||again[0].ID!="b"||again[0].Fence!=2||again[0].Attempt!=2{t.Fatalf("reclaim=%v err=%v",again,err)}
+		})
+	}
 }

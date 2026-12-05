@@ -257,9 +257,6 @@ func (s Store) Claim(ctx context.Context, kind, version string, limit int, lease
 	if err != nil {
 		return nil, err
 	}
-	if s.DB.Dialector.Name() == "postgres" {
-		return s.claimPostgres(ctx,t,kind,version,limit,lease)
-	}
 	var jobs []queue.Job
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
