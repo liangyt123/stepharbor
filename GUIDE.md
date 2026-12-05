@@ -302,3 +302,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ## 批量提交
 
 支持 `queue.BatchApplier` 的 Store 自动启用 Worker 成功 transition 合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。`worker.Config.ApplyBatch: 1` 禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 和含 Effect 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
+
+## 空闲自适应轮询
+
+Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取指数退避至 Poll（默认 100ms）；成功领取时恢复 PollMin。没有 Notifier 时，本地任务提交完成会立即唤醒空闲等待。可通过 PollMin 和 Poll 调节延迟与空转开销，设置相同值恢复固定轮询。仍以 Concurrency、ClaimBatch 和共享 live permit 为领取上限；这不是动态扩容或入口限流。

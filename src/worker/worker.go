@@ -36,7 +36,8 @@ type Config struct {
 	ApplyDelay  time.Duration // zero selects 500 microseconds
 	Lease       time.Duration
 	Timeout     time.Duration
-	Poll        time.Duration
+	Poll        time.Duration // maximum idle polling delay
+	PollMin     time.Duration // zero selects min(2ms, Poll)
 	Recovery    recovery.Policy
 	Tracer      tracing.Tracer
 	Propagator  tracing.Propagator
@@ -79,6 +80,12 @@ func New(cfg Config) (*Worker, error) {
 	}
 	if cfg.Poll == 0 {
 		cfg.Poll = 100 * time.Millisecond
+	}
+	if cfg.PollMin == 0 {
+		cfg.PollMin = min(2*time.Millisecond, cfg.Poll)
+	}
+	if cfg.PollMin <= 0 || cfg.PollMin > cfg.Poll {
+		return nil, errors.New("worker: invalid polling limits")
 	}
 	if cfg.ApplyBatch == 0 {
 		cfg.ApplyBatch = min(16, cfg.Concurrency)
@@ -127,6 +134,7 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher) {
 	defer active.Wait()
 	finished := make(chan struct{}, w.cfg.Concurrency)
 	inFlight := 0
+	idleDelay := w.cfg.PollMin
 	for ctx.Err() == nil {
 		for inFlight > 0 {
 			select {
@@ -170,17 +178,33 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher) {
 		}
 		if len(jobs) == 0 {
 			if w.cfg.Notifier != nil {
-				if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, w.cfg.Poll); err != nil && ctx.Err() == nil {
+				if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, idleDelay); err != nil && ctx.Err() == nil {
 					w.report(fmt.Errorf("worker: wait for notification: %w", err))
-					if !pause(ctx, w.cfg.Poll) {
+					if !pause(ctx, idleDelay) {
 						return
 					}
 				}
-			} else if !pause(ctx, w.cfg.Poll) {
-				return
+			} else {
+				// A local completion may have made the next step ready.
+				// Wake early rather than waiting for a full idle poll.
+				timer := time.NewTimer(idleDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-finished:
+					inFlight--
+					idleDelay = w.cfg.PollMin
+					timer.Stop()
+					continue
+				case <-timer.C:
+				}
+				timer.Stop()
 			}
+			idleDelay = nextPollDelay(idleDelay, w.cfg.Poll)
 			continue
 		}
+		idleDelay = w.cfg.PollMin
 		for _, job := range jobs {
 			inFlight++
 			active.Add(1)
@@ -296,4 +320,12 @@ func pause(ctx context.Context, delay time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+// nextPollDelay backs off empty claims without overflow and resets on work.
+func nextPollDelay(current, maximum time.Duration) time.Duration {
+	if current >= maximum-current {
+		return maximum
+	}
+	return current * 2
 }
