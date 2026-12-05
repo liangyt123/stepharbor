@@ -56,38 +56,27 @@ func applyBulk(tx *gorm.DB,t queue.TableNames,items []queue.ApplyItem,ids []int)
 		}
 		start=end
 	}
-	if len(results)>0{return tx.Table(t.Results).Create(&results).Error}
-	return nil
+	return insertResults(tx,t.Results,results)
 }
 
 func applyBulkGroup(tx *gorm.DB,t queue.TableNames,items []queue.ApplyItem,ids []int,shape int)error{
 	now:=time.Now().UTC()
-	updates:=map[string]any{
-		"state":"ready","lease_until":nil,"attempt":0,"last_error":"",
-		"wait_key":"","wait_until":nil,
-	}
+	state:="ready";if shape==0{state="done"}
+	set:="state = ?, lease_until = NULL, attempt = 0, last_error = ?, wait_key = ?, wait_until = NULL"
+	args:=[]any{state,"",""}
 	if shape==0{
-		updates["state"]="done"
-		updates["payload"]=[]byte{}
+		set+=", payload = ?";args=append(args,[]byte{})
 	}else{
-		updates["generation"]=gorm.Expr("generation + 1")
-		updates["fence"]=gorm.Expr("fence + 1")
-		updates["ready_at"]=now
-		updates["kind"]=caseByID(items,ids,"kind",func(item queue.ApplyItem)any{return item.Transition.Next})
+		set+=", generation = generation + 1, fence = fence + 1, ready_at = ?, kind = ?"
+		args=append(args,now,caseByID(items,ids,"kind",func(item queue.ApplyItem)any{return item.Transition.Next}))
 		if shape==2{
-			updates["payload"]=caseByID(items,ids,"payload",func(item queue.ApplyItem)any{return item.Transition.Payload})
+			set+=", payload = ?"
+			args=append(args,caseByID(items,ids,"payload",func(item queue.ApplyItem)any{return item.Transition.Payload}))
 		}
 	}
-	predicates:=make([]string,0,len(ids))
-	args:=make([]any,0,2*len(ids))
-	for _,i:=range ids{
-		predicates=append(predicates,"(id = ? AND fence = ?)")
-		args=append(args,items[i].Job.ID,items[i].Job.Fence)
-	}
-	r:=tx.Table(t.Jobs).Where("state = ? AND lease_until > ?","running",now).
-		Where("("+strings.Join(predicates," OR ")+")",args...).Updates(updates)
-	if r.Error!=nil{return r.Error}
-	if r.RowsAffected!=int64(len(ids)){return errBulkFenceMismatch}
+	rows,err:=bulkFencedUpdate(tx,t.Jobs,set,args,items,ids,now)
+	if err!=nil{return err}
+	if rows!=int64(len(ids)){return errBulkFenceMismatch}
 	return nil
 }
 

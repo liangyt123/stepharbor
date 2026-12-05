@@ -494,3 +494,30 @@ empty transactions but positive hints still require ordinary fenced Claim.
 Local wakeups bypass probing; polling remains bounded. Redis RenewBatch uses
 64-command EVALSHA pipelines with definite NOSCRIPT fallback only. Actual
 performance must be verified by CI and repeated profiles.
+
+## Persistence grouping and direct SQL execution
+
+The dispatcher stably groups independent Apply and Advance submissions in a
+bounded collection instead of splitting interleaved operations into singleton
+runs. Duplicate job IDs, Wait, and non-opt-in effects prevent reordering.
+ObservePersistence reports actual adapter dispatch size/capacity, operation
+and duration (not the count of database statements inside that dispatch).
+The callback must be non-blocking and safe across worker instances.
+
+Construct a typed group once with queue.NewEffectGroup(func(tx, []T) error),
+then use workflow.GoToWithGroupedEffect or CompleteWithGroupedEffect. The SQL
+adapter invokes matching adjacent effect groups once, after all valid job
+fences and result writes. Stale items are excluded. Effects execute within the
+same transaction; failure rolls back the chunk. A singleton or a store without
+grouping executes the same function with one item. Groups must be independent,
+immutable database-only writes. The activity award example issues one
+multi-row idempotent INSERT per group rather than one INSERT per job.
+
+Private fixed Apply/Advance/Renew updates, multi-row fenced updates and direct
+result inserts now use the active GORM connection/transaction's ExecContext
+with GORM's dialect binder and quoting. The logger and ParamsFilter remain
+active; model/Raw callbacks are deliberately bypassed for these private queue
+statements. No backend-specific SQL logic or schema change. Other operations
+and user effects retain their existing GORM paths. A cumulative Transaction
+profile includes driver/database I/O and descendants, so a high percentage
+alone is not evidence that ORM reflection is the bottleneck.

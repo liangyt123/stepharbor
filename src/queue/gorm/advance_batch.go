@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -84,17 +83,11 @@ func successor(item queue.ApplyItem,now time.Time,lease time.Duration)queue.Job{
 }
 
 func advanceGroup(tx *gorm.DB,t queue.TableNames,items []queue.ApplyItem,ids []int,lease time.Duration,now time.Time,keep bool)error{
-	updates:=map[string]any{
-		"state":"running","kind":caseByID(items,ids,"kind",func(item queue.ApplyItem)any{return item.Transition.Next}),
-		"ready_at":now,"lease_until":now.Add(lease),"attempt":1,
-		"fence":gorm.Expr("fence + 2"),"generation":gorm.Expr("generation + 1"),
-		"last_error":"","wait_key":"","wait_until":nil,
-	}
-	if !keep{updates["payload"]=caseByID(items,ids,"payload",func(item queue.ApplyItem)any{return item.Transition.Payload})}
-	predicates:=make([]string,0,len(ids));args:=make([]any,0,2*len(ids))
-	for _,i:=range ids{predicates=append(predicates,"(id = ? AND fence = ?)");args=append(args,items[i].Job.ID,items[i].Job.Fence)}
-	r:=tx.Table(t.Jobs).Where("state = ? AND lease_until > ?","running",now).Where("("+strings.Join(predicates," OR ")+")",args...).Updates(updates)
-	if r.Error!=nil{return r.Error}
-	if r.RowsAffected!=int64(len(ids)){return errBulkFenceMismatch}
+	set:="state = ?, kind = ?, ready_at = ?, lease_until = ?, attempt = 1, fence = fence + 2, generation = generation + 1, last_error = ?, wait_key = ?, wait_until = NULL"
+	args:=[]any{"running",caseByID(items,ids,"kind",func(item queue.ApplyItem)any{return item.Transition.Next}),now,now.Add(lease),"",""}
+	if !keep{set+=", payload = ?";args=append(args,caseByID(items,ids,"payload",func(item queue.ApplyItem)any{return item.Transition.Payload}))}
+	rows,err:=bulkFencedUpdate(tx,t.Jobs,set,args,items,ids,now)
+	if err!=nil{return err}
+	if rows!=int64(len(ids)){return errBulkFenceMismatch}
 	return nil
 }

@@ -316,11 +316,11 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 		return err
 	}
 	now:=time.Now().UTC()
-	result := fencedUpdate(s.DB.WithContext(ctx),t.Jobs,"lease_until = ?",[]any{now.Add(lease)},job,now)
-	if result.Error != nil {
-		return result.Error
+	rows,err := fencedUpdate(s.DB.WithContext(ctx),t.Jobs,"lease_until = ?",[]any{now.Add(lease)},job,now)
+	if err != nil {
+		return err
 	}
-	if result.RowsAffected != 1 {
+	if rows != 1 {
 		return queue.ErrLeaseLost
 	}
 	return nil
@@ -353,7 +353,7 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 			row, err := applyDirect(tx, t, job, change)
 			if err != nil { return err }
 			if row != nil {
-				if err := tx.Table(t.Results).Create(row).Error; err != nil { return err }
+				if err := insertResults(tx,t.Results,[]resultRow{*row}); err != nil { return err }
 			}
 			if change.Effect != nil { return change.Effect(tx) }
 			return nil

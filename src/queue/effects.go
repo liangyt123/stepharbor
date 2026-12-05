@@ -8,6 +8,7 @@ type GroupedEffect struct {
 	value any
 }
 type effectGroup struct{ run func(Transaction,[]any)error }
+type effectValue[T any] struct{ value T }
 
 // NewEffectGroup builds a typed operation factory. Reuse the returned factory
 // across jobs; different factories are never combined, even with the same
@@ -17,10 +18,10 @@ func NewEffectGroup[T any](run func(Transaction,[]T)error)func(T)*GroupedEffect{
 	if run==nil{panic("queue: nil effect group")}
 	g:=&effectGroup{run:func(tx Transaction,values []any)error{
 		typed:=make([]T,len(values))
-		for i,v:=range values{typed[i]=v.(T)}
+		for i,v:=range values{typed[i]=v.(effectValue[T]).value}
 		return run(tx,typed)
 	}}
-	return func(value T)*GroupedEffect{return &GroupedEffect{group:g,value:value}}
+	return func(value T)*GroupedEffect{return &GroupedEffect{group:g,value:effectValue[T]{value:value}}}
 }
 
 // Apply is the ordinary one-item fallback, including non-batching stores.

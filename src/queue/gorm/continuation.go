@@ -31,9 +31,9 @@ func (s Store) Advance(ctx context.Context, job queue.Job, change queue.Transiti
 		set:="state = ?, kind = ?, ready_at = ?, lease_until = ?, attempt = 1, fence = fence + 2, generation = generation + 1, last_error = ?, wait_key = ?, wait_until = NULL"
 		args:=[]any{"running",change.Next,now,until,"",""}
 		if !change.KeepPayload{set+=", payload = ?";args=append(args,change.Payload)}
-		r:=fencedUpdate(tx,t.Jobs,set,args,job,now)
-		if r.Error!=nil{return r.Error}
-		if r.RowsAffected!=1{return queue.ErrLeaseLost}
+		rows,err:=fencedUpdate(tx,t.Jobs,set,args,job,now)
+		if err!=nil{return err}
+		if rows!=1{return queue.ErrLeaseLost}
 		if change.Effect!=nil{
 			if err:=change.Effect(tx);err!=nil{return err}
 		}

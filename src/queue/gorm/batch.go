@@ -27,9 +27,9 @@ func applyDirect(tx *gorm.DB, t queue.TableNames, job queue.Job, change queue.Tr
 		args=append(args,change.Next,now)
 		if !change.KeepPayload{set+=", payload = ?";args=append(args,change.Payload)}
 	}
-	result:=fencedUpdate(tx,t.Jobs,set,args,job,now)
-	if result.Error!=nil{return nil,result.Error}
-	if result.RowsAffected!=1{return nil,queue.ErrLeaseLost}
+	rows,err:=fencedUpdate(tx,t.Jobs,set,args,job,now)
+	if err!=nil{return nil,err}
+	if rows!=1{return nil,queue.ErrLeaseLost}
 	if change.Complete&&len(change.Result)>0{return &resultRow{JobID:job.ID,Payload:change.Result},nil}
 	return nil,nil
 }
@@ -106,7 +106,7 @@ func(s Store) applyIndividually(ctx context.Context,t queue.TableNames,items []q
 			if err!=nil{return err}
 			if row!=nil{results=append(results,*row)}
 		}
-		if len(results)>0{if err:=tx.Table(t.Results).Create(&results).Error;err!=nil{return err}}
+		if err:=insertResults(tx,t.Results,results);err!=nil{return err}
 		return runBatchEffects(tx,items,ids,errs)
 	})
 	if err!=nil{for _,i:=range ids{if errs[i]==nil{errs[i]=err}}}
