@@ -25,7 +25,7 @@ func applyDirect(tx *gorm.DB, t queue.TableNames, job queue.Job, change queue.Tr
 		updates["generation"]=gorm.Expr("generation + 1")
 		// The claimed payload may be caller-modified; write the authoritative
 		// new checkpoint rather than relying on an unverified equality check.
-		updates["payload"]=change.Payload
+		if !change.KeepPayload { updates["payload"]=change.Payload }
 		updates["ready_at"]=time.Now().UTC()
 		updates["fence"]=gorm.Expr("fence + 1")
 	}

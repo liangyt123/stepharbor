@@ -103,6 +103,7 @@ type request struct {
 	Deadline int64   `json:"deadline"`
 	ReadyAt  int64   `json:"ready_at"`
 	Payload  []byte  `json:"-"`
+	KeepPayload bool `json:"keep_payload,omitempty"`
 	Result   []byte  `json:"-"`
 	Cause    string  `json:"cause,omitempty"`
 }
@@ -290,7 +291,8 @@ func applyRequest(job queue.Job, change queue.Transition) (request, error) {
 	if change.Effect != nil {
 		return request{}, ErrUnsupportedEffect
 	}
-	req := request{ID: job.ID, Fence: job.Fence, Next: change.Next, Payload: change.Payload, Result: change.Result}
+	req := request{ID: job.ID, Fence: job.Fence, Next: change.Next, Payload: change.Payload, Result: change.Result, KeepPayload:change.KeepPayload}
+	if req.KeepPayload{req.Payload=nil}
 	if change.Next != "" && !utf8.ValidString(change.Next) {
 		return request{}, errors.New("queue redis: invalid next kind encoding")
 	}

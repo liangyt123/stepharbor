@@ -48,6 +48,10 @@ type Transition struct {
 	Complete bool
 	Wait     *Wait
 	Payload  []byte
+	// KeepPayload preserves the stored checkpoint for Next or Wait. Payload
+	// must still contain the original immutable checkpoint for legacy adapters
+	// and local continuation. Never set this on a changed state.
+	KeepPayload bool
 	Result   []byte
 	Effect   func(Transaction) error
 }
@@ -62,6 +66,9 @@ func (t Transition) Validate() error {
 	}
 	if t.Wait != nil {
 		choices++
+	}
+	if t.KeepPayload && t.Complete {
+		return errors.New("queue: complete cannot keep checkpoint")
 	}
 	if choices != 1 {
 		return errors.New("queue: transition must select exactly one of next, complete, or wait")

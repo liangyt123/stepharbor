@@ -399,3 +399,15 @@ result wait until context cancellation; always provide a bounded context.
 Other adapters must wrap their not-ready result error in queue.ErrResultPending
 for polling; genuine DB and decoding failures are returned immediately.
 Agent Harness and Voice Room scenario tests exercise this path.
+
+## Unchanged checkpoints
+
+ContinueUnchanged, GoToUnchanged and WaitUnchanged explicitly declare that
+state is identical to the current step input (including nested references).
+Only use these helpers for truly read-only state transitions. The runtime
+reuses encoded bytes only if every step in a fused execution window preserves
+state. SQL and Redis omit checkpoint writes for such Next/Wait transitions;
+legacy adapters can still use Transition.Payload. A pending callback re-wait
+also preserves the original checkpoint. Fence, generation and lease updates
+remain durable. This does not implement arbitrary state deltas or alter the
+schema. BenchmarkUnchangedCheckpoint compares a 64 KiB pseudo-random state.

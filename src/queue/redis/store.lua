@@ -241,10 +241,10 @@ else
         if arg.next then
             job.kind = arg.next
             job.generation = (job.generation or 0) + 1
-            stage(payloads, 'hash', 'HSET', job.id, ARGV[3])
+            if not arg.keep_payload then stage(payloads, 'hash', 'HSET', job.id, ARGV[3]) end
         elseif arg.key then
             job.wait_key, job.wait_until = arg.key, arg.deadline
-            stage(payloads, 'hash', 'HSET', job.id, ARGV[3])
+            if not arg.keep_payload then stage(payloads, 'hash', 'HSET', job.id, ARGV[3]) end
             local event = readEvent(job.id, arg.key)
             if not event or event.at >= arg.deadline then job.ready_at = arg.deadline end
         else

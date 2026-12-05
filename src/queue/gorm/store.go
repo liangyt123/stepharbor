@@ -364,7 +364,7 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 		case change.Next != "":
 			updates["kind"] = change.Next
 			updates["generation"] = gorm.Expr("generation + 1")
-			if !bytes.Equal(current.Payload, change.Payload) {
+			if !change.KeepPayload && !bytes.Equal(current.Payload, change.Payload) {
 				updates["payload"] = change.Payload
 			}
 			dispatchAt, dispatch = time.Now().UTC(), true
@@ -382,7 +382,7 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 			dispatchAt, dispatch = readyAt, true
 			updates["ready_at"], updates["fence"] = readyAt, gorm.Expr("fence + 1")
 			updates["wait_key"], updates["wait_until"] = change.Wait.Key, deadline
-			if !bytes.Equal(current.Payload, change.Payload) {
+			if !change.KeepPayload && !bytes.Equal(current.Payload, change.Payload) {
 				updates["payload"] = change.Payload
 			}
 		case change.Complete:

@@ -30,6 +30,10 @@ type StepContext struct {
 
 type Outcome[S any] struct {
 	State    S
+	// KeepState declares State is unchanged from this step's input, including
+	// nested maps, slices and pointers. It permits checkpoint reuse only when
+	// all fused steps also preserve state. Do not set it after mutation.
+	KeepState bool
 	Next     string
 	Complete bool
 	Wait     *queue.Wait
@@ -37,6 +41,17 @@ type Outcome[S any] struct {
 }
 
 func Continue[S any](state S) Outcome[S] { return Outcome[S]{State: state} }
+// ContinueUnchanged preserves the input checkpoint if no preceding fused
+// step changed it. Pass the original, unmodified state.
+func ContinueUnchanged[S any](state S) Outcome[S] {
+	return Outcome[S]{State:state,KeepState:true}
+}
+func GoToUnchanged[S any](state S,next string) Outcome[S]{
+	return Outcome[S]{State:state,Next:next,KeepState:true}
+}
+func WaitUnchanged[S any](state S,key string,deadline time.Time) Outcome[S]{
+	return Outcome[S]{State:state,Wait:&queue.Wait{Key:key,Deadline:deadline},KeepState:true}
+}
 func GoTo[S any](state S, next string) Outcome[S] {
 	return Outcome[S]{State: state, Next: next}
 }

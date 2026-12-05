@@ -28,20 +28,22 @@ func (s Store) Advance(ctx context.Context, job queue.Job, change queue.Transiti
 	advance:=func(tx *gorm.DB)error{
 		now:=time.Now().UTC()
 		until:=now.Add(lease)
-		r:=tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,now).
-			Updates(map[string]any{
-				"state":"running","kind":change.Next,"payload":change.Payload,
+		updates:=map[string]any{
+				"state":"running","kind":change.Next,
 				"ready_at":now,"lease_until":until,"attempt":1,
 				"fence":gorm.Expr("fence + 2"),"generation":gorm.Expr("generation + 1"),
 				"last_error":"","wait_key":"","wait_until":nil,
-			})
+		}
+		if !change.KeepPayload { updates["payload"]=change.Payload }
+		r:=tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,now).Updates(updates)
 		if r.Error!=nil{return r.Error}
 		if r.RowsAffected!=1{return queue.ErrLeaseLost}
 		if change.Effect!=nil{
 			if err:=change.Effect(tx);err!=nil{return err}
 		}
 		next=job
-		next.Kind,next.Payload=change.Next,change.Payload
+		next.Kind=change.Next
+		if !change.KeepPayload{next.Payload=change.Payload}
 		next.ReadyAt,next.LeaseUntil=now,until
 		next.Fence+=2
 		next.Generation++

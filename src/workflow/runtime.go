@@ -73,7 +73,7 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 			case errors.Is(err, queue.ErrEventExpired), !usesStoreClock && errors.Is(err, queue.ErrEventPending) && !time.Now().Before(job.WaitUntil):
 				info.TimedOut = true
 			case errors.Is(err, queue.ErrEventPending):
-				return queue.Transition{Wait: &queue.Wait{Key: job.WaitKey, Deadline: job.WaitUntil}, Payload: job.Payload}, nil
+				return queue.Transition{Wait: &queue.Wait{Key: job.WaitKey, Deadline: job.WaitUntil}, Payload: job.Payload, KeepPayload:true}, nil
 			default:
 				return queue.Transition{}, err
 			}
@@ -86,6 +86,7 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 		// claim. A retry starts from the original checkpoint; no intermediate
 		// side effect or async boundary may be crossed.
 		var outcome Outcome[S]
+		keepPayload := true
 		for n := 1; ; n++ {
 			if err := ctx.Err(); err != nil {
 				return queue.Transition{}, err
@@ -98,6 +99,7 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 			if err := ctx.Err(); err != nil {
 				return queue.Transition{}, err
 			}
+			keepPayload = keepPayload && outcome.KeepState
 			if n >= p.maxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
 				outcome.Effect != nil || outcome.Wait != nil || outcome.Complete ||
 				!p.steps[step].ReplaySafe || !p.steps[outcome.Next].ReplaySafe {
@@ -115,6 +117,9 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 				return queue.Transition{}, err
 			}
 			transition.Result = result
+		} else if keepPayload {
+			transition.KeepPayload = true
+			transition.Payload = job.Payload // compatible with legacy adapters
 		} else {
 			payload, err := p.encoding.Marshal(outcome.State)
 			if err != nil {
