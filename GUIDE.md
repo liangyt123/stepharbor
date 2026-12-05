@@ -534,3 +534,17 @@ All policies are opt-in; unchanged defaults preserve previous behavior.
 ObservePersistence now reports direct commits separately and mean per-item
 queue residence for batch dispatches, including database-permit wait. The
 callback must be concurrency-safe and non-blocking.
+
+### Measured direct-first defaults
+
+Same-runner A/B showed direct commits leading three PostgreSQL/MySQL business
+scenarios; the agent loop and Redis load retain advantages from batching.
+Worker PersistenceMode now defaults to Auto: a continuation-capable store
+uses direct commits unless ApplyBatch is explicitly set; other batch stores
+retain their prior batching defaults. PersistenceDirect and PersistenceBatching
+select the paths explicitly. The agent example opts into PersistenceBatching;
+other SQL examples use direct-first Auto. This is a capability/workload policy,
+not a database dialect branch. Do not automatically switch shared-effect
+rollback semantics at runtime. Shards and adaptive Advance remain opt-in.
+Native fixed SQL remains unchanged because A/B results were mixed; the full
+manual A/B retains a GORM Exec diagnostic variant.

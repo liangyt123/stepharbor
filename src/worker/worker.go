@@ -36,7 +36,8 @@ type Config struct {
 	LocalHandler func() Handler
 	Concurrency int
 	ClaimBatch  int
-	ApplyBatch  int // zero selects up to 16 if the store supports batching
+	PersistenceMode PersistenceMode // auto is direct for continuation stores; batch for other batch stores
+	ApplyBatch  int // explicit >1 opts into batching in auto mode; 1 disables it
 	ApplyDelay  time.Duration // zero selects 500 microseconds
 	AdaptiveApply bool // opt in to bounded load-sensitive coalescing delay
 	DisableBatchAdvance bool // retain individual continuation commits
@@ -98,9 +99,7 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.PollMin <= 0 || cfg.PollMin > cfg.Poll {
 		return nil, errors.New("worker: invalid polling limits")
 	}
-	if cfg.ApplyBatch == 0 {
-		cfg.ApplyBatch = min(16, cfg.Concurrency)
-	}
+	if err:=normalizePersistence(&cfg);err!=nil{return nil,err}
 	if cfg.ApplyDelay == 0 {
 		cfg.ApplyDelay = 500 * time.Microsecond
 	}

@@ -217,7 +217,7 @@ jobs:
           path: scenario-load.txt
 
   benchmark:
-    # Keep the short Redis throughput regression on every PR. Full repeated
+    # Keep the endpoint Redis throughput regression on every PR. Full repeated
     # microbenchmarks and profiles now live in the Performance workflow.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -247,7 +247,7 @@ jobs:
           GOMEMLIMIT: 1GiB
         run: |
           set -o pipefail
-          go test -v -count=1 -run '^TestRedisWorkflowLoad$' -timeout=3m ./src/queue/redis | tee load.txt
+          go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./src/queue/redis | tee load.txt
           grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
           cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

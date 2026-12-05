@@ -72,14 +72,15 @@ func TestAgentHarnessScenario(t *testing.T){
 				default:return (MockModel{}).Next(ctx,s)
 				}
 			})
-			plan,err:=buildHarness(model,rt,func(_ context.Context,id,key string,_ Action)error{
+			ask:=func(_ context.Context,id,key string,_ Action)error{
 				select{case requested<-[2]string{id,key}:default:}
 				return nil
-			},10*time.Second)
+			}
+			plan,err:=buildHarness(model,rt,ask,10*time.Second)
 			if err!=nil{t.Fatal(err)}
 			startWorker:=func()func(){
 				runCtx,stop:=context.WithCancel(ctx)
-				w,err:=plan.NewWorker(store,store,scenariotest.PersistenceVariant(t,worker.Config{Concurrency:8,ObservePersistence:persistence,Poll:100*time.Millisecond,
+				w,err:=plan.NewWorker(store,store,scenariotest.PersistenceVariant(t,worker.Config{Concurrency:8,PersistenceMode:worker.PersistenceBatching,ObservePersistence:persistence,Poll:100*time.Millisecond,
 					Recovery:recovery.Policy{MaxAttempts:4,BaseDelay:5*time.Millisecond,MaxDelay:20*time.Millisecond},
 					OnError:func(err error){t.Error(err)}}))
 				if err!=nil{t.Fatal(err)}
@@ -113,7 +114,7 @@ func TestAgentHarnessScenario(t *testing.T){
 			stop()
 			if count()!=1{t.Fatal("publish happened before approval")}
 			approve("retry",key,true)
-			stop=startWorker();defer stop()
+			stop=startWorker();defer func(){stop()}()
 			out:=result("retry","completed")
 			if out.Turns!=3||len(out.History)!=2||rt.injected.Load()<2||count()!=2{t.Fatalf("retry result=%+v receipts=%d attempts=%d",out,count(),rt.injected.Load())}
 			enqueue("blocked","blocked",8)
@@ -138,6 +139,13 @@ func TestAgentHarnessScenario(t *testing.T){
 			for i:=0;i<n;i++{want:="denied";if i%2==0{want="completed"};result(fmt.Sprintf("load-%d",i),want)}
 			elapsed:=time.Since(began)
 			if count()!=int64(4+n+n/2){t.Fatalf("unexpected tool receipt count %d",count())}
+			// Exercise the real deadline path with a dedicated short-deadline
+			// plan. Keep the 10s approval window for the normal load/restart
+			// checks. No production timeout or measured load is shortened.
+			stop();stop=func(){}
+			plan,err=buildHarness(model,rt,ask,250*time.Millisecond)
+			if err!=nil{t.Fatal(err)}
+			stop=startWorker()
 			enqueue("timeout","no approval",8);result("timeout","approval-timeout")
 			if count()!=int64(5+n+n/2){t.Fatal("timeout published a tool")}
 			t.Logf("SCENARIO_REPORT scenario=agent-harness backend=%s jobs=%d elapsed=%s jobs_per_second=%.2f",backend,n,elapsed,float64(n)/elapsed.Seconds())

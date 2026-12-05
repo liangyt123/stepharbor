@@ -72,3 +72,15 @@ per-round samples, median paired changes, batch fill and queue time are
 available in the job artifacts. The baseline is the pre-grouping parallel CI
 commit; A/B does not change production defaults. Two rounds are diagnostic,
 not a statistical proof. No simultaneous variants compete on one runner.
+
+### Short daily CI and manual A/B
+
+CI retains vet, unit/integration, race, all 13 business scenarios and the Redis
+100/5000 jobs/s endpoint checks. Intermediate Redis rates and full profiling
+remain in Performance. Agent timeout coverage uses a real 250ms deadline on a
+separate test plan after the unchanged 10s-window load and restart checks.
+No production timeout is changed. Persistence A-B is manual only; quick
+(default) compares base/current twice per backend, full runs all diagnostic
+variants including explicitly forced batching. Run it from the Actions UI
+once its workflow exists on the default branch. Each paired comparison keeps
+variants sequential on the same runner; backend jobs remain parallel.

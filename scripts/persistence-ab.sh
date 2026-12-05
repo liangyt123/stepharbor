@@ -7,6 +7,8 @@ case "$backend" in sqlite|postgres|mysql|redis) ;; *) exit 2;; esac
 repo="$(git rev-parse --show-toplevel)"
 base="${STEPHARBOR_AB_BASE:-6f8e6a639460c39c8395a87432ad485ac5077167}"
 head="$(git rev-parse HEAD)"
+scope="${STEPHARBOR_AB_SCOPE:-quick}"
+case "$scope" in quick|full) ;; *) exit 2;; esac
 out="$repo/ab-results"
 mkdir -p "$out"
 tmp="$(mktemp -d)"
@@ -17,6 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 git worktree add --detach "$tmp/base" "$base"
+if [[ "$scope" == full && "$backend" != redis ]]; then
 git worktree add --detach "$tmp/gorm" "$head"
 # A one-variable diagnostic only: use the previous GORM Exec path for
 # precisely the same SQL. Do not modify production code or the checkout.
@@ -30,20 +33,22 @@ assert s.count(needle) == 1
 s = s.replace(needle, 'if tx.Error!=nil{return 0,tx.Error}\n\tif true { r:=tx.Exec(query,args...);return r.RowsAffected,r.Error }')
 p.write_text(s)
 PY
+fi
 printf 'backend=%s\nbase=%s\nhead=%s\nGOMAXPROCS=%s\n' "$backend" "$base" "$head" "${GOMAXPROCS:-default}" > "$out/environment.txt"
 go version >> "$out/environment.txt"
 lscpu >> "$out/environment.txt"
 if [[ "$backend" == redis ]]; then
   specs=('agent-harness:TestAgentHarnessScenario')
-  modes=(base current direct shards hybrid)
+  modes=(base current batch direct shards hybrid)
 else
   specs=('activity-task:TestActivitySQLScenario' 'voice-room:TestVoiceRoomSQLScenario' 'postmatch:TestPostmatchSQLScenario' 'agent-harness:TestAgentHarnessScenario')
-  modes=(base current no-advance no-effects direct shards hybrid gorm)
+  modes=(base current batch no-advance no-effects direct shards hybrid gorm)
 fi
+if [[ "$scope" == quick ]]; then modes=(base current); fi
 # Compile all binaries before starting measurements. Each invocation has
 # fresh fixtures, no other variant on the same runner, and no pprof.
 for version in base current gorm; do
-  if [[ "$backend" == redis && "$version" == gorm ]]; then continue; fi
+  if [[ "$version" == gorm && ( "$backend" == redis || "$scope" != full ) ]]; then continue; fi
   dir="$repo"
   if [[ "$version" != current ]]; then dir="$tmp/$version"; fi
   mkdir -p "$tmp/bin/$version"
