@@ -83,6 +83,18 @@ jobs:
         with:
           name: business-scenario-profiles
           path: scenario-profiles/
+      - name: Large scope cancellation load
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=5m -run '^TestSQLScopeCancellationLoad$' ./src/orchestration | tee scope-cancel-load.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scope-cancel-load
+          path: scope-cancel-load.txt
       - name: Budget contention load
         env:
           STEPHARBOR_SCENARIO_LOAD: "1"

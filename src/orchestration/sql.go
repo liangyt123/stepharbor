@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -197,9 +196,13 @@ func(s *SQL) Cancel(ctx context.Context,g Group,reason string)(int,error){
         if len(cancelled)==0{return nil}
         // All member job rows are already locked. Serialize with terminal
         // commits by holding the group lock, then allocate deterministic
-        // sequence numbers in primary-key order. Each bounded CASE update
+        // sequence numbers in spawn order. Each bounded CASE update
         // records many receipts without rereading the group.
-        sort.Strings(cancelled)
+        pending:=make(map[string]bool,len(cancelled))
+        for _,id:=range cancelled{pending[id]=true}
+        // Match Redis: cancellation is ordered by original spawn index.
+        cancelled=cancelled[:0]
+        for _,id:=range ids{if pending[id]{cancelled=append(cancelled,id)}}
         finished:=group.Finished
         decisionAt,satisfied:=group.DecisionAt,group.Satisfied
         for start:=0;start<len(cancelled);start+=100{
