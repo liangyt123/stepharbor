@@ -34,18 +34,18 @@ type Store struct {
 }
 
 var (
-	_ queue.Store            = Store{}
-	_ queue.BatchApplier     = Store{}
-	_ queue.BatchEnqueuer    = Store{}
-	_ queue.BatchRenewer     = Store{}
+	_ queue.Store             = Store{}
+	_ queue.BatchApplier      = Store{}
+	_ queue.BatchEnqueuer     = Store{}
+	_ queue.BatchRenewer      = Store{}
 	_ queue.ContinuationStore = Store{}
-	_ queue.Events           = Store{}
-	_ queue.TableScopedStore = Store{}
-	_ queue.TableInitializer = Store{}
-	_ queue.ResultReader     = Store{}
-	_ queue.RecoveryStore    = Store{}
-	_ queue.OutboxStore      = Store{}
-	_ queue.OutboxStatus     = Store{}
+	_ queue.Events            = Store{}
+	_ queue.TableScopedStore  = Store{}
+	_ queue.TableInitializer  = Store{}
+	_ queue.ResultReader      = Store{}
+	_ queue.RecoveryStore     = Store{}
+	_ queue.OutboxStore       = Store{}
+	_ queue.OutboxStatus      = Store{}
 )
 
 type jobRow struct {
@@ -93,7 +93,9 @@ type outboxRow struct {
 
 func (s Store) ReadySignal() <-chan struct{} { return s.Wakeup.ReadySignal() }
 
-func (s Store) SubscribeResult(id string)(<-chan struct{},func()){return s.Wakeup.SubscribeResult(id)}
+func (s Store) SubscribeResult(id string) (<-chan struct{}, func()) {
+	return s.Wakeup.SubscribeResult(id)
+}
 
 func (s Store) OutboxEnabled() bool { return s.EnableOutbox }
 
@@ -164,7 +166,9 @@ func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) e
 		return errors.New("queue gorm: database and transaction callback are required")
 	}
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return fn(tx) })
-	if err == nil { s.Wakeup.Notify() }
+	if err == nil {
+		s.Wakeup.Notify()
+	}
 	return err
 }
 
@@ -185,28 +189,34 @@ func (s Store) ClaimOutbox(ctx context.Context, limit int, lease time.Duration) 
 		if err := query.Find(&rows).Error; err != nil {
 			return err
 		}
-		until:=now.Add(lease)
-		for start:=0;start<len(rows);start+=100{
-			end:=min(start+100,len(rows))
-			conditions:=make([]string,0,end-start)
-			args:=make([]any,0,2*(end-start))
-			for _,row:=range rows[start:end]{
-				conditions=append(conditions,"(id = ? AND fence = ?)")
-				args=append(args,row.ID,row.Fence)
+		until := now.Add(lease)
+		for start := 0; start < len(rows); start += 100 {
+			end := min(start+100, len(rows))
+			conditions := make([]string, 0, end-start)
+			args := make([]any, 0, 2*(end-start))
+			for _, row := range rows[start:end] {
+				conditions = append(conditions, "(id = ? AND fence = ?)")
+				args = append(args, row.ID, row.Fence)
 			}
-			result:=tx.Table(t.Outbox).Where(strings.Join(conditions," OR "),args...).
-				Updates(map[string]any{"fence":gorm.Expr("fence + 1"),"lease_until":until})
-			if result.Error!=nil{return result.Error}
-			if result.RowsAffected!=int64(end-start){return queue.ErrLeaseLost}
+			result := tx.Table(t.Outbox).Where(strings.Join(conditions, " OR "), args...).
+				Updates(map[string]any{"fence": gorm.Expr("fence + 1"), "lease_until": until})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != int64(end-start) {
+				return queue.ErrLeaseLost
+			}
 		}
-		messages=make([]queue.OutboxMessage,0,len(rows))
-		for _,row:=range rows{
-			messages=append(messages,queue.OutboxMessage{ID:row.ID,Fence:row.Fence+1,JobID:row.JobID,Kind:row.Kind,Version:row.Version})
+		messages = make([]queue.OutboxMessage, 0, len(rows))
+		for _, row := range rows {
+			messages = append(messages, queue.OutboxMessage{ID: row.ID, Fence: row.Fence + 1, JobID: row.JobID, Kind: row.Kind, Version: row.Version})
 		}
 		return nil
 	})
-	if err!=nil{return nil,err}
-	return messages,nil
+	if err != nil {
+		return nil, err
+	}
+	return messages, nil
 }
 
 func (s Store) AckOutbox(ctx context.Context, message queue.OutboxMessage) error {
@@ -232,7 +242,9 @@ func (s Store) Enqueue(ctx context.Context, transaction queue.Transaction, job q
 	if err != nil {
 		return err
 	}
-	if err := validateJob(job); err != nil { return err }
+	if err := validateJob(job); err != nil {
+		return err
+	}
 	t, err := s.names()
 	if err != nil {
 		return err
@@ -303,7 +315,9 @@ func (s Store) Claim(ctx context.Context, kind, version string, limit int, lease
 		}
 		return nil
 	})
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	return jobs, nil
 }
 
@@ -315,33 +329,49 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 	if err != nil {
 		return err
 	}
-	return renewFenced(s.DB.WithContext(ctx),t.Jobs,job,lease,time.Now().UTC())
+	return renewFenced(s.DB.WithContext(ctx), t.Jobs, job, lease, time.Now().UTC())
 }
 
 // A matched renewal may be a no-op at the stored timestamp precision.
 // Some drivers report changed rather than matched rows. Only on a zero
 // update, recheck the live fence; never weaken expiry or identity checks.
-func renewFenced(tx *gorm.DB,table string,job queue.Job,lease time.Duration,now time.Time)error{
-	rows,err:=fencedUpdate(tx,table,"lease_until = ?",[]any{now.Add(lease)},job,now)
-	if err!=nil{return err}
-	if rows==1{return nil}
-	if rows!=0{return queue.ErrLeaseLost}
-	var matched []struct{ID string}
-	err=tx.Table(table).Select("id").Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,time.Now().UTC()).Limit(1).Find(&matched).Error
-	if err!=nil{return err}
-	if len(matched)!=1{return queue.ErrLeaseLost}
+func renewFenced(tx *gorm.DB, table string, job queue.Job, lease time.Duration, now time.Time) error {
+	rows, err := fencedUpdate(tx, table, "lease_until = ?", []any{now.Add(lease)}, job, now)
+	if err != nil {
+		return err
+	}
+	if rows == 1 {
+		return nil
+	}
+	if rows != 0 {
+		return queue.ErrLeaseLost
+	}
+	var matched []struct{ ID string }
+	err = tx.Table(table).Select("id").Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Limit(1).Find(&matched).Error
+	if err != nil {
+		return err
+	}
+	if len(matched) != 1 {
+		return queue.ErrLeaseLost
+	}
 	return nil
 }
 
 func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) (err error) {
-	defer func() { if err == nil {
-		if change.Complete { s.Wakeup.NotifyResult(job.ID) }
-		s.Wakeup.Notify()
-	} }()
+	defer func() {
+		if err == nil {
+			if change.Complete {
+				s.Wakeup.NotifyResult(job.ID)
+			}
+			s.Wakeup.Notify()
+		}
+	}()
 	if s.DB == nil || job.ID == "" || job.Fence == 0 {
 		return errors.New("queue gorm: invalid transition job")
 	}
-	if change.Spawn != nil { return errors.New("queue gorm: structured spawn requires an orchestration adapter") }
+	if change.Spawn != nil {
+		return errors.New("queue gorm: structured spawn requires an orchestration adapter")
+	}
 	if err := change.Validate(); err != nil {
 		return err
 	}
@@ -350,20 +380,26 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 		return err
 	}
 	if change.Wait == nil && !s.EnableOutbox {
-		if change.Effect==nil&&(!change.Complete||len(change.Result)==0){
+		if change.Effect == nil && (!change.Complete || len(change.Result) == 0) {
 			// A single fenced statement needs no explicit transaction.
-			_,err:=applyDirect(s.DB.WithContext(ctx),t,job,change)
+			_, err := applyDirect(s.DB.WithContext(ctx), t, job, change)
 			return err
 		}
 		// UPDATE itself locks and fences the row. No payload read is needed
 		// before a Next or Complete; effects remain in the same transaction.
 		return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			row, err := applyDirect(tx, t, job, change)
-			if err != nil { return err }
-			if row != nil {
-				if err := insertResults(tx,t.Results,[]resultRow{*row}); err != nil { return err }
+			if err != nil {
+				return err
 			}
-			if change.Effect != nil { return change.Effect(tx) }
+			if row != nil {
+				if err := insertResults(tx, t.Results, []resultRow{*row}); err != nil {
+					return err
+				}
+			}
+			if change.Effect != nil {
+				return change.Effect(tx)
+			}
 			return nil
 		})
 	}
@@ -372,8 +408,10 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 		// Wait/outbox needs the row lock and dispatch metadata, not the
 		// full job. Read the existing checkpoint only for equality comparison
 		// when the caller actually supplies changed state.
-		columns := []string{"kind","version"}
-		if !change.KeepPayload && !change.Complete { columns = append(columns,"payload") }
+		columns := []string{"kind", "version"}
+		if !change.KeepPayload && !change.Complete {
+			columns = append(columns, "payload")
+		}
 		err := tx.Table(t.Jobs).Select(columns).Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Take(&current).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -459,7 +497,9 @@ func (s Store) Fail(ctx context.Context, job queue.Job, cause error) error {
 // FailWithEffect atomically persists a terminal failure and an adapter-native
 // database effect. Existing Fail and Retry calls take the same ordinary path.
 func (s Store) FailWithEffect(ctx context.Context, job queue.Job, cause error, effect func(queue.Transaction) error) error {
-	if cause == nil || effect == nil { return errors.New("queue gorm: failure cause and effect required") }
+	if cause == nil || effect == nil {
+		return errors.New("queue gorm: failure cause and effect required")
+	}
 	return s.setFailureState(ctx, job, "failed", time.Time{}, cause, effect)
 }
 
@@ -484,7 +524,9 @@ func (s Store) setFailureState(ctx context.Context, job queue.Job, state string,
 			return queue.ErrLeaseLost
 		}
 		if effect != nil {
-			if err := effect(tx); err != nil { return err }
+			if err := effect(tx); err != nil {
+				return err
+			}
 		}
 		if state == "ready" && s.EnableOutbox {
 			var row jobRow
@@ -575,7 +617,9 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 	}
 	var row resultRow
 	if err = s.DB.WithContext(ctx).Table(t.Results).Select("payload").Where("job_id = ?", jobID).Take(&row).Error; err != nil {
-		if errors.Is(err,gorm.ErrRecordNotFound){return errors.Join(queue.ErrResultPending,err)}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errors.Join(queue.ErrResultPending, err)
+		}
 		return err
 	}
 	return codec.UnmarshalRecord(row.Payload, target)
@@ -618,16 +662,20 @@ func (s Store) ReplayFailed(ctx context.Context, kind, version, jobID string, re
 		return err
 	}
 	if !s.EnableOutbox {
-		kindClause,kindArg:=kindPredicate(kind)
-		result:=s.DB.WithContext(ctx).Session(&gorm.Session{SkipDefaultTransaction:true}).Table(t.Jobs).
-			Where("id = ? AND version = ? AND state = ?",jobID,version,"failed").
-			Where(kindClause,kindArg).Updates(map[string]any{
-				"state":"ready","ready_at":readyAt.UTC(),"attempt":0,
-				"replay_count":gorm.Expr("replay_count + 1"),"fence":gorm.Expr("fence + 1"),
-				"lease_until":nil,"last_error":"","wait_key":"","wait_until":nil,
-			})
-		if result.Error!=nil{return result.Error}
-		if result.RowsAffected!=1{return ErrJobNotFailed}
+		kindClause, kindArg := kindPredicate(kind)
+		result := s.DB.WithContext(ctx).Session(&gorm.Session{SkipDefaultTransaction: true}).Table(t.Jobs).
+			Where("id = ? AND version = ? AND state = ?", jobID, version, "failed").
+			Where(kindClause, kindArg).Updates(map[string]any{
+			"state": "ready", "ready_at": readyAt.UTC(), "attempt": 0,
+			"replay_count": gorm.Expr("replay_count + 1"), "fence": gorm.Expr("fence + 1"),
+			"lease_until": nil, "last_error": "", "wait_key": "", "wait_until": nil,
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrJobNotFailed
+		}
 		s.Wakeup.Notify()
 		return nil
 	}
@@ -683,31 +731,47 @@ func rowToJob(row jobRow) queue.Job {
 	return job
 }
 
-
 // CancelJobsInTransaction revokes ready/running leases in the caller's SQL
 // transaction. Lock all rows before changing any, so a group cancellation
 // can then acquire its join lock in the same order as child completion.
 // Only the orchestration adapter should call this with verified membership.
-func(s Store) CancelJobsInTransaction(transaction queue.Transaction,ids []string,reason string)([]string,error){
-    tx,err:=gormTx(transaction);if err!=nil{return nil,err}
-    if len(ids)==0||len(ids)>1000||reason==""||len(reason)>2048{return nil,errors.New("queue gorm: invalid cancellation")}
-    t,err:=s.names();if err!=nil{return nil,err}
-    var rows []jobRow
-    if err:=tx.Table(t.Jobs).Select("id,state").Where("id IN ?",ids).Order("id").Clauses(clause.Locking{Strength:"UPDATE"}).Find(&rows).Error;err!=nil{return nil,err}
-    if len(rows)!=len(ids){return nil,errors.New("queue gorm: missing cancellation member")}
-    cancelled:=make([]string,0,len(rows))
-    for _,row:=range rows{
-        switch row.State{
-        case "ready","running":
-            cancelled=append(cancelled,row.ID)
-        case "done","failed","cancelled":
-        default:return nil,errors.New("queue gorm: invalid cancellation state")
-        }
-    }
-    if len(cancelled)>0{
-        result:=tx.Table(t.Jobs).Where("id IN ?",cancelled).Updates(map[string]any{"state":"cancelled","lease_until":nil,"fence":gorm.Expr("fence + 1"),"last_error":reason,"wait_key":"","wait_until":nil,"payload":[]byte{}})
-        if result.Error!=nil{return nil,result.Error}
-        if result.RowsAffected!=int64(len(cancelled)){return nil,queue.ErrLeaseLost}
-    }
-    return cancelled,nil
+func (s Store) CancelJobsInTransaction(transaction queue.Transaction, ids []string, reason string) ([]string, error) {
+	tx, err := gormTx(transaction)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 || len(ids) > 1000 || reason == "" || len(reason) > 2048 {
+		return nil, errors.New("queue gorm: invalid cancellation")
+	}
+	t, err := s.names()
+	if err != nil {
+		return nil, err
+	}
+	var rows []jobRow
+	if err := tx.Table(t.Jobs).Select("id,state").Where("id IN ?", ids).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) != len(ids) {
+		return nil, errors.New("queue gorm: missing cancellation member")
+	}
+	cancelled := make([]string, 0, len(rows))
+	for _, row := range rows {
+		switch row.State {
+		case "ready", "running":
+			cancelled = append(cancelled, row.ID)
+		case "done", "failed", "cancelled":
+		default:
+			return nil, errors.New("queue gorm: invalid cancellation state")
+		}
+	}
+	if len(cancelled) > 0 {
+		result := tx.Table(t.Jobs).Where("id IN ?", cancelled).Updates(map[string]any{"state": "cancelled", "lease_until": nil, "fence": gorm.Expr("fence + 1"), "last_error": reason, "wait_key": "", "wait_until": nil, "payload": []byte{}})
+		if result.Error != nil {
+			return nil, result.Error
+		}
+		if result.RowsAffected != int64(len(cancelled)) {
+			return nil, queue.ErrLeaseLost
+		}
+	}
+	return cancelled, nil
 }

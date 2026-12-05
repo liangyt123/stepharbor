@@ -48,39 +48,48 @@ func TestRenewalContinuesDuringPersistence(t *testing.T) {
 	store := &persistenceStore{renewed: make(chan struct{}, 1), applied: make(chan struct{})}
 	w, err := New(Config{
 		Store: store, Kind: "demo", Version: "1",
-		Lease: 300*time.Millisecond, Timeout: time.Second,
+		Lease: 300 * time.Millisecond, Timeout: time.Second,
 		Handler: func(context.Context, queue.Job) (queue.Transition, error) {
 			return queue.Transition{Complete: true}, nil
 		},
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	w.process(ctx, queue.Job{ID:"job", Kind:"demo", Attempt:1, Fence:1}, nil)
+	w.process(ctx, queue.Job{ID: "job", Kind: "demo", Attempt: 1, Fence: 1}, nil)
 	select {
 	case <-store.applied:
-	default: t.Fatal("persistence did not receive a lease renewal")
+	default:
+		t.Fatal("persistence did not receive a lease renewal")
 	}
 }
 
 func TestHandlerTimeoutCannotCommitSuccess(t *testing.T) {
-	store := &persistenceStore{renewed: make(chan struct{}, 1), applied: make(chan struct{}), retried: make(chan error,1)}
+	store := &persistenceStore{renewed: make(chan struct{}, 1), applied: make(chan struct{}), retried: make(chan error, 1)}
 	w, err := New(Config{
-		Store:store, Kind:"demo", Version:"1", Timeout:10*time.Millisecond,
-		Handler:func(ctx context.Context, _ queue.Job)(queue.Transition,error){
+		Store: store, Kind: "demo", Version: "1", Timeout: 10 * time.Millisecond,
+		Handler: func(ctx context.Context, _ queue.Job) (queue.Transition, error) {
 			<-ctx.Done()
-			return queue.Transition{Complete:true},nil
+			return queue.Transition{Complete: true}, nil
 		},
 	})
-	if err != nil { t.Fatal(err) }
-	w.process(context.Background(),queue.Job{ID:"job",Kind:"demo",Attempt:1,Fence:1},nil)
-	select{
-	case err:=<-store.retried:
-		if !errors.Is(err,context.DeadlineExceeded){t.Fatal(err)}
-	default:t.Fatal("timed-out handler was not retried")
+	if err != nil {
+		t.Fatal(err)
 	}
-	select{
-	case <-store.applied:t.Fatal("timed-out handler committed success")
+	w.process(context.Background(), queue.Job{ID: "job", Kind: "demo", Attempt: 1, Fence: 1}, nil)
+	select {
+	case err := <-store.retried:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("timed-out handler was not retried")
+	}
+	select {
+	case <-store.applied:
+		t.Fatal("timed-out handler committed success")
 	default:
 	}
 }

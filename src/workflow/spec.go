@@ -30,30 +30,31 @@ type StepContext struct {
 
 type Outcome[S any] struct {
 	Spawn *queue.Spawn
-	State    S
+	State S
 	// KeepState declares State is unchanged from this step's input, including
 	// nested maps, slices and pointers. It permits checkpoint reuse only when
 	// all fused steps also preserve state. Do not set it after mutation.
-	KeepState bool
-	Next     string
-	Complete bool
-	Wait     *queue.Wait
-	Effect   func(queue.Transaction) error
-	BatchEffect bool
+	KeepState     bool
+	Next          string
+	Complete      bool
+	Wait          *queue.Wait
+	Effect        func(queue.Transaction) error
+	BatchEffect   bool
 	GroupedEffect *queue.GroupedEffect
 }
 
 func Continue[S any](state S) Outcome[S] { return Outcome[S]{State: state} }
+
 // ContinueUnchanged preserves the input checkpoint if no preceding fused
 // step changed it. Pass the original, unmodified state.
 func ContinueUnchanged[S any](state S) Outcome[S] {
-	return Outcome[S]{State:state,KeepState:true}
+	return Outcome[S]{State: state, KeepState: true}
 }
-func GoToUnchanged[S any](state S,next string) Outcome[S]{
-	return Outcome[S]{State:state,Next:next,KeepState:true}
+func GoToUnchanged[S any](state S, next string) Outcome[S] {
+	return Outcome[S]{State: state, Next: next, KeepState: true}
 }
-func WaitUnchanged[S any](state S,key string,deadline time.Time) Outcome[S]{
-	return Outcome[S]{State:state,Wait:&queue.Wait{Key:key,Deadline:deadline},KeepState:true}
+func WaitUnchanged[S any](state S, key string, deadline time.Time) Outcome[S] {
+	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}, KeepState: true}
 }
 func GoTo[S any](state S, next string) Outcome[S] {
 	return Outcome[S]{State: state, Next: next}
@@ -71,21 +72,31 @@ func CompleteWithEffect[S any](state S, effect func(queue.Transaction) error) Ou
 	out.Effect = effect
 	return out
 }
+
 // GoToWithBatchEffect and CompleteWithBatchEffect opt into shared rollback.
 // Effects must be database-only and independent of other jobs in a batch.
-func GoToWithBatchEffect[S any](state S,next string,effect func(queue.Transaction)error) Outcome[S]{
-	out:=GoToWithEffect(state,next,effect);out.BatchEffect=true;return out
+func GoToWithBatchEffect[S any](state S, next string, effect func(queue.Transaction) error) Outcome[S] {
+	out := GoToWithEffect(state, next, effect)
+	out.BatchEffect = true
+	return out
 }
-func CompleteWithBatchEffect[S any](state S,effect func(queue.Transaction)error) Outcome[S]{
-	out:=CompleteWithEffect(state,effect);out.BatchEffect=true;return out
+func CompleteWithBatchEffect[S any](state S, effect func(queue.Transaction) error) Outcome[S] {
+	out := CompleteWithEffect(state, effect)
+	out.BatchEffect = true
+	return out
 }
+
 // Grouped effects can execute a true bulk database operation when combined.
 // Stores without grouping retain the same one-item transactional callback.
-func GoToWithGroupedEffect[S any](state S,next string,effect *queue.GroupedEffect)Outcome[S]{
-	out:=GoToWithBatchEffect(state,next,effect.Apply);out.GroupedEffect=effect;return out
+func GoToWithGroupedEffect[S any](state S, next string, effect *queue.GroupedEffect) Outcome[S] {
+	out := GoToWithBatchEffect(state, next, effect.Apply)
+	out.GroupedEffect = effect
+	return out
 }
-func CompleteWithGroupedEffect[S any](state S,effect *queue.GroupedEffect)Outcome[S]{
-	out:=CompleteWithBatchEffect(state,effect.Apply);out.GroupedEffect=effect;return out
+func CompleteWithGroupedEffect[S any](state S, effect *queue.GroupedEffect) Outcome[S] {
+	out := CompleteWithBatchEffect(state, effect.Apply)
+	out.GroupedEffect = effect
+	return out
 }
 func Wait[S any](state S, key string, deadline time.Time) Outcome[S] {
 	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}
@@ -103,9 +114,9 @@ type Step[S any] struct {
 	// ReplaySafe opts a synchronous step into in-memory chaining. It must
 	// have no external side effects and tolerate replay from a prior checkpoint.
 	ReplaySafe bool
-	Next  []string
-	Run   func(context.Context, StepContext, S) (Outcome[S], error)
-	Async *Async[S]
+	Next       []string
+	Run        func(context.Context, StepContext, S) (Outcome[S], error)
+	Async      *Async[S]
 }
 
 // OperationStep adapts a reusable typed operation into a workflow stage.
@@ -124,12 +135,12 @@ func OperationStep[S, Q, R any](next []string, op *operation.Operation[Q, R], in
 }
 
 type Spec[S, R any] struct {
-	Name, Version string
-	Start         string
-	Steps         map[string]Step[S]
-	Result        func(S) R
-	Propagator    tracing.Propagator
-	Encoding      codec.RecordOptions
+	Name, Version  string
+	Start          string
+	Steps          map[string]Step[S]
+	Result         func(S) R
+	Propagator     tracing.Propagator
+	Encoding       codec.RecordOptions
 	MaxInlineSteps int // zero defaults to 8; one disables chaining
 	// ReuseLocalState opts into typed state reuse after an acknowledged Next.
 	// State must round-trip losslessly through the selected codec, and handlers

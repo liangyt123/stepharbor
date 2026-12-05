@@ -93,14 +93,22 @@ func TestCompletionSkipsCheckpointEncoding(t *testing.T) {
 			}},
 		},
 		Encoding: codec.RecordOptions{Encoding: codec.JSON, Compression: codec.None},
-		Result: func(state) string { return "done" },
+		Result:   func(state) string { return "done" },
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	handler, err := plan.Handler(nil)
-	if err != nil { t.Fatal(err) }
-	out, err := handler(context.Background(), queue.Job{ID:"job", Kind:"demo.finish", Payload: []byte("{}")})
-	if err != nil { t.Fatal(err) }
-	if !out.Complete || len(out.Payload) != 0 { t.Fatalf("unexpected transition: %+v", out) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := handler(context.Background(), queue.Job{ID: "job", Kind: "demo.finish", Payload: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Complete || len(out.Payload) != 0 {
+		t.Fatalf("unexpected transition: %+v", out)
+	}
 	var result string
 	if err := codec.UnmarshalRecord(out.Result, &result); err != nil || result != "done" {
 		t.Fatalf("unexpected result: %q, %v", result, err)

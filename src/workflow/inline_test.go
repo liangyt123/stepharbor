@@ -29,17 +29,25 @@ func inlinePlan(limit int, safe bool) (*Plan[int, int], error) {
 func TestInlineSteps(t *testing.T) {
 	for _, tc := range []struct {
 		limit, claims int
-		safe bool
+		safe          bool
 	}{{0, 1, true}, {3, 3, true}, {1, 8, true}, {0, 8, false}} {
 		plan, err := inlinePlan(tc.limit, tc.safe)
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		handler, err := plan.Handler(nil)
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		job := queue.Job{ID: "job", Kind: "inline.s0", Payload: []byte("0")}
 		for i := 1; i <= tc.claims; i++ {
 			out, err := handler(context.Background(), job)
-			if err != nil { t.Fatal(err) }
-			if out.Complete != (i == tc.claims) { t.Fatalf("unexpected completion: case %+v, claim %d", tc, i) }
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Complete != (i == tc.claims) {
+				t.Fatalf("unexpected completion: case %+v, claim %d", tc, i)
+			}
 			if out.Complete {
 				var result int
 				if err := codec.UnmarshalRecord(out.Result, &result); err != nil || result != 8 {
@@ -57,19 +65,25 @@ func TestInlineStopsAtEffectAndUnsafeStep(t *testing.T) {
 		plan, err := Build(Spec[int, int]{Name: "inline", Version: "1", Start: "a", Result: func(n int) int { return n },
 			Steps: map[string]Step[int]{
 				"a": {ReplaySafe: true, Next: []string{"b"}, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
-					out := Continue(n+1)
-					if effect { out.Effect = func(queue.Transaction) error { return nil } }
+					out := Continue(n + 1)
+					if effect {
+						out.Effect = func(queue.Transaction) error { return nil }
+					}
 					return out, nil
 				}},
 				"b": {ReplaySafe: effect, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
 					calls++
-					return Complete(n+1), nil
+					return Complete(n + 1), nil
 				}},
 			},
 		})
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		handler, err := plan.Handler(nil)
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		out, err := handler(context.Background(), queue.Job{Kind: "inline.a", Payload: []byte("0")})
 		if err != nil || out.Next != "inline.b" || calls != 0 || (out.Effect != nil) != effect {
 			t.Fatalf("crossed durable boundary: %+v, calls=%d, err=%v", out, calls, err)
@@ -85,22 +99,32 @@ func TestInlineFailureReplaysFromCheckpoint(t *testing.T) {
 		Steps: map[string]Step[int]{
 			"a": {ReplaySafe: true, Next: []string{"b"}, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
 				firstCalls++
-				return Continue(n+1), nil
+				return Continue(n + 1), nil
 			}},
 			"b": {ReplaySafe: true, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
-				if fail { return Outcome[int]{}, transient }
-				return Complete(n+1), nil
+				if fail {
+					return Outcome[int]{}, transient
+				}
+				return Complete(n + 1), nil
 			}},
 		},
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	handler, err := plan.Handler(nil)
-	if err != nil { t.Fatal(err) }
-	job := queue.Job{Kind:"inline.a", Payload: []byte("0")}
-	if _, err := handler(context.Background(), job); !errors.Is(err, transient) { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := queue.Job{Kind: "inline.a", Payload: []byte("0")}
+	if _, err := handler(context.Background(), job); !errors.Is(err, transient) {
+		t.Fatal(err)
+	}
 	fail = false
 	out, err := handler(context.Background(), job)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	var result int
 	if err := codec.UnmarshalRecord(out.Result, &result); err != nil || result != 2 || firstCalls != 2 {
 		t.Fatalf("retry result=%d calls=%d err=%v", result, firstCalls, err)
@@ -108,37 +132,49 @@ func TestInlineFailureReplaysFromCheckpoint(t *testing.T) {
 }
 
 func TestAsyncCannotBeInline(t *testing.T) {
-	_, err := Build(Spec[int,int]{Name:"inline", Version:"1", Start:"a", Result:func(n int)int{return n},
-		Steps:map[string]Step[int]{"a":{ReplaySafe:true, Async:&Async[int]{
-			Start:func(context.Context,StepContext,int,string)error{return nil},
-			OnEvent:func(context.Context,StepContext,int,[]byte)(Outcome[int],error){return Complete(0),nil},
-			OnTimeout:func(context.Context,StepContext,int)(Outcome[int],error){return Complete(0),nil},
-			Timeout:time.Second,
+	_, err := Build(Spec[int, int]{Name: "inline", Version: "1", Start: "a", Result: func(n int) int { return n },
+		Steps: map[string]Step[int]{"a": {ReplaySafe: true, Async: &Async[int]{
+			Start:     func(context.Context, StepContext, int, string) error { return nil },
+			OnEvent:   func(context.Context, StepContext, int, []byte) (Outcome[int], error) { return Complete(0), nil },
+			OnTimeout: func(context.Context, StepContext, int) (Outcome[int], error) { return Complete(0), nil },
+			Timeout:   time.Second,
 		}}},
 	})
-	if err == nil { t.Fatal("async inline accepted") }
+	if err == nil {
+		t.Fatal("async inline accepted")
+	}
 }
 
 func BenchmarkInlineSteps(b *testing.B) {
 	for _, limit := range []int{1, 8} {
-		b.Run(fmt.Sprintf("limit-%d",limit),func(b *testing.B){
-			plan,err := inlinePlan(limit,true)
-			if err != nil { b.Fatal(err) }
-			handler,err := plan.Handler(nil)
-			if err != nil { b.Fatal(err) }
-			payload,err := (codec.RecordOptions{}).Marshal(0)
-			if err != nil { b.Fatal(err) }
-			ctx:=context.Background()
+		b.Run(fmt.Sprintf("limit-%d", limit), func(b *testing.B) {
+			plan, err := inlinePlan(limit, true)
+			if err != nil {
+				b.Fatal(err)
+			}
+			handler, err := plan.Handler(nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			payload, err := (codec.RecordOptions{}).Marshal(0)
+			if err != nil {
+				b.Fatal(err)
+			}
+			ctx := context.Background()
 			b.ReportAllocs()
 			b.ResetTimer()
-			b.ReportMetric(float64(8/limit),"claims/workflow")
-			for i:=0;i<b.N;i++{
-				job:=queue.Job{Kind:"inline.s0",Payload:payload}
+			b.ReportMetric(float64(8/limit), "claims/workflow")
+			for i := 0; i < b.N; i++ {
+				job := queue.Job{Kind: "inline.s0", Payload: payload}
 				for {
-					out,err:=handler(ctx,job)
-					if err != nil { b.Fatal(err) }
-					if out.Complete { break }
-					job.Kind,job.Payload=out.Next,out.Payload
+					out, err := handler(ctx, job)
+					if err != nil {
+						b.Fatal(err)
+					}
+					if out.Complete {
+						break
+					}
+					job.Kind, job.Payload = out.Next, out.Payload
 				}
 			}
 		})

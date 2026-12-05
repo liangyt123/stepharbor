@@ -47,9 +47,14 @@ func (s Store) RenewBatch(ctx context.Context, jobs []queue.Job, lease time.Dura
 		err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			for _, i := range indices {
 				now := time.Now().UTC()
-				err:=renewFenced(tx,t.Jobs,jobs[i],lease,now)
-				if errors.Is(err,queue.ErrLeaseLost){errs[i]=err;continue}
-				if err!=nil{return err}
+				err := renewFenced(tx, t.Jobs, jobs[i], lease, now)
+				if errors.Is(err, queue.ErrLeaseLost) {
+					errs[i] = err
+					continue
+				}
+				if err != nil {
+					return err
+				}
 			}
 			return nil
 		})
