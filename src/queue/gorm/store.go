@@ -477,7 +477,7 @@ func (s Store) EmitEvent(ctx context.Context, transaction queue.Transaction, job
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-	if job.State == "done" || job.State == "failed" {
+	if job.State == "done" || job.State == "failed" || job.State == "cancelled" {
 		return ErrEventClosed
 	}
 	now := time.Now().UTC()
@@ -600,4 +600,33 @@ func rowToJob(row jobRow) queue.Job {
 		job.WaitUntil = *row.WaitUntil
 	}
 	return job
+}
+
+
+// CancelJobsInTransaction revokes ready/running leases in the caller's SQL
+// transaction. Lock all rows before changing any, so a group cancellation
+// can then acquire its join lock in the same order as child completion.
+// Only the orchestration adapter should call this with verified membership.
+func(s Store) CancelJobsInTransaction(transaction queue.Transaction,ids []string,reason string)([]string,error){
+    tx,err:=gormTx(transaction);if err!=nil{return nil,err}
+    if len(ids)==0||len(ids)>1000||reason==""||len(reason)>2048{return nil,errors.New("queue gorm: invalid cancellation")}
+    t,err:=s.names();if err!=nil{return nil,err}
+    var rows []jobRow
+    if err:=tx.Table(t.Jobs).Select("id,state").Where("id IN ?",ids).Order("id").Clauses(clause.Locking{Strength:"UPDATE"}).Find(&rows).Error;err!=nil{return nil,err}
+    if len(rows)!=len(ids){return nil,errors.New("queue gorm: missing cancellation member")}
+    cancelled:=make([]string,0,len(rows))
+    for _,row:=range rows{
+        switch row.State{
+        case "ready","running":
+            cancelled=append(cancelled,row.ID)
+        case "done","failed","cancelled":
+        default:return nil,errors.New("queue gorm: invalid cancellation state")
+        }
+    }
+    if len(cancelled)>0{
+        result:=tx.Table(t.Jobs).Where("id IN ?",cancelled).Updates(map[string]any{"state":"cancelled","lease_until":nil,"fence":gorm.Expr("fence + 1"),"last_error":reason,"wait_key":"","wait_until":nil,"payload":[]byte{}})
+        if result.Error!=nil{return nil,result.Error}
+        if result.RowsAffected!=int64(len(cancelled)){return nil,queue.ErrLeaseLost}
+    }
+    return cancelled,nil
 }

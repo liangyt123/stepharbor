@@ -28,3 +28,7 @@ func(s RedisChildStore) Apply(ctx context.Context,j queue.Job,t queue.Transition
 func(s RedisChildStore) Fail(ctx context.Context,j queue.Job,err error)error{return s.base.FailChild(ctx,j,err)}
 func(s RedisChildStore) ReplayFailed(context.Context,string,string,string,time.Time)error{return errors.New("orchestration: terminal child replay requires a new group")}
 var _ queue.Store=RedisChildStore{}
+
+
+var _ ScopeStore=Redis{}
+func(s Redis) Cancel(ctx context.Context,g Group,reason string)(int,error){return s.Base.CancelGroup(ctx,g.ParentID,g.ID,reason)}

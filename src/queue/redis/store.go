@@ -516,10 +516,22 @@ func(s Store) JoinReceipts(ctx context.Context,parent,group string)([]queue.Chil
 	rows,ok:=reply.([]interface{});if !ok{return nil,errors.New("queue redis: invalid join response")}
 	out:=make([]queue.ChildReceipt,len(rows))
 	for i,row:=range rows{
-		fields,ok:=row.([]interface{});if !ok||len(fields)!=4{return nil,errors.New("queue redis: invalid receipt")}
+		fields,ok:=row.([]interface{});if !ok||len(fields)!=5{return nil,errors.New("queue redis: invalid receipt")}
 		id,a:=fields[0].(string);failed,b:=fields[1].(int64);reason,c:=fields[2].(string);payload,d:=fields[3].(string)
-		if !a||!b||!c||!d{return nil,errors.New("queue redis: invalid receipt fields")}
-		out[i]=queue.ChildReceipt{ID:id,Index:i,Failed:failed==1,Error:reason,Payload:[]byte(payload)}
+		cancelled,e:=fields[4].(int64)
+		if !a||!b||!c||!d||!e{return nil,errors.New("queue redis: invalid receipt fields")}
+		out[i]=queue.ChildReceipt{ID:id,Index:i,Failed:failed==1,Cancelled:cancelled==1,Error:reason,Payload:[]byte(payload)}
 	}
 	return out,nil
+}
+
+
+// CancelGroup atomically revokes unfinished direct child leases and records
+// immutable cancellation receipts. It does not cancel external operations.
+func(s Store) CancelGroup(ctx context.Context,parent,group,reason string)(int,error){
+    if !validText(parent,128)||!validGroupID(group)||!validText(reason,2048){return 0,errors.New("queue redis: invalid cancellation")}
+    reply,err:=s.run(ctx,"cancel_group",request{ID:parent,GroupID:group,Cause:reason})
+    if err!=nil{return 0,err}
+    n,ok:=reply.(int64);if !ok{return 0,errors.New("queue redis: invalid cancellation response")}
+    return int(n),nil
 }

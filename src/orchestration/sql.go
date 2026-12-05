@@ -33,6 +33,7 @@ type childRow struct {
 	Position int `gorm:"not null"`
 	Terminal bool `gorm:"not null"`
 	Failed bool `gorm:"not null"`
+	Cancelled bool `gorm:"not null;default:false"`
 	Error string `gorm:"type:text"`
 	Payload []byte
 }
@@ -90,18 +91,18 @@ func(s *SQL) Results(ctx context.Context,g Group)([]ChildResult,error){
 	out:=make([]ChildResult,len(rows))
 	for i,row:=range rows{
 		if !row.Terminal||row.Position!=i{return nil,errors.New("orchestration: inconsistent terminal state")}
-		out[i]=ChildResult{ID:row.ID,Index:i,Failed:row.Failed,Error:row.Error,Payload:row.Payload}
+		out[i]=ChildResult{ID:row.ID,Index:i,Failed:row.Failed,Cancelled:row.Cancelled,Error:row.Error,Payload:row.Payload}
 	}
 	return out,nil
 }
 
-func(s *SQL) terminal(tx *gorm.DB,id string,failed bool,reason string,payload []byte)error{
+func(s *SQL) terminal(tx *gorm.DB,id string,failed,cancelled bool,reason string,payload []byte)error{
 	var child childRow
 	if err:=tx.Table(s.children).Where("id = ?",id).Take(&child).Error;err!=nil{return err}
 	var group groupRow
 	if err:=tx.Table(s.groups).Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",child.GroupID).Take(&group).Error;err!=nil{return err}
 	// Group lock serializes terminal counters across independent children.
-	res:=tx.Table(s.children).Where("id = ? AND terminal = ?",id,false).Updates(map[string]any{"terminal":true,"failed":failed,"error":reason,"payload":payload})
+	res:=tx.Table(s.children).Where("id = ? AND terminal = ?",id,false).Updates(map[string]any{"terminal":true,"failed":failed,"cancelled":cancelled,"error":reason,"payload":payload})
 	if res.Error!=nil{return res.Error}
 	if res.RowsAffected==0{return nil}
 	if group.Finished>=group.Expected{return errors.New("orchestration: counter overflow")}
@@ -131,7 +132,7 @@ func(s ChildStore) Apply(ctx context.Context,job queue.Job,change queue.Transiti
 	change.Effect=func(tx queue.Transaction)error{
 		if prior!=nil{if err:=prior(tx);err!=nil{return err}}
 		db,ok:=tx.(*gorm.DB);if !ok{return errors.New("orchestration: invalid child transaction")}
-		return s.join.terminal(db,job.ID,false,"",change.Result)
+		return s.join.terminal(db,job.ID,false,false,"",change.Result)
 	}
 	return s.Store.Apply(ctx,job,change)
 }
@@ -141,11 +142,38 @@ func(s ChildStore) Fail(ctx context.Context,job queue.Job,cause error)error{
 	if len(reason)>2048{reason=reason[:2048]}
 	return s.Store.FailWithEffect(ctx,job,cause,func(tx queue.Transaction)error{
 		db,ok:=tx.(*gorm.DB);if !ok{return errors.New("orchestration: invalid child transaction")}
-		return s.join.terminal(db,job.ID,true,reason,nil)
+		return s.join.terminal(db,job.ID,true,false,reason,nil)
 	})
 }
 // Terminal children are immutable in WaitAll. To retry a completed group,
 // spawn a new logical group instead of replaying one of its terminal members.
 func(s ChildStore) ReplayFailed(context.Context,string,string,string,time.Time)error{
 	return fmt.Errorf("orchestration: terminal child replay requires a new group")
+}
+
+
+var _ ScopeStore=(*SQL)(nil)
+
+// Cancel revokes all unfinished direct children in one SQL transaction.
+// Completion that commits first wins; stale leases cannot persist afterward.
+func(s *SQL) Cancel(ctx context.Context,g Group,reason string)(int,error){
+    if !groupIDPattern.MatchString(g.ID)||g.ParentID==""||reason==""||len(reason)>2048{return 0,errors.New("orchestration: invalid cancellation")}
+    count:=0
+    err:=s.base.Transact(ctx,func(transaction queue.Transaction)error{
+        tx,ok:=transaction.(*gorm.DB);if !ok{return errors.New("orchestration: invalid transaction")}
+        var group groupRow
+        if err:=tx.Table(s.groups).Where("id = ? AND parent_id = ?",g.ID,g.ParentID).Take(&group).Error;err!=nil{return err}
+        if group.Expected<1||group.Expected>MaxChildren{return errors.New("orchestration: invalid membership count")}
+        ids:=make([]string,group.Expected)
+        for i:=range ids{ids[i]=g.ChildID(i)}
+        cancelled,err:=s.base.CancelJobsInTransaction(tx,ids,reason);if err!=nil{return err}
+        for _,id:=range cancelled{if err:=s.terminal(tx,id,true,true,reason,nil);err!=nil{return err}}
+        // Current read: MySQL repeatable-read must not inspect a stale
+        // snapshot after waiting for concurrent terminal transactions.
+        if err:=tx.Table(s.groups).Clauses(clause.Locking{Strength:"UPDATE"}).Where("id = ?",g.ID).Take(&group).Error;err!=nil{return err}
+        if group.Finished!=group.Expected{return errors.New("orchestration: child terminal receipt missing")}
+        count=len(cancelled)
+        return nil
+    })
+    if err!=nil{return 0,err};return count,nil
 }

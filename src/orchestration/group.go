@@ -36,6 +36,7 @@ type ChildResult struct {
 	ID string
 	Index int
 	Failed bool
+	Cancelled bool
 	Error string
 	Payload []byte
 }
@@ -52,4 +53,18 @@ type Store interface {
 // persistence has a separate context, supplied by the transaction adapter.
 func SpawnEffect(store Store, g Group, children []queue.Job) func(queue.Transaction) error {
 	return func(tx queue.Transaction) error { return store.Spawn(tx,g,children) }
+}
+
+
+// Scope is a bounded, durable group of direct children. Cancellation is
+// explicit and idempotent; it does not claim to interrupt external side
+// effects or recursively cancel descendant groups.
+type Scope struct { Group Group }
+type ScopeStore interface {
+    Results(context.Context, Group) ([]ChildResult,error)
+    Cancel(context.Context, Group, string) (int,error)
+}
+func(s Scope) Cancel(ctx context.Context,store ScopeStore,reason string)(int,error){
+    if store==nil||reason==""||len(reason)>2048{return 0,errors.New("orchestration: invalid cancellation")}
+    return store.Cancel(ctx,s.Group,reason)
 }

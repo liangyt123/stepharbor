@@ -35,7 +35,7 @@ end
 
 local function group(job)
     if job.state == 'failed' then return 'failed' end
-    if job.state ~= 'done' then return 'active' end
+    if job.state ~= 'done' and job.state ~= 'cancelled' then return 'active' end
 end
 
 local writes, expected = {}, {}
@@ -95,16 +95,7 @@ local function readGroup(id)
     local raw = redis.call('HGET', joinGroups, id)
     if raw then return cjson.decode(raw) end
 end
-local function recordTerminal(child, failed, reason, payload)
-    local gid = redis.call('HGET', joinMembers, child.id)
-    if not gid then return redis.error_reply('SH_JOIN_MEMBER_MISSING') end
-    local g = readGroup(gid)
-    if not g or g.finished >= g.expected or redis.call('HEXISTS',joinReceipts,child.id)==1 then
-        return redis.error_reply('SH_JOIN_INCONSISTENT')
-    end
-    stage(joinReceipts,'hash','HSET',child.id,cmsgpack.pack({failed=failed,reason=reason,payload=payload}))
-    g.finished = g.finished + 1
-    stage(joinGroups,'hash','HSET',gid,cjson.encode(g))
+local function wakeJoin(gid,g)
     if g.finished == g.expected then
         local parent = read(g.parent)
         local key = 'join:' .. gid
@@ -125,6 +116,48 @@ local function recordTerminal(child, failed, reason, payload)
     end
 end
 
+local function recordTerminal(child, failed, reason, payload)
+    local gid = redis.call('HGET', joinMembers, child.id)
+    if not gid then return redis.error_reply('SH_JOIN_MEMBER_MISSING') end
+    local g = readGroup(gid)
+    if not g or g.finished >= g.expected or redis.call('HEXISTS',joinReceipts,child.id)==1 then
+        return redis.error_reply('SH_JOIN_INCONSISTENT')
+    end
+    stage(joinReceipts,'hash','HSET',child.id,cmsgpack.pack({failed=failed,reason=reason,payload=payload}))
+    g.finished = g.finished + 1
+    stage(joinGroups,'hash','HSET',gid,cjson.encode(g))
+    return wakeJoin(gid,g)
+end
+
+if op == 'cancel_group' then
+    local g = readGroup(arg.group_id)
+    if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
+    if g.expected < 1 or g.expected > 1000 then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    local count = 0
+    for i=0,g.expected-1 do
+        local id = 'child:' .. arg.group_id .. ':' .. i
+        if redis.call('HGET',joinMembers,id) ~= arg.group_id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        if redis.call('HEXISTS',joinReceipts,id)==0 then
+            local child = read(id)
+            if not child or (child.state ~= 'ready' and child.state ~= 'running') then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+            local before = {kind=child.kind,version=child.version,state=child.state}
+            child.state, child.fence, child.last_error = 'cancelled',child.fence+1,arg.cause
+            child.lease_until,child.wait_key,child.wait_until = nil,nil,nil
+            save(child,before)
+            stage(payloads,'hash','HDEL',id)
+            stage(joinReceipts,'hash','HSET',id,cmsgpack.pack({failed=true,cancelled=true,reason=arg.cause,payload=''}))
+            count = count + 1
+        end
+    end
+    if g.finished + count ~= g.expected then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    if count==0 then return 0 end
+    g.finished = g.expected
+    stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode(g))
+    local err = wakeJoin(arg.group_id,g)
+    if err then return err end
+    return flush() or count
+end
+
 if op == 'join_results' then
     local g = readGroup(arg.group_id)
     if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
@@ -135,7 +168,7 @@ if op == 'join_results' then
         local raw = redis.call('HGET',joinReceipts,id)
         if not raw then return redis.error_reply('SH_JOIN_INCONSISTENT') end
         local receipt = cmsgpack.unpack(raw)
-        result[#result+1] = {id,receipt.failed and 1 or 0,receipt.reason,receipt.payload}
+        result[#result+1] = {id,receipt.failed and 1 or 0,receipt.reason,receipt.payload,receipt.cancelled and 1 or 0}
     end
     return result
 end
@@ -167,7 +200,7 @@ if op == 'commit' then
             if prior then
                 if prior.payload ~= payload then return redis.error_reply('SH_EVENT_CONFLICT') end
             else
-                if job.state == 'done' or job.state == 'failed' then
+                if job.state == 'done' or job.state == 'failed' or job.state == 'cancelled' then
                     return redis.error_reply('SH_EVENT_CLOSED')
                 end
                 if job.wait_key == item.key and now >= job.wait_until then

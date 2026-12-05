@@ -52,6 +52,7 @@ type ChildReceipt struct {
 	ID string
 	Index int
 	Failed bool
+	Cancelled bool
 	Error string
 	Payload []byte
 }
