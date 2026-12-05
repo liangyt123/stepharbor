@@ -103,16 +103,41 @@ func (w *Worker) Run(ctx context.Context) {
 	workers.Wait()
 }
 
+// loop maintains a rolling window of claimed jobs. Only the claim loop
+// mutates inFlight; completions return capacity after releasing resources.
 func (w *Worker) loop(ctx context.Context) {
+	var active sync.WaitGroup
+	defer active.Wait()
+	finished := make(chan struct{}, w.cfg.Concurrency)
+	inFlight := 0
 	for ctx.Err() == nil {
+		for inFlight > 0 {
+			select {
+			case <-finished:
+				inFlight--
+			default:
+				goto claim
+			}
+		}
+	claim:
+		if inFlight == w.cfg.Concurrency {
+			select {
+			case <-ctx.Done():
+				return
+			case <-finished:
+				inFlight--
+			}
+			continue
+		}
+		limit := min(w.cfg.ClaimBatch, w.cfg.Concurrency-inFlight)
 		var jobs []queue.Job
 		var err error
 		if w.cfg.Resources != nil {
-			jobs, err = scheduler.ClaimReserved(ctx, w.cfg.Resources, w.cfg.ClaimBatch, func(limit func() int) ([]queue.Job, error) {
-				return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, limit(), w.cfg.Lease)
+			jobs, err = scheduler.ClaimReserved(ctx, w.cfg.Resources, limit, func(capacity func() int) ([]queue.Job, error) {
+				return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, capacity(), w.cfg.Lease)
 			})
 		} else {
-			jobs, err = w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, w.cfg.ClaimBatch, w.cfg.Lease)
+			jobs, err = w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, limit, w.cfg.Lease)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -139,13 +164,19 @@ func (w *Worker) loop(ctx context.Context) {
 			}
 			continue
 		}
-		scheduler.ParallelEach(ctx, jobs, w.cfg.Concurrency, func(jobCtx context.Context, job queue.Job) {
-			if w.cfg.Resources != nil {
-				w.cfg.Resources.RunReserved(jobCtx, func(scoped context.Context) { w.process(scoped, job) })
-			} else {
-				w.process(jobCtx, job)
-			}
-		})
+		for _, job := range jobs {
+			inFlight++
+			active.Add(1)
+			go func(job queue.Job) {
+				defer active.Done()
+				defer func() { finished <- struct{}{} }()
+				if w.cfg.Resources != nil {
+					w.cfg.Resources.RunReserved(ctx, func(scoped context.Context) { w.process(scoped, job) })
+				} else {
+					w.process(ctx, job)
+				}
+			}(job)
+		}
 	}
 }
 
