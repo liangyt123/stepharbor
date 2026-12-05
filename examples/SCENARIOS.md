@@ -57,3 +57,18 @@ to all backends; STEPHARBOR_PROFILE_BACKEND selects one backend. Full and quick
 load reports should be compared only with equivalent instrumentation and
 runner settings. Parallel jobs reduce wall-clock latency, not total runner
 minutes; actual duration depends on queue and available concurrency.
+
+## Paired persistence A/B
+
+Persistence A-B runs four backend jobs in parallel. Inside each job the
+baseline commit 6f8e6a6 and current revision run on the same service/runner,
+with fixed GOMAXPROCS=2, precompiled binaries, fresh fixtures, two repetitions
+in reversed variant order, and no profiling. The SQL variants isolate direct
+Advance, disabled shared effects, all direct commits, two dispatcher shards,
+hybrid isolated Advance/adaptive delay, and the old GORM Exec call path
+(the latter is patched only in a disposable worktree). Redis compares base,
+current, direct, shards and hybrid plus 5000/s paced load. Full raw results,
+per-round samples, median paired changes, batch fill and queue time are
+available in the job artifacts. The baseline is the pre-grouping parallel CI
+commit; A/B does not change production defaults. Two rounds are diagnostic,
+not a statistical proof. No simultaneous variants compete on one runner.

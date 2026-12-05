@@ -1,0 +1,89 @@
+name: Persistence A-B
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/persistence-ab.yml'
+      - 'scripts/persistence-ab.sh'
+      - 'scripts/persistence-ab-summary.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: persistence-ab-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: A-B (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres, mysql, redis]
+    services:
+      redis:
+        image: ${{ matrix.backend == 'redis' && 'redis:7.4' || '' }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: ${{ matrix.backend == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: ${{ matrix.backend == 'redis' && '127.0.0.1:6379' || '' }}
+      STEPHARBOR_POSTGRES_TEST_DSN: ${{ matrix.backend == 'postgres' && 'postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable' || '' }}
+      STEPHARBOR_MYSQL_TEST_DSN: ${{ matrix.backend == 'mysql' && 'root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true' || '' }}
+      GOMAXPROCS: 2
+      STEPHARBOR_AB_BASE: 6f8e6a639460c39c8395a87432ad485ac5077167
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Paired persistence comparison
+        shell: bash
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: bash scripts/persistence-ab.sh "$BACKEND"
+      - name: Summarize paired samples
+        if: always()
+        shell: bash
+        run: python3 scripts/persistence-ab-summary.py ab-results >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: persistence-ab-${{ matrix.backend }}
+          path: ab-results/
