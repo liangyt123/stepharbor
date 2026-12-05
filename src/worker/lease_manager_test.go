@@ -53,3 +53,24 @@ func TestManagedRenewalDuringPersistence(t *testing.T){
 	w.processManaged(ctx,queue.Job{ID:"job",Kind:"demo",Attempt:1,Fence:1},nil,m)
 	select{case <-store.applied:default:t.Fatal("persistence did not receive renewal")}
 }
+
+type batchRenewStore struct{managedRenewStore; batches atomic.Int64}
+func(s *batchRenewStore)RenewBatch(ctx context.Context,jobs []queue.Job,lease time.Duration)[]error{
+	s.batches.Add(1)
+	out:=make([]error,len(jobs))
+	for i,j:=range jobs{out[i]=s.Renew(ctx,j,lease)}
+	return out
+}
+func TestLeaseManagerUsesBatchRenewal(t *testing.T){
+	s:=&batchRenewStore{}
+	m:=newLeaseManager(s,time.Second)
+	ctx,cancel:=context.WithCancel(context.Background());defer cancel()
+	bad,stopBad:=context.WithCancel(ctx);defer stopBad()
+	good,stopGood:=context.WithCancel(ctx);defer stopGood()
+	finishBad:=m.register(bad,stopBad,queue.Job{ID:"bad",Fence:1})
+	finishGood:=m.register(good,stopGood,queue.Job{ID:"good",Fence:1})
+	m.renewDue(ctx,time.Now().Add(time.Second))
+	if s.batches.Load()!=1||s.calls.Load()!=2{t.Fatal("renewals were not batched")}
+	if !errors.Is(finishBad(),queue.ErrLeaseLost)||bad.Err()==nil{t.Fatal("stale lease not cancelled")}
+	if err:=finishGood();err!=nil||good.Err()!=nil{t.Fatal("successful sibling cancelled")}
+}

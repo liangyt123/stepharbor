@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -69,6 +70,32 @@ func(m *leaseManager) renewDue(ctx context.Context,now time.Time){
 		if !e.due.After(now)&&e.ctx.Err()==nil{due=append(due,e)}
 	}
 	m.mu.Unlock()
+	if len(due)==0{return}
+	if store,ok:=m.store.(queue.BatchRenewer);ok{
+		// Keep renewal operations bounded; batch adapters report one
+		// outcome per fence, never cancel an unrelated successful lease.
+		for start:=0;start<len(due);start+=64{
+			end:=min(start+64,len(due))
+			entries:=make([]*leaseEntry,0,end-start)
+			jobs:=make([]queue.Job,0,end-start)
+			m.mu.Lock()
+			for _,e:=range due[start:end]{
+				if _,active:=m.active[e];active&&e.ctx.Err()==nil{entries=append(entries,e);jobs=append(jobs,e.job)}
+			}
+			m.mu.Unlock()
+			if len(entries)==0{continue}
+			started:=time.Now()
+			renewCtx,cancel:=context.WithTimeout(ctx,m.interval)
+			results:=store.RenewBatch(renewCtx,jobs,m.lease)
+			cancel()
+			for i,e:=range entries{
+				err:=error(nil)
+				if len(results)!=len(entries){err=errors.New("worker: invalid renewal batch response")}else{err=results[i]}
+				m.renewed(e,started,err)
+			}
+		}
+		return
+	}
 	// Bound in-flight renewal I/O independently of workflow concurrency.
 	// Unlike per-step tickers, short steps allocate no renewal goroutine.
 	scheduler.ParallelEach(ctx,due,8,func(_ context.Context,e *leaseEntry){
@@ -80,17 +107,20 @@ func(m *leaseManager) renewDue(ctx context.Context,now time.Time){
 		renewCtx,cancel:=context.WithTimeout(e.ctx,m.interval)
 		err:=m.store.Renew(renewCtx,e.job,m.lease)
 		cancel()
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		// Completion may have removed this exact lease during the RPC.
-		// Do not report or cancel a later lease in that case.
-		if _,ok:=m.active[e];!ok{return}
-		if err!=nil{
-			e.err=err
-			delete(m.active,e)
-			e.cancel()
-			return
-		}
-		e.due=started.Add(m.interval)
+		m.renewed(e,started,err)
 	})
+}
+
+func(m *leaseManager) renewed(e *leaseEntry,started time.Time,err error){
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// A completed lease cannot cancel a later continuation.
+	if _,ok:=m.active[e];!ok{return}
+	if err!=nil{
+		e.err=err
+		delete(m.active,e)
+		e.cancel()
+		return
+	}
+	e.due=started.Add(m.interval)
 }

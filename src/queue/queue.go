@@ -92,6 +92,13 @@ type Store interface {
 	Fail(context.Context, Job, error) error
 }
 
+// BatchRenewer renews independently fenced leases. Results are in input order.
+// Missing, expired or stale leases return ErrLeaseLost; a failed shared
+// statement/transaction returns errors for every unacknowledged renewal.
+type BatchRenewer interface {
+	RenewBatch(context.Context, []Job, time.Duration) []error
+}
+
 // ContinuationStore optionally commits a durable Next checkpoint and leases
 // it to the same worker in one operation. Advance must fence the old lease,
 // reset the attempt for the next step and atomically commit any Effect.
