@@ -308,7 +308,7 @@ func (a *application) postJoinEvent(ctx context.Context, tx *gorm.DB, s session,
 func (a *application) leave(ctx context.Context, id, actor string) error {
 	return a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var s session
-		if err := tx.First(&s, "id = ?", id).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&s, "id = ?", id).Error; err != nil {
 			return err
 		}
 		if actor != s.Requester && actor != s.Partner {

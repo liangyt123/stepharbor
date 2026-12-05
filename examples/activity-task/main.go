@@ -33,6 +33,8 @@ type award struct {
 	Points      int
 }
 
+func (award) TableName() string { return "activity_awards" }
+
 func buildPlan() (*workflow.Plan[task, string], error) {
 	return workflow.Build(workflow.Spec[task, string]{
 		Name: "activity-task", Version: "1", Start: "check-progress",
