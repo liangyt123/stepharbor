@@ -3,12 +3,13 @@ package worker
 import "time"
 
 // PersistenceBatch describes an actual adapter dispatch, not the number of
-// collected submissions. ObservePersistence runs on the dispatcher and must
+// collected submissions. ObservePersistence runs on dispatchers or direct commit workers and must
 // be non-blocking, concurrency-safe, and must not call back into the worker.
 type PersistenceBatch struct {
-	Advance bool
+	Advance, Direct bool
 	Size, Capacity int
 	Duration time.Duration
+	QueueWait time.Duration // mean per-item queue residence before adapter dispatch
 }
 
 // Group independent operations stably by lease (zero means Apply). Never

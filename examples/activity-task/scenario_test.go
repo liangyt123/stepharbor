@@ -39,7 +39,7 @@ func TestActivitySQLScenario(t *testing.T) {
 				})
 				if err!=nil{t.Fatal(err)}
 			}
-			w,err:=plan.NewWorker(store,nil,worker.Config{Concurrency:8,ObservePersistence:persistence,Poll:5*time.Millisecond,OnError:func(err error){t.Error(err)}})
+			w,err:=plan.NewWorker(store,nil,scenariotest.PersistenceVariant(t,worker.Config{Concurrency:8,ObservePersistence:persistence,Poll:5*time.Millisecond,OnError:func(err error){t.Error(err)}}))
 			if err!=nil{t.Fatal(err)}
 			done:=make(chan struct{})
 			go func(){defer close(done);w.Run(ctx)}()

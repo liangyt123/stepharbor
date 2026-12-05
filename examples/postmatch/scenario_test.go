@@ -64,7 +64,7 @@ func TestPostmatchSQLScenario(t *testing.T) {
 			server.Config.Handler=newRouter(db,store,plan,app,map[string]*metrics.Duration{})
 			server.Start()
 			defer server.Close()
-			w,err:=plan.NewWorker(store,store,worker.Config{Concurrency:8,ObservePersistence:persistence,ClaimBatch:8,Poll:5*time.Millisecond,Resources:app.Resources(),OnError:func(err error){t.Error(err)}})
+			w,err:=plan.NewWorker(store,store,scenariotest.PersistenceVariant(t,worker.Config{Concurrency:8,ObservePersistence:persistence,ClaimBatch:8,Poll:5*time.Millisecond,Resources:app.Resources(),OnError:func(err error){t.Error(err)}}))
 			if err!=nil{t.Fatal(err)}
 			done:=make(chan struct{})
 			go func(){defer close(done);w.Run(ctx)}()

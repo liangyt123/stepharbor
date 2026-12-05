@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"stepharbor/internal/scenariotest"
 	"stepharbor/src/queue"
 	"stepharbor/src/worker"
 	"stepharbor/src/workflow"
@@ -96,11 +97,11 @@ func measureRedisLoad(t *testing.T, rate int) {
 	ctx,cancel:=context.WithTimeout(context.Background(),25*time.Second)
 	defer cancel()
 	var workerErrors atomic.Int64
-	w,err:=plan.NewWorker(store,store,worker.Config{
+	w,err:=plan.NewWorker(store,store,scenariotest.PersistenceVariant(t,worker.Config{
 		Concurrency:12, ClaimBatch:12, ApplyBatch:12,
 		Poll:20*time.Millisecond, PollMin:time.Millisecond,
 		OnError:func(error){workerErrors.Add(1)},
-	})
+	}))
 	if err!=nil { t.Fatal(err) }
 	done:=make(chan struct{})
 	go func(){defer close(done);w.Run(ctx)}()

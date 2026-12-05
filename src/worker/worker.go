@@ -40,6 +40,9 @@ type Config struct {
 	ApplyDelay  time.Duration // zero selects 500 microseconds
 	AdaptiveApply bool // opt in to bounded load-sensitive coalescing delay
 	DisableBatchAdvance bool // retain individual continuation commits
+	DisableBatchEffects bool // isolate opt-in effects for latency-sensitive workloads
+	AdaptiveAdvance bool // bypass batching for an isolated effect-free Advance
+	PersistenceShards int // zero/one preserves the single dispatcher; up to 16
 	MaxLocalSteps int // zero selects 4; one disables durable continuation
 	Lease       time.Duration
 	Timeout     time.Duration
@@ -104,6 +107,8 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.ApplyBatch < 1 || cfg.ApplyBatch > cfg.Concurrency || cfg.ApplyDelay < 0 || cfg.ApplyDelay > cfg.Lease/10 {
 		return nil, errors.New("worker: invalid apply batch limits")
 	}
+	if cfg.PersistenceShards==0{cfg.PersistenceShards=1}
+	if cfg.PersistenceShards<1||cfg.PersistenceShards>16||cfg.PersistenceShards>cfg.Concurrency{return nil,errors.New("worker: invalid persistence shards")}
 	if cfg.MaxLocalSteps == 0 { cfg.MaxLocalSteps = 4 }
 	if cfg.MaxLocalSteps < 1 || cfg.MaxLocalSteps > 64 {
 		return nil, errors.New("worker: invalid local continuation limit")
@@ -132,11 +137,17 @@ func (w *Worker) Run(ctx context.Context) {
 	var applier *applyBatcher
 	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && w.cfg.ApplyBatch > 1 {
 		applier = newApplyBatcher(store, w.cfg.ApplyBatch, w.cfg.ApplyDelay, w.cfg.Concurrency)
-		applier.resources = w.cfg.Resources
-		applier.adaptive = w.cfg.AdaptiveApply
-		applier.observe = w.cfg.ObservePersistence
-		workers.Add(1)
-		go func() { defer workers.Done(); applier.run(ctx) }()
+		applier.shards=make([]*applyBatcher,w.cfg.PersistenceShards)
+		for i:=range applier.shards{
+			lane:=applier
+			if i>0{lane=newApplyBatcher(store,w.cfg.ApplyBatch,w.cfg.ApplyDelay,w.cfg.Concurrency)}
+			lane.resources=w.cfg.Resources
+			lane.adaptive=w.cfg.AdaptiveApply
+			lane.observe=w.cfg.ObservePersistence
+			applier.shards[i]=lane
+			workers.Add(1)
+			go func(lane *applyBatcher){defer workers.Done();lane.run(ctx)}(lane)
+		}
 	}
 	leases := newLeaseManager(w.cfg.Store, w.cfg.Lease)
 	workers.Add(1)
@@ -362,9 +373,14 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	// persistence completes. An acknowledged commit is authoritative even
 	// if a concurrent renewal observes its now-stale fence.
 	willAdvance := runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)
-	canBatch := applier != nil && (transition.Effect == nil || transition.BatchEffect)
+	canBatch := applier != nil && (transition.Effect == nil || (transition.BatchEffect&&!w.cfg.DisableBatchEffects))
+	isolated:=false
+	if applier!=nil&&runErr==nil&&w.cfg.AdaptiveAdvance{
+		isolated=applier.pending.Add(1)==1
+		defer applier.pending.Add(-1)
+	}
 	_,supportsBatchAdvance:=w.cfg.Store.(queue.BatchAdvancer)
-	useAdvanceBatch:=willAdvance&&canBatch&&supportsBatchAdvance&&!w.cfg.DisableBatchAdvance
+	useAdvanceBatch:=willAdvance&&canBatch&&supportsBatchAdvance&&!w.cfg.DisableBatchAdvance&&!(isolated&&transition.Effect==nil)
 	useBatch := runErr == nil && !willAdvance && canBatch
 	commit := func() error {
 		var err error
@@ -377,6 +393,10 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 			err = applier.submit(persistCtx,queue.ApplyItem{Job:job,Transition:transition})
 		} else {
 			err = w.cfg.Resources.Database(persistCtx,func() error {
+				if w.cfg.ObservePersistence!=nil&&runErr==nil{
+					started:=time.Now()
+					defer func(){w.cfg.ObservePersistence(PersistenceBatch{Advance:willAdvance,Direct:true,Size:1,Capacity:1,Duration:time.Since(started)})}()
+				}
 				var err error
 				if runErr != nil {
 			decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())

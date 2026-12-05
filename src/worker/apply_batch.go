@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"stepharbor/src/queue"
@@ -15,6 +16,7 @@ type applyCall struct {
 	done chan error
 	lease time.Duration
 	advanced chan queue.AdvanceResult
+	queuedAt time.Time
 }
 
 type applyBatcher struct {
@@ -25,14 +27,27 @@ type applyBatcher struct {
 	resources *scheduler.Resources
 	adaptive bool
 	observe func(PersistenceBatch)
+	shards []*applyBatcher
+	pending atomic.Int64
 }
 
 func newApplyBatcher(store queue.BatchApplier, size int, delay time.Duration, capacity int) *applyBatcher {
 	return &applyBatcher{store:store,size:size,delay:delay,input:make(chan applyCall,capacity)}
 }
 
+// Stable routing keeps one job on the same dispatcher even with multiple
+// lanes. Only the root owns the shard list and adaptive pending counter.
+func(b *applyBatcher) lane(id string)*applyBatcher{
+	if len(b.shards)<=1{return b}
+	var h uint32=2166136261
+	for i:=0;i<len(id);i++{h=(h^uint32(id[i]))*16777619}
+	return b.shards[int(h%uint32(len(b.shards)))]
+}
+
 func (b *applyBatcher) submit(ctx context.Context, item queue.ApplyItem) error {
+	b=b.lane(item.Job.ID)
 	call:=applyCall{ctx:ctx,item:item,done:make(chan error,1)}
+	if b.observe!=nil{call.queuedAt=time.Now()}
 	select {
 	case <-ctx.Done(): return ctx.Err()
 	case b.input<-call:
@@ -50,7 +65,9 @@ func(c applyCall) finish(result queue.AdvanceResult){
 	if c.advanced!=nil{c.advanced<-result}else{c.done<-result.Err}
 }
 func(b *applyBatcher) submitAdvance(ctx context.Context,item queue.ApplyItem,lease time.Duration)(queue.Job,error){
+	b=b.lane(item.Job.ID)
 	call:=applyCall{ctx:ctx,item:item,lease:lease,advanced:make(chan queue.AdvanceResult,1)}
+	if b.observe!=nil{call.queuedAt=time.Now()}
 	select{case <-ctx.Done():return queue.Job{},ctx.Err();case b.input<-call:}
 	select{
 	case result:=<-call.advanced:return result.Job,result.Err
@@ -131,7 +148,11 @@ func (b *applyBatcher) run(ctx context.Context) {
 							if len(results)!=end-start{call.finish(queue.AdvanceResult{Err:errors.New("worker: invalid batch response")})}else{call.finish(queue.AdvanceResult{Err:results[i]})}
 						}
 					}
-					if b.observe!=nil{b.observe(PersistenceBatch{Advance:ordered[start].lease>0,Size:end-start,Capacity:b.size,Duration:time.Since(started)})}
+					if b.observe!=nil{
+						var wait time.Duration
+						for _,call:=range ordered[start:end]{if !call.queuedAt.IsZero(){wait+=started.Sub(call.queuedAt)}}
+						b.observe(PersistenceBatch{Advance:ordered[start].lease>0,Size:end-start,Capacity:b.size,Duration:time.Since(started),QueueWait:wait/time.Duration(end-start)})
+					}
 					start=end
 				}
 				return nil

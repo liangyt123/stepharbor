@@ -521,3 +521,16 @@ statements. No backend-specific SQL logic or schema change. Other operations
 and user effects retain their existing GORM paths. A cumulative Transaction
 profile includes driver/database I/O and descendants, so a high percentage
 alone is not evidence that ORM reflection is the bottleneck.
+
+### Optional persistence scheduling policies
+
+PersistenceShards=2 permits two concurrent batch dispatchers, using stable
+job-ID routing; the existing database lane remains the hard concurrency bound
+when Resources is supplied. Sharding can fragment batches and is opt-in.
+AdaptiveAdvance bypasses the batch queue for an effect-free continuation when
+no other successful handler is persisting, without bypassing the database lane.
+DisableBatchAdvance and DisableBatchEffects permit direct, isolated commits.
+All policies are opt-in; unchanged defaults preserve previous behavior.
+ObservePersistence now reports direct commits separately and mean per-item
+queue residence for batch dispatches, including database-permit wait. The
+callback must be concurrency-safe and non-blocking.
