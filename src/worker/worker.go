@@ -129,13 +129,16 @@ func (w *Worker) Run(ctx context.Context) {
 		workers.Add(1)
 		go func() { defer workers.Done(); applier.run(ctx) }()
 	}
-	w.loop(ctx, applier)
+	leases := newLeaseManager(w.cfg.Store, w.cfg.Lease)
+	workers.Add(1)
+	go func() { defer workers.Done(); leases.run(ctx) }()
+	w.loop(ctx, applier, leases)
 	workers.Wait()
 }
 
 // loop maintains a rolling window of claimed jobs. Only the claim loop
 // mutates inFlight; completions return capacity after releasing resources.
-func (w *Worker) loop(ctx context.Context, applier *applyBatcher) {
+func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseManager) {
 	var active sync.WaitGroup
 	defer active.Wait()
 	finished := make(chan struct{}, w.cfg.Concurrency)
@@ -218,9 +221,9 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher) {
 				defer active.Done()
 				defer func() { finished <- struct{}{} }()
 				if w.cfg.Resources != nil {
-					w.cfg.Resources.RunReserved(ctx, func(scoped context.Context) { w.process(scoped, job, applier) })
+					w.cfg.Resources.RunReserved(ctx, func(scoped context.Context) { w.processManaged(scoped, job, applier, leases) })
 				} else {
-					w.process(ctx, job, applier)
+					w.processManaged(ctx, job, applier, leases)
 				}
 			}(job)
 		}
@@ -231,6 +234,10 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher) {
 // successful Advance is still a durable checkpoint, so a crash resumes the
 // next step, not the entire window. Yield after MaxLocalSteps for fairness.
 func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatcher) {
+	w.processManaged(ctx, job, applier, nil)
+}
+
+func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *applyBatcher, leases *leaseManager) {
 	store, ok := w.cfg.Store.(queue.ContinuationStore)
 	if !ok || w.cfg.Outbox != nil || !store.SupportsContinuation() {
 		store = nil
@@ -240,7 +247,7 @@ func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatch
 		if step > 1 && !time.Now().Before(job.LeaseUntil) { return }
 		var advance queue.ContinuationStore
 		if step < w.cfg.MaxLocalSteps { advance = store }
-		next := w.processStep(ctx, job, applier, advance)
+		next := w.processStep(ctx, job, applier, advance, leases)
 		if next == nil { return }
 		job = *next
 	}
@@ -253,7 +260,7 @@ func (w *Worker) acceptsKind(kind string) bool {
 	return w.cfg.Kind == kind
 }
 
-func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyBatcher, advance queue.ContinuationStore) (next *queue.Job) {
+func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyBatcher, advance queue.ContinuationStore, leases *leaseManager) (next *queue.Job) {
 	// The lease must survive handler completion and queueing for persistence.
 	// Handler and persistence each have bounded deadlines; renewal failure
 	// cancels both through their common lease context.
@@ -265,14 +272,25 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 		jobCtx = w.cfg.Propagator.Extract(jobCtx, tracing.Carrier{TraceParent: job.TraceParent, TraceState: job.TraceState})
 	}
 	jobCtx, endSpan := tracing.Start(jobCtx, w.cfg.Tracer, "workflow/"+job.Kind)
-	renewStop := make(chan struct{})
-	renewDone := make(chan error, 1)
-	go w.renew(leaseCtx, cancelLease, job, renewStop, renewDone)
+	var finishRenewal func() error
+	if leases != nil {
+		finishRenewal = leases.register(leaseCtx, cancelLease, job)
+	} else {
+		// Direct execution in tests retains the standalone renewal path.
+		renewStop := make(chan struct{})
+		renewDone := make(chan error, 1)
+		go w.renew(leaseCtx, cancelLease, job, renewStop, renewDone)
+		finishRenewal = func() error {
+			close(renewStop)
+			cancelLease()
+			return <-renewDone
+		}
+	}
 	persisted := false
 	defer func() {
-		close(renewStop)
+		err := finishRenewal()
 		cancelLease()
-		if err := <-renewDone; err != nil && !persisted && ctx.Err() == nil {
+		if err != nil && !persisted && ctx.Err() == nil {
 			w.report(fmt.Errorf("worker: renew job %s: %w", job.ID, err))
 		}
 	}()

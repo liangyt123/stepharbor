@@ -337,3 +337,13 @@ foreign worker kinds and the end of a window use the ordinary queue path.
 Outbox-enabled stores and adapters without ContinuationStore retain their
 existing dispatch behavior. This is distinct from replay-safe Step Fusion:
 local continuation keeps every checkpoint and does not replay completed effects.
+
+## Shared lease manager
+
+Each Worker.Run now uses one shared renewal ticker and a registry of active
+leases instead of a goroutine and ticker per step. Short steps never issue a
+renewal; due renewals use at most eight concurrent RPCs. Registration covers
+handler and persistence. Errors cancel only the affected lease; entries are
+lease-specific so an older renewal cannot cancel a local continuation. This
+reduces goroutine/timer overhead but is not yet a multi-row renewal API;
+slow renewal I/O and very large live windows need further load validation.
