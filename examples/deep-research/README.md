@@ -1,0 +1,58 @@
+# Deep research
+
+[简体中文](README.zh-CN.md)
+
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
+
+A bounded root creates two recursive subquestions, each creating two leaves; a single recursive child worker must finish without blocking on joins.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A[Root] --> B[Subquestion A]
+  A --> C[Subquestion B]
+  B --> D[Leaf A1]
+  B --> E[Leaf A2]
+  C --> F[Leaf B1]
+  C --> G[Leaf B2]
+  D --> H[Join A]
+  E --> H
+  F --> I[Join B]
+  G --> I
+  H --> J[Root report]
+  I --> J
+```
+
+**Reusable packages:** workflow, orchestration, ChildStore.
+
+## Run
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+```sh
+go test -v ./examples/deep-research
+```
+
+## Expected behavior
+
+Depth two, four ordered leaves and recreated plan after initial spawn.
+
+## Boundaries
+
+Fixed depth and synthetic evidence; recursive cancellation and hierarchical budget propagation are not implemented.
+
+## Additional notes
+
+A root decomposes into two subquestions, each spawning two evidence leaves.
+The recursive child workflow uses the same join-aware store as its leaf
+jobs, with a single worker. Durable waits must release execution capacity
+or the tree cannot finish. The root plan is recreated after the first spawn.
+Tests check complete, ordered lineage on SQLite, PostgreSQL, MySQL and Redis.
+Depth is explicitly bounded; recursive cancellation and shared budget
+propagation are not claimed. No live model or web retrieval is used.
+Run `go test -v ./examples/deep-research`.
+
+The recursive workflow uses `orchestration.SpawnWait`, the same typed fan-out helper as Search. It supplies only domain questions and validates evidence lineage.

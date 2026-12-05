@@ -15,11 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	"stepharbor/internal/scenariotest"
 	"stepharbor/src/artifact"
 	"stepharbor/src/executor"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Demo service deliberately executes only a fixed registered objective. It

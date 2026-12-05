@@ -170,7 +170,7 @@ func TestPostmatchSQLScenario(t *testing.T) {
 				t.Fatalf("posts=%d jobs=%d interactions=%d", posts, jobs, interactions)
 			}
 			for i, id := range ids {
-				out, err := plan.LoadResult(ctx, store, id)
+				out, err := plan.AwaitResult(ctx, store, id, 10*time.Millisecond)
 				want := "completed"
 				if i%3 == 0 {
 					want = "rejected"

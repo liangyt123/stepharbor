@@ -84,7 +84,7 @@ func TestActivitySQLScenario(t *testing.T) {
 				}
 			}
 			for i := 0; i < n; i++ {
-				result, err := plan.LoadResult(ctx, store, fmt.Sprint(i))
+				result, err := plan.AwaitResult(ctx, store, fmt.Sprint(i), 10*time.Millisecond)
 				want := "goal met"
 				if (i/3)%2 == 1 {
 					want = "goal not met"

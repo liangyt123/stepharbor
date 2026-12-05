@@ -1,0 +1,28 @@
+# Examples
+
+[简体中文](README.zh-CN.md)
+
+Sixteen executable examples demonstrate distinct computation patterns. Each includes run instructions, an architecture diagram, expected behavior, and boundaries.
+
+| Example | Pattern | Entry point |
+|---|---|---|
+| [Quickstart](quickstart/README.md) | Typed branches | `go run ./examples/quickstart` |
+| [Room recommendation](room-recommendation/README.md) | Recall and rerank | `go run ./examples/room-recommendation` |
+| [Voice matching](voice-matching/README.md) | Mutual matching | `go run ./examples/voice-matching` |
+| [Activity task](activity-task/README.md) | Transactional awards | `go run ./examples/activity-task` |
+| [Agent harness](agent-harness/README.md) | Tool loop and approval | `go run ./examples/agent-harness serve` |
+| [Durable review](durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` |
+| [Postmatch](postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
+| [Voice room](voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |
+| [Scientific discovery](scientific-discovery/README.md) | Iterative experiments | `go test -v ./examples/scientific-discovery` |
+| [Market intelligence](market-intelligence/README.md) | Point-in-time evidence | `go test -v ./examples/market-intelligence` |
+| [Auto optimizer](auto-optimizer/README.md) | Measured configuration search | `go test -v ./examples/auto-optimizer` |
+| [Deep research](deep-research/README.md) | Recursive fan-out and join | `go test -v ./examples/deep-research` |
+| [Streaming ETL](streaming-etl/README.md) | Batching and backpressure | `go test -v ./examples/streaming-etl` |
+| [Multi-agent](multi-agent/README.md) | Review and revision | `go test -v ./examples/multi-agent` |
+| [Model training](model-training/README.md) | Async resource admission | `go test -v ./examples/model-training` |
+| [Automated testing](automated-testing/README.md) | Test matrices and release gates | `go test -v ./examples/automated-testing` |
+
+`internal/exampletest` is shared example-test glue built on the repository's `internal/scenariotest`; it is neither an application nor a public API. Use disposable test databases only.
+
+[Architecture](../ARCHITECTURE.md) · [Validation](SCENARIOS.md) · [Performance](PERFORMANCE.md)

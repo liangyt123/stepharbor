@@ -1,5 +1,7 @@
 # Durable iterative search
 
+[简体中文](README.zh-CN.md)
+
 Search composes a caller's typed Generate / Update / Stop strategy with an
 existing child workflow. It reuses the ordinary workflow worker and durable
 Spawn/WaitAll/Join. No scheduler, storage or ranking implementation is added.
@@ -26,3 +28,5 @@ Spawn/WaitAll/Join. No scheduler, storage or ranking implementation is added.
 The search package deliberately does not implement a scientific model,
 beam policy, scoring function, retry scheduler, or artifact/budget lifecycle.
 See examples/scientific-discovery for domain strategies.
+
+Typed fan-out uses `orchestration.SpawnWait`, shared with recursive workflows. The helper prepares children and chooses the atomic spawn contract; it does not introduce another scheduler.

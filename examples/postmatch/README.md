@@ -1,5 +1,47 @@
 # Postmatch
 
+[简体中文](README.zh-CN.md)
+
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
+
+Normalize and moderate a post, understand content, recall and rerank personas, generate decisions, then apply interactions and finish.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A[Normalize] --> B[Moderate]
+  B -->|Accepted| C[Understand]
+  B -->|Rejected or timeout| G[Finish]
+  C --> D[Match]
+  D --> E[Decide]
+  E --> F[Act]
+  F --> G
+```
+
+**Reusable packages:** workflow, matching, retrieval, rank, cache, operation, queue.
+
+## Run
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+```sh
+POSTMATCH_DEMO=1 go run ./examples/postmatch
+go test -v ./examples/postmatch
+```
+
+## Expected behavior
+
+Seeded demo personas and mock providers produce durable post outcomes.
+
+## Boundaries
+
+Local demo authentication/providers; production SQL catalog and model endpoints are external.
+
+## Detailed instructions
+
 Postmatch runs a durable workflow for post normalization, moderation, content understanding, recommendation, and interactions. This example is adapted from `cmd/postmatchv2` in the source project.
 
 The workflow graph shows one `match` step. Inside it, `retrieveCandidates` scans the SQL catalog and keeps up to 50 candidates by vector similarity. `rerankCandidates` batch-loads their memories and scores each candidate using coarse similarity (60%), topic match (25%), and memory similarity (15%). It keeps up to three candidates whose score is at least 0.5.

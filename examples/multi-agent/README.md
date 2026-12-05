@@ -1,0 +1,49 @@
+# Multi-agent review
+
+[简体中文](README.zh-CN.md)
+
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
+
+Two deterministic review roles independently evaluate a release draft, return feedback, and repeat until both approve or limits are reached.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A[Draft] --> B[Correctness reviewer]
+  A --> C[Risk reviewer]
+  B --> D[Join and consensus]
+  C --> D
+  D -->|Revise| A
+  D -->|Approved or limit| E[Outcome]
+```
+
+**Reusable packages:** search, orchestration, workflow.
+
+## Run
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+```sh
+go test -v ./examples/multi-agent
+```
+
+## Expected behavior
+
+Two rounds, four reviews, correctness and rollback feedback applied before consensus.
+
+## Boundaries
+
+Rule-based roles, not actual LLM collaboration or human authorization.
+
+## Additional notes
+
+Two independent deterministic review roles check a draft in parallel. The
+coordinator applies feedback and repeats until both approve or the bounded
+search limit is reached. Failed reviews cannot silently approve. The
+ordered durable receipts preserve reviewer identity and feedback.
+This demonstrates collaboration and a consensus gate, not an LLM quality
+benchmark or a human approval substitute. Run
+`go test -v ./examples/multi-agent`.

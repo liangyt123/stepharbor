@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"stepharbor/examples/internal/exampletest"
 	"stepharbor/internal/scenariotest"
 	"stepharbor/src/artifact"
 	"stepharbor/src/budget"
@@ -23,15 +23,10 @@ import (
 	redisqueue "stepharbor/src/queue/redis"
 	"stepharbor/src/rank"
 	"stepharbor/src/search"
-	"stepharbor/src/worker"
 	"stepharbor/src/workflow"
-)
 
-type researchQueue interface {
-	queue.Store
-	queue.Events
-	queue.ResultReader
-}
+	"github.com/redis/go-redis/v9"
+)
 
 type hypothesis struct {
 	Candidate int
@@ -168,7 +163,7 @@ func researchChild(ledger budget.Store, exec executor.Executor, blobs artifact.S
 	})
 }
 
-func runResearch(t *testing.T, ctx context.Context, backend string, base researchQueue, join search.JoinBackend, childStore queue.Store, ledger budget.Store, exec executor.Executor, blobs artifact.Store, execCount func() int64) {
+func runResearch(t *testing.T, ctx context.Context, backend string, base exampletest.Store, join search.JoinBackend, childStore queue.Store, ledger budget.Store, exec executor.Executor, blobs artifact.Store, execCount func() int64) {
 	t.Helper()
 	must := func(e error) {
 		t.Helper()
@@ -226,31 +221,13 @@ func runResearch(t *testing.T, ctx context.Context, backend string, base researc
 		t.Fatal("replayed result changed")
 	}
 	must(childStore.Apply(ctx, jobs[0], replay))
-	runCtx, stop := context.WithCancel(ctx)
+	pw, err := parent.NewWorker(base, base, exampletest.Config(t, 2))
+	must(err)
+	cw, err := child.NewWorker(childStore, base, exampletest.Config(t, 12))
+	must(err)
+	stop := exampletest.Start(t, ctx, pw, cw)
 	defer stop()
-	pw, err := parent.NewWorker(base, base, worker.Config{Concurrency: 2, Poll: 5 * time.Millisecond, OnError: func(e error) { t.Error(e) }})
-	must(err)
-	cw, err := child.NewWorker(childStore, base, worker.Config{Concurrency: 12, Poll: 5 * time.Millisecond, OnError: func(e error) { t.Error(e) }})
-	must(err)
-	pd, cd := make(chan struct{}), make(chan struct{})
-	go func() { defer close(pd); pw.Run(runCtx) }()
-	go func() { defer close(cd); cw.Run(runCtx) }()
-	defer func() { stop(); <-pd; <-cd }()
-	var result search.State[investigation, hypothesis]
-	for {
-		result, err = parent.LoadResult(ctx, base, id)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, queue.ErrResultPending) {
-			t.Fatal(err)
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+	result := exampletest.Await(t, ctx, base, parent, id)
 	if result.Status != search.Converged || result.Round != 4 || result.Issued != count || result.Data.Best.Candidate != 7 || result.Data.Best.Score != 0 || !result.Data.Verified || result.Data.Failed != 0 || len(result.Data.History) != count {
 		t.Fatalf("unexpected investigation: %+v", result)
 	}

@@ -1,0 +1,9 @@
+# 外部执行与产物边界
+
+[English](README.md)
+
+Executor 提交、检查及请求取消服务定义的操作。HTTP 适配器调用 PUT /executions/{id}（JSON Spec）、GET /executions/{id}、DELETE /executions/{id}，返回 JSON Status。相同提交返回原执行，冲突 Spec 返回 409，未知 ID 返回 404。执行服务负责持久幂等、截止时间、鉴权、资源隔离与真实取消协议。提交前持久保存 ID、完整 Spec 与绝对截止时间；重试使用稳定 key。长任务使用持久回调或定时检查，不长期占用 Worker。
+
+Artifact 引用含 SHA-256、长度与媒体类型。Filesystem.Put 流式写入有界临时文件，fsync 后原子链接摘要并 fsync 目录。Open 先校验尺寸与摘要，再返回 reader。目录须可信私有，默认本地文件不跨节点共享。无自动回收、云适配器、任意代码执行、容器/GPU/Slurm 后端或外部取消保证。工作流提交失败前创建的文件可能成为孤儿，保留策略需考虑持久引用。若 Reader.Read 本身阻塞，context 无法强制中断。
+
+科研示例使用实际 HTTP 客户端及 SQLite 执行账本，执行固定纯目标函数并保存内容寻址报告。仅为本地回环测试，无生产鉴权或沙箱；同步提交是测试简化，不代表长时执行服务。参见[科研示例](../../examples/scientific-discovery/README.zh-CN.md)与[测试编排](../../examples/automated-testing/README.zh-CN.md)。

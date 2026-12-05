@@ -1,41 +1,52 @@
 # StepHarbor
 
-StepHarbor is a Go framework for typed, durable workflows with retries and asynchronous callbacks.
+[简体中文](README.zh-CN.md)
 
-Define workflow state and permitted transitions in `workflow.Spec`. Run the graph directly in Go, or connect it to a durable queue and worker. The worker persists checkpoints in SQL or standalone Redis, supports callback-driven steps, and uses leases to recover interrupted work. `operation`, `batch`, and `scheduler` provide reusable execution primitives.
+**Typed, durable workflow and computation orchestration for Go.**
 
-## Examples
+Run static graphs, asynchronous callbacks, dynamic fan-out, iterative search, and parallel joins on one runtime. Define typed state and domain policies; StepHarbor handles scheduling, persistence, leases, recovery, and resource admission.
 
-| Example | What it demonstrates |
-| --- | --- |
-| [Agent Harness](examples/agent-harness/README.md) | Durable model/tool loop, human approval, retry and idempotent tool receipts |
-| [Quickstart](examples/quickstart) | A typed workflow with branches and no external services |
-| [Durable review](examples/durable-review/README.md) | Worker restart and HTTP callback resumption with SQLite or Redis |
-| [Room recommendation](examples/room-recommendation) | Rank rooms by catalog popularity, then rerank using live seats and latency |
-| [Voice matching](examples/voice-matching) | Select a voice partner using mutual language preferences, blocklists, and time spent waiting |
-| [Voice room](examples/voice-room/README.md) | Recommend rooms, reserve a compatible pair, wait for joins, and grant points when the session ends |
-| [Activity task](examples/activity-task) | Check an activity goal and grant points once using a durable workflow and a transactional effect |
-| [Postmatch](examples/postmatch/README.md) | A complete post-processing and recommendation workflow, with seeded data and local demo providers |
+[Architecture](ARCHITECTURE.md) · [Guide](GUIDE.md) · [Examples](examples/README.md) · [Validation](examples/SCENARIOS.md) · [Performance](examples/PERFORMANCE.md)
 
-Run the quickstart from the module root using Go 1.24 or later.
+## Core capabilities
+
+- **Typed workflows:** generic Go state, declared branches, durable checkpoints, and asynchronous waits.
+- **Dynamic execution:** spawn/join, early decisions, direct cancellation, and bounded iterative search.
+- **Shared runtime:** one worker model across SQL and standalone Redis, with Auto, Latency, and Throughput persistence profiles.
+- **Composable computation:** retrieval, ranking, batching, caching, resource admission, and cumulative budgets.
+- **External execution:** stable execution identities, immutable artifact references, and explicit reconciliation boundaries.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A["Application policies"] --> B["search · matching · retrieval · rank"]
+  A --> C["workflow"]
+  B --> C --> D["worker · recovery"]
+  B --> H["orchestration"]
+  H --> E["queue.Store"]
+  D --> E
+  E --> F["SQLite · PostgreSQL · MySQL"]
+  E --> G["Standalone Redis"]
+  D --> I["operation · batch · scheduler · resource"]
+  A -.-> J["budget · executor · artifact"]
+  K["engine · lifecycle"] -.-> D
+  K -.-> I
+```
+
+See the [architecture guide](ARCHITECTURE.md) for component responsibilities, persistence, and dynamic execution sequences.
+
+## Quickstart
+
+Requires Go 1.24 or later. Clone the repository and run commands from the module root. SQLite examples require CGO and a C compiler.
 
 ```sh
+git clone https://github.com/liangyt123/stepharbor.git
+cd stepharbor
 go run ./examples/quickstart
 ```
 
-Run the new examples from the same directory.
-
-```sh
-go run ./examples/room-recommendation
-go run ./examples/voice-matching
-go run ./examples/activity-task
-```
-
-Room recommendation and voice matching use in-memory fixtures. Voice matching ends at partner selection. Live audio and concurrent partner reservation are outside the example. Voice room, activity task, the default durable review mode, and Postmatch in local demo mode use SQLite and require CGO and a C compiler. See the [usage guide](GUIDE.md) for more on workflow definitions, workers, batching, and caching.
-
-## Worker configuration
-
-Most applications need only a concurrency limit:
+A plan can execute directly or be connected to a durable queue and worker.
 
 ```go
 w, err := plan.NewWorker(store, events, worker.Config{
@@ -43,14 +54,34 @@ w, err := plan.NewWorker(store, events, worker.Config{
 })
 ```
 
-Optionally choose one workload preference: `Performance: worker.Latency`
-for latency-sensitive requests, or `Performance: worker.Throughput` for
-sustained batch workloads. The default, `worker.Auto`, chooses a measured
-starting policy using store capabilities, then conservatively probes alternate
-routes for effect-free transitions under sustained demand. No need to select individual Batch, Advance,
-delay or dispatcher settings. See [performance configuration](GUIDE.md#worker-性能配置)
-for the choices, guarantees and advanced compatibility controls.
+This is an assembly snippet; see the examples for complete programs. Auto conservatively explores persistence routes for eligible workloads; it does not guarantee a global optimum.
 
-## Source layout
+## Examples
 
-Framework packages live under `src/` and use imports such as `stepharbor/src/workflow` and `stepharbor/src/queue/redis`. Runnable applications live under `examples/`. The root `go.mod` covers both.
+| Example | Pattern | Entry point |
+|---|---|---|
+| [Quickstart](examples/quickstart/README.md) | Typed branches | `go run ./examples/quickstart` |
+| [Room recommendation](examples/room-recommendation/README.md) | Recall and rerank | `go run ./examples/room-recommendation` |
+| [Voice matching](examples/voice-matching/README.md) | Mutual matching | `go run ./examples/voice-matching` |
+| [Activity task](examples/activity-task/README.md) | Transactional awards | `go run ./examples/activity-task` |
+| [Agent harness](examples/agent-harness/README.md) | Tool loop and approval | `go run ./examples/agent-harness serve` |
+| [Durable review](examples/durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` |
+| [Postmatch](examples/postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
+| [Voice room](examples/voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |
+| [Scientific discovery](examples/scientific-discovery/README.md) | Iterative experiments | `go test -v ./examples/scientific-discovery` |
+| [Market intelligence](examples/market-intelligence/README.md) | Point-in-time evidence | `go test -v ./examples/market-intelligence` |
+| [Auto optimizer](examples/auto-optimizer/README.md) | Measured configuration search | `go test -v ./examples/auto-optimizer` |
+| [Deep research](examples/deep-research/README.md) | Recursive fan-out and join | `go test -v ./examples/deep-research` |
+| [Streaming ETL](examples/streaming-etl/README.md) | Batching and backpressure | `go test -v ./examples/streaming-etl` |
+| [Multi-agent](examples/multi-agent/README.md) | Review and revision | `go test -v ./examples/multi-agent` |
+| [Model training](examples/model-training/README.md) | Async resource admission | `go test -v ./examples/model-training` |
+| [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go test -v ./examples/automated-testing` |
+
+## Validation
+
+```sh
+go test ./...
+go test -race ./...
+```
+
+The [validation guide](examples/SCENARIOS.md) describes disposable databases, scenario matrices, and performance experiments. News, agent, and training fixtures are synthetic; measurements are not production SLAs. Arbitrary transactional application effects require SQL. Fencing does not guarantee exactly-once external effects.

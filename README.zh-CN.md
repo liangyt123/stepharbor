@@ -1,0 +1,87 @@
+# StepHarbor
+
+[English](README.md)
+
+**面向 Go 的类型化持久工作流与通用计算编排框架。**
+
+使用同一运行时执行静态流程、异步回调、动态任务派生、多轮搜索与并行汇聚。业务只提供类型化状态和领域策略；框架负责调度、持久化、租约、恢复与资源准入。
+
+[架构](ARCHITECTURE.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [示例](examples/README.zh-CN.md) · [场景验证](examples/SCENARIOS.zh-CN.md) · [性能](examples/PERFORMANCE.zh-CN.md)
+
+## 核心能力
+
+- **类型化编排：** Go 泛型流程、显式分支、持久检查点与异步等待。
+- **动态执行：** Spawn/Join、提前决策、直接取消及有界多轮搜索。
+- **统一调度：** 同一 Worker 支持 SQL 与单实例 Redis；Auto、Latency、Throughput 三种提交偏好。
+- **组合计算：** 候选召回与精排、批处理、缓存、资源和累计预算。
+- **外部执行：** 稳定执行标识、不可变产物引用及显式对账边界。
+
+## 架构
+
+```mermaid
+flowchart TD
+  A["应用策略"] --> B["search · matching · retrieval · rank"]
+  A --> C["workflow"]
+  B --> C --> D["worker · recovery"]
+  B --> H["orchestration"]
+  H --> E["queue.Store"]
+  D --> E
+  E --> F["SQLite · PostgreSQL · MySQL"]
+  E --> G["单实例 Redis"]
+  D --> I["operation · batch · scheduler · resource"]
+  A -.-> J["budget · executor · artifact"]
+  K["engine · lifecycle"] -.-> D
+  K -.-> I
+```
+
+完整分层、持久化与动态任务时序见[架构设计](ARCHITECTURE.zh-CN.md)。
+
+## 快速开始
+
+需要 Go 1.24 或更新版本。克隆仓库后从模块根目录运行；SQLite 示例需要 CGO 和 C 编译器。
+
+```sh
+git clone https://github.com/liangyt123/stepharbor.git
+cd stepharbor
+go run ./examples/quickstart
+```
+
+工作流可直接执行，也可使用持久队列启动 Worker。
+
+```go
+w, err := plan.NewWorker(store, events, worker.Config{
+    Concurrency: 8,
+})
+```
+
+以上是装配片段；完整可运行代码见示例。默认 Auto 在符合条件的负载下保守探测持久化策略，不保证全局最优。
+
+## 示例
+
+| 示例 | 计算范式 | 运行入口 |
+|---|---|---|
+| [快速开始](examples/quickstart/README.zh-CN.md) | 类型化分支 | `go run ./examples/quickstart` |
+| [房间推荐](examples/room-recommendation/README.zh-CN.md) | 召回精排 | `go run ./examples/room-recommendation` |
+| [语音匹配](examples/voice-matching/README.zh-CN.md) | 双向匹配 | `go run ./examples/voice-matching` |
+| [活动任务](examples/activity-task/README.zh-CN.md) | 事务积分 | `go run ./examples/activity-task` |
+| [智能体](examples/agent-harness/README.zh-CN.md) | 工具循环与审批 | `go run ./examples/agent-harness serve` |
+| [持久化审批](examples/durable-review/README.zh-CN.md) | 回调与重启 | `go run ./examples/durable-review serve` |
+| [帖子匹配](examples/postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
+| [语音房](examples/voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |
+| [科学发现](examples/scientific-discovery/README.zh-CN.md) | 迭代实验 | `go test -v ./examples/scientific-discovery` |
+| [新闻舆论](examples/market-intelligence/README.zh-CN.md) | 时点证据 | `go test -v ./examples/market-intelligence` |
+| [自动优化](examples/auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go test -v ./examples/auto-optimizer` |
+| [深度研究](examples/deep-research/README.zh-CN.md) | 递归派生汇聚 | `go test -v ./examples/deep-research` |
+| [流式处理](examples/streaming-etl/README.zh-CN.md) | 批处理与背压 | `go test -v ./examples/streaming-etl` |
+| [多智能体](examples/multi-agent/README.zh-CN.md) | 审核与修订 | `go test -v ./examples/multi-agent` |
+| [模型训练](examples/model-training/README.zh-CN.md) | 异步资源准入 | `go test -v ./examples/model-training` |
+| [自动化测试](examples/automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go test -v ./examples/automated-testing` |
+
+## 验证
+
+```sh
+go test ./...
+go test -race ./...
+```
+
+[场景验证](examples/SCENARIOS.zh-CN.md)说明专用数据库、测试矩阵和性能实验。新闻、智能体和训练采用模拟数据；性能样本不代表生产 SLA。任意事务业务写入需 SQL；Fence 不提供外部副作用恰好一次保证。

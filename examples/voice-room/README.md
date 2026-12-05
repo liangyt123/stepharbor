@@ -1,16 +1,47 @@
 # Voice room
 
-A runnable example of the voice room backend lifecycle. SQLite stores demo profiles, room occupancy, session state, points, and durable workflow checkpoints. The HTTP join endpoint simulates a voice provider reporting that a participant joined. The example uses local profiles and simulated media events.
+[简体中文](README.zh-CN.md)
+
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
+
+Recommend rooms, reserve a mutually compatible pair and two seats atomically, wait for joins, then release capacity and award points on leave.
+
+## Architecture
 
 ```mermaid
 flowchart TD
-  A[Recommend rooms] --> B[Find a compatible partner]
-  B --> C[Reserve two seats and enqueue the session]
-  C --> D[Wait for join or cancellation]
-  D -->|Both speakers joined| E[Open the session]
-  D -->|Canceled or deadline reached| F[Release the seats]
-  E -->|A participant leaves| G[Close, release seats, and grant points]
+  A[Recommend] --> B[Match partner]
+  B --> C[Reserve and enqueue]
+  C --> D[Wait for joins]
+  D -->|Both joined| E[Active]
+  D -->|Cancel or timeout| F[Release]
+  E -->|Leave| G[Release and award]
 ```
+
+**Reusable packages:** matching, workflow, queue/gorm, HTTP callbacks.
+
+## Run
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+```sh
+go run ./examples/voice-room
+go test -race ./examples/voice-room
+```
+
+## Expected behavior
+
+Concurrent reservation, duplicate requests, cancellation, timeout and restart are covered by tests.
+
+## Boundaries
+
+Simulated media events; no actual audio transport.
+
+## Detailed instructions
+
+A runnable example of the voice room backend lifecycle. SQLite stores demo profiles, room occupancy, session state, points, and durable workflow checkpoints. The HTTP join endpoint simulates a voice provider reporting that a participant joined. The example uses local profiles and simulated media events.
 
 Room recommendation coarse-ranks by popularity and reranks with latency and free seats. The partner matcher checks language preferences and blocks in both directions, then favors the longest-waiting compatible speaker. Reserving the pair, reserving two seats, and enqueueing the workflow share one SQL transaction.
 

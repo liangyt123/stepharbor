@@ -1,5 +1,46 @@
 # AI Agent Harness
 
+[简体中文](README.zh-CN.md)
+
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
+
+A model proposes actions; the workflow enforces a whitelist, maximum turns and human approval for publish. Tool receipts provide the mock side-effect boundary.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A[Model] --> B{Action}
+  B -->|Lookup| D[Tool]
+  B -->|Publish| C[Durable approval]
+  C -->|Approved| D
+  C -->|Denied or timeout| E[Stop]
+  D --> A
+  B -->|Answer or limit| E
+```
+
+**Reusable packages:** workflow, worker, queue, callbacks.
+
+## Run
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+```sh
+go test -v -run TestAgentHarnessScenario ./examples/agent-harness
+```
+
+## Expected behavior
+
+Approval, rejection, timeout, restart and duplicate tool receipts are checked in integration tests.
+
+## Boundaries
+
+Mock model and tool. Turn limit is not a token or financial budget.
+
+## Detailed instructions
+
 A small durable model/tool loop. The model proposes actions, but the harness
 enforces a whitelist, turn budget and human approval before publishing.
 The mock tool's durable receipt is its entire side effect; real tools must

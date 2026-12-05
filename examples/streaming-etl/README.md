@@ -1,0 +1,52 @@
+# Streaming ETL
+
+[简体中文](README.zh-CN.md)
+
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
+
+A bounded source window feeds a persistent workflow and batched typed Operation. Three load phases share one worker service.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A[Bounded source] --> B[Durable queue]
+  B --> C[Batch operation]
+  C --> D[Validate and transform]
+  D --> E[Result sink]
+  E -->|Admission window| A
+```
+
+**Reusable packages:** workflow, operation, batch, resource.
+
+## Run
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+```sh
+go test -v ./examples/streaming-etl
+STEPHARBOR_SCENARIO_LOAD=1 go test -v ./examples/streaming-etl
+```
+
+## Expected behavior
+
+Check every transformed row, exact aggregate, explicit backpressure and released memory permits.
+
+## Boundaries
+
+Finite synthetic closed-loop input; no Kafka, warehouse, continuous paced workload or hard heap cap.
+
+## Additional notes
+
+Bounded source windows feed a durable workflow using an Operation with
+typed batching and an estimated-memory admission budget. It processes
+low/high/recovery bursts without restarting the worker, checks every output
+and exact aggregate, and tests explicit nonblocking backpressure. No
+external Kafka or warehouse is required. The source is synthetic; this
+is a finite closed-loop load, not an indefinite paced stream or an RSS
+benchmark. The durable queue results are the demonstration sink, not an
+exactly-once external sink contract.
+Run `go test -v ./examples/streaming-etl` or set
+STEPHARBOR_SCENARIO_LOAD=1 for the larger burst.

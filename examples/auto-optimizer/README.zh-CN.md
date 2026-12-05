@@ -1,0 +1,45 @@
+# 自动性能优化
+
+[English](README.md)
+
+[示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
+
+## 概述
+
+两轮搜索依次实测五组 SQLite 工作流配置，对比 Auto、Latency、Throughput 并探索并发数。
+
+## 架构
+
+```mermaid
+flowchart TD
+  N0["候选配置"]
+  N1["独立工作流负载"]
+  N2["校验全部结果"]
+  N3["实测吞吐排序"]
+  N4["下一轮或最优配置"]
+  N0 --> N1
+  N1 --> N2
+  N2 --> N3
+  N3 --> N4
+  N4 -->|继续| N0
+```
+
+**复用模块：** workflow, worker, search, rank.
+
+## 运行
+
+在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+
+```sh
+go test -v ./examples/auto-optimizer
+```
+
+两轮五组 SQLite 试验，每组 48 个任务。比较 Auto、Latency、Throughput，再探索并发度。逐一校验输出；单轮观测不能证明生产最优。观测延迟包含轮询与顺序收集，仅为上界；不修改代码、不保证 RSS。
+
+## 预期结果
+
+每组验证 48 个结果并报告实测吞吐量最高的候选配置。
+
+## 能力边界
+
+小规模闭环负载；观测结果延迟是上界；不证明生产最优或 RSS 硬上限。

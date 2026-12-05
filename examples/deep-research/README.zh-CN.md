@@ -1,0 +1,46 @@
+# 递归深度研究
+
+[English](README.md)
+
+[示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
+
+## 概述
+
+根任务拆分两个子问题，每个子问题再拆成两个叶子；仅一个递归子 Worker 也必须能完成，不能阻塞等待自己的子任务。
+
+## 架构
+
+```mermaid
+flowchart TD
+  N0["根问题"]
+  N1["拆分子问题"]
+  N2["递归生成叶子"]
+  N3["各层汇聚"]
+  N4["根报告"]
+  N0 --> N1
+  N1 --> N2
+  N2 --> N3
+  N3 --> N4
+```
+
+**复用模块：** workflow, orchestration, ChildStore.
+
+## 运行
+
+在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+
+```sh
+go test -v ./examples/deep-research
+```
+
+固定深度 2，每层二分，四个有序叶子。首次 Spawn 后重建 Plan。只有一个递归子 Worker，父任务等待必须释放执行容量。四种后端验证；没有真实检索、模型或递归取消。
+
+## 预期结果
+
+深度 2、四个有序叶子，首次 Spawn 后重建 Plan。
+
+## 能力边界
+
+固定深度和模拟证据；未实现递归取消及层级预算传递。
+
+递归工作流复用 Search 所使用的 `orchestration.SpawnWait` 类型化派生辅助接口，仅提供子问题与证据谱系校验策略。

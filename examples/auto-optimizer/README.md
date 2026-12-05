@@ -1,0 +1,51 @@
+# Auto optimizer
+
+[简体中文](README.zh-CN.md)
+
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
+
+Run five sequential real SQLite workflow trials in two search rounds; compare Auto, Latency and Throughput and explore concurrency.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A[Config candidates] --> B[Isolated trial]
+  B --> C[Validate results]
+  C --> D[Rank throughput]
+  D --> E{Round limit}
+  E -->|Continue| A
+  E -->|Stop| F[Observed winner]
+```
+
+**Reusable packages:** workflow, worker, search, rank.
+
+## Run
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+```sh
+go test -v ./examples/auto-optimizer
+```
+
+## Expected behavior
+
+Verify all 48 results per trial and report the observed throughput winner.
+
+## Boundaries
+
+Small closed-loop burst; observed result latency is an upper bound; no RSS hard limit or production-optimal claim.
+
+## Additional notes
+
+Real, sequential SQLite workflow bursts compare Auto, Latency and Throughput
+profiles, then explore a higher concurrency for the observed winner.
+The existing Search plan controls candidate budget and selects by measured
+throughput using Rank. Each candidate has a disposable isolated queue.
+The workload checks every result; no code is modified and no performance
+threshold is asserted. Small CI samples, sequential result observation,
+runner noise and queue prefill mean these are not production tuning advice.
+No hard RSS or latency optimization is claimed. Run
+`go test -v ./examples/auto-optimizer`.

@@ -1,5 +1,43 @@
 # Durable review
 
+[简体中文](README.zh-CN.md)
+
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
+
+A worker starts an asynchronous review, persists its callback key and deadline, and resumes after an event or timeout even after restart.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  A[Enqueue] --> B[Start review]
+  B --> C[Durable wait]
+  C -->|Callback| D[Approved or rejected]
+  C -->|Deadline| E[Timed out]
+```
+
+**Reusable packages:** workflow.Async, queue.Events, httpkit, worker.
+
+## Run
+
+From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+
+```sh
+go run ./examples/durable-review serve
+```
+
+## Expected behavior
+
+Use the multi-terminal instructions below to observe approved, rejected or timed out.
+
+## Boundaries
+
+Local demo token only; production endpoints require real authentication.
+
+## Detailed instructions
+
 Run the worker and callback endpoint from the module root. The default backend is SQLite.
 
 ```sh
@@ -12,13 +50,13 @@ In a second terminal, enqueue a job with a fresh ID.
 go run ./examples/durable-review enqueue review-1
 ```
 
-Once the worker logs the callback key, stop it with Ctrl+C and start it again with the same `serve` command. Run all commands from the same directory so they share `review.db`. Send the callback before the two-minute review deadline.
+Once the worker logs the callback key, stop it with Ctrl+C and start it again with the same `serve` command. Run all commands from the same directory so they share `review.db`. Copy the exact logged callback key (the initial visit is normally review-1:review:0:0). Send the callback before the two-minute review deadline.
 
 ```sh
 curl -fsS http://127.0.0.1:8090/callback \
   -H 'Content-Type: application/json' \
   -H 'X-Callback-Token: local-demo' \
-  -d '{"job_id":"review-1","key":"review-1:review","payload":{"approved":true}}'
+  -d '{"job_id":"review-1","key":"review-1:review:0:0","payload":{"approved":true}}'
 
 go run ./examples/durable-review result review-1
 ```
@@ -43,4 +81,4 @@ export REDIS_URL=redis://127.0.0.1:6379/0
 export REVIEW_REDIS_PREFIX=durable-review
 ```
 
-The worker stores checkpoints, callback events, and results in Redis. The named volume retains the AOF across container replacement. The adapter polls Redis and retains submitted jobs, events, and results without automatic expiry. Use a dedicated namespace and size Redis for the data you retain.
+The worker stores checkpoints, callback events, and results in Redis. The named volume retains the AOF across container replacement. The adapter polls Redis and retains submitted jobs, events, and results by default; optional completed-job retention is available in the adapter but not enabled by this CLI. Use a dedicated namespace and size Redis for the data you retain.

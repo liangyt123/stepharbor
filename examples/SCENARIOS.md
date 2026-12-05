@@ -1,4 +1,8 @@
-# Business scenario validation
+# Scenario validation
+
+[简体中文](SCENARIOS.zh-CN.md)
+
+[Examples](README.md) · [Performance](PERFORMANCE.md)
 
 The synthetic Redis throughput benchmark is not a substitute for application
 validation. These tests execute the actual example workflow and application SQL
@@ -127,3 +131,28 @@ probes and evaluates a stable full-capacity candidate before local tuning.
 Redis fixture cleanup uses namespace-only batched UNLINK with a bounded
 30-second timeout, rather than per-key round trips. Re-run the same paired
 experiment to quantify any improvement.
+
+## Additional computation patterns
+
+| Example | Validated behavior | Backend |
+|---|---|---|
+| market-intelligence | Three evidence rounds, transmission, opposing evidence, deduplication, availability cutoff | SQLite, PostgreSQL, MySQL, Redis |
+| auto-optimizer | Five measured workflow trials, two search rounds and correctness checks | SQLite |
+| deep-research | Nested fan-out/fan-in, ordered lineage, one recursive worker | SQLite, PostgreSQL, MySQL, Redis |
+| streaming-etl | Bounded admission, batched transformation, exact aggregate and backpressure | SQLite |
+| multi-agent | Parallel review roles, feedback revision and consensus | SQLite, PostgreSQL, MySQL, Redis |
+| model-training | Durable asynchronous waits, duplicate callbacks, weighted simulated memory, artifact verification | SQLite |
+| automated-testing | Staged test matrices, selective infrastructure retry, durable execution evidence, fail-closed release gate | SQLite, PostgreSQL, MySQL, Redis |
+
+Run `go test -v ./examples/...`. These are executable demonstration tests,
+not production integrations; models, news, data and training are synthetic.
+The optimizer measures actual local queue work but is not a statistical
+performance study. No recursive cancellation, real GPU scheduler, live
+market predictions or continuous production streaming is claimed.
+
+
+## Verified snapshots
+
+[CI 47532775133](https://github.com/liangyt123/stepharbor/actions/runs/47532775133), commit 5042933: 8/8 jobs passed, including the six new examples and four-backend scientific search. Automated testing was added later and is not included in this snapshot.
+
+[CI run 47534958843](https://github.com/liangyt123/stepharbor/actions/runs/47534958843) (commit `e1f4b80`): all eight jobs passed. On SQLite, PostgreSQL, MySQL and Redis, the testing platform executed seven green-matrix attempts and four blocked-matrix attempts, with eleven unique remote execution records per backend. The basic automated-testing scenario also passed on all four backends.
