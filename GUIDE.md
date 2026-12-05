@@ -2,7 +2,7 @@
 
 应用提供数据源和领域策略。StepHarbor 负责验证工作流、持久化任务状态、管理并发与重试、保护租约以及等待回调。
 
-可运行的示例见 [README](README.md)。
+可运行的示例见 [双语索引](examples/README.md)，完整架构见 [ARCHITECTURE](ARCHITECTURE.md)。后半部分保留历史持久化演进记录，当前行为以代码和架构为准。
 
 ## 1. 定义可读的推荐流程
 
@@ -142,7 +142,7 @@ Auto 以同 Runner A/B 实验选择的策略启动，并对无 Effect、非 Wait
 
 使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `stepharbor/src/queue/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
 
-Redis Store 的 `Transact` 暂存 `Enqueue` 和 `EmitEvent` 写入，由 Redis 一次校验和提交。包含 `Transition.Effect` 的流程使用 SQL Store 保留同事务业务写入语义。Redis Store 针对单实例，任务和回调默认长期保留。用独立实例配置 AOF、持久卷与 `noeviction` 时，应为任务积累留出内存容量。
+Redis Store 的 `Transact` 暂存 `Enqueue` 和 `EmitEvent` 写入，由 Redis 一次校验和提交。包含 `Transition.Effect` 的流程使用 SQL Store 保留同事务业务写入语义。Redis Store 针对单实例，支持结构化 Outcome.Spawn，但不支持任意应用事务 Effect。任务和回调默认长期保留，可显式清理已完成任务。用独立实例配置 AOF、持久卷与 `noeviction` 时，应为任务积累留出内存容量。
 
 SQLite 和 Redis 的运行步骤见 [Durable review](examples/durable-review/README.md)。
 
@@ -286,7 +286,11 @@ worker, err := plan.NewWorker(store, store, worker.Config{
 - `recovery`：定义重试与退避，查询和重放失败任务。
 - `cache`：typed SWR、请求合并、read-through 和 Redis/Ristretto 适配器。
 - `matching`、`retrieval`、`rank`：分别负责编排检索与重排、分页扫描与粗筛、通用 Top-K。
-- `codec`：模型向量的紧凑二进制编码。
+- `codec`：类型化状态、结果、向量与版本化记录编码。
+- `orchestration`：动态 Spawn/Join、提前决策、直接取消与显式 Group 回收。
+- `search`：基于同一 Workflow 的泛型 Generate/Update/Stop。
+- `budget`：独立累计资源预留与结算。
+- `executor`、`artifact`：外部执行契约与不可变内容引用。
 - `workflow`：typed 流程图、步骤结果和异步等待定义。
 - `worker`：有界 worker、handler timeout、lease 续期和失败策略。
 - `queue`：持久化契约、任务模型和原子 transition。
@@ -332,7 +336,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 
 ## 批量提交
 
-在 Performance 选择合批且 Store 支持 `queue.BatchApplier` 时，Worker 对成功 transition 启用合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。普通用户选择 Latency 即可禁用。高级兼容选项 `ApplyBatch: 1` 同样禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 支持无 Effect 的 Next/Complete 共享有界事务；含 Effect、Wait 或 Outbox 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
+在 Performance 选择合批且 Store 支持 `queue.BatchApplier` 时，Worker 对成功 transition 启用合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。普通用户选择 Latency 即可禁用。高级兼容选项 `ApplyBatch: 1` 同样禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 支持无 Effect 的 Next/Complete 共享有界事务；显式 BatchEffect / GroupedEffect 也可共享事务及回滚。普通非 opt-in Effect、Wait、Outbox 仍独立 Apply。动态子任务使用 Join 感知终态提交。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
 
 ## 空闲自适应轮询
 
@@ -340,7 +344,7 @@ Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取�
 
 ## 阶梯负载测试
 
-设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。CI 收集 JSONL、CPU/Heap/Mutex/Block profiles。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。
+设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。常规 CI 自动运行 100/5000 jobs/s 端点；完整阶梯与业务 profiles 使用手动 Performance workflow。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。
 
 ## SQL fast paths and batch semantics
 
@@ -468,8 +472,8 @@ use the existing single-row path). Every UPDATE includes state, lease expiry,
 and individual fence checks. A mismatch in affected row count aborts the
 speculative transaction and falls back to individually fenced updates;
 no successful result is published before commit. Infrastructure/commit
-errors are returned without speculative replay. Wait, effect and outbox
-transitions retain the existing path. The implementation is shared by all
+errors are returned without speculative replay. Wait, non-opt-in effect and outbox transitions retain isolated Apply;
+explicit grouped effects and join-aware completion share the fenced core. The implementation is shared by all
 SQL backends; no RETURNING or dialect-specific branching is required.
 
 ## Metadata-only control operations
@@ -645,3 +649,9 @@ and coalescing delay for a stable comparison, rather than testing a moving
 the tested limit. Fixed profiles are unchanged. No dialect-specific policy,
 new public knob, or repeat execution is introduced. This improves the search
 procedure, not a guarantee of 95% throughput; long-run tests must verify it.
+
+## 动态编排与多轮搜索 / Dynamic orchestration and search
+
+SQL 使用事务 SpawnEffect，Redis 使用结构化 Outcome.Spawn。父 Worker 走基础 Store，子任务 Kind 使用 Join 感知 ChildStore。Search 复用 durable Next 与 WaitAll。使用 Decision 读取提前决策，Results 读取完整终态；超时不自动取消。详见 [Search](src/search/README.md)、[架构](ARCHITECTURE.md) 与 [科研示例](examples/scientific-discovery/README.md)。
+
+SQL uses transactional SpawnEffect; Redis uses structured Outcome.Spawn. Child workers must use dedicated join-aware stores. Search bounds issued candidates, not provider expenditure. Budget, Executor and Artifact lifetimes remain explicit.

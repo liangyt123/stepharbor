@@ -1,4 +1,6 @@
-# Business scenario validation
+# Scenario validation / 场景验证
+
+See the [bilingual example index](README.md). 以下为测试运行方法、历史性能实验与场景覆盖；测试使用专用临时数据库。
 
 The synthetic Redis throughput benchmark is not a substitute for application
 validation. These tests execute the actual example workflow and application SQL
@@ -138,9 +140,17 @@ experiment to quantify any improvement.
 | streaming-etl | Bounded admission, batched transformation, exact aggregate and backpressure | SQLite |
 | multi-agent | Parallel review roles, feedback revision and consensus | SQLite, PostgreSQL, MySQL, Redis |
 | model-training | Durable asynchronous waits, duplicate callbacks, weighted simulated memory, artifact verification | SQLite |
+| automated-testing | Parallel checks, selective infrastructure retry, fail-closed release gate | SQLite, PostgreSQL, MySQL, Redis |
 
 Run `go test -v ./examples/...`. These are executable demonstration tests,
 not production integrations; models, news, data and training are synthetic.
 The optimizer measures actual local queue work but is not a statistical
 performance study. No recursive cancellation, real GPU scheduler, live
 market predictions or continuous production streaming is claimed.
+
+
+## Verified snapshot / 已验证快照
+
+[CI 47532775133](https://github.com/liangyt123/stepharbor/actions/runs/47532775133), commit 5042933: 8/8 jobs passed, including the six new examples and four-backend scientific search. Automated testing was added later and is not included in this snapshot.
+
+该版本八项 CI 全通过，覆盖新增六示例与四后端科研搜索。自动化测试在后续提交新增，不属于本次验证快照。
