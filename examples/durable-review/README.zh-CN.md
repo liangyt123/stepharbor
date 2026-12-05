@@ -1,0 +1,73 @@
+# 持久化审批
+
+[English](README.md)
+
+[示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
+
+## 概述
+
+Worker 提交异步审批，持久化回调 key 与截止时间，重启后继续等待事件或超时。
+
+## 架构
+
+```mermaid
+flowchart TD
+  N0["入队"]
+  N1["发起审批"]
+  N2["持久等待"]
+  N3["回调或超时"]
+  N4["结果"]
+  N0 --> N1
+  N1 --> N2
+  N2 --> N3
+  N3 --> N4
+```
+
+**复用模块：** workflow.Async, queue.Events, httpkit, worker.
+
+## 运行
+
+在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+
+```sh
+go run ./examples/durable-review serve
+```
+
+先启动 serve，再提交新 ID。复制日志中实际回调 key；初始轮次通常是 review-1:review:0:0。两分钟内发送回调；同目录 review.db 重启可恢复。返回 approved、rejected 或 timed out。Redis 模式使用同一实例和前缀，AOF 与 noeviction，默认不清理历史。
+
+### 详细命令
+
+按顺序执行以下命令，服务与客户端使用不同终端。根据日志和响应替换示例 ID、key 或地址。
+
+```sh
+go run ./examples/durable-review enqueue review-1
+```
+
+```sh
+curl -fsS http://127.0.0.1:8090/callback \
+  -H 'Content-Type: application/json' \
+  -H 'X-Callback-Token: local-demo' \
+  -d '{"job_id":"review-1","key":"review-1:review:0:0","payload":{"approved":true}}'
+
+go run ./examples/durable-review result review-1
+```
+
+```sh
+docker run --rm --name stepharbor-review-redis -p 127.0.0.1:6379:6379 \
+  -v stepharbor-review-data:/data redis:7-alpine \
+  redis-server --appendonly yes --maxmemory-policy noeviction
+```
+
+```sh
+export REVIEW_STORE=redis
+export REDIS_URL=redis://127.0.0.1:6379/0
+export REVIEW_REDIS_PREFIX=durable-review
+```
+
+## 预期结果
+
+按下方多终端命令验证批准、拒绝和超时。
+
+## 能力边界
+
+仅使用本地演示 token；生产环境需真实鉴权。

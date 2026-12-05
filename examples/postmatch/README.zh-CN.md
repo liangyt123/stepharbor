@@ -1,0 +1,64 @@
+# 帖子匹配
+
+[English](README.md)
+
+[示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
+
+## 概述
+
+对帖子做规范化、审核、内容理解、人物召回与精排，再生成决策、执行互动并完成任务。
+
+## 架构
+
+```mermaid
+flowchart TD
+  N0["规范化"]
+  N1["异步审核"]
+  N2["理解内容"]
+  N3["召回精排"]
+  N4["决策与互动"]
+  N5["完成"]
+  N0 --> N1
+  N1 --> N2
+  N2 --> N3
+  N3 --> N4
+  N4 --> N5
+```
+
+**复用模块：** workflow, matching, retrieval, rank, cache, operation, queue.
+
+## 运行
+
+在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+
+```sh
+POSTMATCH_DEMO=1 go run ./examples/postmatch
+go test -v ./examples/postmatch
+```
+
+拒绝或超时的审核直接进入 finish。match 内部按向量相似度召回前 50，按粗排相似度 60%、主题 25%、记忆相似度 15% 精排，最多保留三名且分数至少 0.5。演示模式创建 postmatch.db 并启动本地服务。外部模式设置 DB_DRIVER、DB_DSN、UNDERSTAND_URL、DECIDE_URL、REVIEW_URL；审核服务用 CALLBACK_URL 和 CALLBACK_TOKEN。旧数据库升级前停止旧 Worker。
+
+### 详细命令
+
+按顺序执行以下命令，服务与客户端使用不同终端。根据日志和响应替换示例 ID、key 或地址。
+
+```sh
+curl -fsS http://127.0.0.1:8080/v1/posts \
+  -H 'Authorization: Bearer demo-user' \
+  -H 'Idempotency-Key: demo-1' \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"I am learning Go"}'
+```
+
+```sh
+curl -fsS http://127.0.0.1:8080/v1/posts/POST_ID \
+  -H 'Authorization: Bearer demo-user'
+```
+
+## 预期结果
+
+通过预置人物和模拟模型服务生成持久化帖子处理结果。
+
+## 能力边界
+
+本地演示鉴权及模型服务；生产 SQL 目录与模型服务由外部提供。

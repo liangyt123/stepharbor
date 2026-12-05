@@ -1,0 +1,45 @@
+# 流式数据处理
+
+[English](README.md)
+
+[示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
+
+## 概述
+
+有界源窗口向持久化工作流投递数据，通过批量类型化 Operation 转换；三段负载共用一个 Worker 服务。
+
+## 架构
+
+```mermaid
+flowchart TD
+  N0["有界输入"]
+  N1["持久队列"]
+  N2["批量操作"]
+  N3["清洗与转换"]
+  N4["结果与背压"]
+  N0 --> N1
+  N1 --> N2
+  N2 --> N3
+  N3 --> N4
+```
+
+**复用模块：** workflow, operation, batch, resource.
+
+## 运行
+
+在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+
+```sh
+go test -v ./examples/streaming-etl
+STEPHARBOR_SCENARIO_LOAD=1 go test -v ./examples/streaming-etl
+```
+
+三段有限负载共用同一 Worker，窗口限制待处理任务数，Operation 用批处理及估算内存预算。校验每条结果、聚合、许可释放与非阻塞背压。不是持续定速压测，也没有 Kafka 或外部仓库恰好一次写入。
+
+## 预期结果
+
+校验每条转换结果、精确聚合、显式背压和内存许可释放。
+
+## 能力边界
+
+有限合成闭环输入；没有 Kafka、数据仓库、持续定速负载或硬堆内存限制。

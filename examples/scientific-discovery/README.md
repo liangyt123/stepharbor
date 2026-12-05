@@ -1,51 +1,45 @@
-# Scientific discovery / 科学发现
+# Scientific discovery
 
-[Examples / 示例索引](../README.md) · [Architecture / 总架构](../../ARCHITECTURE.md)
+[简体中文](README.zh-CN.md)
 
-## Overview / 概述
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
 
 One-round parallel experiments and a four-round adaptive search integrate Rank, Budget, HTTP Executor and immutable Artifacts.
 
-单轮并行实验与四轮自适应搜索，复用 Rank、Budget、HTTP Executor 与不可变 Artifact。
-
-## Architecture / 架构流程
+## Architecture
 
 ```mermaid
 flowchart TD
-  A[Generate hypotheses 生成假设] --> B[Spawn experiments 并行实验]
-  B --> C[Reserve budget 预留预算]
-  C --> D[Executor and Artifact 执行与证据]
-  D --> E[Settle and Join 结算汇聚]
-  E --> F{Verified 已验证}
-  F -->|No 否| A
-  F -->|Yes 是| G[Report 报告]
+  A[Generate hypotheses] --> B[Spawn experiments]
+  B --> C[Reserve budget]
+  C --> D[Executor and Artifact]
+  D --> E[Settle and Join]
+  E --> F{Verified}
+  F -->|No| A
+  F -->|Yes| G[Report]
 ```
 
-**Reusable packages / 复用模块:** search, orchestration, rank, budget, executor, artifact.
+**Reusable packages:** search, orchestration, rank, budget, executor, artifact.
 
-## Run / 运行
+## Run
 
 From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
-
-所有命令从仓库根目录运行；涉及 SQLite 的示例需要 CGO 与 C 编译器。
 
 ```sh
 go test -v ./examples/scientific-discovery
 ```
 
-## Expected behavior / 预期结果
+## Expected behavior
 
 Multi-round fixture: ten experiments, optimum 7, score 0, stable replay without duplicate accounting.
 
-多轮场景：10 次实验、最优参数 7、误差 0，重放不重复结算。
-
-## Boundaries / 能力边界
+## Boundaries
 
 Deterministic local executor; repeat evaluation is not independent scientific proof; no GPU or real model.
 
-确定性本地执行器；重复实验不等于独立科学证明；无真实 GPU 或模型。
-
-## Detailed instructions / 详细使用说明
+## Detailed instructions
 
 This example searches a deterministic objective in parallel and verifies the optimum. It uses the real durable parent/child queue, not an in-memory WaitGroup. The test is the runnable example: `go test -v ./examples/scientific-discovery`. Set STEPHARBOR_SCENARIO_LOAD=1 for 1,000 child experiments; configure the dedicated SQL test DSNs described in [SCENARIOS.md](../SCENARIOS.md) for PostgreSQL and MySQL.
 

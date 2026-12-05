@@ -1,48 +1,42 @@
-# Durable review / 持久化审批
+# Durable review
 
-[Examples / 示例索引](../README.md) · [Architecture / 总架构](../../ARCHITECTURE.md)
+[简体中文](README.zh-CN.md)
 
-## Overview / 概述
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
 
 A worker starts an asynchronous review, persists its callback key and deadline, and resumes after an event or timeout even after restart.
 
-Worker 提交异步审批，持久化回调 key 与截止时间，重启后继续等待事件或超时。
-
-## Architecture / 架构流程
+## Architecture
 
 ```mermaid
 flowchart TD
-  A[Enqueue 入队] --> B[Start review 发起审批]
-  B --> C[Durable wait 持久等待]
-  C -->|Callback 回调| D[Approved or rejected 审批结果]
-  C -->|Deadline 到期| E[Timed out 超时]
+  A[Enqueue] --> B[Start review]
+  B --> C[Durable wait]
+  C -->|Callback| D[Approved or rejected]
+  C -->|Deadline| E[Timed out]
 ```
 
-**Reusable packages / 复用模块:** workflow.Async, queue.Events, httpkit, worker.
+**Reusable packages:** workflow.Async, queue.Events, httpkit, worker.
 
-## Run / 运行
+## Run
 
 From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
-
-先启动 serve，再 enqueue 新 ID；使用日志中的实际 key 发送回调（初始轮次通常为 review-1:review:0:0）。在两分钟内回调；使用同一 SQLite 文件或 Redis namespace 重启。
 
 ```sh
 go run ./examples/durable-review serve
 ```
 
-## Expected behavior / 预期结果
+## Expected behavior
 
 Use the multi-terminal instructions below to observe approved, rejected or timed out.
 
-按下方多终端命令验证批准、拒绝和超时。
-
-## Boundaries / 能力边界
+## Boundaries
 
 Local demo token only; production endpoints require real authentication.
 
-仅使用本地演示 token；生产环境需真实鉴权。
-
-## Detailed instructions / 详细使用说明
+## Detailed instructions
 
 Run the worker and callback endpoint from the module root. The default backend is SQLite.
 

@@ -1,44 +1,38 @@
-# Typed workflow / 类型化工作流
+# Typed workflow
 
-[Examples / 示例索引](../README.md) · [Architecture / 总架构](../../ARCHITECTURE.md)
+[简体中文](README.zh-CN.md)
 
-## Overview / 概述
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
 
 A pure Go graph normalizes a name and chooses one declared branch. No queue or external service is used.
 
-纯 Go 类型化流程：清理输入并选择已声明的分支，不需要数据库、队列或外部服务。
-
-## Architecture / 架构流程
+## Architecture
 
 ```mermaid
 flowchart TD
-  A[Input 输入] --> B[Normalize 清理]
-  B -->|Nonempty 非空| C[Greet 问候]
-  B -->|Empty 空| D[Default 默认]
-  C --> E[Result 结果]
+  A[Input] --> B[Normalize]
+  B -->|Nonempty| C[Greet]
+  B -->|Empty| D[Default]
+  C --> E[Result]
   D --> E
 ```
 
-**Reusable packages / 复用模块:** workflow.
+**Reusable packages:** workflow.
 
-## Run / 运行
+## Run
 
 From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
-
-所有命令从仓库根目录运行；涉及 SQLite 的示例需要 CGO 与 C 编译器。
 
 ```sh
 go run ./examples/quickstart
 ```
 
-## Expected behavior / 预期结果
+## Expected behavior
 
 Prints Hello, StepHarbor! and Hello, world!.
 
-输出 Hello, StepHarbor! 与 Hello, world!。
-
-## Boundaries / 能力边界
+## Boundaries
 
 This calls Plan.Execute directly, not a durable worker.
-
-直接调用 Plan.Execute，不演示持久化 Worker。

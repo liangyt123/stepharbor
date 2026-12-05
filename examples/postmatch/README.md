@@ -1,52 +1,46 @@
-# Postmatch / 帖子匹配
+# Postmatch
 
-[Examples / 示例索引](../README.md) · [Architecture / 总架构](../../ARCHITECTURE.md)
+[简体中文](README.zh-CN.md)
 
-## Overview / 概述
+[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+
+## Overview
 
 Normalize and moderate a post, understand content, recall and rerank personas, generate decisions, then apply interactions and finish.
 
-对帖子做规范化、审核、内容理解、人物召回与精排，再生成决策、执行互动并完成任务。
-
-## Architecture / 架构流程
+## Architecture
 
 ```mermaid
 flowchart TD
-  A[Normalize 规范化] --> B[Moderate 审核]
-  B -->|Accepted 通过| C[Understand 理解]
-  B -->|Rejected or timeout 拒绝或超时| G[Finish 完成]
-  C --> D[Match 召回精排]
-  D --> E[Decide 决策]
-  E --> F[Act 互动]
+  A[Normalize] --> B[Moderate]
+  B -->|Accepted| C[Understand]
+  B -->|Rejected or timeout| G[Finish]
+  C --> D[Match]
+  D --> E[Decide]
+  E --> F[Act]
   F --> G
 ```
 
-**Reusable packages / 复用模块:** workflow, matching, retrieval, rank, cache, operation, queue.
+**Reusable packages:** workflow, matching, retrieval, rank, cache, operation, queue.
 
-## Run / 运行
+## Run
 
 From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
-
-启动后通过下方 curl 提交带幂等 key 的帖子；替换 POST_ID 查询。设置 POSTMATCH_DEMO=1 使用本地服务，外部模式需要 SQL 目录与模型服务。
 
 ```sh
 POSTMATCH_DEMO=1 go run ./examples/postmatch
 go test -v ./examples/postmatch
 ```
 
-## Expected behavior / 预期结果
+## Expected behavior
 
 Seeded demo personas and mock providers produce durable post outcomes.
 
-通过预置人物和模拟模型服务生成持久化帖子处理结果。
-
-## Boundaries / 能力边界
+## Boundaries
 
 Local demo authentication/providers; production SQL catalog and model endpoints are external.
 
-本地演示鉴权及模型服务；生产 SQL 目录与模型服务由外部提供。
-
-## Detailed instructions / 详细使用说明
+## Detailed instructions
 
 Postmatch runs a durable workflow for post normalization, moderation, content understanding, recommendation, and interactions. This example is adapted from `cmd/postmatchv2` in the source project.
 

@@ -1,0 +1,70 @@
+# 语音房
+
+[English](README.md)
+
+[示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
+
+## 概述
+
+推荐房间，原子预留兼容配对和两个座位，等待双方加入，离开时释放容量并发放积分。
+
+## 架构
+
+```mermaid
+flowchart TD
+  N0["推荐房间"]
+  N1["兼容配对"]
+  N2["原子预留座位与入队"]
+  N3["等待双方加入"]
+  N4["会话结束与积分"]
+  N0 --> N1
+  N1 --> N2
+  N2 --> N3
+  N3 --> N4
+```
+
+**复用模块：** matching, workflow, queue/gorm, HTTP callbacks.
+
+## 运行
+
+在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+
+```sh
+go run ./examples/voice-room
+go test -race ./examples/voice-room
+```
+
+本地服务监听 127.0.0.1:8091，VOICE_ROOM_DB 可指定 SQLite 文件。每次匹配使用新 ID，同 ID 同参数返回已有会话。30 秒内加入，双方加入后 active；任一方离开释放座位并各发 10 积分一次。待加入状态可取消或等待超时。使用同数据库重启。实际配对对象以响应为准。
+
+### 详细命令
+
+按顺序执行以下命令，服务与客户端使用不同终端。根据日志和响应替换示例 ID、key 或地址。
+
+```sh
+base=http://127.0.0.1:8091
+curl -fsS "$base/rooms?speaker=lin"
+curl -fsS "$base/matches" -H 'Content-Type: application/json' \
+  -d '{"id":"demo-1","room":"quiet","speaker":"lin"}'
+```
+
+```sh
+for speaker in lin riley; do
+  curl -fsS "$base/sessions/demo-1/join" -H 'Content-Type: application/json' \
+    -d "{\"speaker\":\"$speaker\"}"
+done
+curl -fsS "$base/sessions/demo-1"
+```
+
+```sh
+curl -fsS "$base/sessions/demo-1/leave" -H 'Content-Type: application/json' \
+  -d '{"speaker":"lin"}'
+curl -fsS "$base/speakers/lin/points"
+```
+
+## 预期结果
+
+测试覆盖并发预留、重复请求、取消、超时与重启。
+
+## 能力边界
+
+模拟媒体事件，不包含真实音频传输。
