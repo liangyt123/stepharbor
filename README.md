@@ -33,6 +33,23 @@ go run ./examples/activity-task
 
 Room recommendation and voice matching use in-memory fixtures. Voice matching ends at partner selection. Live audio and concurrent partner reservation are outside the example. Voice room, activity task, the default durable review mode, and Postmatch in local demo mode use SQLite and require CGO and a C compiler. See the [usage guide](GUIDE.md) for more on workflow definitions, workers, batching, and caching.
 
+## Worker configuration
+
+Most applications need only a concurrency limit:
+
+```go
+w, err := plan.NewWorker(store, events, worker.Config{
+    Concurrency: 8,
+})
+```
+
+Optionally choose one workload preference: `Performance: worker.Latency`
+for latency-sensitive requests, or `Performance: worker.Throughput` for
+sustained batch workloads. The default, `worker.Auto`, chooses a measured
+policy using store capabilities. No need to select individual Batch, Advance,
+delay or dispatcher settings. See [performance configuration](GUIDE.md#worker-性能配置)
+for the choices, guarantees and advanced compatibility controls.
+
 ## Source layout
 
 Framework packages live under `src/` and use imports such as `stepharbor/src/workflow` and `stepharbor/src/queue/redis`. Runnable applications live under `examples/`. The root `go.mod` covers both.

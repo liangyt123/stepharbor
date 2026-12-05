@@ -25,3 +25,37 @@ func TestPersistenceModeDefaultsAndOverrides(t *testing.T){
 		if err!=nil||w.cfg.ApplyBatch!=tc.want{t.Fatalf("worker=%+v err=%v want=%d",w,err,tc.want)}
 	})}
 }
+
+func TestPerformanceProfilesAndLegacyTuning(t *testing.T){
+	for _,tc:=range []struct{
+		name string
+		store queue.Store
+		cfg Config
+		want int
+		fail bool
+	}{
+		{"omitted",continuationModeStore{},Config{},1,false},
+		{"auto",continuationModeStore{},Config{Performance:Auto},1,false},
+		{"auto-non-continuation",&laneStore{},Config{Performance:Auto},8,false},
+		{"latency",&laneStore{},Config{Performance:Latency},1,false},
+		{"throughput",continuationModeStore{},Config{Performance:Throughput},8,false},
+		{"throughput-advanced",continuationModeStore{},Config{Performance:Throughput,ApplyBatch:4},4,false},
+		{"legacy-batch-size",continuationModeStore{},Config{ApplyBatch:4},4,false},
+		{"legacy-delay",continuationModeStore{},Config{ApplyDelay:time.Millisecond},8,false},
+		{"legacy-adaptive",continuationModeStore{},Config{AdaptiveApply:true},8,false},
+		{"legacy-shards",continuationModeStore{},Config{PersistenceShards:2},8,false},
+		{"legacy-disable-advance",continuationModeStore{},Config{DisableBatchAdvance:true},8,false},
+		{"latency-size-conflict",&laneStore{},Config{Performance:Latency,ApplyBatch:4},0,true},
+		{"latency-shards-conflict",&laneStore{},Config{Performance:Latency,PersistenceShards:2},0,true},
+		{"throughput-disabled",&laneStore{},Config{Performance:Throughput,ApplyBatch:1},0,true},
+		{"mixed-entries",&laneStore{},Config{Performance:Auto,PersistenceMode:PersistenceBatching},0,true},
+		{"unknown",&laneStore{},Config{Performance:"unknown"},0,true},
+	}{t.Run(tc.name,func(t *testing.T){
+		cfg:=tc.cfg
+		cfg.Store,cfg.Kind,cfg.Version,cfg.Concurrency=tc.store,"test","1",8
+		cfg.Handler=func(context.Context,queue.Job)(queue.Transition,error){return queue.Transition{Complete:true},nil}
+		w,err:=New(cfg)
+		if tc.fail{if err==nil{t.Fatal("expected conflict or validation error")};return}
+		if err!=nil||w.cfg.ApplyBatch!=tc.want{t.Fatalf("worker=%+v err=%v want=%d",w,err,tc.want)}
+	})}
+}

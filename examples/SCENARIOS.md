@@ -84,3 +84,8 @@ No production timeout is changed. Persistence A-B is manual only; quick
 variants including explicitly forced batching. Run it from the Actions UI
 once its workflow exists on the default branch. Each paired comparison keeps
 variants sequential on the same runner; backend jobs remain parallel.
+
+The application-facing performance selector is now `worker.Config.Performance`
+(Auto, Latency or Throughput). The diagnostic variant helper still exercises
+advanced batch settings internally; normal applications do not need to choose
+them. No change to the manual A/B scope or ordinary CI triggers.

@@ -35,26 +35,34 @@ type Config struct {
 	// continuation window. It is never shared across claims or goroutines.
 	LocalHandler func() Handler
 	Concurrency int
-	ClaimBatch  int
-	PersistenceMode PersistenceMode // auto is direct for continuation stores; batch for other batch stores
-	ApplyBatch  int // explicit >1 opts into batching in auto mode; 1 disables it
-	ApplyDelay  time.Duration // zero selects 500 microseconds
-	AdaptiveApply bool // opt in to bounded load-sensitive coalescing delay
-	DisableBatchAdvance bool // retain individual continuation commits
-	DisableBatchEffects bool // isolate opt-in effects for latency-sensitive workloads
-	AdaptiveAdvance bool // bypass batching for an isolated effect-free Advance
-	PersistenceShards int // zero/one preserves the single dispatcher; up to 16
-	MaxLocalSteps int // zero selects 4; one disables durable continuation
+	// Performance is the normal tuning entry point. Omit it for Auto.
+	Performance PerformanceProfile
 	Lease       time.Duration
 	Timeout     time.Duration
 	Poll        time.Duration // maximum idle polling delay
-	PollMin     time.Duration // zero selects min(2ms, Poll)
 	Recovery    recovery.Policy
 	Tracer      tracing.Tracer
 	Propagator  tracing.Propagator
 	OnError     func(error)
 	Observe     func(Observation)
 	ObservePersistence func(PersistenceBatch)
+
+	// Advanced scheduling controls. Defaults are managed by Performance.
+	// Ordinary applications should leave these fields unset.
+	ClaimBatch int // defaults to Concurrency
+	PollMin time.Duration // defaults to min(2ms, Poll)
+	MaxLocalSteps int // defaults to 4; 1 disables durable continuation
+
+	// Deprecated: use Performance; retained for existing callers.
+	PersistenceMode PersistenceMode
+	// Advanced overrides for controlled tuning and diagnostics.
+	ApplyBatch int // explicit 1 disables batching
+	ApplyDelay time.Duration // defaults to 500 microseconds
+	AdaptiveApply bool
+	DisableBatchAdvance bool
+	DisableBatchEffects bool
+	AdaptiveAdvance bool
+	PersistenceShards int // defaults to one; maximum 16
 }
 
 type Worker struct{ cfg Config }

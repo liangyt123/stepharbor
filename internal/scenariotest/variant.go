@@ -13,12 +13,12 @@ func PersistenceVariant(t *testing.T,cfg worker.Config)worker.Config{
 	t.Helper()
 	switch mode:=os.Getenv("STEPHARBOR_PERSISTENCE_VARIANT");mode{
 	case "", "current", "gorm":
-	case "batch":cfg.PersistenceMode=worker.PersistenceBatching
-	case "no-advance":cfg.PersistenceMode=worker.PersistenceBatching;cfg.DisableBatchAdvance=true
-	case "no-effects":cfg.PersistenceMode=worker.PersistenceBatching;cfg.DisableBatchEffects=true
-	case "direct":cfg.PersistenceMode=worker.PersistenceDirect;cfg.ApplyBatch=1
-	case "shards":cfg.PersistenceMode=worker.PersistenceBatching;cfg.PersistenceShards=2
-	case "hybrid":cfg.PersistenceMode=worker.PersistenceBatching;cfg.AdaptiveAdvance=true;cfg.AdaptiveApply=true
+	case "batch":cfg.Performance=worker.Throughput
+	case "no-advance":cfg.Performance=worker.Throughput;cfg.DisableBatchAdvance=true
+	case "no-effects":cfg.Performance=worker.Throughput;cfg.DisableBatchEffects=true
+	case "direct":cfg.Performance=worker.Latency;cfg.ApplyBatch=1
+	case "shards":cfg.Performance=worker.Throughput;cfg.PersistenceShards=2
+	case "hybrid":cfg.Performance=worker.Throughput;cfg.AdaptiveAdvance=true;cfg.AdaptiveApply=true
 	default:t.Fatalf("unknown persistence variant %q",mode)
 	}
 	return cfg

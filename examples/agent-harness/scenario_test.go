@@ -80,7 +80,7 @@ func TestAgentHarnessScenario(t *testing.T){
 			if err!=nil{t.Fatal(err)}
 			startWorker:=func()func(){
 				runCtx,stop:=context.WithCancel(ctx)
-				w,err:=plan.NewWorker(store,store,scenariotest.PersistenceVariant(t,worker.Config{Concurrency:8,PersistenceMode:worker.PersistenceBatching,ObservePersistence:persistence,Poll:100*time.Millisecond,
+				w,err:=plan.NewWorker(store,store,scenariotest.PersistenceVariant(t,worker.Config{Concurrency:8,Performance:worker.Throughput,ObservePersistence:persistence,Poll:100*time.Millisecond,
 					Recovery:recovery.Policy{MaxAttempts:4,BaseDelay:5*time.Millisecond,MaxDelay:20*time.Millisecond},
 					OnError:func(err error){t.Error(err)}}))
 				if err!=nil{t.Fatal(err)}

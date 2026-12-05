@@ -107,6 +107,37 @@ if len(failed) > 0 {
 }
 ```
 
+### Worker 性能配置
+
+普通使用者只需要设置 `Concurrency`，并按业务需求设置 Lease、
+Timeout、重试策略等可靠性参数。默认无需调节任何 Batch 参数：
+
+```go
+w, err := plan.NewWorker(store, events, worker.Config{
+    Concurrency: 8,
+    Performance: worker.Auto, // 可省略
+})
+```
+
+| 性能偏好 | 适用场景 | 当前实现 |
+| --- | --- | --- |
+| Auto（默认） | 通用业务，不确定如何选 | 支持 durable continuation 的 Store 默认直接提交；其他支持合批的 Store 默认批处理 |
+| Latency | 在线业务、实时交互 | 直接持久化，避免人为合批等待 |
+| Throughput | 持续高负载、AI Harness、批量任务 | 使用有界合批；不支持 BatchApplier 的 Store 仍直接执行 |
+
+这是根据同 Runner A/B 实验选择的静态策略，不保证所有负载都获得同样收益。
+选项不会改变 fence、租约、重试、业务 Effect 的单任务原子性，
+也不会自动把普通 Effect 转成共享事务。共享回滚必须由业务显式选择。
+
+高级调优时才需要 `ClaimBatch`、`ApplyBatch`、`ApplyDelay`、
+`AdaptiveApply`、`AdaptiveAdvance`、`PersistenceShards`、
+`DisableBatchAdvance`、`DisableBatchEffects`、`PollMin`、
+`MaxLocalSteps`。旧字段保持源码兼容；显式设置合批参数时 Auto
+会保留该调优意图。已有 `PersistenceMode` 标记为 deprecated，
+迁移时用 Auto / Latency / Throughput 替代，不要同时配置两套入口。
+显式冲突（例如 Latency + ApplyBatch=8、Throughput + ApplyBatch=1）
+在构造 Worker 时返回错误。可靠性相关配置不属于性能预设。
+
 ### Redis 持久化后端
 
 使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `stepharbor/src/queue/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
@@ -301,7 +332,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 
 ## 批量提交
 
-支持 `queue.BatchApplier` 的 Store 自动启用 Worker 成功 transition 合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。`worker.Config.ApplyBatch: 1` 禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 支持无 Effect 的 Next/Complete 共享有界事务；含 Effect、Wait 或 Outbox 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
+在 Performance 选择合批且 Store 支持 `queue.BatchApplier` 时，Worker 对成功 transition 启用合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。普通用户选择 Latency 即可禁用。高级兼容选项 `ApplyBatch: 1` 同样禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 支持无 Effect 的 Next/Complete 共享有界事务；含 Effect、Wait 或 Outbox 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。
 
 ## 空闲自适应轮询
 
@@ -323,7 +354,7 @@ application effects and outbox transitions retain their existing isolated
 transaction. Stale fences and invalid items are reported independently. A SQL
 statement or commit error may affect the whole shared transaction; every
 unacknowledged item is returned as an error, not retried blindly.
-Set worker.Config.ApplyBatch=1 to disable coalescing.
+Select Performance: worker.Latency to disable coalescing; the legacy ApplyBatch=1 override remains supported.
 
 ## Durable local continuation
 
@@ -539,10 +570,10 @@ callback must be concurrency-safe and non-blocking.
 
 Same-runner A/B showed direct commits leading three PostgreSQL/MySQL business
 scenarios; the agent loop and Redis load retain advantages from batching.
-Worker PersistenceMode now defaults to Auto: a continuation-capable store
-uses direct commits unless ApplyBatch is explicitly set; other batch stores
-retain their prior batching defaults. PersistenceDirect and PersistenceBatching
-select the paths explicitly. The agent example opts into PersistenceBatching;
+Worker Performance now defaults to Auto: a continuation-capable store
+uses direct commits unless legacy batch tuning is explicitly set; other batch
+stores retain their prior batching defaults. Latency and Throughput select
+the paths explicitly. The agent example opts into Throughput;
 other SQL examples use direct-first Auto. This is a capability/workload policy,
 not a database dialect branch. Do not automatically switch shared-effect
 rollback semantics at runtime. Shards and adaptive Advance remain opt-in.
