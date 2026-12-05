@@ -425,3 +425,18 @@ codec, including custom serialization, ignored fields, pointer aliasing and
 map/slice semantics. Handlers must not retain mutable references or modify
 returned state asynchronously. Default behavior remains decode-on-step.
 The activity example opts in with a value-only state and unchanged check.
+
+## Portable multi-row Apply
+
+Independent Next/Complete transitions without effects or outbox share one
+transaction. Consecutive primary-key-ordered rows of the same update shape
+use one multi-row conditional UPDATE, with ordinary CASE expressions for
+per-job next kind and changed payload. KeepPayload groups omit payload writes.
+Large payload groups are bounded to a 1 MiB budget (individual larger payloads
+use the existing single-row path). Every UPDATE includes state, lease expiry,
+and individual fence checks. A mismatch in affected row count aborts the
+speculative transaction and falls back to individually fenced updates;
+no successful result is published before commit. Infrastructure/commit
+errors are returned without speculative replay. Wait, effect and outbox
+transitions retain the existing path. The implementation is shared by all
+SQL backends; no RETURNING or dialect-specific branching is required.

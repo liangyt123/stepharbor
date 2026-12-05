@@ -76,6 +76,26 @@ func(s Store) ApplyBatch(ctx context.Context,items []queue.ApplyItem)[]error{
 }
 func(s Store) applyChunk(ctx context.Context,t queue.TableNames,items []queue.ApplyItem,ids []int,errs []error){
 	if len(ids)==0{return}
+	sort.Slice(ids,func(i,j int)bool{return items[ids[i]].Job.ID<items[ids[j]].Job.ID})
+	if len(ids)>1{
+		err:=s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
+			return applyBulk(tx,t,items,ids)
+		})
+		if err==nil{return}
+		if !errors.Is(err,errBulkFenceMismatch){
+			// An infrastructure or commit error may have an unknown outcome.
+			// Do not replay it as though the transaction definitely rolled back.
+			for _,i:=range ids{errs[i]=err}
+			return
+		}
+		// Only a known pre-commit fence mismatch triggers the slow path.
+		// No bulk result was acknowledged, and the callback returned an error.
+	}
+	s.applyIndividually(ctx,t,items,ids,errs)
+}
+
+func(s Store) applyIndividually(ctx context.Context,t queue.TableNames,items []queue.ApplyItem,ids []int,errs []error){
+	if len(ids)==0{return}
 	// Consistent primary-key lock order among concurrent batchers.
 	sort.Slice(ids,func(i,j int)bool{return items[ids[i]].Job.ID<items[ids[j]].Job.ID})
 	err:=s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
