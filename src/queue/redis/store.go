@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"stepharbor/src/codec"
 	"stepharbor/src/queue"
 )
 
@@ -325,7 +326,7 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(payload, target)
+	return codec.UnmarshalRecord(payload, target)
 }
 
 func (s Store) Failed(ctx context.Context, kind, version, afterID string, limit int) ([]queue.Job, error) {

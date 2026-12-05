@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"stepharbor/src/codec"
 	"stepharbor/src/operation"
 	"stepharbor/src/queue"
 	"stepharbor/src/tracing"
@@ -89,6 +90,7 @@ type Spec[S, R any] struct {
 	Steps         map[string]Step[S]
 	Result        func(S) R
 	Propagator    tracing.Propagator
+	Encoding      codec.RecordOptions
 }
 
 type Plan[S, R any] struct {
@@ -96,6 +98,7 @@ type Plan[S, R any] struct {
 	steps                map[string]Step[S]
 	result               func(S) R
 	propagator           tracing.Propagator
+	encoding             codec.RecordOptions
 }
 
 var mermaidPage = template.Must(template.New("workflow").Parse(`<!doctype html>
@@ -145,7 +148,10 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if !reachable(spec.Start, steps) {
 		return nil, errors.New("workflow: every declared step must be reachable from start")
 	}
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator}, nil
+	if err := spec.Encoding.Validate(); err != nil {
+		return nil, err
+	}
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding}, nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }

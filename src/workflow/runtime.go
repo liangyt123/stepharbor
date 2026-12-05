@@ -2,12 +2,12 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"stepharbor/src/codec"
 	"stepharbor/src/queue"
 	"stepharbor/src/worker"
 )
@@ -20,7 +20,7 @@ func (p *Plan[S, R]) Enqueue(ctx context.Context, store queue.Store, tx queue.Tr
 	if store == nil || tx == nil || id == "" || subject == "" || readyAt.IsZero() {
 		return errors.New("workflow: store, transaction, id, subject, and ready time are required")
 	}
-	payload, err := json.Marshal(state)
+	payload, err := p.encoding.Marshal(state)
 	if err != nil {
 		return err
 	}
@@ -37,7 +37,8 @@ func (p *Plan[S, R]) LoadResult(ctx context.Context, store queue.ResultReader, j
 	if store == nil {
 		return result, errors.New("workflow: result reader is required")
 	}
-	return result, store.LoadResult(ctx, jobID, &result)
+	err := store.LoadResult(ctx, jobID, &result)
+	return result, err
 }
 
 // Handler adapts the typed graph to the generic durable worker. Async plans
@@ -56,7 +57,7 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 			return queue.Transition{}, fmt.Errorf("workflow: job kind %q is outside %q", job.Kind, p.name)
 		}
 		var state S
-		if err := json.Unmarshal(job.Payload, &state); err != nil {
+		if err := codec.UnmarshalRecord(job.Payload, &state); err != nil {
 			return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
 		}
 		info := StepContext{JobID: job.ID, Subject: job.Subject, Attempt: job.Attempt, WaitKey: job.WaitKey, WaitDeadline: job.WaitUntil}
@@ -85,7 +86,7 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 		if err != nil {
 			return queue.Transition{}, err
 		}
-		payload, err := json.Marshal(outcome.State)
+		payload, err := p.encoding.Marshal(outcome.State)
 		if err != nil {
 			return queue.Transition{}, err
 		}
@@ -94,7 +95,7 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 			transition.Next = p.Kind(outcome.Next)
 		}
 		if outcome.Complete {
-			result, err := json.Marshal(p.result(outcome.State))
+			result, err := p.encoding.Marshal(p.result(outcome.State))
 			if err != nil {
 				return queue.Transition{}, err
 			}

@@ -4,7 +4,6 @@ package gorm
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -14,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"stepharbor/src/codec"
 	"stepharbor/src/queue"
 )
 
@@ -491,7 +491,7 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 	if err = s.DB.WithContext(ctx).Table(t.Results).Where("job_id = ?", jobID).Take(&row).Error; err != nil {
 		return err
 	}
-	return json.Unmarshal(row.Payload, target)
+	return codec.UnmarshalRecord(row.Payload, target)
 }
 
 // Failed returns a bounded, stable page of terminal jobs for inspection.

@@ -4,6 +4,8 @@ go 1.24.0
 
 require (
 	github.com/dgraph-io/ristretto v0.2.0
+	github.com/klauspost/compress v1.18.4
+	github.com/ugorji/go/codec v1.3.0
 	github.com/gin-gonic/gin v1.11.0
 	github.com/redis/go-redis/v9 v9.4.0
 	gorm.io/driver/mysql v1.5.7
@@ -45,7 +47,6 @@ require (
 	github.com/quic-go/qpack v0.5.1 // indirect
 	github.com/quic-go/quic-go v0.54.0 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
-	github.com/ugorji/go/codec v1.3.0 // indirect
 	go.uber.org/mock v0.5.0 // indirect
 	golang.org/x/arch v0.20.0 // indirect
 	golang.org/x/crypto v0.40.0 // indirect
