@@ -8,8 +8,8 @@ import (
 
 // PerformanceProfile expresses a workload goal, not a SQL dialect or an
 // individual batching knob. Auto is the default, including the zero value.
-// The current profiles select a stable policy at construction; they do not
-// dynamically change transaction semantics while jobs are running.
+// Auto may explore direct/batched execution of effect-free transitions.
+// Explicit profiles and advanced overrides retain fixed scheduling policies.
 type PerformanceProfile string
 
 const (
@@ -65,4 +65,16 @@ func normalizePersistence(cfg *Config)error{
 	default:return errors.New("worker: invalid persistence mode")
 	}
 	return nil
+}
+
+
+// Detect explicit tuning before normalization fills in defaults. Do not
+// override legacy knobs or explore stores with outbox dispatch semantics.
+func automaticPersistence(cfg Config)bool{
+	if (cfg.Performance!=""&&cfg.Performance!=Auto)||cfg.PersistenceMode!=PersistenceAuto||
+		cfg.Concurrency<2||cfg.Outbox!=nil||cfg.ApplyBatch!=0||cfg.ApplyDelay!=0||
+		cfg.AdaptiveApply||cfg.AdaptiveAdvance||cfg.DisableBatchAdvance||
+		cfg.DisableBatchEffects||cfg.PersistenceShards>1{return false}
+	_,ok:=cfg.Store.(queue.BatchApplier)
+	return ok
 }

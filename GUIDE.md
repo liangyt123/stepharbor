@@ -125,7 +125,7 @@ w, err := plan.NewWorker(store, events, worker.Config{
 | Latency | 在线业务、实时交互 | 直接持久化，避免人为合批等待 |
 | Throughput | 持续高负载、AI Harness、批量任务 | 使用有界合批；不支持 BatchApplier 的 Store 仍直接执行 |
 
-这是根据同 Runner A/B 实验选择的静态策略，不保证所有负载都获得同样收益。
+Auto 以同 Runner A/B 实验选择的策略启动，并对无 Effect、非 Wait 的 Apply 与 Advance 独立进行保守在线探测，不保证所有负载都获得同样收益。
 选项不会改变 fence、租约、重试、业务 Effect 的单任务原子性，
 也不会自动把普通 Effect 转成共享事务。共享回滚必须由业务显式选择。
 
@@ -579,3 +579,34 @@ not a database dialect branch. Do not automatically switch shared-effect
 rollback semantics at runtime. Shards and adaptive Advance remain opt-in.
 Native fixed SQL remains unchanged because A/B results were mixed; the full
 manual A/B retains a GORM Exec diagnostic variant.
+
+### Adaptive persistence controller (Auto)
+
+Auto without explicit advanced tuning uses two bounded, per-worker-run
+controllers for effect-free Apply and Advance. Continuation stores start
+direct; other batch stores start batched Apply. Explicit Latency, Throughput,
+legacy tuning, single-concurrency and outbox workers do not explore. Wait,
+Effect (including opt-in grouped effects), Retry, Fail and Renew are not
+experimented on. Auto uses isolated Apply/Advance for Wait and Effect.
+Throughput still permits explicitly authorized shared-effect batching.
+
+Each controller observes successful acknowledged completions, elapsed
+persistence time including queue/resource wait, bounded histogram tail
+estimates, and concurrent submission pressure. It requires windows of at
+least 128 completions and one second, with at least half seeing competing
+persistence calls, and three qualifying windows before probing. The baseline
+uses EWMA 0.2. Three qualifying probe windows with >~15% completion-rate
+gain and bounded p95/p99 are needed to accept batching; direct can also win
+with comparable throughput and substantially lower p95. Failed probes,
+sparse load and batch write errors stop the experiment; five-second cooldown
+prevents oscillation. Only future submissions change route, never replay an
+ambiguous write. Old in-flight samples are discarded by policy epoch.
+Batch collection also uses bounded adaptive delay. This first implementation
+uses observed completion rate as a proxy under concurrent demand, not a
+proof of comparable external offered load or globally optimal throughput.
+Tail estimates are bucketed, not exact. No automatic dispatcher scaling,
+SQL dialect branches, new configuration options or long automatic A/B job.
+
+Renew and RenewBatch handle zero changed rows due to timestamp precision
+by checking the same live fence on that connection/transaction, rather than
+misreporting a valid unchanged renewal as lease loss.

@@ -29,6 +29,7 @@ type applyBatcher struct {
 	observe func(PersistenceBatch)
 	shards []*applyBatcher
 	pending atomic.Int64
+	controller *persistenceController
 }
 
 func newApplyBatcher(store queue.BatchApplier, size int, delay time.Duration, capacity int) *applyBatcher {

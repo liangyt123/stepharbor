@@ -2,6 +2,7 @@ package gorm
 
 import(
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -24,6 +25,10 @@ func TestDirectFencedSQLParameters(t *testing.T){
 		next,err:=s.Advance(ctx,jobs[0],queue.Transition{Next:"next'quoted",KeepPayload:true,Payload:jobs[0].Payload},time.Minute)
 		if err!=nil||next.Kind!="next'quoted"{t.Fatalf("next=%+v err=%v",next,err)}
 		if err:=s.Renew(ctx,next,time.Minute);err!=nil{t.Fatal(err)}
+		now:=time.Now().UTC()
+		for range 2{if err:=renewFenced(db.WithContext(ctx),s.Tables.Jobs,next,time.Minute,now);err!=nil{t.Fatal(err)}}
+		stale:=next;stale.Fence++
+		if err:=renewFenced(db.WithContext(ctx),s.Tables.Jobs,stale,time.Minute,now);!errors.Is(err,queue.ErrLeaseLost){t.Fatalf("stale renewal: %v",err)}
 		if err:=s.Apply(ctx,next,queue.Transition{Complete:true,Result:[]byte(`"ok"`)});err!=nil{t.Fatal(err)}
 		var result string
 		if err:=s.LoadResult(ctx,id,&result);err!=nil||result!="ok"{t.Fatalf("result=%s err=%v",result,err)}

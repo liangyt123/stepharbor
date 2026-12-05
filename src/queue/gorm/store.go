@@ -315,14 +315,20 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 	if err != nil {
 		return err
 	}
-	now:=time.Now().UTC()
-	rows,err := fencedUpdate(s.DB.WithContext(ctx),t.Jobs,"lease_until = ?",[]any{now.Add(lease)},job,now)
-	if err != nil {
-		return err
-	}
-	if rows != 1 {
-		return queue.ErrLeaseLost
-	}
+	return renewFenced(s.DB.WithContext(ctx),t.Jobs,job,lease,time.Now().UTC())
+}
+
+// A matched renewal may be a no-op at the stored timestamp precision.
+// Some drivers report changed rather than matched rows. Only on a zero
+// update, recheck the live fence; never weaken expiry or identity checks.
+func renewFenced(tx *gorm.DB,table string,job queue.Job,lease time.Duration,now time.Time)error{
+	rows,err:=fencedUpdate(tx,table,"lease_until = ?",[]any{now.Add(lease)},job,now)
+	if err!=nil{return err}
+	if rows==1{return nil}
+	var matched []struct{ID string}
+	err=tx.Table(table).Select("id").Where("id = ? AND state = ? AND fence = ? AND lease_until > ?",job.ID,"running",job.Fence,time.Now().UTC()).Limit(1).Find(&matched).Error
+	if err!=nil{return err}
+	if len(matched)!=1{return queue.ErrLeaseLost}
 	return nil
 }
 

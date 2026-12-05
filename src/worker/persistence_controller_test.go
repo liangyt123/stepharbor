@@ -1,0 +1,58 @@
+package worker
+
+import(
+	"testing"
+	"time"
+)
+
+func goodScore(rate,p95,p99 float64)persistenceScore{return persistenceScore{rate:rate,p95:p95,p99:p99,pressure:.9}}
+func TestPersistenceControllerStableProbeAndRollback(t *testing.T){
+	c:=newPersistenceController(false)
+	p:=&c.advance
+	now:=time.Unix(1,0)
+	base:=goodScore(1000,1000,2000)
+	for i:=0;i<3;i++{now=now.Add(time.Second);p.evaluate(base,now)}
+	if !p.probing||p.route.Load()&1==0{t.Fatal("batch probe did not start")}
+	// Bad tail rejects immediately, with no changes to Apply's route.
+	now=now.Add(time.Second);p.evaluate(goodScore(1400,4000,5000),now)
+	if p.probing||p.route.Load()&1!=0||c.apply.route.Load()!=0{t.Fatal("tail guard failed")}
+	for i:=0;i<3;i++{now=now.Add(time.Second);p.evaluate(base,now)}
+	if p.probing{t.Fatal("cooldown ignored")}
+	now=now.Add(5*time.Second)
+	for i:=0;i<3;i++{now=now.Add(time.Second);p.evaluate(base,now)}
+	for i:=0;i<3;i++{
+		now=now.Add(time.Second);p.evaluate(goodScore(1200,1100,2200),now)
+	}
+	if p.probing||!p.champion||p.route.Load()&1==0{t.Fatal("stable gain not accepted")}
+	// With similar throughput, substantially faster direct can win back.
+	now=now.Add(6*time.Second)
+	for i:=0;i<3;i++{now=now.Add(time.Second);p.evaluate(goodScore(1200,2000,3000),now)}
+	for i:=0;i<3;i++{now=now.Add(time.Second);p.evaluate(goodScore(1180,1500,2000),now)}
+	if p.champion||p.route.Load()&1!=0{t.Fatal("direct did not recover")}
+}
+func TestPersistenceControllerEpochsPressureAndFailure(t *testing.T){
+	c:=newPersistenceController(true)
+	now:=time.Unix(100,0)
+	a:=c.admit(false,now);b:=c.admit(false,now)
+	if !a.batch()||a.pressure||!b.pressure{t.Fatal("admission state")}
+	a.finish(now.Add(time.Millisecond),false,false)
+	if c.apply.route.Load()&1!=0{t.Fatal("batch failure should select direct for future work")}
+	b.finish(now.Add(2*time.Millisecond),true,false)
+	if c.apply.window.count!=0||c.apply.pending.Load()!=0{t.Fatal("stale observation or pending leak")}
+	p:=&c.advance
+	for i:=0;i<10;i++{p.evaluate(persistenceScore{rate:1000,p95:100,p99:200,pressure:.1},now)}
+	if p.probing||p.route.Load()!=0{t.Fatal("sparse load must not probe")}
+}
+func TestPersistenceControllerRealWindows(t *testing.T){
+	c:=newPersistenceController(false)
+	now:=time.Unix(100,0)
+	for window:=0;window<3;window++{
+		for i:=0;i<256;i++{
+			a:=c.admit(true,now);b:=c.admit(true,now)
+			a.finish(now.Add(time.Millisecond),true,false)
+			b.finish(now.Add(time.Millisecond),true,false)
+			now=now.Add(5*time.Millisecond)
+		}
+	}
+	if !c.advance.probing||c.advance.route.Load()&1==0{t.Fatal("completed windows did not trigger probe")}
+}

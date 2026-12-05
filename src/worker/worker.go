@@ -65,7 +65,7 @@ type Config struct {
 	PersistenceShards int // defaults to one; maximum 16
 }
 
-type Worker struct{ cfg Config }
+type Worker struct{ cfg Config; autoPersistence bool }
 
 // New creates a worker that claims and executes durable jobs.
 func New(cfg Config) (*Worker, error) {
@@ -107,6 +107,7 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.PollMin <= 0 || cfg.PollMin > cfg.Poll {
 		return nil, errors.New("worker: invalid polling limits")
 	}
+	autoPersistence:=automaticPersistence(cfg)
 	if err:=normalizePersistence(&cfg);err!=nil{return nil,err}
 	if cfg.ApplyDelay == 0 {
 		cfg.ApplyDelay = 500 * time.Microsecond
@@ -124,7 +125,7 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.ClaimBatch < 1 || cfg.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
 		return nil, errors.New("worker: invalid worker limits")
 	}
-	return &Worker{cfg: cfg}, nil
+	return &Worker{cfg: cfg, autoPersistence:autoPersistence}, nil
 }
 
 // Run starts the configured worker loops and returns after cancellation and
@@ -142,14 +143,17 @@ func (w *Worker) Run(ctx context.Context) {
 		}()
 	}
 	var applier *applyBatcher
-	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && w.cfg.ApplyBatch > 1 {
-		applier = newApplyBatcher(store, w.cfg.ApplyBatch, w.cfg.ApplyDelay, w.cfg.Concurrency)
+	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && (w.cfg.ApplyBatch > 1 || w.autoPersistence) {
+		size:=w.cfg.ApplyBatch
+		if w.autoPersistence{size=min(16,w.cfg.Concurrency)}
+		applier = newApplyBatcher(store, size, w.cfg.ApplyDelay, w.cfg.Concurrency)
+		if w.autoPersistence{applier.controller=newPersistenceController(w.cfg.ApplyBatch>1)}
 		applier.shards=make([]*applyBatcher,w.cfg.PersistenceShards)
 		for i:=range applier.shards{
 			lane:=applier
 			if i>0{lane=newApplyBatcher(store,w.cfg.ApplyBatch,w.cfg.ApplyDelay,w.cfg.Concurrency)}
 			lane.resources=w.cfg.Resources
-			lane.adaptive=w.cfg.AdaptiveApply
+			lane.adaptive=w.cfg.AdaptiveApply||w.autoPersistence
 			lane.observe=w.cfg.ObservePersistence
 			applier.shards[i]=lane
 			workers.Add(1)
@@ -389,6 +393,17 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	_,supportsBatchAdvance:=w.cfg.Store.(queue.BatchAdvancer)
 	useAdvanceBatch:=willAdvance&&canBatch&&supportsBatchAdvance&&!w.cfg.DisableBatchAdvance&&!(isolated&&transition.Effect==nil)
 	useBatch := runErr == nil && !willAdvance && canBatch
+	var ticket persistenceTicket
+	if applier!=nil&&applier.controller!=nil&&runErr==nil{
+		// Auto explores only effect-free, non-Wait transitions. Explicit
+		// effects and waits retain isolated transaction semantics.
+		useBatch,useAdvanceBatch=false,false
+		if transition.Effect==nil&&transition.Wait==nil&&(!willAdvance||supportsBatchAdvance){
+			ticket=applier.controller.admit(willAdvance,time.Now())
+			useAdvanceBatch=willAdvance&&ticket.batch()
+			useBatch=!willAdvance&&ticket.batch()
+		}
+	}
 	commit := func() error {
 		var err error
 		if useAdvanceBatch {
@@ -431,6 +446,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	} else {
 		err = commit()
 	}
+	ticket.finish(time.Now(),persisted,ctx.Err()!=nil)
 	if err != nil && !persisted && ctx.Err() == nil {
 		w.report(fmt.Errorf("worker: persist job %s: %w", job.ID, err))
 	}

@@ -46,7 +46,8 @@ w, err := plan.NewWorker(store, events, worker.Config{
 Optionally choose one workload preference: `Performance: worker.Latency`
 for latency-sensitive requests, or `Performance: worker.Throughput` for
 sustained batch workloads. The default, `worker.Auto`, chooses a measured
-policy using store capabilities. No need to select individual Batch, Advance,
+starting policy using store capabilities, then conservatively probes alternate
+routes for effect-free transitions under sustained demand. No need to select individual Batch, Advance,
 delay or dispatcher settings. See [performance configuration](GUIDE.md#worker-性能配置)
 for the choices, guarantees and advanced compatibility controls.
 
