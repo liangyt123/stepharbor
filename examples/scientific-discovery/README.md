@@ -35,3 +35,22 @@ Call `ReleaseGroup(ctx, group)` only after all consumers no longer need Results 
 SQL ordinary and child batches share the fenced update, result insertion, transaction rollback, stale-fence fallback and post-commit notification implementation. Single completion, failed completion and cancellation share the terminal receipt writer and decision state transition. Only the join-specific aggregate effect is injected; ordinary jobs do not touch group tables. Receipt membership mismatch is an explicit transaction error rather than silently acknowledging a newly fenced job with inconsistent history.
 
 Child adapters explicitly allowlist shared queue capabilities (lease renewal, readiness and result notifications, result reads and event inbox), rather than embedding a concrete store. SQL also forwards validated Next-only continuation and batch continuation, readiness probes and outbox operations. Completion and failure remain join-aware. Redis forwards server-clock event expiry. The old raw embedded Store field is intentionally no longer exposed; construct adapters through ChildStore() and use dedicated child workflow kinds. Terminal replay remains prohibited.
+
+## Multi-round search harness
+
+Run `go test -v -run TestScientificMultiroundScenario ./examples/scientific-discovery`.
+The generic src/search plan drives coarse hypotheses, adaptive refinement,
+precision search and a distinct reproduction execution (four rounds, ten
+experiments). The existing rank package selects the best evidence. Every
+child reserves one experiment, submits a stable execution ID to the local
+HTTP fixture, settles the confirmed terminal execution and verifies an
+immutable artifact. Parent state retains evidence references, not traces.
+The scenario re-creates plans and replays a settled child before committing
+its result, checks exact usage and execution count, and rejects an extra
+reservation. It runs on SQLite, PostgreSQL, MySQL and standalone Redis.
+The reproduction uses the same deterministic objective and service, not an
+independent scientific method or real model. The synchronous fixture does
+not implement long-running external callback reconciliation; unknown
+execution outcomes retain the reservation. Real research planning,
+remote sandboxing and automated cleanup remain application responsibilities.
+A distinct two-dimensional tuning scenario in src/search tests reuse.
