@@ -285,4 +285,4 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 
 ## 持久化记录编码
 
-`workflow.Spec.Encoding` 使用 `codec.RecordOptions`，零值默认 MessagePack + 自适应 Zstd。可独立选择 `codec.JSON`、`codec.MessagePack` 与 `codec.None`、`codec.Gzip`、`codec.Zstd`。例如 `codec.RecordOptions{Encoding: codec.MessagePack, Compression: codec.Gzip, CompressMinBytes: 4096}`。状态与结果使用同一套带版本的二进制记录；队列后端保存原始记录字节，回调事件仍由业务定义。最大解码记录为 64 MiB，解码按记录头选择算法。SQL/Redis 低层结果读取也接受原始 JSON。Redis Lua 存储的外层 JSON/base64 仍存在，不等于全链路二进制。运行 `go test -bench BenchmarkRecord -benchmem ./src/codec` 对比格式、存储字节及分配。
+`workflow.Spec.Encoding` 使用 `codec.RecordOptions`，零值默认 MessagePack + 自适应 Zstd。可独立选择 `codec.JSON`、`codec.MessagePack` 与 `codec.None`、`codec.Gzip`、`codec.Zstd`。例如 `codec.RecordOptions{Encoding: codec.MessagePack, Compression: codec.Gzip, CompressMinBytes: 4096}`。状态与结果使用同一套带版本的二进制记录；队列后端保存原始记录字节，回调事件仍由业务定义。最大解码记录为 64 MiB，解码按记录头选择算法。SQL/Redis 低层结果读取也接受原始 JSON。Redis v2 将调度元数据与原始二进制 checkpoint/result 分开存储；回调通过 Lua cmsgpack 保存二进制数据。Claim/Renew/Retry 不重写 checkpoint，完成时删除 checkpoint。v2 使用独立 Redis key 命名空间，不会自动读取旧版 Redis 任务；新部署无需迁移。运行 `go test -bench BenchmarkRecord -benchmem ./src/codec` 对比格式、存储字节及分配。

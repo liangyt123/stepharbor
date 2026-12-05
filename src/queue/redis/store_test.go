@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,16 @@ func TestStoreIntegration(t *testing.T) {
 	if first.TraceParent != "example-trace" || string(first.Payload) != string([]byte{0, 255}) {
 		t.Fatalf("stored job lost trace or binary payload: %+v", first)
 	}
+	stored, err := client.HGet(ctx, store.root()+":payloads", first.ID).Bytes()
+	must(err)
+	if string(stored) != string(first.Payload) {
+		t.Fatal("checkpoint is not stored as native binary")
+	}
+	meta, err := client.HGet(ctx, store.root()+":jobs", first.ID).Result()
+	must(err)
+	if strings.Contains(meta, `"payload"`) || strings.Contains(meta, `"result"`) {
+		t.Fatalf("metadata contains payload: %s", meta)
+	}
 	var leaseHolder queue.Job
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
@@ -114,7 +125,16 @@ func TestStoreIntegration(t *testing.T) {
 	wantError(store.Renew(ctx, first, time.Second), queue.ErrLeaseLost)
 	wantError(store.Apply(ctx, first, queue.Transition{Complete: true}), queue.ErrLeaseLost)
 	must(store.Renew(ctx, leaseHolder, time.Second))
+	stored, err = client.HGet(ctx, store.root()+":payloads", first.ID).Bytes()
+	must(err)
+	if string(stored) != string(first.Payload) { t.Fatal("renew changed checkpoint") }
 	must(emit(first.ID, "yes"))
+	must(store.Transact(ctx, func(tx queue.Transaction) error {
+		return store.EmitEvent(ctx, tx, first.ID, "binary", []byte{0, 255, 128, 10})
+	}))
+	binaryEvent, err := store.Event(ctx, first.ID, "binary", time.Now().Add(time.Second))
+	must(err)
+	if string(binaryEvent) != string([]byte{0, 255, 128, 10}) { t.Fatal("binary callback corrupted") }
 	wait := time.Now().Add(time.Second)
 	must(store.Apply(ctx, leaseHolder, queue.Transition{Wait: &queue.Wait{Key: "approval", Deadline: wait}}))
 	resumed := one(claim("demo.*", "1", time.Second))
@@ -124,6 +144,12 @@ func TestStoreIntegration(t *testing.T) {
 		t.Fatalf("unexpected resumed job or event: %+v %q", resumed, event)
 	}
 	must(store.Apply(ctx, resumed, queue.Transition{Complete: true, Result: []byte(`"approved"`)}))
+	if client.HExists(ctx, store.root()+":payloads", resumed.ID).Val() {
+		t.Fatal("completed checkpoint not removed")
+	}
+	storedResult, err := client.HGet(ctx, store.root()+":results", resumed.ID).Result()
+	must(err)
+	if storedResult != `"approved"` { t.Fatal("result is not native bytes") }
 	var result string
 	must(store.LoadResult(ctx, resumed.ID, &result))
 	if result != "approved" {

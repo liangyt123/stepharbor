@@ -59,7 +59,7 @@ type record struct {
 	Subject     string `json:"subject"`
 	TraceParent string `json:"trace_parent,omitempty"`
 	TraceState  string `json:"trace_state,omitempty"`
-	Payload     []byte `json:"payload"`
+	Payload     []byte `json:"-"`
 	State       string `json:"state"`
 	ReadyAt     int64  `json:"ready_at"`
 	LeaseUntil  int64  `json:"lease_until,omitempty"`
@@ -100,8 +100,8 @@ type request struct {
 	Key      string  `json:"key,omitempty"`
 	Deadline int64   `json:"deadline"`
 	ReadyAt  int64   `json:"ready_at"`
-	Payload  string  `json:"payload"`
-	Result   string  `json:"result,omitempty"`
+	Payload  []byte  `json:"-"`
+	Result   []byte  `json:"-"`
 	Cause    string  `json:"cause,omitempty"`
 }
 
@@ -112,7 +112,7 @@ type storeTx struct {
 }
 
 func (s Store) root() string {
-	return "stepharbor:store:" + base64.RawURLEncoding.EncodeToString([]byte(s.Prefix))
+	return "stepharbor:store:v2:" + base64.RawURLEncoding.EncodeToString([]byte(s.Prefix))
 }
 
 func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
@@ -123,7 +123,20 @@ func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := storeScript.Run(ctx, s.Client, []string{s.root()}, op, body).Result()
+	args := []any{op, body}
+	// Binary arguments bypass JSON and base64. Transaction items each have
+	// one payload argument; an apply carries the checkpoint and result.
+	switch value := arg.(type) {
+	case []request:
+		for _, item := range value {
+			args = append(args, item.Payload)
+		}
+	case request:
+		if op == "apply" {
+			args = append(args, value.Payload, value.Result)
+		}
+	}
+	result, err := storeScript.Run(ctx, s.Client, []string{s.root()}, args...).Result()
 	if err == nil {
 		return result, nil
 	}
@@ -198,7 +211,7 @@ func (s Store) Enqueue(ctx context.Context, tx queue.Transaction, job queue.Job)
 	}
 	// Capture the queued payload as it exists at enqueue time.
 	r.Payload = append([]byte{}, r.Payload...)
-	return s.stage(ctx, tx, request{ID: job.ID, Job: &r})
+	return s.stage(ctx, tx, request{ID: job.ID, Job: &r, Payload: r.Payload})
 }
 
 func (s Store) list(ctx context.Context, op string, req request) ([]queue.Job, error) {
@@ -212,14 +225,20 @@ func (s Store) list(ctx context.Context, op string, req request) ([]queue.Job, e
 	}
 	jobs := make([]queue.Job, 0, len(rows))
 	for _, row := range rows {
-		raw, ok := row.(string)
-		if !ok {
+		pair, ok := row.([]interface{})
+		if !ok || len(pair) != 2 {
 			return nil, fmt.Errorf("queue redis %s: unexpected record %T", op, row)
+		}
+		raw, metaOK := pair[0].(string)
+		payload, payloadOK := pair[1].(string)
+		if !metaOK || !payloadOK {
+			return nil, fmt.Errorf("queue redis %s: invalid metadata or missing checkpoint", op)
 		}
 		var r record
 		if err := json.Unmarshal([]byte(raw), &r); err != nil {
 			return nil, fmt.Errorf("queue redis %s: decode job: %w", op, err)
 		}
+		r.Payload = []byte(payload)
 		jobs = append(jobs, r.job())
 	}
 	return jobs, nil
@@ -246,8 +265,7 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 	if change.Effect != nil {
 		return ErrUnsupportedEffect
 	}
-	req := request{Next: change.Next, Payload: base64.StdEncoding.EncodeToString(change.Payload),
-		Result: base64.StdEncoding.EncodeToString(change.Result)}
+	req := request{Next: change.Next, Payload: change.Payload, Result: change.Result}
 	if change.Next != "" && !utf8.ValidString(change.Next) {
 		return errors.New("queue redis: invalid next kind encoding")
 	}
@@ -287,7 +305,7 @@ func (s Store) EmitEvent(ctx context.Context, tx queue.Transaction, jobID, key s
 	if !validText(jobID, 128) || !validText(key, 255) {
 		return errors.New("queue redis: invalid callback")
 	}
-	return s.stage(ctx, tx, request{ID: jobID, Key: key, Payload: base64.StdEncoding.EncodeToString(payload)})
+	return s.stage(ctx, tx, request{ID: jobID, Key: key, Payload: append([]byte{}, payload...)})
 }
 
 func (s Store) Event(ctx context.Context, jobID, key string, deadline time.Time) ([]byte, error) {
@@ -315,7 +333,7 @@ func (s Store) readPayload(ctx context.Context, op string, req request) ([]byte,
 	if !ok {
 		return nil, fmt.Errorf("queue redis %s: unexpected response %T", op, reply)
 	}
-	return base64.StdEncoding.DecodeString(payload)
+	return []byte(payload), nil
 }
 
 func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {

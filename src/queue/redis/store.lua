@@ -1,6 +1,8 @@
 local root = KEYS[1]
 local jobs = root .. ':jobs'
 local events = root .. ':events'
+local payloads = root .. ':payloads'
+local results = root .. ':results'
 local op = ARGV[1]
 local arg = cjson.decode(ARGV[2])
 local clock = redis.call('TIME')
@@ -9,6 +11,14 @@ local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local function read(id)
     local raw = redis.call('HGET', jobs, id)
     if raw then return cjson.decode(raw) end
+end
+
+-- Checkpoints are fetched only when returning work to a caller, not on
+-- lease renewal, retry, failure, callback wakeup, or result lookup.
+local function row(job, raw)
+    local payload = redis.call('HGET', payloads, job.id)
+    if not payload then error('SH_MISSING_CHECKPOINT') end
+    return {raw or cjson.encode(job), payload}
 end
 
 local function index(group, version, kind)
@@ -74,7 +84,7 @@ end
 
 local function readEvent(id)
     local raw = redis.call('HGET', events, id)
-    if raw then return cjson.decode(raw) end
+    if raw then return cmsgpack.unpack(raw) end
 end
 
 local function matches(job, kind, version)
@@ -89,18 +99,20 @@ if op == 'commit' then
     -- Validate against staged state before writing any Redis keys. This also
     -- allows an event to follow an enqueue in the same transaction.
     local changed, originals, inbox = {}, {}, {}
-    for _, item in ipairs(arg) do
+    for i, item in ipairs(arg) do
+        local payload = ARGV[2 + i]
         local id = item.id
         local job = changed[id] or read(id)
         if item.job then
             if job then return redis.error_reply('SH_JOB_EXISTS') end
             changed[id] = item.job
+            stage(payloads, 'hash', 'HSET', id, payload)
         else
             if not job then return redis.error_reply('SH_JOB_MISSING') end
             local eventKey = eventID(id, item.key)
             local prior = inbox[eventKey] or readEvent(eventKey)
             if prior then
-                if prior.payload ~= item.payload then return redis.error_reply('SH_EVENT_CONFLICT') end
+                if prior.payload ~= payload then return redis.error_reply('SH_EVENT_CONFLICT') end
             else
                 if job.state == 'done' or job.state == 'failed' then
                     return redis.error_reply('SH_EVENT_CLOSED')
@@ -108,7 +120,7 @@ if op == 'commit' then
                 if job.wait_key == item.key and now >= job.wait_until then
                     return redis.error_reply('SH_EVENT_LATE')
                 end
-                inbox[eventKey] = {payload = item.payload, at = now}
+                inbox[eventKey] = {payload = payload, at = now}
                 if job.state == 'ready' and job.wait_key == item.key then
                     if not changed[id] then originals[id] = {kind = job.kind, version = job.version, state = job.state} end
                     job.ready_at = now
@@ -118,7 +130,7 @@ if op == 'commit' then
         end
     end
     for id, job in pairs(changed) do save(job, originals[id]) end
-    for id, event in pairs(inbox) do stage(events, 'hash', 'HSET', id, cjson.encode(event)) end
+    for id, event in pairs(inbox) do stage(events, 'hash', 'HSET', id, cmsgpack.pack(event)) end
     return flush() or 'OK'
 end
 
@@ -132,7 +144,7 @@ if op == 'claim' then
             for _, entry in ipairs(receipt.jobs) do
                 local job = read(entry.id)
                 if job and job.state == 'running' and job.fence == entry.fence and job.lease_until > now then
-                    result[#result + 1] = cjson.encode(job)
+                    result[#result + 1] = row(job)
                 end
             end
         end
@@ -151,7 +163,7 @@ if op == 'claim' then
         end
         job.state, job.lease_until = 'running', receipt.until_ms
         job.fence, job.attempt = job.fence + 1, job.attempt + 1
-        result[#result + 1] = save(job)
+        result[#result + 1] = row(job, save(job))
         receipt.jobs[#receipt.jobs + 1] = {id = id, fence = job.fence}
     end
     -- Keep the receipt through the lease and an additional retry window.
@@ -167,7 +179,7 @@ if op == 'failed' then
         if not job or job.state ~= 'failed' or not matches(job, arg.kind, arg.version) then
             return redis.error_reply('SH_INVALID_FAILED_INDEX')
         end
-        result[#result + 1] = cjson.encode(job)
+        result[#result + 1] = row(job)
     end
     return result
 end
@@ -179,11 +191,13 @@ if op == 'event' then
     return redis.error_reply('SH_EVENT_PENDING')
 end
 
-local job = read(arg.id)
 if op == 'result' then
-    if job and job.result and job.result ~= '' then return job.result end
+    local result = redis.call('HGET', results, arg.id)
+    if result and result ~= '' then return result end
     return redis.error_reply('SH_RESULT_MISSING')
 end
+
+local job = read(arg.id)
 
 local before
 if job then before = {kind = job.kind, version = job.version, state = job.state} end
@@ -201,17 +215,21 @@ else
     if op == 'renew' then
         job.lease_until = now + arg.lease
     elseif op == 'apply' then
-        job.state, job.ready_at, job.payload = 'ready', now, arg.payload
+        job.state, job.ready_at = 'ready', now
         job.lease_until, job.wait_key, job.wait_until, job.last_error = nil, nil, nil, nil
         job.attempt, job.fence = 0, job.fence + 1
         if arg.next then
             job.kind = arg.next
+            stage(payloads, 'hash', 'HSET', job.id, ARGV[3])
         elseif arg.key then
             job.wait_key, job.wait_until = arg.key, arg.deadline
+            stage(payloads, 'hash', 'HSET', job.id, ARGV[3])
             local event = readEvent(eventID(job.id, arg.key))
             if not event or event.at >= arg.deadline then job.ready_at = arg.deadline end
         else
-            job.state, job.result = 'done', arg.result
+            job.state = 'done'
+            stage(payloads, 'hash', 'HDEL', job.id)
+            if ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
         end
     elseif op == 'retry' or op == 'fail' then
         job.lease_until, job.last_error = nil, arg.cause
