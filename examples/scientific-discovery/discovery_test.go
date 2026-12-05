@@ -50,7 +50,7 @@ func TestScientificDiscoveryScenario(t *testing.T){
  store,err:=orchestration.NewSQL(base,"discovery");if err!=nil{t.Fatal(err)}
  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Minute);defer cancel()
  if err:=store.EnsureTables(ctx);err!=nil{t.Fatal(err)}
- parent,child,err:=plans(store);if err!=nil{t.Fatal(err)}
+ parent,_,err:=plans(store);if err!=nil{t.Fatal(err)}
  for _,n:=range []int{10,scenariotest.Size(100,1000)}{
  id:=fmt.Sprintf("research-%d",n)
  if err:=base.Transact(ctx,func(tx queue.Transaction)error{return parent.Enqueue(ctx,base,tx,id,"science",research{Count:n},time.Now())});err!=nil{t.Fatal(err)}
