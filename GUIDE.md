@@ -592,7 +592,7 @@ Throughput still permits explicitly authorized shared-effect batching.
 
 Each controller observes successful acknowledged completions, elapsed
 persistence time including queue/resource wait, bounded histogram tail
-estimates, and concurrent submission pressure. It requires windows of at
+estimates, and concurrent submission pressure (overlap observed at admission or completion). It requires windows of at
 least 128 completions and one second, with at least half seeing competing
 persistence calls, and three qualifying windows before probing. The baseline
 uses EWMA 0.2. Three qualifying probe windows with >~15% completion-rate

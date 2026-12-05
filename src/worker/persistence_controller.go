@@ -43,7 +43,11 @@ func(c *persistenceController)admit(advance bool,now time.Time)persistenceTicket
 func(t persistenceTicket)batch()bool{return t.epoch&1!=0}
 func(t persistenceTicket)finish(now time.Time,success,shutdown bool){
 	if t.p==nil{return}
-	t.p.pending.Add(-1)
+	// A call can start alone and overlap a later admission before it
+	// finishes. Count overlap observed at either boundary. Admission-only
+	// sampling undercounts paired traffic and makes the 50% pressure gate
+	// depend on which of the two completions lands at a window boundary.
+	if t.p.pending.Add(-1)>0{t.pressure=true}
 	if !shutdown{t.p.record(t,now,success)}
 }
 

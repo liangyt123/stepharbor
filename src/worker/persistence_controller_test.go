@@ -54,7 +54,7 @@ func TestPersistenceControllerRealWindows(t *testing.T){
 			now=now.Add(5*time.Millisecond)
 		}
 	}
-	if !c.advance.probing||c.advance.route.Load()&1==0{t.Fatal("completed windows did not trigger probe")}
+	if !c.advance.probing||c.advance.route.Load()&1==0{t.Fatalf("completed windows did not trigger probe: stable=%d pressure=%d/%d",c.advance.stable,c.advance.window.pressured,c.advance.window.count)}
 }
 
 func TestPersistenceProbeExpiresWithoutCompletions(t *testing.T){
@@ -70,4 +70,36 @@ func TestPersistenceProbeExpiresWithoutCompletions(t *testing.T){
 	stalled.finish(later,true,false)
 	next.finish(later.Add(time.Millisecond),true,false)
 	if p.pending.Load()!=0||p.window.count!=1{t.Fatal("expired epoch was counted or leaked")}
+}
+
+
+func TestPersistencePressureCountsOverlapAtEitherBoundary(t *testing.T){
+	c:=newPersistenceController(false)
+	now:=time.Unix(100,0)
+	a:=c.admit(false,now)
+	b:=c.admit(false,now.Add(time.Microsecond))
+	if a.pressure||!b.pressure{t.Fatal("unexpected admission pressure")}
+	a.finish(now.Add(time.Millisecond),true,false)
+	b.finish(now.Add(2*time.Millisecond),true,false)
+	if c.apply.window.count!=2||c.apply.window.pressured!=2||c.apply.pending.Load()!=0{
+		t.Fatalf("paired overlap undercounted: %+v",c.apply.window)
+	}
+	solo:=c.admit(false,now.Add(3*time.Millisecond))
+	solo.finish(now.Add(4*time.Millisecond),true,false)
+	if c.apply.window.count!=3||c.apply.window.pressured!=2{
+		t.Fatalf("isolated call incorrectly counted as pressure: %+v",c.apply.window)
+	}
+}
+
+func TestPersistenceControllerSerialTrafficDoesNotProbe(t *testing.T){
+	c:=newPersistenceController(false)
+	now:=time.Unix(100,0)
+	for i:=0;i<1200;i++{
+		ticket:=c.admit(true,now)
+		ticket.finish(now.Add(time.Millisecond),true,false)
+		now=now.Add(5*time.Millisecond)
+	}
+	if c.advance.probing||c.advance.route.Load()!=0||c.advance.stable!=0{
+		t.Fatal("serial traffic must not trigger a probe")
+	}
 }
