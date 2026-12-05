@@ -68,18 +68,41 @@ func(s Store) ApplyBatch(ctx context.Context,items []queue.ApplyItem)[]error{
 		}
 		s.applyChunk(ctx,t,items,ids,errs)
 	}
-	for i,err:=range errs{if err==nil&&items[i].Transition.Complete{s.Wakeup.NotifyResult(items[i].Job.ID)}}
-	for _,err:=range errs{if err==nil{s.Wakeup.Notify();break}}
+	s.notifyApplied(items,errs)
 	return errs
 }
+
+func(s Store) notifyApplied(items []queue.ApplyItem,errs []error){
+	for i,err:=range errs{if err==nil&&items[i].Transition.Complete{s.Wakeup.NotifyResult(items[i].Job.ID)}}
+	for _,err:=range errs{if err==nil{s.Wakeup.Notify();break}}
+}
+
+// batchEffect runs after the fenced writes and result inserts, in the same
+// transaction. A nil callback uses the ordinary grouped application effects.
+type batchEffect func(queue.Transaction,[]queue.ApplyItem)error
+
+func finishBatch(tx *gorm.DB,items []queue.ApplyItem,ids []int,errs []error,effect batchEffect)error{
+	if effect==nil{return runBatchEffects(tx,items,ids,errs)}
+	// SQL locks are acquired by primary key; orchestration decisions use the
+	// original submission order, including the stale-fence fallback.
+	accepted:=make([]queue.ApplyItem,0,len(ids))
+	for i,item:=range items{if errs==nil||errs[i]==nil{accepted=append(accepted,item)}}
+	if len(accepted)==0{return nil}
+	return effect(tx,accepted)
+}
+
 func(s Store) applyChunk(ctx context.Context,t queue.TableNames,items []queue.ApplyItem,ids []int,errs []error){
+	s.applyChunkWithEffect(ctx,t,items,ids,errs,nil)
+}
+
+func(s Store) applyChunkWithEffect(ctx context.Context,t queue.TableNames,items []queue.ApplyItem,ids []int,errs []error,effect batchEffect){
 	if len(ids)==0{return}
 	sort.Slice(ids,func(i,j int)bool{return items[ids[i]].Job.ID<items[ids[j]].Job.ID})
 	if len(ids)>1{
 		fenceMismatch:=false
 		err:=s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
 			if err:=applyBulk(tx,t,items,ids);err!=nil{fenceMismatch=errors.Is(err,errBulkFenceMismatch);return err}
-			return runBatchEffects(tx,items,ids,nil)
+			return finishBatch(tx,items,ids,nil,effect)
 		})
 		if err==nil{return}
 		if !fenceMismatch||!errors.Is(err,errBulkFenceMismatch){
@@ -91,10 +114,14 @@ func(s Store) applyChunk(ctx context.Context,t queue.TableNames,items []queue.Ap
 		// Only a known pre-commit fence mismatch triggers the slow path.
 		// No bulk result was acknowledged, and the callback returned an error.
 	}
-	s.applyIndividually(ctx,t,items,ids,errs)
+	s.applyIndividuallyWithEffect(ctx,t,items,ids,errs,effect)
 }
 
 func(s Store) applyIndividually(ctx context.Context,t queue.TableNames,items []queue.ApplyItem,ids []int,errs []error){
+	s.applyIndividuallyWithEffect(ctx,t,items,ids,errs,nil)
+}
+
+func(s Store) applyIndividuallyWithEffect(ctx context.Context,t queue.TableNames,items []queue.ApplyItem,ids []int,errs []error,effect batchEffect){
 	if len(ids)==0{return}
 	// Consistent primary-key lock order among concurrent batchers.
 	sort.Slice(ids,func(i,j int)bool{return items[ids[i]].Job.ID<items[ids[j]].Job.ID})
@@ -107,7 +134,7 @@ func(s Store) applyIndividually(ctx context.Context,t queue.TableNames,items []q
 			if row!=nil{results=append(results,*row)}
 		}
 		if err:=insertResults(tx,t.Results,results);err!=nil{return err}
-		return runBatchEffects(tx,items,ids,errs)
+		return finishBatch(tx,items,ids,errs,effect)
 	})
 	if err!=nil{for _,i:=range ids{if errs[i]==nil{errs[i]=err}}}
 }

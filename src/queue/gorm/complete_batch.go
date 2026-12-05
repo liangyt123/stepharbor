@@ -3,9 +3,6 @@ package gorm
 import (
  "context"
  "errors"
- "sort"
-
- "gorm.io/gorm"
  "stepharbor/src/queue"
 )
 
@@ -28,39 +25,9 @@ func(s Store) CompleteBatchWithEffect(ctx context.Context,items []queue.ApplyIte
   if err:=item.Transition.Validate();err!=nil{return fail(err)}
   seen[item.Job.ID]=true;ids=append(ids,i)
  }
- sort.Slice(ids,func(i,j int)bool{return items[ids[i]].Job.ID<items[ids[j]].Job.ID})
- // The optimistic bulk path is safe only while all fences match.
- // The sentinel can arise only before the aggregate callback/commit.
- bulkMismatch:=false
- err=s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
-  if err:=applyBulk(tx,t,items,ids);err!=nil{
-   bulkMismatch=errors.Is(err,errBulkFenceMismatch)
-   return err
-  }
-  return effect(tx,items)
- })
- if bulkMismatch&&errors.Is(err,errBulkFenceMismatch){
-  err=s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB)error{
-   rows:=make([]resultRow,0,len(ids))
-   for _,i:=range ids{
-    row,err:=applyDirect(tx,t,items[i].Job,items[i].Transition)
-    if errors.Is(err,queue.ErrLeaseLost){out[i]=err;continue}
-    if err!=nil{return err}
-    if row!=nil{rows=append(rows,*row)}
-   }
-   if err:=insertResults(tx,t.Results,rows);err!=nil{return err}
-   accepted:=make([]queue.ApplyItem,0,len(items))
-   for i,item:=range items{if out[i]==nil{accepted=append(accepted,item)}}
-   if len(accepted)==0{return nil}
-   return effect(tx,accepted)
-  })
- }
- if err!=nil{
-  for i:=range out{if out[i]==nil{out[i]=err}}
-  return out
- }
- notified:=false
- for i,e:=range out{if e==nil{s.Wakeup.NotifyResult(items[i].Job.ID);notified=true}}
- if notified{s.Wakeup.Notify()}
+ // Use the same transaction, lock ordering, fence fallback and
+ // post-commit notification path as ordinary queue.ApplyBatch.
+ s.applyChunkWithEffect(ctx,t,items,ids,out,effect)
+ s.notifyApplied(items,out)
  return out
 }
