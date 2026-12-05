@@ -92,6 +92,19 @@ type Store interface {
 	Fail(context.Context, Job, error) error
 }
 
+// ApplyItem represents one independently fenced transition.
+type ApplyItem struct {
+	Job        Job
+	Transition Transition
+}
+
+// BatchApplier is an optional optimization. Results are in input order,
+// one error per item; successful siblings are not rolled back on failure.
+// Each transition retains Store.Apply's atomicity and fence semantics.
+type BatchApplier interface {
+	ApplyBatch(context.Context, []ApplyItem) []error
+}
+
 // Events adds a transactional callback inbox to a durable job store.
 type Events interface {
 	Event(context.Context, string, string, time.Time) ([]byte, error)

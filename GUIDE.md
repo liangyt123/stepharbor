@@ -298,3 +298,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ## Redis 已完成任务保留策略
 
 `store.PurgeCompleted(ctx, cutoff, limit)` 按完成时间删除最多 1000 个任务及对应结果与回调 inbox；不会删除 active/failed 任务。回调按 job 分 Hash，完成索引按时间排序，避免全库扫描。需要定时回收时显式注册 `store.RunRetention(ctx, 7*24*time.Hour, time.Minute, 500)`（业务需处理返回错误）；默认不删除历史结果。开启后必须使用永不复用的全局唯一 job ID，例如 UUID，并确保结果查询和回调重试所需的保留窗口不超过 retention。v3 使用新命名空间，不迁移此前开发版本数据。
+
+## 批量提交
+
+支持 `queue.BatchApplier` 的 Store 自动启用 Worker 成功 transition 合批（默认最多 16 个、不超过 Concurrency，等待 500 微秒）。`worker.Config.ApplyBatch: 1` 禁用。Redis 使用 EvalSha pipeline，每个 Lua transition 独立原子、独立 fence 校验及结果；不是整批事务。NOSCRIPT 单独回退脚本加载；其他不确定写入由 lease 恢复。SQL 和含 Effect 的步骤仍使用独立 Apply。共享资源执行等待提交时释放 CPU scope，仍占用 live permit。

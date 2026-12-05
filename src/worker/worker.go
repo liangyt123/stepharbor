@@ -32,6 +32,8 @@ type Config struct {
 	Handler     Handler
 	Concurrency int
 	ClaimBatch  int
+	ApplyBatch  int // zero selects up to 16 if the store supports batching
+	ApplyDelay  time.Duration // zero selects 500 microseconds
 	Lease       time.Duration
 	Timeout     time.Duration
 	Poll        time.Duration
@@ -78,6 +80,15 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.Poll == 0 {
 		cfg.Poll = 100 * time.Millisecond
 	}
+	if cfg.ApplyBatch == 0 {
+		cfg.ApplyBatch = min(16, cfg.Concurrency)
+	}
+	if cfg.ApplyDelay == 0 {
+		cfg.ApplyDelay = 500 * time.Microsecond
+	}
+	if cfg.ApplyBatch < 1 || cfg.ApplyBatch > cfg.Concurrency || cfg.ApplyDelay < 0 || cfg.ApplyDelay > cfg.Lease/10 {
+		return nil, errors.New("worker: invalid apply batch limits")
+	}
 	cfg.Recovery = cfg.Recovery.Normalized()
 	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.ClaimBatch < 1 || cfg.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
 		return nil, errors.New("worker: invalid worker limits")
@@ -99,13 +110,19 @@ func (w *Worker) Run(ctx context.Context) {
 			}
 		}()
 	}
-	w.loop(ctx)
+	var applier *applyBatcher
+	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && w.cfg.ApplyBatch > 1 {
+		applier = newApplyBatcher(store, w.cfg.ApplyBatch, w.cfg.ApplyDelay, w.cfg.Concurrency)
+		workers.Add(1)
+		go func() { defer workers.Done(); applier.run(ctx) }()
+	}
+	w.loop(ctx, applier)
 	workers.Wait()
 }
 
 // loop maintains a rolling window of claimed jobs. Only the claim loop
 // mutates inFlight; completions return capacity after releasing resources.
-func (w *Worker) loop(ctx context.Context) {
+func (w *Worker) loop(ctx context.Context, applier *applyBatcher) {
 	var active sync.WaitGroup
 	defer active.Wait()
 	finished := make(chan struct{}, w.cfg.Concurrency)
@@ -171,16 +188,16 @@ func (w *Worker) loop(ctx context.Context) {
 				defer active.Done()
 				defer func() { finished <- struct{}{} }()
 				if w.cfg.Resources != nil {
-					w.cfg.Resources.RunReserved(ctx, func(scoped context.Context) { w.process(scoped, job) })
+					w.cfg.Resources.RunReserved(ctx, func(scoped context.Context) { w.process(scoped, job, applier) })
 				} else {
-					w.process(ctx, job)
+					w.process(ctx, job, applier)
 				}
 			}(job)
 		}
 	}
 }
 
-func (w *Worker) process(ctx context.Context, job queue.Job) {
+func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatcher) {
 	jobCtx, cancel := context.WithTimeout(ctx, w.cfg.Timeout)
 	defer cancel()
 	if w.cfg.Propagator != nil {
@@ -222,7 +239,19 @@ func (w *Worker) process(ctx context.Context, job queue.Job) {
 		}
 		return
 	}
-	if err := w.cfg.Store.Apply(ctx, job, transition); err != nil {
+	apply := func() error {
+		if applier != nil && transition.Effect == nil {
+			return applier.submit(ctx, queue.ApplyItem{Job: job, Transition: transition})
+		}
+		return w.cfg.Store.Apply(ctx, job, transition)
+	}
+	var applyErr error
+	if park := scheduler.Wait(ctx, scheduler.PhaseDatabase); park != nil {
+		applyErr = park(apply)
+	} else {
+		applyErr = apply()
+	}
+	if err := applyErr; err != nil {
 		w.report(fmt.Errorf("worker: apply job %s transition: %w", job.ID, err))
 	}
 }

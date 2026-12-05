@@ -141,31 +141,36 @@ func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
 	if err == nil {
 		return result, nil
 	}
+	return nil, storeError(op, err)
+}
+
+func storeError(op string, err error) error {
+	if err == nil { return nil }
 	switch strings.TrimPrefix(err.Error(), "ERR ") {
 	case "SH_LEASE_LOST":
-		return nil, queue.ErrLeaseLost
+		return queue.ErrLeaseLost
 	case "SH_EVENT_PENDING":
-		return nil, queue.ErrEventPending
+		return queue.ErrEventPending
 	case "SH_EVENT_EXPIRED":
-		return nil, queue.ErrEventExpired
+		return queue.ErrEventExpired
 	case "SH_INVALID_KEY_TYPE":
-		return nil, ErrInvalidKeyType
+		return ErrInvalidKeyType
 	case "SH_EVENT_CONFLICT":
-		return nil, ErrEventConflict
+		return ErrEventConflict
 	case "SH_EVENT_CLOSED":
-		return nil, ErrEventClosed
+		return ErrEventClosed
 	case "SH_EVENT_LATE":
-		return nil, ErrEventLate
+		return ErrEventLate
 	case "SH_JOB_EXISTS":
-		return nil, ErrJobExists
+		return ErrJobExists
 	case "SH_JOB_MISSING":
-		return nil, ErrJobMissing
+		return ErrJobMissing
 	case "SH_JOB_NOT_FAILED":
-		return nil, ErrJobNotFailed
+		return ErrJobNotFailed
 	case "SH_RESULT_MISSING":
-		return nil, ErrResultMissing
+		return ErrResultMissing
 	}
-	return nil, fmt.Errorf("queue redis %s: %w", op, err)
+	return fmt.Errorf("queue redis %s: %w", op, err)
 }
 
 func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
@@ -260,23 +265,33 @@ func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) er
 }
 
 func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+	req, err := applyRequest(job, change)
+	if err != nil { return err }
+	_, err = s.run(ctx, "apply", req)
+	return err
+}
+
+func applyRequest(job queue.Job, change queue.Transition) (request, error) {
+	if !validText(job.ID, 128) || job.Fence == 0 {
+		return request{}, errors.New("queue redis: invalid leased job")
+	}
 	if err := change.Validate(); err != nil {
-		return err
+		return request{}, err
 	}
 	if change.Effect != nil {
-		return ErrUnsupportedEffect
+		return request{}, ErrUnsupportedEffect
 	}
-	req := request{Next: change.Next, Payload: change.Payload, Result: change.Result}
+	req := request{ID: job.ID, Fence: job.Fence, Next: change.Next, Payload: change.Payload, Result: change.Result}
 	if change.Next != "" && !utf8.ValidString(change.Next) {
-		return errors.New("queue redis: invalid next kind encoding")
+		return request{}, errors.New("queue redis: invalid next kind encoding")
 	}
 	if change.Wait != nil {
 		if !utf8.ValidString(change.Wait.Key) {
-			return errors.New("queue redis: invalid wait key encoding")
+			return request{}, errors.New("queue redis: invalid wait key encoding")
 		}
 		req.Key, req.Deadline = change.Wait.Key, change.Wait.Deadline.UnixMilli()
 	}
-	return s.update(ctx, "apply", job, req)
+	return req, nil
 }
 
 func (s Store) update(ctx context.Context, op string, job queue.Job, req request) error {
@@ -402,4 +417,44 @@ func (s Store) RunRetention(ctx context.Context, retention, interval time.Durati
 			}
 		}
 	}
+}
+
+
+// ApplyBatch pipelines independent atomic Lua transitions in bounded chunks.
+// On NOSCRIPT only, retry the command via the normal script loader; other
+// transport failures may have committed and are left for lease recovery.
+func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	out := make([]error, len(items))
+	if s.Client == nil {
+		for i := range out { out[i] = errors.New("queue redis: client is required") }
+		return out
+	}
+	for start := 0; start < len(items); start += 64 {
+		end := min(start+64, len(items))
+		pipe := s.Client.Pipeline()
+		cmds := make(map[int]*redis.Cmd, end-start)
+		requests := make(map[int]request, end-start)
+		for i := start; i < end; i++ {
+			req, err := applyRequest(items[i].Job, items[i].Transition)
+			if err != nil { out[i] = err; continue }
+			body, err := json.Marshal(req)
+			if err != nil { out[i] = err; continue }
+			requests[i] = req
+			cmds[i] = pipe.EvalSha(ctx, storeScript.Hash(), []string{s.root()}, "apply", body, req.Payload, req.Result)
+		}
+		if len(cmds) == 0 { continue }
+		_, execErr := pipe.Exec(ctx)
+		for i, cmd := range cmds {
+			err := cmd.Err()
+			if err != nil && strings.HasPrefix(strings.TrimPrefix(err.Error(), "ERR "), "NOSCRIPT") {
+				_, out[i] = s.run(ctx, "apply", requests[i])
+				continue
+			}
+			// Per-command errors are authoritative after a Redis reply. A
+			// transport failure can leave a command outcome unknown.
+			if err == nil && cmd.Val() == nil && execErr != nil { err = execErr }
+			out[i] = storeError("apply", err)
+		}
+	}
+	return out
 }
