@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -44,6 +45,21 @@ func (p *Plan[S, R]) LoadResult(ctx context.Context, store queue.ResultReader, j
 // Handler adapts the typed graph to the generic durable worker. Async plans
 // require a durable event inbox from the same store transaction domain.
 func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
+	return p.handler(events,nil)
+}
+
+// A single-use candidate scoped to one worker continuation window. It is
+// only consumed by a matching durable successor; there is no global cache.
+type localState[S any] struct {
+	valid bool
+	id,kind,version string
+	generation uint64
+	replay int
+	payload []byte
+	state S
+}
+
+func(p *Plan[S,R]) handler(events queue.Events, cached *localState[S]) (worker.Handler,error) {
 	needsEvents := false
 	for _, step := range p.steps {
 		needsEvents = needsEvents || step.Async != nil
@@ -52,6 +68,18 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 		return nil, errors.New("workflow: async steps require an event store")
 	}
 	return func(ctx context.Context, job queue.Job) (queue.Transition, error) {
+		var state S
+		reused := false
+		if cached != nil {
+			if cached.valid && job.ID == cached.id && job.Kind == cached.kind &&
+				job.Version == cached.version && job.Generation == cached.generation &&
+				job.ReplayCount == cached.replay && job.WaitKey == "" &&
+				job.Attempt == 1 && bytes.Equal(job.Payload,cached.payload) {
+				state,reused = cached.state,true
+			}
+			// Consume exactly once; failures cannot reuse a mutated candidate.
+			*cached = localState[S]{}
+		}
 		step := strings.TrimPrefix(job.Kind, p.name+".")
 		if step == job.Kind {
 			return queue.Transition{}, fmt.Errorf("workflow: job kind %q is outside %q", job.Kind, p.name)
@@ -78,9 +106,10 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 				return queue.Transition{}, err
 			}
 		}
-		var state S
-		if err := codec.UnmarshalRecord(job.Payload, &state); err != nil {
-			return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
+		if !reused {
+			if err := codec.UnmarshalRecord(job.Payload, &state); err != nil {
+				return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
+			}
 		}
 		// Only explicitly replay-safe synchronous steps may share a durable
 		// claim. A retry starts from the original checkpoint; no intermediate
@@ -127,6 +156,14 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 			}
 			transition.Payload = payload
 		}
+		// The worker only invokes this private handler again after Advance
+		// succeeds. Do not carry state across effects or callback boundaries:
+		// effects may mutate captured references after serialization.
+		if cached != nil && transition.Next != "" && transition.Effect == nil &&
+			info.WaitKey == "" && p.steps[step].Async == nil && p.steps[outcome.Next].Async == nil {
+			*cached = localState[S]{valid:true,id:job.ID,kind:transition.Next,version:job.Version,
+				generation:job.Generation+1,replay:job.ReplayCount,payload:transition.Payload,state:outcome.State}
+		}
 		return transition, nil
 	}, nil
 }
@@ -139,6 +176,13 @@ func (p *Plan[S, R]) NewWorker(store queue.Store, events queue.Events, config wo
 		return nil, err
 	}
 	config.Store, config.Kind, config.Version, config.Handler = store, p.name+".*", p.version, handler
+	if p.reuseLocalState {
+		config.LocalHandler = func() worker.Handler {
+			local,err:=p.handler(events,&localState[S]{})
+			if err!=nil{return nil} // already validated by Handler above
+			return local
+		}
+	}
 	if p.propagator != nil {
 		config.Propagator = p.propagator
 	}

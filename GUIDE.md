@@ -411,3 +411,17 @@ legacy adapters can still use Transition.Payload. A pending callback re-wait
 also preserves the original checkpoint. Fence, generation and lease updates
 remain durable. This does not implement arbitrary state deltas or alter the
 schema. BenchmarkUnchangedCheckpoint compares a 64 KiB pseudo-random state.
+
+## Typed state within durable continuation
+
+Spec.ReuseLocalState is opt-in. A private handler per claimed execution
+window retains a single decoded successor state, consumed only after the
+worker acknowledges Advance and the next job's ID, kind, version, generation,
+replay, attempt and encoded bytes match. The durable checkpoint is still
+serialized and committed before the next step. Effects and asynchronous
+boundaries discard the candidate; retries and new claims decode storage.
+Only opt in if state round-trips without semantic loss under the configured
+codec, including custom serialization, ignored fields, pointer aliasing and
+map/slice semantics. Handlers must not retain mutable references or modify
+returned state asynchronously. Default behavior remains decode-on-step.
+The activity example opts in with a value-only state and unchanged check.

@@ -31,6 +31,9 @@ type Config struct {
 	Kind        string
 	Version     string
 	Handler     Handler
+	// LocalHandler creates a private sequential handler for one acknowledged
+	// continuation window. It is never shared across claims or goroutines.
+	LocalHandler func() Handler
 	Concurrency int
 	ClaimBatch  int
 	ApplyBatch  int // zero selects up to 16 if the store supports batching
@@ -252,12 +255,16 @@ func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *app
 	if !ok || w.cfg.Outbox != nil || !store.SupportsContinuation() {
 		store = nil
 	}
+	handler := w.cfg.Handler
+	if store != nil && w.cfg.MaxLocalSteps > 1 && w.cfg.LocalHandler != nil {
+		if local := w.cfg.LocalHandler(); local != nil { handler = local }
+	}
 	for step := 1; ; step++ {
 		if ctx.Err() != nil { return }
 		if step > 1 && !time.Now().Before(job.LeaseUntil) { return }
 		var advance queue.ContinuationStore
 		if step < w.cfg.MaxLocalSteps { advance = store }
-		next := w.processStep(ctx, job, applier, advance, leases)
+		next := w.processStep(ctx, job, applier, advance, leases, handler)
 		if next == nil { return }
 		job = *next
 	}
@@ -270,7 +277,7 @@ func (w *Worker) acceptsKind(kind string) bool {
 	return w.cfg.Kind == kind
 }
 
-func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyBatcher, advance queue.ContinuationStore, leases *leaseManager) (next *queue.Job) {
+func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyBatcher, advance queue.ContinuationStore, leases *leaseManager, handler Handler) (next *queue.Job) {
 	// The lease must survive handler completion and queueing for persistence.
 	// Handler and persistence each have bounded deadlines; renewal failure
 	// cancels both through their common lease context.
@@ -306,7 +313,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	}()
 
 	started := time.Now()
-	transition, runErr := w.cfg.Handler(jobCtx, job)
+	transition, runErr := handler(jobCtx, job)
 	if runErr == nil {
 		runErr = jobCtx.Err()
 	}
