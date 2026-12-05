@@ -322,7 +322,10 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 		dispatch := false
 		switch {
 		case change.Next != "":
-			updates["kind"], updates["payload"] = change.Next, change.Payload
+			updates["kind"] = change.Next
+			if !bytes.Equal(current.Payload, change.Payload) {
+				updates["payload"] = change.Payload
+			}
 			dispatchAt, dispatch = time.Now().UTC(), true
 			updates["ready_at"], updates["fence"] = dispatchAt, gorm.Expr("fence + 1")
 		case change.Wait != nil:
@@ -337,9 +340,13 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 			}
 			dispatchAt, dispatch = readyAt, true
 			updates["ready_at"], updates["fence"] = readyAt, gorm.Expr("fence + 1")
-			updates["wait_key"], updates["wait_until"], updates["payload"] = change.Wait.Key, deadline, change.Payload
+			updates["wait_key"], updates["wait_until"] = change.Wait.Key, deadline
+			if !bytes.Equal(current.Payload, change.Payload) {
+				updates["payload"] = change.Payload
+			}
 		case change.Complete:
 			updates["state"] = "done"
+			updates["payload"] = []byte{}
 			if len(change.Result) > 0 {
 				if err := tx.Table(t.Results).Create(&resultRow{JobID: job.ID, Payload: change.Result}).Error; err != nil {
 					return err

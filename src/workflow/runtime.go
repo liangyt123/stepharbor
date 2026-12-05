@@ -56,10 +56,6 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 		if step == job.Kind {
 			return queue.Transition{}, fmt.Errorf("workflow: job kind %q is outside %q", job.Kind, p.name)
 		}
-		var state S
-		if err := codec.UnmarshalRecord(job.Payload, &state); err != nil {
-			return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
-		}
 		info := StepContext{JobID: job.ID, Subject: job.Subject, Attempt: job.Attempt, WaitKey: job.WaitKey, WaitDeadline: job.WaitUntil}
 		if job.WaitKey != "" {
 			if events == nil {
@@ -82,15 +78,15 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 				return queue.Transition{}, err
 			}
 		}
+		var state S
+		if err := codec.UnmarshalRecord(job.Payload, &state); err != nil {
+			return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
+		}
 		outcome, err := p.Execute(ctx, step, info, state)
 		if err != nil {
 			return queue.Transition{}, err
 		}
-		payload, err := p.encoding.Marshal(outcome.State)
-		if err != nil {
-			return queue.Transition{}, err
-		}
-		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Payload: payload, Effect: outcome.Effect}
+		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect}
 		if outcome.Next != "" {
 			transition.Next = p.Kind(outcome.Next)
 		}
@@ -100,6 +96,12 @@ func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 				return queue.Transition{}, err
 			}
 			transition.Result = result
+		} else {
+			payload, err := p.encoding.Marshal(outcome.State)
+			if err != nil {
+				return queue.Transition{}, err
+			}
+			transition.Payload = payload
 		}
 		return transition, nil
 	}, nil
