@@ -1,0 +1,284 @@
+# StepHarbor 使用指南
+
+应用提供数据源和领域策略。StepHarbor 负责验证工作流、持久化任务状态、管理并发与重试、保护租约以及等待回调。
+
+可运行的示例见 [README](README.md)。
+
+## 1. 定义可读的推荐流程
+
+状态需要能够 JSON 编解码。步骤边、分支和结束条件都集中在一个 `workflow.Spec` 中。
+
+```go
+type State struct {
+	UserID     string
+	Candidates []Person
+	Top        []retrieval.Scored[Person]
+}
+
+type Result struct { People []Person }
+
+plan, err := workflow.Build(workflow.Spec[State, Result]{
+	Name: "people", Version: "v1", Start: "recall",
+	Steps: map[string]workflow.Step[State]{
+		"recall": {Next: []string{"rank"}, Run: recallPeople},
+		"rank":   {Next: []string{"finish"}, Run: rankPeople},
+		"finish": {Run: finish},
+	},
+	Result: func(s State) Result {
+		people := make([]Person, len(s.Top))
+		for i := range s.Top { people[i] = s.Top[i].Value }
+		return Result{People: people}
+	},
+})
+```
+
+同步步骤统一返回 `workflow.Outcome[State]`：用 `workflow.Continue(state)` 沿唯一边前进，用 `workflow.GoTo(state, "step")` 选择已声明的边，用 `workflow.Complete(state)` 结束。分支步骤必须显式选择边。构建会检查步骤名、入口、边和不可达步骤。
+
+`plan.Mermaid()` 可直接生成流程图文本，适合放进设计文档或 PR 描述。
+需要统一 timeout/batch/resource/metrics 的步骤可用 `workflow.OperationStep(...)` 包装 `operation.Operation`；再通过 `lifecycle.Manage(op)` 将它的 processor 纳入服务启动和关闭。
+需要跨持久 job 延续 trace 时，在 `workflow.Spec.Propagator` 注入传播器；框架把 carrier 存入 job，在 worker 领取后恢复上下文。Operation 和 Worker 可注入 provider-neutral tracer，应用可以用 OpenTelemetry adapter 实现这两个接口。
+
+## 2. 构建候选检索策略
+
+`retrieval.Strategy` 把分片分页、资格过滤、打分和 Top-K 合并起来。应用可设置 `PageSize` 和扫描并发；未设置时 page size 默认 100、并发默认 4。扫描全量分片时只在内存中保留前 K 个结果和当前页。
+
+```go
+strategy, err := retrieval.NewStrategy[Query, Person](peopleSource,
+	retrieval.ScanConfig[Query, Person]{
+		PageSize: 100,
+		Eligible: eligible,
+		Score:    score,
+		Better: func(a, b retrieval.Scored[Person]) bool {
+			if a.Score == b.Score { return a.Value.ID < b.Value.ID }
+			return a.Score > b.Score
+		},
+	},
+)
+if err != nil { return err }
+
+top, err := strategy.TopK(ctx, query, 20)
+```
+
+将排序策略接入持久流程时，可用 `retrieval.TopKStep([]string{"finish"}, strategy, 20, queryFromState, saveRanked)` 生成 typed workflow step。步骤名由 `Steps` map 的 key 提供；传入状态到 query 的投影、候选写回函数和下一步名称，避免应用重复写召回/排序胶水代码。
+
+数据源实现 `retrieval.ShardedSource[Query, Person]`，提供分片列表和游标分页。用稳定游标避免重复或漏项；过滤和打分策略由业务提供。分片全量扫描可控制内存和单次查询规模，但总耗时仍取决于分片数和数据量。
+
+## 3. 执行持久化 workflow
+
+`queue.Store` 使用 opaque `queue.Transaction`。框架不要求事务是 `*sql.Tx`；存储适配器可以用 GORM 原生的 `*gorm.DB` 事务。Store 契约要求所有状态推进、重试和失败写入都验证当前 fence。
+
+```go
+store := gormqueue.Store{DB: db, EnableOutbox: true, Tables: queue.TableNames{
+	Jobs: "people_jobs", Events: "people_events", Results: "people_results",
+}}
+if err := store.EnsureTables(ctx); err != nil { return err }
+
+notifier := redisqueue.Notifier{Client: redisClient, Prefix: "people", ConsumerID: workerInstanceID}
+worker, err := plan.NewWorker(store, store, worker.Config{
+	Concurrency: 12,
+	Lease:       30 * time.Second,
+	Timeout:     20 * time.Second,
+	Notifier:    notifier,
+		Outbox:      &queue.OutboxConfig{},
+})
+if err != nil { return err }
+
+err = store.Transact(ctx, func(tx queue.Transaction) error {
+	// 可在此处用 tx.(*gorm.DB) 写入应用请求记录。
+	return plan.Enqueue(ctx, store, tx, jobID, userID, State{UserID: userID}, time.Now())
+})
+if err != nil { return err }
+
+go worker.Run(serviceContext)
+```
+
+工作流 job 和应用请求记录可在同一个事务中提交。`Plan.NewWorker` 用一个 worker 处理流程的所有步骤；每次推进会通过 Store 原子保存新步骤和状态。关闭服务时取消 `serviceContext`，worker 会停止接单并让未完成 lease 由后续恢复。
+
+不需要 Redis 时省略 `EnableOutbox`、`Outbox` 和 notifier，worker 直接轮询 GORM Store。启用 Redis 后，Outbox 与 job transition 同事务写入；Worker 自动运行 Outbox 发布循环，Redis Streams 只唤醒 worker。每个 worker 实例应使用稳定且唯一的 `ConsumerID`，从而各自收到唤醒；worker 仍从持久 Store claim，丢失或裁剪的通知由轮询恢复。通知可能重复，持久状态和 fence token 决定实际执行权。
+
+失败任务可用 `recovery.Manager` 分页查看并显式重放。重放会将状态改回 ready、清零本轮 attempt、增加 replay count 和 fence，并与 Outbox wakeup 原子提交。`recovery.HTTPHandler` 提供可选的失败列表/重放 HTTP 路由，应用注入授权判断：
+
+```go
+recoveryAdmin := recovery.Manager{Store: store, Kind: "people.*", Version: "v1"}
+failed, err := recoveryAdmin.Failed(ctx, "", 100)
+if err != nil { return err }
+if len(failed) > 0 {
+    if err := recoveryAdmin.Replay(ctx, failed[0].ID); err != nil { return err }
+}
+```
+
+### Redis 持久化后端
+
+使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `stepharbor/src/queue/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
+
+Redis Store 的 `Transact` 暂存 `Enqueue` 和 `EmitEvent` 写入，由 Redis 一次校验和提交。包含 `Transition.Effect` 的流程使用 SQL Store 保留同事务业务写入语义。Redis Store 针对单实例，任务和回调默认长期保留。用独立实例配置 AOF、持久卷与 `noeviction` 时，应为任务积累留出内存容量。
+
+SQLite 和 Redis 的运行步骤见 [Durable review](examples/durable-review/README.md)。
+
+## 4. 缓存
+
+`cache` 提供 typed SWR、请求合并、批量回源和 read-through 策略；存储由注入的回调或 `cache/ristretto` 提供。Redis read-through 在 `cache/redis`，可以关闭缓存而保留权威数据源读取。SWR 后台刷新需要随服务生命周期调用 `Run(ctx)`。
+
+业务只依赖 `cache.BatchLoader[Scope, Key, Value]` 的 `GetMany`。生产环境可注入 `ristretto.ScopedLoader`，测试或 mock 环境可注入普通 map 实现；回源始终是显式传入的 `load(ctx, scope, keys)` 回调。
+
+多级缓存由回调逐层组合，`BatchReader` 自己不持有 backend 或锁：
+
+```go
+reader, err := cache.NewScopedReader[int, string, Person](cache.BatchPolicy[cache.ScopedKey[int, string], Person]{
+    Tiers: []cache.BatchTier[cache.ScopedKey[int, string], Person]{localRistretto.Tier(), rediscache.TierWithKey(redisLoader, encodeScopedKey)},
+    Load: loadPeopleFromDB,
+})
+```
+
+读取顺序是 L1 → Redis → 数据源；低层命中会回填前面的层，数据源命中会回填所有层。每层都由 `Lookup`/`Fill` 回调提供，mock 可以直接替换任意一层。需要 SWR 和请求合并时再用 `ScopedLoader`；基础多级读路径不强制带上刷新队列或 singleflight 锁。
+
+`ScopedLoader` 的 stale 命中会立即返回旧值，并由 `Run(ctx)` 异步回源刷新。Ristretto 写入用短时、有数量上限的 shadow 记录跨过异步 admission 窗口；删除用 tombstone 避免旧值复活。Redis loader 可用 `WithInvalidation(stream, nodeID)` 将写入和失效事件一起提交；每个进程运行一个 `rediscache.Invalidator`，通过独立 consumer group 广播失效到本地缓存。`nodeID` 必须是实例唯一标识。事件流有长度上限，缓存仍需 TTL 作为失效丢失时的最终边界，不能承担权威数据正确性。
+
+```go
+loader := ristrettostore.NewScopedLoader(30*time.Second, loadPeople,
+    ristrettostore.Config[ristrettostore.ScopedKey[string, string], Person]{
+        Key: encodePersonKey, Cost: func(Person) int64 { return 1 },
+        HardTTL: 5*time.Minute, MaxCost: 100_000,
+        NumCounters: 1_000_000, BufferItems: 64,
+    },
+)
+if err != nil { return err }
+go loader.Run(serviceContext)
+defer loader.Close()
+```
+
+## 5. 外部回调
+
+把 `workflow.Step.Async` 用于需要等待外部事件的步骤。回调入口先完成鉴权，再在应用事务中调用 `queue.Events.EmitEvent`。事件写入和 job 唤醒由同一适配器保证原子性；重复相同事件应幂等，冲突或超时事件应返回错误。
+
+```go
+{
+	Name: "review", Next: []string{"rank"},
+	Async: &workflow.Async[State]{
+		Start: func(ctx context.Context, step workflow.StepContext, state State, key string) error {
+			// 将 key 作为外部请求的幂等键。
+			return submitReview(ctx, state, key)
+		},
+		OnEvent: func(ctx context.Context, step workflow.StepContext, state State, event []byte) (workflow.Outcome[State], error) {
+			return workflow.GoTo(applyReview(state, event), "rank"), nil
+		},
+		OnTimeout: func(ctx context.Context, step workflow.StepContext, state State) (workflow.Outcome[State], error) {
+			return workflow.Complete(markReviewExpired(state)), nil
+		},
+		Timeout: 5 * time.Minute,
+	},
+}
+```
+
+## 6. Engine、Operation 与生命周期
+
+`engine.Engine` 是统一装配入口：共享 Scheduler resources，注册 Workflow worker、Operation 和后台服务；Engine 负责启动、join 和逆序清理。Workflow 步骤可以通过 `OperationStep` 复用短任务的 batch/timeout/resource/metrics 策略：
+
+```go
+runtimeEngine := engine.New(engine.Config{Resources: scheduler.ResourceConfig{
+    CPUSlots: 12, NetworkSlots: 32, DatabaseSlots: 8, LiveSlots: 44,
+}})
+stageMetrics := &metrics.Duration{}
+op, err := operation.New(operation.Config[Input, Output]{
+    Name: "understand", Timeout: 5 * time.Second,
+    Batch: &batchConfig,
+    Handle: handleOne,
+    HandleMany: handleBatch,
+    Resource: operation.NetworkPolicy(runtimeEngine.Resources(), modelLanes, "understand"),
+    Observe: metrics.ObserveOperation(stageMetrics),
+})
+if err != nil { return err }
+
+plan, err := workflow.Build(workflow.Spec[State, Result]{
+    Name: "postmatch", Version: "v1", Start: "understand",
+	Steps: map[string]workflow.Step[State]{
+		"understand": workflow.OperationStep([]string{"finish"}, op, inputFromState, applyResult),
+		"finish":     {Run: finish},
+    },
+    Result: resultFromState,
+})
+if err != nil { return err }
+
+if err := runtimeEngine.Use(
+    engine.WithOperation("understand", op),
+    engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{
+        Concurrency: 12, ClaimBatch: 12, Lease: 30 * time.Second, Timeout: 20 * time.Second,
+        Recovery: recovery.Policy{MaxAttempts: 5, BaseDelay: time.Second, MaxDelay: time.Minute},
+        Observe: metrics.ObserveWorker(workerMetrics), Tracer: tracer,
+    }),
+    engine.WithService("cache-refresh", loader.Run, loader.Close),
+); err != nil { return err }
+return runtimeEngine.Run(serviceContext)
+```
+
+不需要批处理时省略 `Batch` 和 `HandleMany`。内存敏感的操作可注入 `resource.Budget` 和 `MemorySize` 估算值；预算是准入控制，不是 Go 堆硬限制。`WithWorkflow` 自动使用 Engine 共享的 Resource coordinator；Provider lane 可通过 `operation.NetworkPolicy` 注入 Operation。无需手动启停 worker、SWR refresh loop 或关闭顺序。
+
+`worker.Config.ClaimBatch` 控制每次从 durable Store 领取的上限，缺省为 `Concurrency`。Worker 在共享资源准入后批量 claim，并并发执行这批 job；不配置共享 Resources 时仍受 `Concurrency` 限制。`Engine.NewJSONClient` 创建共享 network slots 的通用 JSON POST 客户端，并在 Engine 关闭时回收空闲连接：
+
+```go
+modelClient, err := runtimeEngine.NewJSONClient(httpkit.JSONConfig{
+    BaseURL: "https://model.example/v1", Timeout: 3 * time.Second,
+    MaxResponseBytes: 1 << 20,
+})
+if err != nil { return err }
+modelOp, err := httpkit.JSONOperation[ModelInput, ModelOutput](
+    modelClient, "understand-model", "/understand", 3*time.Second, nil,
+)
+if err != nil { return err }
+// 在流程中使用 workflow.OperationStep，并通过 engine.WithOperation 注册 modelOp。
+```
+
+因此 HTTP 请求本身也走 `Engine → Operation → Workflow` 的框架执行路径，统一受 Operation timeout/观测和 Engine network slots 管理；应用只提供 endpoint、输入输出类型及状态映射。
+
+## 7. 并发、批处理与观测
+
+通用 `batch` 可合并高频同类请求，`scheduler.Lanes` 可按模型供应商或租户限制并发并响应限流冷却；这些策略由应用按资源边界注入，不与 queue claim 耦合。`worker.Config.Observe` 能把每次步骤执行耗时和错误交给指标层：
+
+```go
+stageMetrics := &metrics.Duration{}
+worker, err := plan.NewWorker(store, store, worker.Config{
+    Concurrency: 12,
+    Observe: metrics.ObserveWorker(stageMetrics),
+})
+```
+
+`matching` 提供召回、粗排与精排组合；`rank` 提供无反射 Top-K；`codec` 提供 embedding 向量二进制编解码。HTTP/Gin、pprof diagnostics 是可选边界包，不是 queue/workflow 的依赖。
+
+## 包职责
+
+- `engine`：装配 worker、Operation 和后台服务，共享调度资源并管理进程生命周期。
+- `batch`：合并请求并控制批量处理的容量与窗口。
+- `scheduler`：控制并发准入、任务槽位和供应商或租户隔离。
+- `operation`：绑定类型化处理函数与超时、批处理和观测策略。
+- `lifecycle`：管理服务启动、退出等待和清理。
+- `resource`：按预计内存用量为任务分配预算。
+- `recovery`：定义重试与退避，查询和重放失败任务。
+- `cache`：typed SWR、请求合并、read-through 和 Redis/Ristretto 适配器。
+- `matching`、`retrieval`、`rank`：分别负责编排检索与重排、分页扫描与粗筛、通用 Top-K。
+- `codec`：模型向量的紧凑二进制编码。
+- `workflow`：typed 流程图、步骤结果和异步等待定义。
+- `worker`：有界 worker、handler timeout、lease 续期和失败策略。
+- `queue`：持久化契约、任务模型和原子 transition。
+- `queue/gorm`：基于 GORM 的 SQL 持久化适配器。
+- `queue/redis`：单实例 Redis 持久化适配器，以及可独立使用的 Streams 唤醒器。
+- `metrics`、`tracing`、`diagnostics`：指标导出、trace carrier/span adapter、资源快照和独立 pprof listener。
+- `httpkit`：可选 HTTP/Gin 边界、请求解码和服务生命周期。
+
+框架源码位于 `src/`，例如 `stepharbor/src/workflow`。可运行应用位于 `examples/`。
+
+
+## 验证
+
+在仓库根目录运行 `go test ./...`。启用 CGO 时，持久化契约测试会自动运行 SQLite。给测试库设置下列环境变量后，同一套测试也会验证 PostgreSQL、MySQL 和单实例 Redis，并在有 Redis 时验证 SQL outbox 的 Streams 通知。
+
+| 环境变量 | 值 |
+| --- | --- |
+| `STEPHARBOR_POSTGRES_TEST_DSN` | PostgreSQL 测试库 DSN |
+| `STEPHARBOR_MYSQL_TEST_DSN` | MySQL 测试库 DSN，包含 `parseTime=true` |
+| `STEPHARBOR_REDIS_TEST_ADDR` | Redis 测试实例的 `host:port` |
+
+```sh
+go test -shuffle=on -count=5 ./...
+go test -race ./...
+go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
+```

@@ -1,0 +1,119 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"stepharbor/src/queue"
+	"stepharbor/src/worker"
+)
+
+func (p *Plan[S, R]) Kind(step string) string { return p.name + "." + step }
+
+// Enqueue adds a workflow's initial checkpoint inside the adapter's
+// transaction. The application may write its request row in the same callback.
+func (p *Plan[S, R]) Enqueue(ctx context.Context, store queue.Store, tx queue.Transaction, id, subject string, state S, readyAt time.Time) error {
+	if store == nil || tx == nil || id == "" || subject == "" || readyAt.IsZero() {
+		return errors.New("workflow: store, transaction, id, subject, and ready time are required")
+	}
+	payload, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	job := queue.Job{ID: id, Kind: p.Kind(p.start), Version: p.version, Subject: subject, Payload: payload, ReadyAt: readyAt}
+	if p.propagator != nil {
+		carrier := p.propagator.Inject(ctx)
+		job.TraceParent, job.TraceState = carrier.TraceParent, carrier.TraceState
+	}
+	return store.Enqueue(ctx, tx, job)
+}
+
+func (p *Plan[S, R]) LoadResult(ctx context.Context, store queue.ResultReader, jobID string) (R, error) {
+	var result R
+	if store == nil {
+		return result, errors.New("workflow: result reader is required")
+	}
+	return result, store.LoadResult(ctx, jobID, &result)
+}
+
+// Handler adapts the typed graph to the generic durable worker. Async plans
+// require a durable event inbox from the same store transaction domain.
+func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
+	needsEvents := false
+	for _, step := range p.steps {
+		needsEvents = needsEvents || step.Async != nil
+	}
+	if needsEvents && events == nil {
+		return nil, errors.New("workflow: async steps require an event store")
+	}
+	return func(ctx context.Context, job queue.Job) (queue.Transition, error) {
+		step := strings.TrimPrefix(job.Kind, p.name+".")
+		if step == job.Kind {
+			return queue.Transition{}, fmt.Errorf("workflow: job kind %q is outside %q", job.Kind, p.name)
+		}
+		var state S
+		if err := json.Unmarshal(job.Payload, &state); err != nil {
+			return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
+		}
+		info := StepContext{JobID: job.ID, Subject: job.Subject, Attempt: job.Attempt, WaitKey: job.WaitKey, WaitDeadline: job.WaitUntil}
+		if job.WaitKey != "" {
+			if events == nil {
+				return queue.Transition{}, errors.New("workflow: waiting job requires an event store")
+			}
+			readEvent := events.Event
+			deadlineEvents, usesStoreClock := events.(queue.DeadlineEvents)
+			if usesStoreClock {
+				readEvent = deadlineEvents.EventWithDeadline
+			}
+			event, err := readEvent(ctx, job.ID, job.WaitKey, job.WaitUntil)
+			switch {
+			case err == nil:
+				info.Event, info.HasEvent = event, true
+			case errors.Is(err, queue.ErrEventExpired), !usesStoreClock && errors.Is(err, queue.ErrEventPending) && !time.Now().Before(job.WaitUntil):
+				info.TimedOut = true
+			case errors.Is(err, queue.ErrEventPending):
+				return queue.Transition{Wait: &queue.Wait{Key: job.WaitKey, Deadline: job.WaitUntil}, Payload: job.Payload}, nil
+			default:
+				return queue.Transition{}, err
+			}
+		}
+		outcome, err := p.Execute(ctx, step, info, state)
+		if err != nil {
+			return queue.Transition{}, err
+		}
+		payload, err := json.Marshal(outcome.State)
+		if err != nil {
+			return queue.Transition{}, err
+		}
+		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Payload: payload, Effect: outcome.Effect}
+		if outcome.Next != "" {
+			transition.Next = p.Kind(outcome.Next)
+		}
+		if outcome.Complete {
+			result, err := json.Marshal(p.result(outcome.State))
+			if err != nil {
+				return queue.Transition{}, err
+			}
+			transition.Result = result
+		}
+		return transition, nil
+	}, nil
+}
+
+// NewWorker connects one validated workflow graph to a durable store. All
+// declared steps share the worker's configured concurrency and lease policy.
+func (p *Plan[S, R]) NewWorker(store queue.Store, events queue.Events, config worker.Config) (*worker.Worker, error) {
+	handler, err := p.Handler(events)
+	if err != nil {
+		return nil, err
+	}
+	config.Store, config.Kind, config.Version, config.Handler = store, p.name+".*", p.version, handler
+	if p.propagator != nil {
+		config.Propagator = p.propagator
+	}
+	return worker.New(config)
+}

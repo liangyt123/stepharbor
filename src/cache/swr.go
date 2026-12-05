@@ -1,0 +1,373 @@
+package cache
+
+import (
+	"context"
+	"errors"
+	"math/rand"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type State uint8
+
+const (
+	Miss State = iota
+	Fresh
+	Stale
+)
+
+// Policy defines the soft refresh boundary and the hard expiration boundary.
+type Policy struct {
+	SoftTTL time.Duration
+	HardTTL time.Duration
+}
+
+func (p Policy) State(age time.Duration) State {
+	if age < 0 || age >= p.HardTTL {
+		return Miss
+	}
+	if age < p.SoftTTL {
+		return Fresh
+	}
+	return Stale
+}
+
+type Entry[V any] struct {
+	Value  V
+	Loaded time.Time
+}
+
+type Event uint8
+
+const (
+	HitFresh Event = iota
+	HitStale
+	HitMiss
+	RefreshDropped
+	LoadError
+	RefreshSampledOut
+)
+
+var ErrRefreshUnavailable = errors.New("cache refresh queue unavailable")
+
+// Options delegates storage and batch loading to the caller. Lookup and
+// Store must support concurrent access. Store should use the same HardTTL
+// as Policy and may reject entries without failing the current load.
+// Load must return an entry for every requested key (including negatives).
+type Options[K comparable, V any] struct {
+	Policy           Policy
+	RefreshBuffer    int // bounded number of queued refresh keys
+	RefreshTimeout   time.Duration
+	RefreshWorkers   int
+	RefreshBatchSize int
+	RefreshBatchWait time.Duration
+	RefreshRate      float64
+	// RefreshGroup keeps keys from different logical loaders in separate batches.
+	// Empty groups are treated as one shared batch.
+	RefreshGroup func(K) string
+	Lookup       func(K) (Entry[V], bool)
+	Load         func(context.Context, []K) (map[K]V, error)
+	Store        func([]K, map[K]V, time.Time)
+	Observe      func(Event)
+}
+
+// SWR shares loads for overlapping key sets, serves soft-stale entries,
+// and batches hard misses. Storage eviction and value ownership remain
+// explicit caller policies. Values should be treated as immutable.
+type SWR[K comparable, V any] struct {
+	options Options[K, V]
+	flights Group[K, V]
+	refresh chan refreshTask[K, V]
+	mu      sync.Mutex
+	stopped bool
+	runOnce sync.Once
+	workers sync.WaitGroup
+	counts  [6]atomic.Int64
+	loads   atomic.Int64
+}
+
+type refreshTask[K comparable, V any] struct {
+	flight *Flight[K, V]
+	group  string
+}
+
+func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
+	if options.Policy.SoftTTL <= 0 || options.Policy.HardTTL < options.Policy.SoftTTL ||
+		options.RefreshBuffer < 1 || options.RefreshTimeout <= 0 || options.Lookup == nil ||
+		options.Load == nil || options.Store == nil {
+		panic("cache: invalid SWR options")
+	}
+	if options.RefreshWorkers <= 0 {
+		options.RefreshWorkers = 4
+	}
+	if options.RefreshBatchSize <= 0 {
+		options.RefreshBatchSize = 50
+	}
+	if options.RefreshBatchWait < 0 {
+		panic("cache: negative SWR batch wait")
+	}
+	if options.RefreshBatchWait == 0 {
+		options.RefreshBatchWait = 10 * time.Millisecond
+	}
+	if options.RefreshRate == 0 {
+		options.RefreshRate = 1
+	}
+	if options.RefreshRate < 0 || options.RefreshRate > 1 {
+		panic("cache: invalid SWR refresh rate")
+	}
+	return &SWR[K, V]{options: options, refresh: make(chan refreshTask[K, V], options.RefreshBuffer)}
+}
+
+func (c *SWR[K, V]) observe(event Event) {
+	c.counts[event].Add(1)
+	if c.options.Observe != nil {
+		c.options.Observe(event)
+	}
+}
+
+// Get returns a single key using the same policy as GetMany.
+func (c *SWR[K, V]) Get(ctx context.Context, key K) (V, error) {
+	if err := ctx.Err(); err != nil {
+		var zero V
+		return zero, err
+	}
+	// Keep the common single-key fresh hit out of Fetch's batch machinery:
+	// no dedup map, flight slices, or callback are needed for this case.
+	if entry, ok := c.options.Lookup(key); ok && c.options.Policy.State(time.Since(entry.Loaded)) == Fresh {
+		c.observe(HitFresh)
+		return entry.Value, nil
+	}
+	var value V
+	err := c.Fetch(ctx, []K{key}, func(_ K, v V) { value = v })
+	return value, err
+}
+
+// GetMany deduplicates keys and returns results keyed by the original keys.
+func (c *SWR[K, V]) GetMany(ctx context.Context, keys []K) (map[K]V, error) {
+	result := make(map[K]V, len(keys))
+	if err := c.Fetch(ctx, keys, func(k K, v V) { result[k] = v }); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// Fetch delivers each unique key at most once, on the calling goroutine.
+// It avoids an intermediate result map when adapting an existing caller.
+// A callback may receive partial results before an error; discard them if
+// the domain operation requires an all-or-nothing result.
+func (c *SWR[K, V]) Fetch(ctx context.Context, keys []K, consume func(K, V)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	seen := make(map[K]bool, len(keys))
+	var leaders, waiting, stale []*Flight[K, V]
+	for _, key := range keys {
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		entry, ok := c.options.Lookup(key)
+		state := Miss
+		if ok {
+			state = c.options.Policy.State(time.Since(entry.Loaded))
+		}
+		switch state {
+		case Fresh:
+			c.observe(HitFresh)
+			consume(key, entry.Value)
+		case Stale:
+			c.observe(HitStale)
+			consume(key, entry.Value)
+			if c.options.RefreshRate < 1 && rand.Float64() >= c.options.RefreshRate {
+				c.observe(RefreshSampledOut)
+				continue
+			}
+			if f, owned := c.flights.Claim(key); owned {
+				// A preceding load may have completed between lookup and Claim.
+				if latest, found := c.options.Lookup(key); found && c.options.Policy.State(time.Since(latest.Loaded)) == Fresh {
+					c.flights.Complete(f, latest.Value, nil)
+				} else {
+					stale = append(stale, f)
+				}
+			}
+		default:
+			c.observe(HitMiss)
+			f, owned := c.flights.Claim(key)
+			waiting = append(waiting, f)
+			if owned {
+				// Recheck after acquiring ownership to avoid a duplicate load
+				// if a previous flight finished since the initial lookup.
+				if latest, found := c.options.Lookup(key); found && c.options.Policy.State(time.Since(latest.Loaded)) == Fresh {
+					c.flights.Complete(f, latest.Value, nil)
+				} else {
+					leaders = append(leaders, f)
+				}
+			}
+		}
+	}
+	if len(stale) > 0 {
+		c.offer(stale)
+	}
+	// Complete owned loads before waiting on other flights. Overlapping
+	// batches cannot create a circular wait.
+	c.fill(ctx, leaders)
+	for _, f := range waiting {
+		value, err := f.Wait(ctx)
+		if err != nil {
+			return err
+		}
+		consume(f.Key(), value)
+	}
+	return ctx.Err()
+}
+
+func (c *SWR[K, V]) reject(flights []*Flight[K, V], err error) {
+	var zero V
+	for _, f := range flights {
+		c.flights.Complete(f, zero, err)
+	}
+}
+
+func (c *SWR[K, V]) offer(flights []*Flight[K, V]) {
+	var rejected []*Flight[K, V]
+	c.mu.Lock()
+	for _, f := range flights {
+		group := ""
+		if c.options.RefreshGroup != nil {
+			group = c.options.RefreshGroup(f.Key())
+		}
+		if c.stopped {
+			rejected = append(rejected, f)
+			continue
+		}
+		select {
+		case c.refresh <- refreshTask[K, V]{flight: f, group: group}:
+		default:
+			rejected = append(rejected, f)
+		}
+	}
+	c.mu.Unlock()
+	for _, f := range rejected {
+		c.observe(RefreshDropped)
+		c.reject([]*Flight[K, V]{f}, ErrRefreshUnavailable)
+	}
+}
+
+func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V]) {
+	if len(flights) == 0 {
+		return
+	}
+	keys := make([]K, len(flights))
+	for i, f := range flights {
+		keys[i] = f.Key()
+	}
+	c.loads.Add(1)
+	data, err := c.options.Load(ctx, keys)
+	if err == nil {
+		for _, key := range keys {
+			if _, ok := data[key]; !ok {
+				err = errors.New("cache loader omitted requested key")
+				break
+			}
+		}
+	}
+	if err != nil {
+		c.observe(LoadError)
+		c.reject(flights, err)
+		return
+	}
+	c.options.Store(keys, data, time.Now())
+	for _, f := range flights {
+		c.flights.Complete(f, data[f.Key()], nil)
+	}
+}
+
+// Run owns the bounded background refresh queue. Call once with the
+// service context. Cancellation releases queued flights and stops future
+// refresh admission. Callers may still perform synchronous hard loads.
+func (c *SWR[K, V]) Run(ctx context.Context) {
+	c.runOnce.Do(func() {
+		for i := 0; i < c.options.RefreshWorkers; i++ {
+			c.workers.Add(1)
+			go c.refreshWorker(ctx)
+		}
+	})
+	<-ctx.Done()
+	c.mu.Lock()
+	c.stopped = true
+	c.mu.Unlock()
+	c.workers.Wait()
+	for {
+		select {
+		case task := <-c.refresh:
+			c.reject([]*Flight[K, V]{task.flight}, ctx.Err())
+		default:
+			return
+		}
+	}
+}
+
+func (c *SWR[K, V]) refreshWorker(ctx context.Context) {
+	defer c.workers.Done()
+	var pending *refreshTask[K, V]
+	for {
+		var first refreshTask[K, V]
+		if pending != nil {
+			first = *pending
+			pending = nil
+		} else {
+			select {
+			case <-ctx.Done():
+				return
+			case first = <-c.refresh:
+			}
+		}
+		batch := []*Flight[K, V]{first.flight}
+		timer := time.NewTimer(c.options.RefreshBatchWait)
+	collect:
+		for len(batch) < c.options.RefreshBatchSize {
+			select {
+			case <-ctx.Done():
+				break collect
+			case task := <-c.refresh:
+				if task.group != first.group {
+					pending = &task
+					break collect
+				}
+				batch = append(batch, task.flight)
+			case <-timer.C:
+				break collect
+			}
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		op, cancel := context.WithTimeout(ctx, c.options.RefreshTimeout)
+		c.fill(op, batch)
+		cancel()
+	}
+}
+
+// SWRStats is a read-only snapshot of the cache's execution counters.
+type SWRStats struct {
+	Fresh, Stale, Miss, RefreshDropped, RefreshSampledOut, LoadErrors, Loads int64
+}
+
+func (c *SWR[K, V]) Stats() SWRStats {
+	if c == nil {
+		return SWRStats{}
+	}
+	return SWRStats{
+		Fresh:             c.counts[HitFresh].Load(),
+		Stale:             c.counts[HitStale].Load(),
+		Miss:              c.counts[HitMiss].Load(),
+		RefreshDropped:    c.counts[RefreshDropped].Load(),
+		RefreshSampledOut: c.counts[RefreshSampledOut].Load(),
+		LoadErrors:        c.counts[LoadError].Load(),
+		Loads:             c.loads.Load(),
+	}
+}

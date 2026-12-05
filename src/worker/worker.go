@@ -1,0 +1,239 @@
+// Package worker runs durable queue handlers with bounded workers and leases.
+package worker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"stepharbor/src/queue"
+	"stepharbor/src/recovery"
+	"stepharbor/src/scheduler"
+	"stepharbor/src/tracing"
+)
+
+type Handler func(context.Context, queue.Job) (queue.Transition, error)
+
+type Observation struct {
+	Kind     string
+	Duration time.Duration
+	Err      error
+}
+
+type Config struct {
+	Store       queue.Store
+	Resources   *scheduler.Resources
+	Notifier    queue.Notifier
+	Outbox      *queue.OutboxConfig
+	Kind        string
+	Version     string
+	Handler     Handler
+	Concurrency int
+	ClaimBatch  int
+	Lease       time.Duration
+	Timeout     time.Duration
+	Poll        time.Duration
+	Recovery    recovery.Policy
+	Tracer      tracing.Tracer
+	Propagator  tracing.Propagator
+	OnError     func(error)
+	Observe     func(Observation)
+}
+
+type Worker struct{ cfg Config }
+
+// New creates a worker that claims and executes durable jobs.
+func New(cfg Config) (*Worker, error) {
+	if cfg.Store == nil || cfg.Kind == "" || cfg.Version == "" || cfg.Handler == nil {
+		return nil, errors.New("worker: store, kind, version, and handler are required")
+	}
+	if status, ok := cfg.Store.(queue.OutboxStatus); ok && status.OutboxEnabled() && cfg.Outbox == nil {
+		return nil, errors.New("worker: enabled store outbox requires an outbox config")
+	}
+	if cfg.Outbox != nil {
+		if cfg.Notifier == nil {
+			return nil, errors.New("worker: outbox requires a notifier")
+		}
+		if _, ok := cfg.Store.(queue.OutboxStore); !ok {
+			return nil, errors.New("worker: store does not support outbox")
+		}
+		if status, ok := cfg.Store.(queue.OutboxStatus); ok && !status.OutboxEnabled() {
+			return nil, errors.New("worker: store outbox is disabled")
+		}
+	}
+	if cfg.Concurrency == 0 {
+		cfg.Concurrency = 1
+	}
+	if cfg.ClaimBatch == 0 {
+		cfg.ClaimBatch = cfg.Concurrency
+	}
+	if cfg.Lease == 0 {
+		cfg.Lease = 30 * time.Second
+	}
+	if cfg.Timeout == 0 {
+		cfg.Timeout = 20 * time.Second
+	}
+	if cfg.Poll == 0 {
+		cfg.Poll = 100 * time.Millisecond
+	}
+	cfg.Recovery = cfg.Recovery.Normalized()
+	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.ClaimBatch < 1 || cfg.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
+		return nil, errors.New("worker: invalid worker limits")
+	}
+	return &Worker{cfg: cfg}, nil
+}
+
+// Run starts the configured worker loops and returns after cancellation and
+// all currently executing handlers have stopped.
+func (w *Worker) Run(ctx context.Context) {
+	var workers sync.WaitGroup
+	if w.cfg.Outbox != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			store := w.cfg.Store.(queue.OutboxStore)
+			if err := queue.RunOutbox(ctx, store, w.cfg.Notifier, *w.cfg.Outbox); err != nil && ctx.Err() == nil {
+				w.report(fmt.Errorf("worker: outbox: %w", err))
+			}
+		}()
+	}
+	w.loop(ctx)
+	workers.Wait()
+}
+
+func (w *Worker) loop(ctx context.Context) {
+	for ctx.Err() == nil {
+		var jobs []queue.Job
+		var err error
+		if w.cfg.Resources != nil {
+			jobs, err = scheduler.ClaimReserved(ctx, w.cfg.Resources, w.cfg.ClaimBatch, func(limit func() int) ([]queue.Job, error) {
+				return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, limit(), w.cfg.Lease)
+			})
+		} else {
+			jobs, err = w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, w.cfg.ClaimBatch, w.cfg.Lease)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if !errors.Is(err, queue.ErrNoJobs) {
+				w.report(fmt.Errorf("worker: claim: %w", err))
+			}
+			if !pause(ctx, w.cfg.Poll) {
+				return
+			}
+			continue
+		}
+		if len(jobs) == 0 {
+			if w.cfg.Notifier != nil {
+				if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, w.cfg.Poll); err != nil && ctx.Err() == nil {
+					w.report(fmt.Errorf("worker: wait for notification: %w", err))
+					if !pause(ctx, w.cfg.Poll) {
+						return
+					}
+				}
+			} else if !pause(ctx, w.cfg.Poll) {
+				return
+			}
+			continue
+		}
+		scheduler.ParallelEach(ctx, jobs, w.cfg.Concurrency, func(jobCtx context.Context, job queue.Job) {
+			if w.cfg.Resources != nil {
+				w.cfg.Resources.RunReserved(jobCtx, func(scoped context.Context) { w.process(scoped, job) })
+			} else {
+				w.process(jobCtx, job)
+			}
+		})
+	}
+}
+
+func (w *Worker) process(ctx context.Context, job queue.Job) {
+	jobCtx, cancel := context.WithTimeout(ctx, w.cfg.Timeout)
+	defer cancel()
+	if w.cfg.Propagator != nil {
+		jobCtx = w.cfg.Propagator.Extract(jobCtx, tracing.Carrier{TraceParent: job.TraceParent, TraceState: job.TraceState})
+	}
+	jobCtx, endSpan := tracing.Start(jobCtx, w.cfg.Tracer, "workflow/"+job.Kind)
+	renewStop := make(chan struct{})
+	renewDone := make(chan error, 1)
+	go w.renew(jobCtx, cancel, job, renewStop, renewDone)
+
+	started := time.Now()
+	transition, runErr := w.cfg.Handler(jobCtx, job)
+	endSpan(runErr)
+	close(renewStop)
+	renewErr := <-renewDone
+	if ctx.Err() != nil {
+		return
+	} // Leave the lease for recovery on shutdown.
+	if renewErr != nil {
+		w.report(fmt.Errorf("worker: renew job %s: %w", job.ID, renewErr))
+		return
+	}
+	if runErr == nil {
+		runErr = transition.Validate()
+	}
+	if w.cfg.Observe != nil {
+		w.cfg.Observe(Observation{Kind: job.Kind, Duration: time.Since(started), Err: runErr})
+	}
+	if runErr != nil {
+		decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
+		var err error
+		if decision.Fail {
+			err = w.cfg.Store.Fail(ctx, job, runErr)
+		} else {
+			err = w.cfg.Store.Retry(ctx, job, decision.RetryAt, runErr)
+		}
+		if err != nil {
+			w.report(fmt.Errorf("worker: persist job %s failure: %w", job.ID, err))
+		}
+		return
+	}
+	if err := w.cfg.Store.Apply(ctx, job, transition); err != nil {
+		w.report(fmt.Errorf("worker: apply job %s transition: %w", job.ID, err))
+	}
+}
+
+func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job queue.Job, stop <-chan struct{}, done chan<- error) {
+	interval := w.cfg.Lease / 3
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			done <- nil
+			return
+		case <-ctx.Done():
+			done <- nil
+			return
+		case <-ticker.C:
+			renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interval)
+			err := w.cfg.Store.Renew(renewCtx, job, w.cfg.Lease)
+			cancel()
+			if err != nil {
+				cancelJob()
+				done <- err
+				return
+			}
+		}
+	}
+}
+
+func (w *Worker) report(err error) {
+	if w.cfg.OnError != nil {
+		w.cfg.OnError(err)
+	}
+}
+
+func pause(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}

@@ -1,0 +1,79 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"stepharbor/src/queue"
+)
+
+type pendingEvents struct{}
+
+func (pendingEvents) Event(context.Context, string, string, time.Time) ([]byte, error) {
+	return nil, queue.ErrEventPending
+}
+
+func (pendingEvents) EmitEvent(context.Context, queue.Transaction, string, string, []byte) error {
+	return nil
+}
+
+type deadlineEvents struct {
+	pendingEvents
+	err error
+}
+
+func (e deadlineEvents) EventWithDeadline(context.Context, string, string, time.Time) ([]byte, error) {
+	return nil, e.err
+}
+
+func TestHandlerUsesStoreClockForCallbackExpiry(t *testing.T) {
+	plan, err := Build(Spec[string, string]{
+		Name: "demo", Version: "1", Start: "review",
+		Steps: map[string]Step[string]{
+			"review": {Async: &Async[string]{
+				Start: func(context.Context, StepContext, string, string) error { return nil },
+				OnEvent: func(context.Context, StepContext, string, []byte) (Outcome[string], error) {
+					return Outcome[string]{}, fmt.Errorf("unexpected event")
+				},
+				OnTimeout: func(context.Context, StepContext, string) (Outcome[string], error) {
+					return Complete("timed out"), nil
+				},
+				Timeout: time.Minute,
+			}},
+		},
+		Result: func(state string) string { return state },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, tc := range []struct {
+		name     string
+		events   queue.Events
+		deadline time.Time
+		complete bool
+	}{
+		{"store pending despite worker clock", deadlineEvents{err: queue.ErrEventPending}, now.Add(-time.Hour), false},
+		{"store expired despite worker clock", deadlineEvents{err: queue.ErrEventExpired}, now.Add(time.Hour), true},
+		{"legacy events use worker clock", pendingEvents{}, now.Add(-time.Hour), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, err := plan.Handler(tc.events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := handler(context.Background(), queue.Job{
+				ID: "job", Kind: "demo.review", Payload: []byte(`"pending"`),
+				WaitKey: "approval", WaitUntil: tc.deadline,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Complete != tc.complete || (out.Wait != nil) == tc.complete {
+				t.Fatalf("unexpected transition: %+v", out)
+			}
+		})
+	}
+}

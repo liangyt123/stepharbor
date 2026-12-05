@@ -1,0 +1,344 @@
+package redis
+
+import (
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/redis/go-redis/v9"
+
+	"stepharbor/src/queue"
+)
+
+var (
+	ErrInvalidKeyType    = errors.New("queue redis: unexpected key type")
+	ErrJobExists         = errors.New("queue redis: job already exists")
+	ErrJobMissing        = errors.New("queue redis: job does not exist")
+	ErrJobNotFailed      = errors.New("queue redis: job is not failed")
+	ErrResultMissing     = errors.New("queue redis: result does not exist")
+	ErrEventConflict     = errors.New("queue redis: callback payload conflicts with the stored event")
+	ErrEventClosed       = errors.New("queue redis: job no longer accepts callbacks")
+	ErrEventLate         = errors.New("queue redis: callback deadline passed")
+	ErrUnsupportedEffect = errors.New("queue redis: transactional application effects are unsupported")
+)
+
+//go:embed store.lua
+var storeLua string
+
+var storeScript = redis.NewScript(storeLua)
+
+// Store persists workflow state and its callback inbox on a standalone Redis
+// server. Use a distinct Prefix for each independent queue and configure Redis
+// disk persistence and noeviction. Transact stages Enqueue and EmitEvent calls;
+// application database writes and Transition.Effect are outside this adapter.
+type Store struct {
+	Client *redis.Client
+	Prefix string
+}
+
+var (
+	_ queue.Store          = Store{}
+	_ queue.DeadlineEvents = Store{}
+	_ queue.Events         = Store{}
+	_ queue.ResultReader   = Store{}
+	_ queue.RecoveryStore  = Store{}
+)
+
+type record struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Version     string `json:"version"`
+	Subject     string `json:"subject"`
+	TraceParent string `json:"trace_parent,omitempty"`
+	TraceState  string `json:"trace_state,omitempty"`
+	Payload     []byte `json:"payload"`
+	State       string `json:"state"`
+	ReadyAt     int64  `json:"ready_at"`
+	LeaseUntil  int64  `json:"lease_until,omitempty"`
+	WaitUntil   int64  `json:"wait_until,omitempty"`
+	WaitKey     string `json:"wait_key,omitempty"`
+	Attempt     int    `json:"attempt"`
+	ReplayCount int    `json:"replay_count"`
+	Fence       uint64 `json:"fence"`
+}
+
+func (r record) job() queue.Job {
+	job := queue.Job{
+		ID: r.ID, Kind: r.Kind, Version: r.Version, Subject: r.Subject,
+		TraceParent: r.TraceParent, TraceState: r.TraceState, Payload: r.Payload,
+		Attempt: r.Attempt, ReplayCount: r.ReplayCount, Fence: r.Fence,
+		ReadyAt: time.UnixMilli(r.ReadyAt).UTC(), WaitKey: r.WaitKey,
+	}
+	if r.LeaseUntil != 0 {
+		job.LeaseUntil = time.UnixMilli(r.LeaseUntil).UTC()
+	}
+	if r.WaitKey != "" {
+		job.WaitUntil = time.UnixMilli(r.WaitUntil).UTC()
+	}
+	return job
+}
+
+type request struct {
+	ClaimID  string  `json:"claim_id,omitempty"`
+	ID       string  `json:"id,omitempty"`
+	Job      *record `json:"job,omitempty"`
+	Kind     string  `json:"kind,omitempty"`
+	Version  string  `json:"version,omitempty"`
+	Limit    int     `json:"limit,omitempty"`
+	After    string  `json:"after"`
+	Fence    uint64  `json:"fence,omitempty"`
+	Lease    int64   `json:"lease,omitempty"`
+	Next     string  `json:"next,omitempty"`
+	Key      string  `json:"key,omitempty"`
+	Deadline int64   `json:"deadline"`
+	ReadyAt  int64   `json:"ready_at"`
+	Payload  string  `json:"payload"`
+	Result   string  `json:"result,omitempty"`
+	Cause    string  `json:"cause,omitempty"`
+}
+
+type storeTx struct {
+	store   Store
+	updates []request
+	closed  bool
+}
+
+func (s Store) root() string {
+	return "stepharbor:store:" + base64.RawURLEncoding.EncodeToString([]byte(s.Prefix))
+}
+
+func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
+	if s.Client == nil {
+		return nil, errors.New("queue redis: client is required")
+	}
+	body, err := json.Marshal(arg)
+	if err != nil {
+		return nil, err
+	}
+	result, err := storeScript.Run(ctx, s.Client, []string{s.root()}, op, body).Result()
+	if err == nil {
+		return result, nil
+	}
+	switch strings.TrimPrefix(err.Error(), "ERR ") {
+	case "SH_LEASE_LOST":
+		return nil, queue.ErrLeaseLost
+	case "SH_EVENT_PENDING":
+		return nil, queue.ErrEventPending
+	case "SH_EVENT_EXPIRED":
+		return nil, queue.ErrEventExpired
+	case "SH_INVALID_KEY_TYPE":
+		return nil, ErrInvalidKeyType
+	case "SH_EVENT_CONFLICT":
+		return nil, ErrEventConflict
+	case "SH_EVENT_CLOSED":
+		return nil, ErrEventClosed
+	case "SH_EVENT_LATE":
+		return nil, ErrEventLate
+	case "SH_JOB_EXISTS":
+		return nil, ErrJobExists
+	case "SH_JOB_MISSING":
+		return nil, ErrJobMissing
+	case "SH_JOB_NOT_FAILED":
+		return nil, ErrJobNotFailed
+	case "SH_RESULT_MISSING":
+		return nil, ErrResultMissing
+	}
+	return nil, fmt.Errorf("queue redis %s: %w", op, err)
+}
+
+func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
+	if s.Client == nil || fn == nil {
+		return errors.New("queue redis: client and transaction callback are required")
+	}
+	tx := &storeTx{store: s}
+	defer func() { tx.closed = true }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if len(tx.updates) == 0 {
+		return ctx.Err()
+	}
+	_, err := s.run(ctx, "commit", tx.updates)
+	return err
+}
+
+func (s Store) stage(ctx context.Context, transaction queue.Transaction, update request) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tx, ok := transaction.(*storeTx)
+	if !ok || tx == nil || tx.closed || tx.store != s {
+		return errors.New("queue redis: transaction must belong to this store")
+	}
+	tx.updates = append(tx.updates, update)
+	return nil
+}
+
+func validText(value string, max int) bool {
+	return len(value) > 0 && len(value) <= max && utf8.ValidString(value)
+}
+
+func (s Store) Enqueue(ctx context.Context, tx queue.Transaction, job queue.Job) error {
+	if !validText(job.ID, 128) || !validText(job.Kind, 255) || !validText(job.Version, 128) ||
+		!validText(job.Subject, 255) || len(job.TraceParent) > 128 || len(job.TraceState) > 512 || job.ReadyAt.IsZero() {
+		return errors.New("queue redis: invalid job")
+	}
+	r := record{
+		ID: job.ID, Kind: job.Kind, Version: job.Version, Subject: job.Subject,
+		TraceParent: job.TraceParent, TraceState: job.TraceState, Payload: job.Payload,
+		State: "ready", ReadyAt: job.ReadyAt.UnixMilli(), ReplayCount: job.ReplayCount,
+	}
+	// Capture the queued payload as it exists at enqueue time.
+	r.Payload = append([]byte{}, r.Payload...)
+	return s.stage(ctx, tx, request{ID: job.ID, Job: &r})
+}
+
+func (s Store) list(ctx context.Context, op string, req request) ([]queue.Job, error) {
+	reply, err := s.run(ctx, op, req)
+	if err != nil {
+		return nil, err
+	}
+	rows, ok := reply.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("queue redis %s: unexpected response %T", op, reply)
+	}
+	jobs := make([]queue.Job, 0, len(rows))
+	for _, row := range rows {
+		raw, ok := row.(string)
+		if !ok {
+			return nil, fmt.Errorf("queue redis %s: unexpected record %T", op, row)
+		}
+		var r record
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			return nil, fmt.Errorf("queue redis %s: decode job: %w", op, err)
+		}
+		jobs = append(jobs, r.job())
+	}
+	return jobs, nil
+}
+
+func (s Store) Claim(ctx context.Context, kind, version string, limit int, lease time.Duration) ([]queue.Job, error) {
+	if !validText(kind, 256) || !validText(version, 128) || limit < 1 || limit > 1000 || lease < time.Millisecond || lease > 24*time.Hour {
+		return nil, errors.New("queue redis: invalid claim")
+	}
+	return s.list(ctx, "claim", request{ClaimID: rand.Text(), Kind: kind, Version: version, Limit: limit, Lease: lease.Milliseconds()})
+}
+
+func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) error {
+	if lease < time.Millisecond || lease > 24*time.Hour {
+		return errors.New("queue redis: invalid renewal lease")
+	}
+	return s.update(ctx, "renew", job, request{Lease: lease.Milliseconds()})
+}
+
+func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+	if err := change.Validate(); err != nil {
+		return err
+	}
+	if change.Effect != nil {
+		return ErrUnsupportedEffect
+	}
+	req := request{Next: change.Next, Payload: base64.StdEncoding.EncodeToString(change.Payload),
+		Result: base64.StdEncoding.EncodeToString(change.Result)}
+	if change.Next != "" && !utf8.ValidString(change.Next) {
+		return errors.New("queue redis: invalid next kind encoding")
+	}
+	if change.Wait != nil {
+		if !utf8.ValidString(change.Wait.Key) {
+			return errors.New("queue redis: invalid wait key encoding")
+		}
+		req.Key, req.Deadline = change.Wait.Key, change.Wait.Deadline.UnixMilli()
+	}
+	return s.update(ctx, "apply", job, req)
+}
+
+func (s Store) update(ctx context.Context, op string, job queue.Job, req request) error {
+	if !validText(job.ID, 128) || job.Fence == 0 {
+		return errors.New("queue redis: invalid leased job")
+	}
+	req.ID, req.Fence = job.ID, job.Fence
+	_, err := s.run(ctx, op, req)
+	return err
+}
+
+func (s Store) Retry(ctx context.Context, job queue.Job, readyAt time.Time, cause error) error {
+	if cause == nil || readyAt.IsZero() {
+		return errors.New("queue redis: retry requires a ready time and cause")
+	}
+	return s.update(ctx, "retry", job, request{ReadyAt: readyAt.UnixMilli(), Cause: cause.Error()})
+}
+
+func (s Store) Fail(ctx context.Context, job queue.Job, cause error) error {
+	if cause == nil {
+		return errors.New("queue redis: failure cause is required")
+	}
+	return s.update(ctx, "fail", job, request{Cause: cause.Error()})
+}
+
+func (s Store) EmitEvent(ctx context.Context, tx queue.Transaction, jobID, key string, payload []byte) error {
+	if !validText(jobID, 128) || !validText(key, 255) {
+		return errors.New("queue redis: invalid callback")
+	}
+	return s.stage(ctx, tx, request{ID: jobID, Key: key, Payload: base64.StdEncoding.EncodeToString(payload)})
+}
+
+func (s Store) Event(ctx context.Context, jobID, key string, deadline time.Time) ([]byte, error) {
+	payload, err := s.EventWithDeadline(ctx, jobID, key, deadline)
+	if errors.Is(err, queue.ErrEventExpired) {
+		return nil, queue.ErrEventPending
+	}
+	return payload, err
+}
+
+// EventWithDeadline uses Redis server time for the pending/expired decision.
+func (s Store) EventWithDeadline(ctx context.Context, jobID, key string, deadline time.Time) ([]byte, error) {
+	if !validText(jobID, 128) || !validText(key, 255) || deadline.IsZero() {
+		return nil, errors.New("queue redis: invalid callback lookup")
+	}
+	return s.readPayload(ctx, "event", request{ID: jobID, Key: key, Deadline: deadline.UnixMilli()})
+}
+
+func (s Store) readPayload(ctx context.Context, op string, req request) ([]byte, error) {
+	reply, err := s.run(ctx, op, req)
+	if err != nil {
+		return nil, err
+	}
+	payload, ok := reply.(string)
+	if !ok {
+		return nil, fmt.Errorf("queue redis %s: unexpected response %T", op, reply)
+	}
+	return base64.StdEncoding.DecodeString(payload)
+}
+
+func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
+	if !validText(jobID, 128) || target == nil {
+		return errors.New("queue redis: job ID and result target are required")
+	}
+	payload, err := s.readPayload(ctx, "result", request{ID: jobID})
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(payload, target)
+}
+
+func (s Store) Failed(ctx context.Context, kind, version, afterID string, limit int) ([]queue.Job, error) {
+	if !validText(kind, 256) || !validText(version, 128) || !utf8.ValidString(afterID) || limit < 1 || limit > 100 {
+		return nil, errors.New("queue redis: invalid failed-job query")
+	}
+	return s.list(ctx, "failed", request{Kind: kind, Version: version, After: afterID, Limit: limit})
+}
+
+func (s Store) ReplayFailed(ctx context.Context, kind, version, jobID string, readyAt time.Time) error {
+	if !validText(kind, 256) || !validText(version, 128) || !validText(jobID, 128) || readyAt.IsZero() {
+		return errors.New("queue redis: invalid failed-job replay")
+	}
+	_, err := s.run(ctx, "replay", request{ID: jobID, Kind: kind, Version: version, ReadyAt: readyAt.UnixMilli()})
+	return err
+}

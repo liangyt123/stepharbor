@@ -1,0 +1,583 @@
+// Package gorm adapts GORM transactions and models to the generic queue store.
+package gorm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"stepharbor/src/queue"
+)
+
+var (
+	ErrEventClosed   = errors.New("queue gorm: workflow is terminal")
+	ErrEventConflict = errors.New("queue gorm: event payload conflicts with prior delivery")
+	ErrEventLate     = errors.New("queue gorm: event arrived after its deadline")
+	ErrJobNotFailed  = errors.New("queue gorm: job is not failed")
+)
+
+var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+type Store struct {
+	DB           *gorm.DB
+	Tables       queue.TableNames
+	EnableOutbox bool
+}
+
+var (
+	_ queue.Store            = Store{}
+	_ queue.Events           = Store{}
+	_ queue.TableScopedStore = Store{}
+	_ queue.TableInitializer = Store{}
+	_ queue.ResultReader     = Store{}
+	_ queue.RecoveryStore    = Store{}
+	_ queue.OutboxStore      = Store{}
+	_ queue.OutboxStatus     = Store{}
+)
+
+type jobRow struct {
+	ID          string    `gorm:"primaryKey;size:128"`
+	Kind        string    `gorm:"size:255;index:,composite:queue_ready,priority:1"`
+	Version     string    `gorm:"size:128;index:,composite:queue_ready,priority:2"`
+	Subject     string    `gorm:"size:255"`
+	TraceParent string    `gorm:"size:128"`
+	TraceState  string    `gorm:"size:512"`
+	Payload     []byte    `gorm:"not null"`
+	State       string    `gorm:"size:16;index:,composite:queue_ready,priority:3"`
+	ReadyAt     time.Time `gorm:"index:,composite:queue_ready,priority:4"`
+	LeaseUntil  *time.Time
+	Fence       uint64 `gorm:"not null;default:0"`
+	Attempt     int    `gorm:"not null;default:0"`
+	ReplayCount int    `gorm:"not null;default:0"`
+	LastError   string `gorm:"type:text"`
+	WaitKey     string `gorm:"size:255"`
+	WaitUntil   *time.Time
+}
+
+type eventRow struct {
+	ID         uint64    `gorm:"primaryKey;autoIncrement"`
+	JobID      string    `gorm:"size:128;uniqueIndex:,composite:queue_event,priority:1"`
+	EventKey   string    `gorm:"size:255;uniqueIndex:,composite:queue_event,priority:2"`
+	Payload    []byte    `gorm:"not null"`
+	ReceivedAt time.Time `gorm:"not null"`
+}
+
+type resultRow struct {
+	JobID   string `gorm:"primaryKey;size:128"`
+	Payload []byte `gorm:"not null"`
+}
+
+type outboxRow struct {
+	ID          uint64    `gorm:"primaryKey;autoIncrement"`
+	JobID       string    `gorm:"size:128;index:,composite:queue_outbox,priority:1"`
+	Kind        string    `gorm:"size:255"`
+	Version     string    `gorm:"size:128"`
+	AvailableAt time.Time `gorm:"index:,composite:queue_outbox,priority:2"`
+	Fence       uint64    `gorm:"not null;default:0"`
+	LeaseUntil  *time.Time
+}
+
+func (s Store) OutboxEnabled() bool { return s.EnableOutbox }
+
+func (s Store) names() (queue.TableNames, error) {
+	t := s.Tables
+	if t.Jobs == "" {
+		t.Jobs = "workflow_jobs"
+	}
+	if t.Events == "" {
+		t.Events = strings.TrimSuffix(t.Jobs, "_jobs") + "_events"
+	}
+	if t.Results == "" {
+		t.Results = strings.TrimSuffix(t.Jobs, "_jobs") + "_results"
+	}
+	if t.Outbox == "" {
+		t.Outbox = strings.TrimSuffix(t.Jobs, "_jobs") + "_outbox"
+	}
+	for _, name := range []string{t.Jobs, t.Events, t.Results, t.Outbox} {
+		if !identifier.MatchString(name) {
+			return queue.TableNames{}, fmt.Errorf("queue gorm: invalid table name %q", name)
+		}
+	}
+	seen := make(map[string]bool, 4)
+	for _, name := range []string{t.Jobs, t.Events, t.Results, t.Outbox} {
+		if seen[name] {
+			return queue.TableNames{}, errors.New("queue gorm: table names must be distinct")
+		}
+		seen[name] = true
+	}
+	return t, nil
+}
+
+func (s Store) WithTables(tables queue.TableNames) (queue.Store, error) {
+	copy := s
+	copy.Tables = tables
+	if _, err := copy.names(); err != nil {
+		return nil, err
+	}
+	return copy, nil
+}
+
+func (s Store) EnsureTables(ctx context.Context) error {
+	if s.DB == nil {
+		return errors.New("queue gorm: database is required")
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	db := s.DB.WithContext(ctx)
+	if err = db.Table(t.Jobs).AutoMigrate(&jobRow{}); err != nil {
+		return err
+	}
+	if err = db.Table(t.Events).AutoMigrate(&eventRow{}); err != nil {
+		return err
+	}
+	if err = db.Table(t.Results).AutoMigrate(&resultRow{}); err != nil {
+		return err
+	}
+	if s.EnableOutbox {
+		return db.Table(t.Outbox).AutoMigrate(&outboxRow{})
+	}
+	return nil
+}
+
+func (s Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
+	if s.DB == nil || fn == nil {
+		return errors.New("queue gorm: database and transaction callback are required")
+	}
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return fn(tx) })
+}
+
+func (s Store) ClaimOutbox(ctx context.Context, limit int, lease time.Duration) ([]queue.OutboxMessage, error) {
+	if !s.EnableOutbox || s.DB == nil || limit < 1 || limit > 1000 || lease < time.Millisecond || lease > 24*time.Hour {
+		return nil, errors.New("queue gorm: invalid outbox claim")
+	}
+	t, err := s.names()
+	if err != nil {
+		return nil, err
+	}
+	var messages []queue.OutboxMessage
+	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		var rows []outboxRow
+		query := tx.Table(t.Outbox).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+			Where("available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)", now, now).Order("id").Limit(limit)
+		if err := query.Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			until := now.Add(lease)
+			result := tx.Table(t.Outbox).Where("id = ? AND fence = ?", row.ID, row.Fence).
+				Updates(map[string]any{"fence": row.Fence + 1, "lease_until": until})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return queue.ErrLeaseLost
+			}
+			messages = append(messages, queue.OutboxMessage{ID: row.ID, Fence: row.Fence + 1, JobID: row.JobID, Kind: row.Kind, Version: row.Version})
+		}
+		return nil
+	})
+	return messages, err
+}
+
+func (s Store) AckOutbox(ctx context.Context, message queue.OutboxMessage) error {
+	if !s.EnableOutbox || s.DB == nil || message.ID == 0 || message.Fence == 0 {
+		return errors.New("queue gorm: invalid outbox acknowledgment")
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	result := s.DB.WithContext(ctx).Table(t.Outbox).Where("id = ? AND fence = ? AND lease_until > ?", message.ID, message.Fence, time.Now().UTC()).Delete(&outboxRow{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return queue.ErrLeaseLost
+	}
+	return nil
+}
+
+func (s Store) Enqueue(ctx context.Context, transaction queue.Transaction, job queue.Job) error {
+	tx, err := gormTx(transaction)
+	if err != nil {
+		return err
+	}
+	if job.ID == "" || len(job.ID) > 128 || job.Kind == "" || len(job.Kind) > 255 || job.Version == "" || len(job.Version) > 128 || job.Subject == "" || len(job.Subject) > 255 || len(job.TraceParent) > 128 || len(job.TraceState) > 512 || job.ReadyAt.IsZero() {
+		return errors.New("queue gorm: invalid job")
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	job.ReadyAt = job.ReadyAt.UTC()
+	tx = tx.WithContext(ctx)
+	if err = tx.Table(t.Jobs).Create(jobToRow(job)).Error; err != nil {
+		return err
+	}
+	if s.EnableOutbox {
+		return tx.Table(t.Outbox).Create(&outboxRow{JobID: job.ID, Kind: job.Kind, Version: job.Version, AvailableAt: job.ReadyAt}).Error
+	}
+	return nil
+}
+
+var kindPatternEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+func kindPredicate(kind string) (string, string) {
+	if prefix, wildcard := strings.CutSuffix(kind, ".*"); wildcard {
+		return "kind LIKE ? ESCAPE '!'", kindPatternEscaper.Replace(prefix) + ".%"
+	}
+	return "kind = ?", kind
+}
+
+func (s Store) Claim(ctx context.Context, kind, version string, limit int, lease time.Duration) ([]queue.Job, error) {
+	if s.DB == nil || kind == "" || version == "" || limit < 1 || limit > 1000 || lease < time.Millisecond || lease > 24*time.Hour {
+		return nil, errors.New("queue gorm: invalid claim")
+	}
+	t, err := s.names()
+	if err != nil {
+		return nil, err
+	}
+	var jobs []queue.Job
+	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		var rows []jobRow
+		kindClause, kindArg := kindPredicate(kind)
+		query := tx.Table(t.Jobs).Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+			Where(kindClause+" AND version = ? AND ((state = ? AND ready_at <= ?) OR (state = ? AND lease_until <= ?))", kindArg, version, "ready", now, "running", now).
+			Order("ready_at, id").Limit(limit)
+		if err := query.Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			until := now.Add(lease)
+			result := tx.Table(t.Jobs).Where("id = ? AND fence = ? AND state = ?", row.ID, row.Fence, row.State).
+				Updates(map[string]any{"state": "running", "fence": row.Fence + 1, "attempt": row.Attempt + 1, "lease_until": until})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != 1 {
+				return queue.ErrLeaseLost
+			}
+			row.State, row.Fence, row.Attempt, row.LeaseUntil = "running", row.Fence+1, row.Attempt+1, &until
+			jobs = append(jobs, rowToJob(row))
+		}
+		return nil
+	})
+	return jobs, err
+}
+
+func (s Store) Renew(ctx context.Context, job queue.Job, lease time.Duration) error {
+	if s.DB == nil || job.ID == "" || job.Fence == 0 || lease < time.Millisecond || lease > 24*time.Hour {
+		return errors.New("queue gorm: invalid renewal")
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	until := time.Now().UTC().Add(lease)
+	result := s.DB.WithContext(ctx).Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Update("lease_until", until)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return queue.ErrLeaseLost
+	}
+	return nil
+}
+
+func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+	if s.DB == nil || job.ID == "" || job.Fence == 0 {
+		return errors.New("queue gorm: invalid transition job")
+	}
+	if err := change.Validate(); err != nil {
+		return err
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current jobRow
+		err := tx.Table(t.Jobs).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Take(&current).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return queue.ErrLeaseLost
+		}
+		if err != nil {
+			return err
+		}
+		updates := map[string]any{"state": "ready", "lease_until": nil, "attempt": 0, "last_error": "", "wait_key": "", "wait_until": nil}
+		var dispatchAt time.Time
+		dispatch := false
+		switch {
+		case change.Next != "":
+			updates["kind"], updates["payload"] = change.Next, change.Payload
+			dispatchAt, dispatch = time.Now().UTC(), true
+			updates["ready_at"], updates["fence"] = dispatchAt, gorm.Expr("fence + 1")
+		case change.Wait != nil:
+			deadline := change.Wait.Deadline.UTC()
+			readyAt := deadline
+			var early int64
+			if err := tx.Table(t.Events).Where("job_id = ? AND event_key = ? AND received_at <= ?", job.ID, change.Wait.Key, deadline).Count(&early).Error; err != nil {
+				return err
+			}
+			if early > 0 {
+				readyAt = time.Now().UTC()
+			}
+			dispatchAt, dispatch = readyAt, true
+			updates["ready_at"], updates["fence"] = readyAt, gorm.Expr("fence + 1")
+			updates["wait_key"], updates["wait_until"], updates["payload"] = change.Wait.Key, deadline, change.Payload
+		case change.Complete:
+			updates["state"] = "done"
+			if len(change.Result) > 0 {
+				if err := tx.Table(t.Results).Create(&resultRow{JobID: job.ID, Payload: change.Result}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		result := tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return queue.ErrLeaseLost
+		}
+		if dispatch && s.EnableOutbox {
+			nextKind := current.Kind
+			if change.Next != "" {
+				nextKind = change.Next
+			}
+			if err := tx.Table(t.Outbox).Create(&outboxRow{JobID: job.ID, Kind: nextKind, Version: current.Version, AvailableAt: dispatchAt}).Error; err != nil {
+				return err
+			}
+		}
+		if change.Effect != nil {
+			return change.Effect(tx)
+		}
+		return nil
+	})
+}
+
+func (s Store) Retry(ctx context.Context, job queue.Job, ready time.Time, cause error) error {
+	if cause == nil {
+		return errors.New("queue gorm: retry cause is required")
+	}
+	return s.setFailureState(ctx, job, "ready", ready, cause)
+}
+
+func (s Store) Fail(ctx context.Context, job queue.Job, cause error) error {
+	if cause == nil {
+		return errors.New("queue gorm: failure cause is required")
+	}
+	return s.setFailureState(ctx, job, "failed", time.Time{}, cause)
+}
+
+func (s Store) setFailureState(ctx context.Context, job queue.Job, state string, ready time.Time, cause error) error {
+	if s.DB == nil || job.ID == "" || job.Fence == 0 || state != "ready" && state != "failed" || state == "ready" && ready.IsZero() {
+		return errors.New("queue gorm: invalid failure transition")
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	values := map[string]any{"state": state, "lease_until": nil, "last_error": cause.Error()}
+	if !ready.IsZero() {
+		values["ready_at"] = ready.UTC()
+	}
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", job.ID, "running", job.Fence, time.Now().UTC()).Updates(values)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return queue.ErrLeaseLost
+		}
+		if state == "ready" && s.EnableOutbox {
+			var row jobRow
+			if err := tx.Table(t.Jobs).Select("kind, version").Where("id = ?", job.ID).Take(&row).Error; err != nil {
+				return err
+			}
+			return tx.Table(t.Outbox).Create(&outboxRow{JobID: job.ID, Kind: row.Kind, Version: row.Version, AvailableAt: ready.UTC()}).Error
+		}
+		return nil
+	})
+}
+
+func (s Store) Event(ctx context.Context, jobID, key string, deadline time.Time) ([]byte, error) {
+	if s.DB == nil || jobID == "" || key == "" || deadline.IsZero() {
+		return nil, errors.New("queue gorm: invalid event lookup")
+	}
+	t, err := s.names()
+	if err != nil {
+		return nil, err
+	}
+	var row eventRow
+	err = s.DB.WithContext(ctx).Table(t.Events).Where("job_id = ? AND event_key = ? AND received_at <= ?", jobID, key, deadline.UTC()).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, queue.ErrEventPending
+	}
+	return row.Payload, err
+}
+
+func (s Store) EmitEvent(ctx context.Context, transaction queue.Transaction, jobID, key string, payload []byte) error {
+	if jobID == "" || len(jobID) > 128 || key == "" || len(key) > 255 {
+		return errors.New("queue gorm: invalid event")
+	}
+	tx, err := gormTx(transaction)
+	if err != nil {
+		return err
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	var job jobRow
+	if err = tx.Table(t.Jobs).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", jobID).Take(&job).Error; err != nil {
+		return err
+	}
+	var prior eventRow
+	err = tx.Table(t.Events).Where("job_id = ? AND event_key = ?", jobID, key).Take(&prior).Error
+	if err == nil {
+		if !bytes.Equal(prior.Payload, payload) {
+			return ErrEventConflict
+		}
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	if job.State == "done" || job.State == "failed" {
+		return ErrEventClosed
+	}
+	now := time.Now().UTC()
+	if job.WaitKey == key && job.WaitUntil != nil && !now.Before(*job.WaitUntil) {
+		return ErrEventLate
+	}
+	if err = tx.Table(t.Events).Create(&eventRow{JobID: jobID, EventKey: key, Payload: payload, ReceivedAt: now}).Error; err != nil {
+		return err
+	}
+	if job.State == "ready" && job.WaitKey == key {
+		if err = tx.Table(t.Jobs).Where("id = ?", jobID).Update("ready_at", now).Error; err != nil {
+			return err
+		}
+		if s.EnableOutbox {
+			return tx.Table(t.Outbox).Create(&outboxRow{JobID: job.ID, Kind: job.Kind, Version: job.Version, AvailableAt: now}).Error
+		}
+		return nil
+	}
+	return nil
+}
+
+func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
+	if s.DB == nil || jobID == "" || target == nil {
+		return errors.New("queue gorm: invalid result lookup")
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	var row resultRow
+	if err = s.DB.WithContext(ctx).Table(t.Results).Where("job_id = ?", jobID).Take(&row).Error; err != nil {
+		return err
+	}
+	return json.Unmarshal(row.Payload, target)
+}
+
+// Failed returns a bounded, stable page of terminal jobs for inspection.
+// kind accepts the same exact or dotted-prefix form as Claim.
+func (s Store) Failed(ctx context.Context, kind, version, afterID string, limit int) ([]queue.Job, error) {
+	if s.DB == nil || kind == "" || version == "" || limit < 1 || limit > 100 {
+		return nil, errors.New("queue gorm: invalid failed-job query")
+	}
+	t, err := s.names()
+	if err != nil {
+		return nil, err
+	}
+	kindClause, kindArg := kindPredicate(kind)
+	query := s.DB.WithContext(ctx).Table(t.Jobs).
+		Where("version = ? AND state = ? AND id > ?", version, "failed", afterID).
+		Where(kindClause, kindArg)
+	var rows []jobRow
+	if err := query.Order("id").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	jobs := make([]queue.Job, len(rows))
+	for i, row := range rows {
+		jobs[i] = rowToJob(row)
+	}
+	return jobs, nil
+}
+
+// ReplayFailed resets a terminal job for a deliberate operator replay. The
+// attempt count resets, replay count and fence advance, and the outbox wakeup
+// is committed atomically with the state change.
+func (s Store) ReplayFailed(ctx context.Context, kind, version, jobID string, readyAt time.Time) error {
+	if s.DB == nil || kind == "" || version == "" || jobID == "" || readyAt.IsZero() {
+		return errors.New("queue gorm: invalid failed-job replay")
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row jobRow
+		kindClause, kindArg := kindPredicate(kind)
+		query := tx.Table(t.Jobs).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND version = ? AND state = ?", jobID, version, "failed").
+			Where(kindClause, kindArg)
+		if err := query.Take(&row).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrJobNotFailed
+			}
+			return err
+		}
+		result := tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ?", jobID, "failed", row.Fence).Updates(map[string]any{
+			"state": "ready", "ready_at": readyAt.UTC(), "attempt": 0, "replay_count": row.ReplayCount + 1,
+			"fence": row.Fence + 1, "lease_until": nil, "last_error": "", "wait_key": "", "wait_until": nil,
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return queue.ErrLeaseLost
+		}
+		if s.EnableOutbox {
+			return tx.Table(t.Outbox).Create(&outboxRow{JobID: row.ID, Kind: row.Kind, Version: row.Version, AvailableAt: readyAt.UTC()}).Error
+		}
+		return nil
+	})
+}
+
+func gormTx(tx queue.Transaction) (*gorm.DB, error) {
+	value, ok := tx.(*gorm.DB)
+	if !ok || value == nil {
+		return nil, errors.New("queue gorm: transaction must be *gorm.DB")
+	}
+	return value, nil
+}
+
+func jobToRow(job queue.Job) *jobRow {
+	return &jobRow{ID: job.ID, Kind: job.Kind, Version: job.Version, Subject: job.Subject, TraceParent: job.TraceParent, TraceState: job.TraceState, Payload: job.Payload, State: "ready", ReadyAt: job.ReadyAt, ReplayCount: job.ReplayCount}
+}
+
+func rowToJob(row jobRow) queue.Job {
+	job := queue.Job{ID: row.ID, Kind: row.Kind, Version: row.Version, Subject: row.Subject, TraceParent: row.TraceParent, TraceState: row.TraceState, Payload: row.Payload, Attempt: row.Attempt, ReplayCount: row.ReplayCount, Fence: row.Fence, ReadyAt: row.ReadyAt, WaitKey: row.WaitKey}
+	if row.LeaseUntil != nil {
+		job.LeaseUntil = *row.LeaseUntil
+	}
+	if row.WaitUntil != nil {
+		job.WaitUntil = *row.WaitUntil
+	}
+	return job
+}

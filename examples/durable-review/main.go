@@ -1,0 +1,164 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"gorm.io/driver/sqlite"
+	gormdb "gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"stepharbor/src/httpkit"
+	"stepharbor/src/queue"
+	gormqueue "stepharbor/src/queue/gorm"
+	redisqueue "stepharbor/src/queue/redis"
+	"stepharbor/src/worker"
+	"stepharbor/src/workflow"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	args := os.Args[1:]
+	if len(args) == 0 || len(args) > 2 || (args[0] == "serve" && len(args) != 1) ||
+		((args[0] == "enqueue" || args[0] == "result") && len(args) != 2) {
+		return errors.New("usage: durable-review serve | enqueue ID | result ID")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	store, closeStore, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeStore()
+
+	plan, err := workflow.Build(workflow.Spec[string, string]{
+		Name: "review", Version: "1", Start: "review",
+		Steps: map[string]workflow.Step[string]{
+			"review": {Async: &workflow.Async[string]{
+				Timeout: 2 * time.Minute,
+				Start: func(_ context.Context, step workflow.StepContext, _ string, key string) error {
+					log.Printf("review requested for %s, callback key %s", step.JobID, key)
+					return nil
+				},
+				OnEvent: func(_ context.Context, _ workflow.StepContext, _ string, payload []byte) (workflow.Outcome[string], error) {
+					var event struct{ Approved bool }
+					if err := json.Unmarshal(payload, &event); err != nil {
+						return workflow.Outcome[string]{}, err
+					}
+					if event.Approved {
+						return workflow.Complete("approved"), nil
+					}
+					return workflow.Complete("rejected"), nil
+				},
+				OnTimeout: func(context.Context, workflow.StepContext, string) (workflow.Outcome[string], error) {
+					return workflow.Complete("timed out"), nil
+				},
+			}},
+		},
+		Result: func(s string) string { return s },
+	})
+	if err != nil {
+		return err
+	}
+
+	switch args[0] {
+	case "enqueue":
+		return store.Transact(ctx, func(tx queue.Transaction) error {
+			return plan.Enqueue(ctx, store, tx, args[1], "demo", "pending", time.Now().UTC())
+		})
+	case "result":
+		result, err := plan.LoadResult(ctx, store, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Println(result)
+		return nil
+	case "serve":
+		worker, err := plan.NewWorker(store, store, worker.Config{
+			Concurrency: 1, ClaimBatch: 1, Poll: 100 * time.Millisecond,
+			OnError: func(err error) { log.Print(err) },
+		})
+		if err != nil {
+			return err
+		}
+		mux := http.NewServeMux()
+		mux.Handle("/callback", httpkit.EventHandler(store, store, func(r *http.Request) bool {
+			return r.Header.Get("X-Callback-Token") == "local-demo"
+		}))
+		workerDone := make(chan struct{})
+		go func() {
+			defer close(workerDone)
+			worker.Run(ctx)
+		}()
+		err = httpkit.Serve(ctx, "127.0.0.1:8090", mux)
+		stop()
+		<-workerDone
+		return err
+	default:
+		return errors.New("usage: durable-review serve | enqueue ID | result ID")
+	}
+}
+
+type reviewStore interface {
+	queue.Store
+	queue.Events
+	queue.ResultReader
+}
+
+func openStore(ctx context.Context) (reviewStore, func() error, error) {
+	switch backend := os.Getenv("REVIEW_STORE"); backend {
+	case "", "sqlite":
+		db, err := gormdb.Open(sqlite.Open("review.db?_busy_timeout=5000"), &gormdb.Config{
+			Logger: logger.Default.LogMode(logger.Silent),
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			return nil, nil, err
+		}
+		sqlDB.SetMaxOpenConns(1)
+		store := gormqueue.Store{DB: db}
+		if err := store.EnsureTables(ctx); err != nil {
+			_ = sqlDB.Close()
+			return nil, nil, err
+		}
+		return store, sqlDB.Close, nil
+	case "redis":
+		addr := os.Getenv("REDIS_URL")
+		if addr == "" {
+			addr = "redis://127.0.0.1:6379/0"
+		}
+		options, err := redis.ParseURL(addr)
+		if err != nil {
+			return nil, nil, err
+		}
+		client := redis.NewClient(options)
+		if err := client.Ping(ctx).Err(); err != nil {
+			_ = client.Close()
+			return nil, nil, err
+		}
+		prefix := os.Getenv("REVIEW_REDIS_PREFIX")
+		if prefix == "" {
+			prefix = "durable-review"
+		}
+		return redisqueue.Store{Client: client, Prefix: prefix}, client.Close, nil
+	default:
+		return nil, nil, fmt.Errorf("unknown REVIEW_STORE %q", backend)
+	}
+}

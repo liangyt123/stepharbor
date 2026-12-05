@@ -1,0 +1,145 @@
+// Package queue defines the persistence contract used by durable workflows.
+package queue
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
+
+var (
+	ErrLeaseLost    = errors.New("queue: lease lost")
+	ErrNoJobs       = errors.New("queue: no jobs ready")
+	ErrEventPending = errors.New("queue: event pending")
+	ErrEventExpired = errors.New("queue: event deadline passed")
+)
+
+// Transaction is an opaque handle owned by the configured Store. It may be a
+// *sql.Tx, *gorm.DB, or another transaction type. Pass it back to the same
+// store; application effects may type-assert it to use adapter-specific APIs.
+type Transaction any
+
+type Job struct {
+	ID, Kind, Version, Subject string
+	TraceParent, TraceState    string
+	Payload                    []byte
+	Attempt                    int
+	ReplayCount                int
+	Fence                      uint64
+	ReadyAt                    time.Time
+	LeaseUntil                 time.Time
+	WaitKey                    string
+	WaitUntil                  time.Time
+}
+
+type Wait struct {
+	Key      string
+	Deadline time.Time
+}
+
+// Transition is the durable result of one handler execution. Exactly one of
+// Next, Complete, or Wait must be selected. Effect runs atomically with the
+// fenced state transition and must contain database writes only.
+type Transition struct {
+	Next     string
+	Complete bool
+	Wait     *Wait
+	Payload  []byte
+	Result   []byte
+	Effect   func(Transaction) error
+}
+
+func (t Transition) Validate() error {
+	choices := 0
+	if t.Next != "" {
+		choices++
+	}
+	if t.Complete {
+		choices++
+	}
+	if t.Wait != nil {
+		choices++
+	}
+	if choices != 1 {
+		return errors.New("queue: transition must select exactly one of next, complete, or wait")
+	}
+	if t.Wait != nil && (t.Wait.Key == "" || len(t.Wait.Key) > 255 || t.Wait.Deadline.IsZero()) {
+		return errors.New("queue: wait requires a key and deadline")
+	}
+	if len(t.Next) > 255 {
+		return errors.New("queue: next kind exceeds 255 bytes")
+	}
+	if strings.ContainsRune(t.Next, 0) {
+		return errors.New("queue: next kind contains NUL")
+	}
+	return nil
+}
+
+// Claim matches Kind exactly, except a value ending in ".*" which selects all
+// kinds under that dotted prefix. Store guarantees that Apply, Retry and Fail compare the current lease fence
+// before writing. Apply also commits Effect and the transition atomically.
+// Transact provides an adapter-native transaction for application writes and
+// enqueueing; it commits only when fn returns nil.
+type Store interface {
+	Claim(context.Context, string, string, int, time.Duration) ([]Job, error)
+	Renew(context.Context, Job, time.Duration) error
+	Transact(context.Context, func(Transaction) error) error
+	Enqueue(context.Context, Transaction, Job) error
+	Apply(context.Context, Job, Transition) error
+	Retry(context.Context, Job, time.Time, error) error
+	Fail(context.Context, Job, error) error
+}
+
+// Events adds a transactional callback inbox to a durable job store.
+type Events interface {
+	Event(context.Context, string, string, time.Time) ([]byte, error)
+	EmitEvent(context.Context, Transaction, string, string, []byte) error
+}
+
+// DeadlineEvents reports callback expiry using the store's clock.
+// EventWithDeadline returns ErrEventPending while there is time to wait and
+// ErrEventExpired if the deadline has passed without a timely event.
+type DeadlineEvents interface {
+	EventWithDeadline(context.Context, string, string, time.Time) ([]byte, error)
+}
+
+type TableNames struct{ Jobs, Events, Results, Outbox string }
+
+type TableScopedStore interface {
+	WithTables(TableNames) (Store, error)
+}
+
+type TableInitializer interface {
+	EnsureTables(context.Context) error
+}
+
+type ResultReader interface {
+	LoadResult(context.Context, string, any) error
+}
+
+// RecoveryStore exposes terminal jobs for controlled inspection and replay.
+type RecoveryStore interface {
+	Failed(context.Context, string, string, string, int) ([]Job, error)
+	ReplayFailed(context.Context, string, string, string, time.Time) error
+}
+
+type OutboxMessage struct {
+	ID      uint64
+	Fence   uint64
+	JobID   string
+	Kind    string
+	Version string
+}
+
+type OutboxStore interface {
+	ClaimOutbox(context.Context, int, time.Duration) ([]OutboxMessage, error)
+	AckOutbox(context.Context, OutboxMessage) error
+}
+
+type OutboxStatus interface{ OutboxEnabled() bool }
+
+type Notifier interface {
+	Publish(context.Context, OutboxMessage) error
+	Wait(context.Context, string, string, time.Duration) error
+}

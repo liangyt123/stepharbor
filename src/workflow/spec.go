@@ -1,0 +1,292 @@
+// Package workflow declares and validates typed, durable workflow graphs.
+package workflow
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"html/template"
+	"strings"
+	"time"
+
+	"stepharbor/src/operation"
+	"stepharbor/src/queue"
+	"stepharbor/src/tracing"
+)
+
+type StepContext struct {
+	JobID, Subject string
+	Attempt        int
+	WaitKey        string
+	WaitDeadline   time.Time
+	Event          []byte
+	HasEvent       bool
+	TimedOut       bool
+}
+
+type Outcome[S any] struct {
+	State    S
+	Next     string
+	Complete bool
+	Wait     *queue.Wait
+	Effect   func(queue.Transaction) error
+}
+
+func Continue[S any](state S) Outcome[S] { return Outcome[S]{State: state} }
+func GoTo[S any](state S, next string) Outcome[S] {
+	return Outcome[S]{State: state, Next: next}
+}
+func Complete[S any](state S) Outcome[S] {
+	return Outcome[S]{State: state, Complete: true}
+}
+func GoToWithEffect[S any](state S, next string, effect func(queue.Transaction) error) Outcome[S] {
+	out := GoTo(state, next)
+	out.Effect = effect
+	return out
+}
+func CompleteWithEffect[S any](state S, effect func(queue.Transaction) error) Outcome[S] {
+	out := Complete(state)
+	out.Effect = effect
+	return out
+}
+func Wait[S any](state S, key string, deadline time.Time) Outcome[S] {
+	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}
+}
+
+type Async[S any] struct {
+	Start     func(context.Context, StepContext, S, string) error
+	OnEvent   func(context.Context, StepContext, S, []byte) (Outcome[S], error)
+	OnTimeout func(context.Context, StepContext, S) (Outcome[S], error)
+	EventKey  func(StepContext, S) string
+	Timeout   time.Duration
+}
+
+type Step[S any] struct {
+	Next  []string
+	Run   func(context.Context, StepContext, S) (Outcome[S], error)
+	Async *Async[S]
+}
+
+// OperationStep adapts a reusable typed operation into a workflow stage.
+// The operation must be registered with the service lifecycle before workers run.
+func OperationStep[S, Q, R any](next []string, op *operation.Operation[Q, R], input func(S) Q, apply func(S, R) (Outcome[S], error)) Step[S] {
+	return Step[S]{Next: append([]string(nil), next...), Run: func(ctx context.Context, _ StepContext, state S) (Outcome[S], error) {
+		if op == nil || input == nil || apply == nil {
+			return Outcome[S]{}, errors.New("workflow: operation, input projection, and result handler are required")
+		}
+		result, err := op.Execute(ctx, input(state))
+		if err != nil {
+			return Outcome[S]{}, err
+		}
+		return apply(state, result)
+	}}
+}
+
+type Spec[S, R any] struct {
+	Name, Version string
+	Start         string
+	Steps         map[string]Step[S]
+	Result        func(S) R
+	Propagator    tracing.Propagator
+}
+
+type Plan[S, R any] struct {
+	name, version, start string
+	steps                map[string]Step[S]
+	result               func(S) R
+	propagator           tracing.Propagator
+}
+
+var mermaidPage = template.Must(template.New("workflow").Parse(`<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflow</title><style>body{font:16px system-ui;margin:2rem;color:#182230}main{max-width:1100px;margin:auto}.mermaid{overflow:auto}details{margin-top:2rem}pre{padding:1rem;background:#f4f6f8;border-radius:8px}</style>
+<main><h1>Workflow 流程图</h1><pre class="mermaid">{{.}}</pre><details><summary>Mermaid 源码</summary><pre>{{.}}</pre></details></main>
+<script type="module">import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.esm.min.mjs';mermaid.initialize({startOnLoad:true,securityLevel:'strict'});</script></html>`))
+
+// MermaidHTML renders the validated workflow graph and includes its source.
+// If the browser cannot load Mermaid, the source remains available on the page.
+func (p *Plan[S, R]) MermaidHTML() []byte {
+	var page bytes.Buffer
+	_ = mermaidPage.Execute(&page, p.Mermaid())
+	return page.Bytes()
+}
+
+func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
+	if !validName(spec.Name) || len(spec.Name) > 64 || spec.Version == "" || len(spec.Version) > 128 || !validName(spec.Start) || spec.Result == nil || len(spec.Steps) == 0 {
+		return nil, errors.New("workflow: name, version, start, steps, and result are required")
+	}
+	steps := make(map[string]Step[S], len(spec.Steps))
+	for name, step := range spec.Steps {
+		if !validName(name) || (step.Run == nil) == (step.Async == nil) {
+			return nil, fmt.Errorf("workflow: step %q must have one handler", name)
+		}
+		if step.Async != nil && (step.Async.Start == nil || step.Async.OnEvent == nil || step.Async.OnTimeout == nil || step.Async.Timeout <= 0) {
+			return nil, fmt.Errorf("workflow: async step %q requires start, event, timeout handlers and a positive timeout", name)
+		}
+		step.Next = append([]string(nil), step.Next...)
+		steps[name] = step
+	}
+	if _, ok := steps[spec.Start]; !ok {
+		return nil, fmt.Errorf("workflow: start step %q is not declared", spec.Start)
+	}
+	for name, step := range steps {
+		seen := make(map[string]bool, len(step.Next))
+		for _, next := range step.Next {
+			if _, ok := steps[next]; !ok {
+				return nil, fmt.Errorf("workflow: step %q points to unknown step %q", name, next)
+			}
+			if seen[next] {
+				return nil, fmt.Errorf("workflow: duplicate edge %q -> %q", name, next)
+			}
+			seen[next] = true
+		}
+	}
+	if !reachable(spec.Start, steps) {
+		return nil, errors.New("workflow: every declared step must be reachable from start")
+	}
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator}, nil
+}
+
+func (p *Plan[S, R]) Name() string     { return p.name }
+func (p *Plan[S, R]) Version() string  { return p.version }
+func (p *Plan[S, R]) Start() string    { return p.start }
+func (p *Plan[S, R]) Result(state S) R { return p.result(state) }
+
+func (p *Plan[S, R]) Execute(ctx context.Context, name string, info StepContext, state S) (Outcome[S], error) {
+	step, ok := p.steps[name]
+	if !ok {
+		return Outcome[S]{}, fmt.Errorf("workflow: unknown step %q", name)
+	}
+	var outcome Outcome[S]
+	var err error
+	if step.Async == nil {
+		outcome, err = step.Run(ctx, info, state)
+	} else {
+		outcome, err = executeAsync(ctx, name, step, info, state)
+	}
+	if err != nil {
+		return Outcome[S]{}, err
+	}
+	if outcome.Complete && (outcome.Next != "" || outcome.Wait != nil) || outcome.Wait != nil && outcome.Next != "" {
+		return Outcome[S]{}, errors.New("workflow: outcome selects conflicting transitions")
+	}
+	if outcome.Wait != nil && (outcome.Wait.Key == "" || outcome.Wait.Deadline.IsZero()) {
+		return Outcome[S]{}, errors.New("workflow: wait requires key and deadline")
+	}
+	if outcome.Complete || outcome.Wait != nil {
+		return outcome, nil
+	}
+	if outcome.Next == "" {
+		switch len(step.Next) {
+		case 0:
+			outcome.Complete = true
+			return outcome, nil
+		case 1:
+			outcome.Next = step.Next[0]
+		default:
+			return Outcome[S]{}, fmt.Errorf("workflow: branching step %q must select a next step", name)
+		}
+	}
+	for _, allowed := range step.Next {
+		if outcome.Next == allowed {
+			return outcome, nil
+		}
+	}
+	return Outcome[S]{}, fmt.Errorf("workflow: undeclared transition %q -> %q", name, outcome.Next)
+}
+
+func executeAsync[S any](ctx context.Context, name string, step Step[S], info StepContext, state S) (Outcome[S], error) {
+	async := step.Async
+	key := info.WaitKey
+	if key == "" {
+		if async.EventKey != nil {
+			key = async.EventKey(info, state)
+		}
+		if key == "" {
+			key = info.JobID + ":" + name
+		}
+	}
+	if key == "" || len(key) > 255 {
+		return Outcome[S]{}, errors.New("workflow: event key must contain 1 to 255 bytes")
+	}
+	if info.HasEvent {
+		return async.OnEvent(ctx, info, state, info.Event)
+	}
+	if info.TimedOut {
+		return async.OnTimeout(ctx, info, state)
+	}
+	deadline := info.WaitDeadline
+	if deadline.IsZero() {
+		deadline = time.Now().Add(async.Timeout).UTC()
+	}
+	if info.WaitKey == "" {
+		if err := async.Start(ctx, info, state, key); err != nil {
+			return Outcome[S]{}, err
+		}
+	}
+	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}, nil
+}
+
+func validName(name string) bool {
+	if name == "" || len(name) > 64 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func reachable[S any](start string, steps map[string]Step[S]) bool {
+	seen := map[string]bool{}
+	var visit func(string)
+	visit = func(name string) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		for _, next := range steps[name].Next {
+			visit(next)
+		}
+	}
+	visit(start)
+	return len(seen) == len(steps)
+}
+
+func (p *Plan[S, R]) StepNames() []string {
+	names := make([]string, 0, len(p.steps))
+	for name := range p.steps {
+		names = append(names, name)
+	}
+	// Names are stable for logs and diagrams, independent of map iteration.
+	for i := 1; i < len(names); i++ {
+		for j := i; j > 0 && strings.Compare(names[j], names[j-1]) < 0; j-- {
+			names[j], names[j-1] = names[j-1], names[j]
+		}
+	}
+	return names
+}
+
+// Mermaid renders the validated graph for documentation and review.
+func (p *Plan[S, R]) Mermaid() string {
+	var diagram strings.Builder
+	diagram.WriteString("flowchart TD\n")
+	for _, name := range p.StepNames() {
+		step := p.steps[name]
+		label := name
+		if step.Async != nil {
+			label += " (async)"
+		}
+		fmt.Fprintf(&diagram, "  %s[\"%s\"]\n", name, label)
+		if len(step.Next) == 0 {
+			fmt.Fprintf(&diagram, "  %s --> done((done))\n", name)
+		}
+		for _, next := range step.Next {
+			fmt.Fprintf(&diagram, "  %s --> %s\n", name, next)
+		}
+	}
+	return diagram.String()
+}
