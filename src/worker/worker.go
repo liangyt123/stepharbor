@@ -38,6 +38,7 @@ type Config struct {
 	ClaimBatch  int
 	ApplyBatch  int // zero selects up to 16 if the store supports batching
 	ApplyDelay  time.Duration // zero selects 500 microseconds
+	AdaptiveApply bool // opt in to bounded load-sensitive coalescing delay
 	MaxLocalSteps int // zero selects 4; one disables durable continuation
 	Lease       time.Duration
 	Timeout     time.Duration
@@ -129,6 +130,8 @@ func (w *Worker) Run(ctx context.Context) {
 	var applier *applyBatcher
 	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && w.cfg.ApplyBatch > 1 {
 		applier = newApplyBatcher(store, w.cfg.ApplyBatch, w.cfg.ApplyDelay, w.cfg.Concurrency)
+		applier.resources = w.cfg.Resources
+		applier.adaptive = w.cfg.AdaptiveApply
 		workers.Add(1)
 		go func() { defer workers.Done(); applier.run(ctx) }()
 	}
@@ -177,7 +180,13 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 		var err error
 		if w.cfg.Resources != nil {
 			jobs, err = scheduler.ClaimReserved(ctx, w.cfg.Resources, limit, func(capacity func() int) ([]queue.Job, error) {
-				return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, capacity(), w.cfg.Lease)
+				var claimed []queue.Job
+				err := w.cfg.Resources.Database(ctx,func() error {
+					var e error
+					claimed,e = w.cfg.Store.Claim(ctx,w.cfg.Kind,w.cfg.Version,capacity(),w.cfg.Lease)
+					return e
+				})
+				return claimed,err
 			})
 		} else {
 			jobs, err = w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, limit, w.cfg.Lease)
@@ -333,9 +342,17 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	// Park CPU while waiting for the store, but keep the live permit until
 	// persistence completes. An acknowledged commit is authoritative even
 	// if a concurrent renewal observes its now-stale fence.
+	useBatch := runErr == nil && !(advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)) &&
+		applier != nil && transition.Effect == nil
 	commit := func() error {
 		var err error
-		if runErr != nil {
+		if useBatch {
+			// Only the batch dispatcher acquires a database permit.
+			err = applier.submit(persistCtx,queue.ApplyItem{Job:job,Transition:transition})
+		} else {
+			err = w.cfg.Resources.Database(persistCtx,func() error {
+				var err error
+				if runErr != nil {
 			decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
 			if decision.Fail {
 				err = w.cfg.Store.Fail(persistCtx, job, runErr)
@@ -346,10 +363,11 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 			var leased queue.Job
 			leased, err = advance.Advance(persistCtx, job, transition, w.cfg.Lease)
 			if err == nil { next = &leased }
-		} else if applier != nil && transition.Effect == nil {
-			err = applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
 		} else {
 			err = w.cfg.Store.Apply(persistCtx, job, transition)
+		}
+				return err
+			})
 		}
 		persisted = err == nil
 		return err

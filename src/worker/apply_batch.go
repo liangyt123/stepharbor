@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"stepharbor/src/queue"
+	"stepharbor/src/scheduler"
 )
 
 type applyCall struct {
@@ -19,6 +20,8 @@ type applyBatcher struct {
 	size int
 	delay time.Duration
 	input chan applyCall
+	resources *scheduler.Resources
+	adaptive bool
 }
 
 func newApplyBatcher(store queue.BatchApplier, size int, delay time.Duration, capacity int) *applyBatcher {
@@ -46,12 +49,22 @@ func (b *applyBatcher) run(ctx context.Context) {
 	timer:=time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
+	policy:=newBatchDelay(b.delay)
+	var lastDispatch time.Time
 	for {
 		select {
 		case <-ctx.Done(): return
 		case first:=<-b.input: calls=append(calls,first)
 		}
-		timer.Reset(b.delay)
+		// Drain already queued submissions without paying a timer delay.
+	drain:
+		for len(calls)<b.size{
+			select{case call:=<-b.input:calls=append(calls,call);default:break drain}
+		}
+		wait:=b.delay
+		if b.adaptive{wait=policy.wait(time.Since(lastDispatch),len(calls))}
+		if len(calls)<b.size&&wait>0{
+			timer.Reset(wait)
 	collect:
 		for len(calls)<b.size {
 			select {
@@ -61,6 +74,7 @@ func (b *applyBatcher) run(ctx context.Context) {
 			}
 		}
 		timer.Stop()
+		}
 		// Drop cancelled submissions before dispatch. Respect the earliest
 		// deadline in the remaining batch instead of using an unbounded
 		// Worker lifetime context for a shared database transaction.
@@ -78,8 +92,15 @@ func (b *applyBatcher) run(ctx context.Context) {
 			batchCtx:=ctx
 			cancel:=func(){}
 			if !deadline.IsZero(){batchCtx,cancel=context.WithDeadline(ctx,deadline)}
-			results:=b.store.ApplyBatch(batchCtx,items)
+			var results []error
+			err:=b.resources.Database(batchCtx,func()error{
+				results=b.store.ApplyBatch(batchCtx,items)
+				return nil
+			})
 			cancel()
+			if err!=nil{results=make([]error,n);for i:=range results{results[i]=err}}
+			lastDispatch=time.Now()
+			if b.adaptive{policy.observe(n,b.size)}
 			for i,call:=range calls {
 				if len(results)!=len(calls) { call.done<-errors.New("worker: invalid batch response") } else { call.done<-results[i] }
 			}

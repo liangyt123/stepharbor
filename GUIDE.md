@@ -454,3 +454,20 @@ BenchmarkLargeCheckpointProjection compares whole-row and metadata-only reads
 for a 1 MiB SQLite checkpoint, not production workflow throughput. Physical
 checkpoint separation remains a separate design decision: measure the benefit
 against extra reads, transactional writes and migration costs first.
+
+## Bounded persistence I/O and adaptive batching
+
+When Resources is configured, worker Claim and actual Apply/Advance/Retry/Fail
+or ApplyBatch calls use the shared DatabaseSlots limit. A batch submitter
+parks CPU but does not acquire the database lane while waiting for collection;
+only the dispatcher acquires one permit for the actual batch. Explicit business
+Scope.Database calls share the same lane. Renewal and outbox maintenance keep
+their existing independent scheduling to avoid delaying lease safety behind
+ordinary work; this is not a global database connection limit. Effects must
+use the provided transaction rather than recursively acquiring the lane.
+Set DatabaseSlots explicitly for workloads previously relying on unbounded
+worker persistence concurrency (default is one). AdaptiveApply is opt-in:
+isolated submissions after idle flush immediately, queued items are drained
+first, and the delay shrinks for singleton batches and grows for filled batches
+between min(25us, ApplyDelay) and ApplyDelay. Hard concurrency, batch size,
+and timeout limits do not change. This is not dynamic live-slot resizing.
