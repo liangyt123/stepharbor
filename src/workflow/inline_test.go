@@ -130,8 +130,8 @@ func BenchmarkInlineSteps(b *testing.B) {
 			if err != nil { b.Fatal(err) }
 			ctx:=context.Background()
 			b.ReportAllocs()
-			b.ReportMetric(float64(8/limit),"claims/workflow")
 			b.ResetTimer()
+			b.ReportMetric(float64(8/limit),"claims/workflow")
 			for i:=0;i<b.N;i++{
 				job:=queue.Job{Kind:"inline.s0",Payload:payload}
 				for {
