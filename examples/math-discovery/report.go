@@ -23,10 +23,11 @@ type Report struct {
 	ProofCounts     map[string]int
 	PriorKnown      int
 	NewToSnapshot   int
+	GraphNodes      []DAGNodeReport
 }
 
 func summarize(s State, model string, offline, feedback bool) Report {
-	r := Report{Model: model, Offline: offline, Feedback: feedback, Rounds: s.Round, UniqueCandidates: len(s.Seen), History: s.History, Evidence: s.Evidence, DecisionHistory: s.DecisionHistory, DecisionSources: s.DecisionSources, ResearchNodes: s.ResearchNodes, ResearchParent: s.ResearchParent, SearchStatus: s.SearchStatus, Issued: s.Issued, SharedEvidence: s.SharedEvidence, ResearchPlans: s.ResearchPlans}
+	r := Report{Model: model, Offline: offline, Feedback: feedback, Rounds: s.Round, UniqueCandidates: len(s.Seen), History: s.History, Evidence: s.Evidence, DecisionHistory: s.DecisionHistory, DecisionSources: s.DecisionSources, ResearchNodes: s.ResearchNodes, ResearchParent: s.ResearchParent, SearchStatus: s.SearchStatus, Issued: s.Issued, SharedEvidence: s.SharedEvidence, ResearchPlans: s.ResearchPlans, GraphNodes: s.GraphNodes}
 	if len(s.ResearchPlans) > 0 {
 		r.MissingGoals = missingGoals(s)
 	}

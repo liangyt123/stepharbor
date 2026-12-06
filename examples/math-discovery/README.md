@@ -43,7 +43,7 @@ The JSON report contains model settings, cumulative counts, round count, unique 
 
 ## Limitations
 
-Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Optional shared memory and bounded Lean formal verification are available in adaptive mode. Adaptive mode uses durable fan-out/join with bounded research lineage; general DAG merging and arbitrary task dependencies are not implemented. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
+Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Optional shared memory and bounded Lean formal verification are available in adaptive mode. Adaptive mode uses StepHarbor's native durable DAG. Research plans dynamically append candidate verification nodes and a multi-parent evidence join; successive plans depend on the previous join. The application keeps the bounded benchmark policy, not a separate scheduler. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
 
 ## Optional lightweight decision model
 
@@ -58,7 +58,7 @@ The decision model requests a 2048-token context, at most 128 generated tokens, 
 
 ## Adaptive research branches
 
-Use the existing StepHarbor `BindSearch` API, rather than a second graph scheduler. The parent proposes candidate comparisons, ranks them, skips already-seen valid pairs, and spawns one durable child verification per remaining candidate up to the evaluation budget. The join records results in ranking order. The first accepted result (or first rejected result when none is accepted) becomes the parent of the next batch; when feedback is enabled, its bounded evidence is included in the next model prompt. The report contains the explicit branch IDs and parent IDs, completion statuses, number of issued children and terminal search status. This is a rooted research tree (a restricted DAG), not arbitrary graph execution, and its ranking is not a mathematical proof.
+Adaptive mode now uses the native StepHarbor `BindDAG` API rather than a second graph scheduler. The earlier `BindSearch` implementation remains available with `-legacy-search` for existing run IDs. The parent proposes candidate comparisons, ranks them, skips already-seen valid pairs, and spawns one durable child verification per remaining candidate up to the evaluation budget. The join records results in ranking order. The first accepted result (or first rejected result when none is accepted) becomes the parent of the next batch; when feedback is enabled, its bounded evidence is included in the next model prompt. The report contains the explicit branch IDs and parent IDs, completion statuses, number of issued children and terminal search status. This is a rooted research tree (a restricted DAG), not arbitrary graph execution, and its ranking is not a mathematical proof.
 
 ```sh
 go run ./examples/math-discovery -adaptive -offline -rounds 3 -max-candidates 5 -id branches-001
@@ -202,3 +202,17 @@ export MATH_DISCOVERY_JEV_URL=http://127.0.0.1:8008
 ```
 
 Explicit endpoints take priority and must be reachable; the launcher will not start a competing local service for an explicit endpoint. Keep endpoint configuration consistent on resume. All defaults remain localhost. Ollama logs for automatically started processes are in `results/ollama.log`. A running service is retained after the experiment for future runs.
+
+## Native dynamic DAG (default adaptive backend)
+
+This example now targets the DAG-capable main branch. Each graph starts with one planning node. A durable planning checkpoint appends only selected candidate verification nodes and a join node in one atomic batch. The join depends on the plan, all selected candidate results and (after the first round) the previous join's evidence state. The next planning node depends on the completed join. On convergence or budget exhaustion the final node seals the graph.
+
+The framework controls dependency admission, persistence, retries and result hydration. Application code only builds the next bounded batch, reconciles an ambiguous Append response by stable node IDs and evaluates mathematical coverage. The completed report includes GraphNodes (actual hydrated dependency IDs and terminal status) alongside the original ResearchNodes evidence projection. The node budget is at most max-candidates + 2 * rounds. Online execution retains one worker for small GPUs; the offline no-proof profile can use two.
+
+```sh
+sh examples/math-discovery/scripts/run.sh offline dag-001
+sh examples/math-discovery/scripts/run.sh online dag-002
+sh examples/math-discovery/scripts/run.sh online dag-002 --resume
+```
+
+DAG run identity differs from the previous adaptive Search identity. Use fresh IDs for new experiments. To resume a pre-DAG run, call the original Go command with the original parameters and add `-legacy-search` (or `-resume` as appropriate). A failed graph node blocks dependent nodes; the CLI reports graph failure instead of claiming convergence. The caller's deadline limits observation; it does not promise cancellation of external inference. The present graph expands through evidence joins, not arbitrary multi-directional mathematical hypothesis merging. No framework-core changes are made by this example.

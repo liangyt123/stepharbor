@@ -45,6 +45,7 @@ type State struct {
 	SharedEvidence []EvidenceRecord
 	ResearchPlans  []ResearchPlan
 	ActiveGoal     string
+	GraphNodes     []DAGNodeReport
 }
 type RoundResult struct {
 	Accepted, Rejected, Duplicates, Invalid int
@@ -215,7 +216,8 @@ func run() error {
 	rounds := flag.Int("rounds", 3, "number of research rounds (1–32)")
 	timeout := flag.Duration("timeout", 10*time.Minute, "wall-clock deadline")
 	resume := flag.Bool("resume", false, "await an existing run with identical configuration")
-	adaptive := flag.Bool("adaptive", false, "run bounded durable branching search")
+	adaptive := flag.Bool("adaptive", false, "run bounded durable DAG research")
+	legacySearch := flag.Bool("legacy-search", false, "use previous BindSearch implementation for old run IDs")
 	shared := flag.Bool("shared-memory", false, "retrieve and publish verified examples using local Qdrant and Ollama")
 	leanProject := flag.String("lean-project", "", "optional prepared Lean/Mathlib project for adaptive formal verification")
 	leanSearch := flag.Bool("lean-search", false, "try LeanCopilot/ReProver proof search before deterministic proof")
@@ -235,6 +237,9 @@ func run() error {
 	}
 	if *leanSearch && *leanProject == "" {
 		return fmt.Errorf("lean-search requires a prepared LeanCopilot project via lean-project")
+	}
+	if *legacySearch && !*adaptive {
+		return fmt.Errorf("legacy-search requires adaptive mode")
 	}
 	if (*goals || *jev) && !*adaptive {
 		return fmt.Errorf("research-goals and jev require adaptive mode")
@@ -268,7 +273,11 @@ func run() error {
 				return fmt.Errorf("shared memory retrieval: %w", err)
 			}
 		}
-		result, err := executeAdaptiveConfigured(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, goalPolicy{enabled: *goals || *jev, jev: *jev}, seed...)
+		execute := executeResearchDAG
+		if *legacySearch {
+			execute = executeAdaptiveConfigured
+		}
+		result, err := execute(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, goalPolicy{enabled: *goals || *jev, jev: *jev}, seed...)
 		if err != nil {
 			return err
 		}
