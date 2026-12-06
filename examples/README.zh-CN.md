@@ -15,6 +15,7 @@
 | [帖子匹配](postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [语音房](voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |
 | [科学发现](scientific-discovery/README.zh-CN.md) | 自适应 Search + 证据 DAG | `go run ./examples/scientific-discovery` |
+| [数学研究](math-discovery/README.zh-CN.md) | 自定义题目 DAG + 有界算术验证 | `sh examples/math-discovery/scripts/run.sh online math-001 --topic "费马大定理"` |
 | [新闻舆论](market-intelligence/README.zh-CN.md) | 时点证据 | `go run ./examples/market-intelligence` |
 | [自动优化](auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go run ./examples/auto-optimizer` |
 | [深度研究](deep-research/README.zh-CN.md) | 共享证据 DAG；递归树场景 | `go run ./examples/deep-research` |

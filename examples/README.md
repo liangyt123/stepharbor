@@ -15,6 +15,7 @@ Nineteen executable examples demonstrate distinct computation patterns. Each inc
 | [Postmatch](postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [Voice room](voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |
 | [Scientific discovery](scientific-discovery/README.md) | Adaptive Search + evidence DAG | `go run ./examples/scientific-discovery` |
+| [Mathematical research](math-discovery/README.md) | User-topic DAG + bounded arithmetic checks | `sh examples/math-discovery/scripts/run.sh online math-001 --topic "Fermat"` |
 | [Market intelligence](market-intelligence/README.md) | Point-in-time evidence | `go run ./examples/market-intelligence` |
 | [Auto optimizer](auto-optimizer/README.md) | Measured configuration search | `go run ./examples/auto-optimizer` |
 | [Deep research](deep-research/README.md) | Shared evidence DAG; recursive tree scenarios | `go run ./examples/deep-research` |

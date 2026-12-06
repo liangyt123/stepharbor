@@ -106,6 +106,7 @@ BindDAG reuses typed workflow plans, workers and canonical results. Each node is
 | [Postmatch](examples/postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [Voice room](examples/voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |
 | [Scientific discovery](examples/scientific-discovery/README.md) | Adaptive Search + evidence DAG | `go run ./examples/scientific-discovery` |
+| [Mathematical research](examples/math-discovery/README.md) | User-topic DAG + bounded arithmetic checks | `sh examples/math-discovery/scripts/run.sh online math-001 --topic "Fermat"` |
 | [Market intelligence](examples/market-intelligence/README.md) | Point-in-time evidence | `go run ./examples/market-intelligence` |
 | [Auto optimizer](examples/auto-optimizer/README.md) | Measured configuration search | `go run ./examples/auto-optimizer` |
 | [Deep research](examples/deep-research/README.md) | Shared evidence DAG; recursive tree scenarios | `go run ./examples/deep-research` |

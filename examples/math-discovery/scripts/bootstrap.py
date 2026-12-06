@@ -302,12 +302,20 @@ def prepare(mode, env):
         env[JEV] = url
 
 
-def run_args(mode, run_id, resume, env=None):
+def run_args(mode, run_id, resume, env=None, topic=None, rounds=None):
     env = env if env is not None else {}
     model = selected_model(env)
     args = ["go", "run", "./examples/math-discovery", "-adaptive", "-research-goals",
             "-rounds", "10", "-max-candidates", "32", "-timeout", "90m",
             "-id", run_id, "-db", OUT / "research.db", "-model", model, "-decision-model", model]
+    if topic:
+        args = ["go", "run", "./examples/math-discovery", "-topic", topic, "-rounds", str(rounds or 1),
+                "-timeout", "90m", "-id", run_id, "-db", OUT / "research.db", "-model", model]
+        if mode == "offline":
+            args += ["-offline"]
+        if resume:
+            args += ["-resume"]
+        return args
     if mode == "offline":
         args += ["-offline"]
     else:
@@ -324,14 +332,14 @@ def run_args(mode, run_id, resume, env=None):
     return args
 
 
-def run(mode, run_id, resume, env):
+def run(mode, run_id, resume, env, topic=None, rounds=None):
     OUT.mkdir(exist_ok=True)
     target = OUT / (run_id + ".json")
     temp = None
     try:
         with tempfile.NamedTemporaryFile(dir=OUT, prefix=".report.", delete=False) as output:
             temp = Path(output.name)
-            execute(run_args(mode, run_id, resume, env), env=env, stdout=output)
+            execute(run_args(mode, run_id, resume, env, topic, rounds), env=env, stdout=output)
         execute([sys.executable, EXAMPLE / "tools" / "check_report.py", temp], env=env)
         temp.replace(target)
         print("Report: " + str(target))
@@ -346,17 +354,26 @@ def main():
     parser.add_argument("mode", choices=PROFILES, nargs="?", default="online")
     parser.add_argument("run_id", nargs="?")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--topic", help="public mathematical research question")
+    parser.add_argument("--rounds", type=int, choices=range(1, 9), help="topic research rounds (default 1)")
     args = parser.parse_args()
     if args.action == "run" and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run_id or ""):
         parser.error("run requires an ID using letters, numbers, underscores or hyphens")
+    if args.topic is not None:
+        if args.action != "run" or args.mode not in ("online", "offline") or not args.topic.strip() or len(args.topic.strip()) > 1000:
+            parser.error("--topic requires online/offline run and a 1–1000 character question")
+    elif args.rounds is not None:
+        parser.error("--rounds requires --topic")
     env = dict(os.environ)
+    if args.topic:
+        env[MEMORY_ENV] = "off"
     try:
         prepare(args.mode, env)
         if args.action == "setup":
             execute(["go", "test", "-count=1", "./examples/math-discovery"], env=env)
             log("Setup complete. The run command also prepares dependencies automatically.")
         else:
-            run(args.mode, args.run_id, args.resume, env)
+            run(args.mode, args.run_id, args.resume, env, args.topic, args.rounds)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         log("Deployment failed: " + str(error))
         return 1

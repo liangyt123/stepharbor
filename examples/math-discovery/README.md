@@ -1,6 +1,18 @@
 # Mathematical discovery example
 
-A bounded public mathematical verification benchmark using StepHarbor durable workflows and local Ollama inference. It evaluates integer polynomial identities, not cryptographic security.
+Two public-mathematics modes using StepHarbor native DAG and local Ollama inference: a reproducible integer-polynomial verification benchmark (no topic), and exploratory research on a user-supplied question. Neither certifies novel theorems or investigates cryptographic security.
+
+## Start with your own question
+
+```sh
+sh examples/math-discovery/scripts/run.sh online fermat-001 --topic "Study Fermat's Last Theorem and possible elementary approaches" --rounds 2
+# offline topology fixture (no inference)
+sh examples/math-discovery/scripts/run.sh offline fermat-demo --topic "Fermat's Last Theorem"
+```
+
+Windows PowerShell: `powershell -File examples/math-discovery/scripts/run.ps1 -Mode online -Id fermat-001 -Topic "Fermat's Last Theorem" -Rounds 2`.
+
+Topic mode uses a bounded native DAG: plan → background/approach/experiment → critical review, then the next plan depends on the review. One round by default (maximum eight, five nodes each). MiniCPM5-2B is the only required model. Reports contain the original topic, each node's unverified prose, actual dependency structure, and optional independently verified finite integer-power checks. It does not run model-generated code, search the web, prove arbitrary Lean theorems, or use the benchmark's Qdrant collection. All theorem-level conclusions remain unverified; finite checks cannot prove Fermat's Last Theorem. Resume with the identical topic, model, round count, mode and ID plus `--resume`. The original benchmark remains available below.
 
 ## Requirements and launch
 

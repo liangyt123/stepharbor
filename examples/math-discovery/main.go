@@ -233,6 +233,7 @@ func run() error {
 	maxCandidates := flag.Int("max-candidates", 32, "adaptive search evaluation budget (1–256)")
 	goals := flag.Bool("research-goals", false, "enable bounded polynomial coverage goals and early convergence")
 	jev := flag.Bool("jev", false, "use local JevAny typed decisions for adaptive research goals")
+	topic := flag.String("topic", "", "user-supplied public mathematical question; exploratory DAG mode")
 	flag.Parse()
 	decisionExplicit := false
 	flag.Visit(func(f *flag.Flag) {
@@ -250,6 +251,16 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
+	if strings.TrimSpace(*topic) != "" {
+		if *shared || *leanProject != "" || *leanSearch || *jev || *legacySearch || *goals {
+			return fmt.Errorf("topic mode uses its own exploratory DAG; benchmark-only memory, Lean and goal flags are unsupported")
+		}
+		r, err := executeTopic(ctx, *db, *id, *model, strings.TrimSpace(*topic), *rounds, *offline, *resume)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(r)
+	}
 	if *shared && (!*adaptive || *offline || !*feedback) {
 		return fmt.Errorf("shared-memory requires online adaptive mode with feedback")
 	}

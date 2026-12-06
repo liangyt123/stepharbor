@@ -146,6 +146,47 @@ def check(report):
             "new_to_snapshot": len(seen - prior), "search_status": report.get("SearchStatus", "")}
 
 
+def check_topic(report):
+    require(report["Kind"] == "topic-research" and report["ProofStatus"] == "unverified",
+            "topic research cannot certify a theorem")
+    rounds = report["Rounds"]
+    require(type(rounds) is int and 1 <= rounds <= 8, "invalid topic rounds")
+    require(isinstance(report["Topic"], str) and 1 <= len(report["Topic"]) <= 1000, "invalid topic")
+    expected = []
+    previous = []
+    for i in range(1, rounds + 1):
+        prefix = f"r{i:02d}-"
+        plan = prefix + "plan"
+        expected.append((plan, "plan", i, previous))
+        branches = []
+        for role in ("background", "approach", "experiment"):
+            node = prefix + role
+            expected.append((node, role, i, [plan]))
+            branches.append(node)
+        review = prefix + "review"
+        expected.append((review, "review", i, [plan] + branches))
+        previous = [review]
+    require(len(report["Nodes"]) == len(expected), "topic DAG node count")
+    count = 0
+    for node, (node_id, role, round_no, deps) in zip(report["Nodes"], expected):
+        require((node["ID"], node["Role"], node["Round"], node.get("DependsOn") or []) ==
+                (node_id, role, round_no, deps), "topic DAG dependency mismatch")
+        output = node["Output"]
+        require(isinstance(output["Text"], str) and 1 <= len(output["Text"]) <= 1500, "invalid topic output")
+        checks = output.get("Checks") or []
+        require(len(checks) <= 4, "too many experiments")
+        for check in checks:
+            e = check["Input"]
+            require(all(type(e[k]) is int and 1 <= e[k] <= 10000 for k in ("X", "Y", "Z"))
+                    and type(e["N"]) is int and 1 <= e["N"] <= 32, "experiment outside bounds")
+            require(type(check["Equal"]) is bool and check["Equal"] ==
+                    (e["X"] ** e["N"] + e["Y"] ** e["N"] == e["Z"] ** e["N"]), "wrong experiment verdict")
+            count += 1
+    return {"kind": report["Kind"], "rounds": rounds, "nodes": len(expected),
+            "finite_checks": count, "proof_status": report["ProofStatus"]}
+
+
 if __name__ == "__main__":
     with open(sys.argv[1], encoding="utf-8-sig") as source:
-        print(json.dumps(check(json.load(source)), sort_keys=True))
+        report = json.load(source)
+        print(json.dumps(check_topic(report) if report.get("Kind") == "topic-research" else check(report), sort_keys=True))
