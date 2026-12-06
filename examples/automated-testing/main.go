@@ -104,26 +104,10 @@ func runPipeline(ctx context.Context, p Pipeline) (search.State[Pipeline, Matrix
 	if err != nil {
 		return zero, dir, err
 	}
-	// Initialize the shared runtime and its configured storage.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 4, OnError: func(err error) { log.Print(err) }})
-	if err != nil {
-		return zero, dir, err
-	}
-	// Stop the application before releasing its storage.
-	defer app.Close()
 	// Bound the number of rounds and test attempts, including infrastructure retries.
 	limits := search.Limits{MaxRounds: len(p.Stages) * 2, MaxPerRound: 64, MaxCandidates: len(p.Stages) * 128, RoundTimeout: 15 * time.Second}
-	// Register the domain stage strategy and child workflow with the durable runtime.
-	pipeline, err := stepharbor.BindSearch(app, "test-pipeline", "1", limits, MatrixStrategy(), child)
-	if err != nil {
-		return zero, dir, err
-	}
-	// Start registered workers; the context controls their lifetime.
-	if err := app.Start(ctx); err != nil {
-		return zero, dir, err
-	}
-	// Submit the release matrix and wait for the complete joined state.
-	result, err := pipeline.Run(ctx, "release", p)
+	// Execute the complete bounded search using a scoped runtime.
+	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 4, OnError: func(err error) { log.Print(err) }}, "test-pipeline", "1", limits, MatrixStrategy(), child, "release", p)
 	return result, dir, err
 }
 
