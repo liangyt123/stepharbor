@@ -137,3 +137,7 @@ Fence is not exactly-once external execution; grouped SQL effects share rollback
 See [validation](examples/SCENARIOS.md) and [performance](examples/PERFORMANCE.md). Synthetic results do not prove production SLA, market alpha or real GPU capability.
 
 See [persistence internals](docs/PERSISTENCE.md) for continuation, fencing, batching and adaptive policy details.
+
+## Plugin boundary
+
+`plugins/cache` owns cache policies, SWR, Ristretto/Redis adapters and vector-cache assembly. It depends on core Batch, Operation, Scheduler and Lifecycle; core must not import plugins.

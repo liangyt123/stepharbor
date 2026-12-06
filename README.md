@@ -116,3 +116,5 @@ The [validation guide](examples/SCENARIOS.md) describes disposable databases, sc
 ## License
 
 This project is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for project attribution. Third-party components remain subject to their respective licenses.
+
+Optional cache capabilities live in [plugins/cache](plugins/cache/README.md). Core execution does not depend on plugins.

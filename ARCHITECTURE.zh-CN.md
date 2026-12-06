@@ -137,3 +137,7 @@ Fence 不代表外部恰好一次；SQL 分组 Effect 共享回滚；Redis pipel
 参见[场景验证](examples/SCENARIOS.zh-CN.md)和[性能](examples/PERFORMANCE.zh-CN.md)。模拟场景不证明生产 SLA、金融 Alpha 或真实 GPU 能力。
 
 持久续接、Fence、合批及自适应策略详见[持久化设计](docs/PERSISTENCE.zh-CN.md)。
+
+## 插件边界
+
+`plugins/cache` 包含缓存策略、SWR、Ristretto/Redis 适配和向量缓存装配，依赖核心 Batch、Operation、Scheduler 与 Lifecycle；核心不得反向依赖插件。

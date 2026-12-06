@@ -190,7 +190,9 @@ SQLite 和 Redis 的运行步骤见 [持久化审批](examples/durable-review/RE
 
 ## 4. 缓存
 
-`cache` 提供 typed SWR、请求合并、批量回源和 read-through 策略；存储由注入的回调或 `cache/ristretto` 提供。Redis read-through 在 `cache/redis`，可以关闭缓存而保留权威数据源读取。SWR 后台刷新需要随服务生命周期调用 `Run(ctx)`。
+缓存已整体迁入 [`plugins/cache`](plugins/cache/README.md)。向量缓存可直接使用 `stepharbor/plugins/cache/vectors`，通过 `App.Manage` 或 `engine.WithManaged` 管理生命周期。
+
+`cache` 提供 typed SWR、请求合并、批量回源和 read-through 策略；存储由注入的回调或 `plugins/cache/ristretto` 提供。Redis read-through 在 `plugins/cache/redis`，可以关闭缓存而保留权威数据源读取。SWR 后台刷新需要随服务生命周期调用 `Run(ctx)`。
 
 业务只依赖 `cache.BatchLoader[Scope, Key, Value]` 的 `GetMany`。生产环境可注入 `ristretto.ScopedLoader`，测试或 mock 环境可注入普通 map 实现；回源始终是显式传入的 `load(ctx, scope, keys)` 回调。
 
