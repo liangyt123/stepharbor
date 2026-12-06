@@ -124,3 +124,7 @@ go test ./examples/scientific-discovery
 ```
 
 Set SCIENCE_DIR to change the persistent data directory. The previous command-line automatic scenario is now triggered through HTTP; underlying scenario tests remain.
+
+### Search + DAG verification
+
+After the bounded Search finishes, POST /investigations/{id}/verification creates a sealed verification DAG; GET on the same path reports its result. Ten parallel evidence checks (or the number of successful experiment artifacts) feed one multi-parent verification node. It revalidates immutable artifact digests, the fixture objective, observed ranking, and the previously executed reproduction. It does not run additional experiments or claim independent scientific proof. Search retains its partial-failure semantics and ten-experiment budget. Repeated POST is idempotent for the same immutable search result.

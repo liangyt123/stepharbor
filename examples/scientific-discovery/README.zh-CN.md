@@ -84,3 +84,7 @@ curl -fsS http://127.0.0.1:8099/investigations -H 'Content-Type: application/jso
 curl -fsS http://127.0.0.1:8099/investigations/first
 go test ./examples/scientific-discovery
 ```
+
+### Search + DAG 核验
+
+Search 收敛后，POST /investigations/{id}/verification 创建封闭的核验 DAG，同路径 GET 查询结果。各成功实验的不可变证据并行校验，再由一个多父节点核对目标函数、实际排名及已有复现结果。不会额外消耗实验预算，也不是独立科学证明。保留 Search 的部分失败容错；重复 POST 对同一不可变研究结果幂等。
