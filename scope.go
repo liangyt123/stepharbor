@@ -3,6 +3,8 @@ package stepharbor
 import (
 	"context"
 	"errors"
+
+	"stepharbor/src/workflow"
 )
 
 // WithApp owns a scoped application lifetime, including cleanup on setup,
@@ -27,6 +29,23 @@ func WithApp(ctx context.Context, cfg Config, body func(*App) error) (err error)
 func RunTask[Q, R any](ctx context.Context, cfg Config, name, version, id string, input Q, fn func(context.Context, Q) (R, error)) (result R, err error) {
 	err = WithApp(ctx, cfg, func(app *App) error {
 		h, err := BindTask(app, name, version, fn)
+		if err != nil {
+			return err
+		}
+		if err := app.Start(ctx); err != nil {
+			return err
+		}
+		result, err = h.Run(ctx, id, input)
+		return err
+	})
+	return result, err
+}
+
+// RunFlow executes an already validated plan in a scoped application. Keep
+// a bound handle instead for a service accepting many requests.
+func RunFlow[S, R any](ctx context.Context, cfg Config, plan *workflow.Plan[S, R], id string, input S) (result R, err error) {
+	err = WithApp(ctx, cfg, func(app *App) error {
+		h, err := Bind(app, plan)
 		if err != nil {
 			return err
 		}
