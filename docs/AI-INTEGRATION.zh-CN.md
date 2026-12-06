@@ -50,3 +50,5 @@ STEPHARBOR_EVAL_MODEL=qwen3:8b bash .github/scripts/ai-smoke.sh
 ## 边界
 
 当前仅单操作者本地 HTTP / MCP stdio，非多租户服务；不能默认远程暴露。CLI 仅提供两个演示能力，其他业务需要注册。Skill 是开发和操作指引，不是执行安全隔离机制。服务端和注册回调必须继续负责权限、输入验证与资源预算。
+
+仓库开发由 AGENTS.md 指引编码代理先加载框架优先 Skill。每次 Go 提交前必须实际执行 gofmt -w，并用 gofmt -l 确认最终内容无格式问题；CI 只是兜底。外部客户端安装 Skill 仍需显式操作。

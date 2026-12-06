@@ -39,7 +39,9 @@ func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds,
 			limits := search.Limits{MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: budget}
 			return searchpolicy.IterationPlan("math-research-node", "2", searchpolicy.Iteration[State, branch, comparison]{
 				Strategy: search.Strategy[*State, branch, comparison]{
-					Generate: func(ctx context.Context, s *State, width int) ([]branch, error) { return strategy.Generate(ctx, *s, width) },
+					Generate: func(ctx context.Context, s *State, width int) ([]branch, error) {
+						return strategy.Generate(ctx, *s, width)
+					},
 					Update: func(ctx context.Context, s *State, rows []search.Evaluation[branch, comparison]) (*State, error) {
 						updated, err := strategy.Update(ctx, *s, rows)
 						updated.Issued = s.Issued + len(rows)
