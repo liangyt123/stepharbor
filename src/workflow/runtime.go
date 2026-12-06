@@ -124,9 +124,9 @@ func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker
 				return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
 			}
 		}
-		// Build records eligible edges for inspection. Preserve the original
-		// runtime chaining policy, including branches and loops. Dynamic
-		// outcomes and the claim limit remain authoritative.
+		// Build compiles the original ReplaySafe policy into edge permissions.
+		// The actual outcome selects the edge; dynamic boundaries and the
+		// per-claim limit still take precedence.
 		var outcome Outcome[S]
 		keepPayload := true
 		for n := 1; ; n++ {
@@ -142,10 +142,10 @@ func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker
 				return queue.Transition{}, err
 			}
 			keepPayload = keepPayload && outcome.KeepState
-			if n >= p.maxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
+			if n >= p.execution.plan.MaxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
 				outcome.Effect != nil || outcome.BatchEffect || outcome.GroupedEffect != nil ||
 				outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete ||
-				!p.steps[step].ReplaySafe || !p.steps[outcome.Next].ReplaySafe {
+				!p.execution.canInline(step, outcome.Next) {
 				break
 			}
 			step, state = outcome.Next, outcome.State

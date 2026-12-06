@@ -90,7 +90,7 @@ func TestLegacyBranchAndLoopChaining(t *testing.T) {
 				return GoTo(n+1, "b"), nil
 			}},
 			"b": {ReplaySafe: true, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
-				return Complete(n+1), nil
+				return Complete(n + 1), nil
 			}},
 		}})
 	if err != nil {

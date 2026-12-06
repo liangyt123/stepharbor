@@ -171,9 +171,8 @@ type Plan[S, R any] struct {
 	result               func(S) R
 	propagator           tracing.Propagator
 	encoding             codec.RecordOptions
-	maxInlineSteps       int
 	reuseLocalState      bool
-	execution            ExecutionPlan
+	execution            compiledExecution
 }
 
 var mermaidPage = template.Must(template.New("workflow").Parse(`<!doctype html>
@@ -236,7 +235,7 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 		return nil, err
 	}
 	execution := analyzeExecution(steps, spec.MaxInlineSteps)
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, maxInlineSteps: spec.MaxInlineSteps, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }
