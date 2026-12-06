@@ -86,6 +86,8 @@ Workers defaults to four per normal or child plan, plus one coordinator per sear
 
 ## Examples
 
+- [Payment workflow](../examples/payment/README.md): durable callbacks, SQL receipt commits and reconciliation.
+
 - [Automated testing](../examples/automated-testing/README.md): application-bound matrix pipeline.
 - [Market intelligence](../examples/market-intelligence/README.md): application-bound iterative search.
 
