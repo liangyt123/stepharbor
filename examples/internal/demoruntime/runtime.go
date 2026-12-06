@@ -1,5 +1,5 @@
-// Package demoruntime wires an isolated SQLite database to the ordinary
-// workflow workers for runnable examples. It is not a public framework API.
+// Package demoruntime provides local database and worker assembly for
+// examples that intentionally demonstrate the low-level APIs.
 package demoruntime
 
 import (
@@ -26,13 +26,13 @@ type Runtime struct {
 	Join *orchestration.SQL
 }
 
-// Open uses a fresh database per invocation. The caller owns dir and its
-// retention. Close the workers before closing the database.
-func Open(ctx context.Context, dir string) (*Runtime, func(), error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
+// OpenSQLite opens a demo-owned connection without initializing a queue.
+// Close it only after all workers and borrowed applications have stopped.
+func OpenSQLite(path string) (*gorm.DB, func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, nil, err
 	}
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "workflow.db")+"?_busy_timeout=5000&_journal_mode=WAL"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000&_journal_mode=WAL"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -40,8 +40,17 @@ func Open(ctx context.Context, dir string) (*Runtime, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	closeDB := func() { _ = conn.Close() }
 	conn.SetMaxOpenConns(1)
+	return db, func() { _ = conn.Close() }, nil
+}
+
+// Open uses a fresh database per invocation. The caller owns dir and its
+// retention. Close the workers before closing the database.
+func Open(ctx context.Context, dir string) (*Runtime, func(), error) {
+	db, closeDB, err := OpenSQLite(filepath.Join(dir, "workflow.db"))
+	if err != nil {
+		return nil, nil, err
+	}
 	base := gormqueue.Store{DB: db, Wakeup: &queue.Wakeup{}}
 	join, err := orchestration.NewSQL(base, "demo")
 	if err == nil {

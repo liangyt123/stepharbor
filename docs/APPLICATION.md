@@ -65,4 +65,10 @@ Workers defaults to four per normal or child plan, plus one coordinator per sear
 - [Automated testing](../examples/automated-testing/README.md): application-bound matrix pipeline.
 - [Market intelligence](../examples/market-intelligence/README.md): application-bound iterative search.
 
+- [Multi-agent collaboration](../examples/multi-agent/README.md): shared review strategy bound through BindSearch.
+- [Auto optimizer](../examples/auto-optimizer/README.md): application-level search with explicit worker profiles inside measurement trials.
+- [Scientific discovery](../examples/scientific-discovery/README.md): borrowed SQL connection with domain budgets and a separate execution ledger.
+
+Advanced examples can still use the lower-level APIs for recursive spawn, explicit resource admission, external callbacks and batching.
+
 All existing low-level interfaces remain available.

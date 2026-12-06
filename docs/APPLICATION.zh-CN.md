@@ -65,4 +65,10 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 - [自动化测试](../examples/automated-testing/README.zh-CN.md)：通过应用接口绑定测试矩阵。
 - [新闻分析](../examples/market-intelligence/README.zh-CN.md)：通过应用接口绑定迭代搜索。
 
+- [多智能体](../examples/multi-agent/README.zh-CN.md)：共享审核策略，通过 BindSearch 注册和执行。
+- [自动优化](../examples/auto-optimizer/README.zh-CN.md)：外层采用应用 API，内层实测保留独立 Worker 性能配置。
+- [科学发现](../examples/scientific-discovery/README.zh-CN.md)：借用 SQL 连接，保留业务预算与独立执行账本。
+
+递归派生、显式资源许可、外部回调和批处理的高级示例仍可直接使用底层接口。
+
 现有底层接口继续保留。
