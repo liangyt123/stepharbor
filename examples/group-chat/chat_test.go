@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,19 +13,6 @@ import (
 	"stepharbor"
 	gormqueue "stepharbor/src/queue/gorm"
 )
-
-// Exercise a real runtime across the shard boundary, including a partial shard.
-func TestGroupChatEndToEnd(t *testing.T) {
-	for _, n := range []int{1, 500, 501, 1001} {
-		t.Run(fmt.Sprint(n), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			if err := run(ctx, filepath.Join(t.TempDir(), "chat.db"), n); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
 
 func TestGroupChatReplayAndHistory(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

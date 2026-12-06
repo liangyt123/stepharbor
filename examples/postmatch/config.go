@@ -17,7 +17,7 @@ import (
 type serviceConfig struct {
 	address, callbackURL, callbackToken string
 	understandURL, decideURL, reviewURL string
-	workers, claimBatch, memoryVersion int
+	workers, claimBatch, memoryVersion  int
 }
 
 func loadConfig(demo bool) serviceConfig {

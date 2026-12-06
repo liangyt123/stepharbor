@@ -45,3 +45,5 @@ Advanced examples need not use identical APIs; choose the smallest interface tha
 Prefer the public application facade for ordinary durable workflows. Keep the default command focused on one realistic use case; put deliberate duplicate submissions, restarts and fault injection in tests or clearly named opt-in demos. Retain essential domain validation and lightweight smoke checks relied on by integration tests. Label synthetic providers and advanced low-level examples explicitly. Do not remove transaction, identity or recovery boundaries merely to shorten code.
 
 The cross-process agent and review commands intentionally retain raw queue IDs; voice-room and postmatch retain transaction-bound enqueue. They use Engine for serving rather than replacing these contracts with RunFlow.
+
+Service examples initialize schema and optional demo seed data without submitting business jobs. API tests start the same service against isolated databases and drive normal and duplicate requests. Keep lower-level recovery tests for fault cases not expressible through HTTP.
