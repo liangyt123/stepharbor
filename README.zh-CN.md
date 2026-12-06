@@ -1,5 +1,7 @@
 # StepHarbor
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
 [English](README.md)
 
 **面向 Go 的类型化持久工作流与通用计算编排框架。**
@@ -100,3 +102,7 @@ go test -race ./...
 ```
 
 [场景验证](examples/SCENARIOS.zh-CN.md)说明专用数据库、测试矩阵和性能实验。新闻、智能体和训练采用模拟数据；性能样本不代表生产 SLA。任意事务业务写入需 SQL；Fence 不提供外部副作用恰好一次保证。
+
+## 开源协议
+
+本项目采用 [Apache License 2.0](LICENSE) 开源协议。项目归属声明见 [NOTICE](NOTICE)。第三方组件仍适用各自的许可协议。
