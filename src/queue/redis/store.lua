@@ -91,6 +91,7 @@ end
 local joinGroups = root .. ':join:groups'
 local joinMembers = root .. ':join:members'
 local joinReceipts = root .. ':join:receipts'
+local function parentGroups(id) return root .. ':join:parent:' .. id end
 local function readGroup(id)
     local raw = redis.call('HGET', joinGroups, id)
     if raw then return cjson.decode(raw) end
@@ -215,6 +216,7 @@ if op == 'release_group' then
     for i=0,g.expected-1 do
         local id='child:' .. arg.group_id .. ':' .. i
         if redis.call('HGET',joinMembers,id)~=arg.group_id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        if redis.call('ZCARD',parentGroups(id)) ~= 0 then return redis.error_reply('SH_JOIN_BUSY') end
         local raw=redis.call('HGET',joinReceipts,id)
         if not raw then return redis.error_reply('SH_JOIN_INCONSISTENT') end
         local receipt=cmsgpack.unpack(raw)
@@ -234,6 +236,7 @@ if op == 'release_group' then
         stage(joinMembers,'hash','HDEL',id)
     end
     stage(joinGroups,'hash','HDEL',arg.group_id)
+    stage(parentGroups(g.parent),'zset','ZREM',arg.group_id)
     return flush() or 1
 end
 
@@ -442,6 +445,7 @@ else
                     save(child)
                 end
                 stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode({parent=job.id,deadline=arg.deadline,expected=#arg.children,finished=0,policy=arg.policy or 0,quorum=arg.quorum or 0,successes=0}))
+                stage(parentGroups(job.id),'zset','ZADD',0,arg.group_id)
             end
         else
             job.state = 'done'
