@@ -106,3 +106,29 @@ Run the opt-in real checker integration test after preparing Mathlib (Linux/macO
 ```sh
 MATH_DISCOVERY_LEAN_PROJECT="$PWD/examples/math-discovery/lean" go test ./examples/math-discovery -run '^TestLeanIntegration$' -count=1
 ```
+
+## Optional AI proof search (LeanDojo / ReProver)
+
+Use [LeanCopilot v4.24.0](https://github.com/lean-dojo/LeanCopilot/tree/v4.24.0), the LeanDojo team's native integration of its pretrained ByT5 tactic generator and Aesop search. This avoids a separate Python LeanDojo tracing and proof-search runtime. The search backend uses the built-in models, not Ollama; the Python LeanDojo package and retrieval-augmented ReProver checkpoint are not separately installed. Upstream also provides premise selection from a fixed library snapshot; this adapter calls `search_proof`, not a separate `select_premises` stage.
+
+Install upstream prerequisites (Elan, Git LFS, CMake and C++ compiler as required by the platform). For Windows, WSL/Linux is recommended; native Windows may require adding the upstream native library directory to PATH. Prepare the separate project:
+
+```sh
+cd examples/math-discovery/lean-copilot
+lake update
+lake exe cache get
+lake exe LeanCopilot/download
+lake build LeanCopilot
+cd ../../..
+go run ./examples/math-discovery -adaptive -offline -lean-project examples/math-discovery/lean-copilot -lean-search -rounds 1 -id copilot-001
+```
+
+The proof stage first invokes `search_proof` (30-second attempt) on the same bounded polynomial proposition. If search fails, it uses the existing fixed Mathlib proof template (20-second attempt). The report distinguishes `Proof.Backend` and retains failed search source, hash and diagnostic in `Proof.Search`. Warnings, including admitted-proof warnings, are treated as errors. The existing exact Go verdict is independent of both paths. A successful search indicates Lean accepted the theorem, not that the theorem is new or that a neural tactic was necessarily used; Aesop may solve goals with symbolic rules.
+
+Search is opt-in and uses a distinct workflow configuration/version. Keep the prepared project and dependency manifest unchanged when resuming. Model downloads and native compilation are one-time setup costs; actual memory use, model selection and platform support require local validation. The upstream models may run on CPU or supported GPU. This is a bounded benchmark, not unrestricted theorem generation.
+
+To exercise the real backend, run:
+
+```sh
+MATH_DISCOVERY_COPILOT_PROJECT="$PWD/examples/math-discovery/lean-copilot" go test ./examples/math-discovery -run '^TestCopilotIntegration$' -count=1
+```

@@ -18,12 +18,24 @@ type FormalProof struct {
 	Source       string
 	SourceSHA256 string
 	Diagnostic   string
+	Backend      string
+	Search       *ProofAttempt
+}
+
+// ProofAttempt preserves the actual search input and outcome separately
+// from a successful deterministic fallback.
+type ProofAttempt struct {
+	Status       string
+	Source       string
+	SourceSHA256 string
+	Diagnostic   string
 }
 
 type leanProver struct {
 	project  string
 	lake     string
 	identity string
+	search   bool
 }
 
 func openLeanProver(project string) (*leanProver, error) {
@@ -49,6 +61,21 @@ func openLeanProver(project string) (*leanProver, error) {
 	}
 	identity := fmt.Sprintf("%x/%x/%x", sha256.Sum256(toolchain), sha256.Sum256(manifest), sha256.Sum256(config))
 	return &leanProver{project: dir, lake: lake, identity: identity}, nil
+}
+
+// enableSearch requires the separate prepared project with the pinned
+// upstream dependency. The dependency manifest already participates in identity.
+func (p *leanProver) enableSearch() error {
+	config, err := os.ReadFile(filepath.Join(p.project, "lakefile.toml"))
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(config), "name = \"LeanCopilot\"") {
+		return fmt.Errorf("lean-search requires the LeanCopilot project")
+	}
+	p.search = true
+	p.identity += "/copilot-search-v1"
+	return nil
 }
 
 // Polynomial source is generated solely from validated, bounded integers.
@@ -87,13 +114,33 @@ func leanSource(c Candidate) (source, verdict string, err error) {
 	return "", "", fmt.Errorf("no counterexample found")
 }
 
+// searchSource preserves the exact theorem statement. Only the fixed tactic
+// changes; no external model output is interpolated into the source.
+func searchSource(source string) string {
+	header, _, _ := strings.Cut(source, " := by\n")
+	return "import LeanCopilot\n" + header + " := by\n  search_proof\n"
+}
+
 func (p *leanProver) check(ctx context.Context, c Candidate) FormalProof {
 	source, verdict, err := leanSource(c)
-	result := FormalProof{Status: "error", Source: source}
 	if err != nil {
-		result.Diagnostic = err.Error()
-		return result
+		return FormalProof{Status: "error", Diagnostic: err.Error()}
 	}
+	var attempt *ProofAttempt
+	if p.search {
+		r := p.runProof(ctx, searchSource(source), verdict, "LeanCopilot/ReProver", 30*time.Second)
+		if r.Status == verdict {
+			return r
+		}
+		attempt = &ProofAttempt{Status: r.Status, Source: r.Source, SourceSHA256: r.SourceSHA256, Diagnostic: r.Diagnostic}
+	}
+	r := p.runProof(ctx, source, verdict, "Mathlib", 20*time.Second)
+	r.Search = attempt
+	return r
+}
+
+func (p *leanProver) runProof(ctx context.Context, source, verdict, backend string, timeout time.Duration) FormalProof {
+	result := FormalProof{Status: "error", Source: source, Backend: backend}
 	result.SourceSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(source)))
 	// The temporary file name and process arguments are not model-controlled.
 	dir, err := os.MkdirTemp("", "math-proof-")
@@ -107,9 +154,9 @@ func (p *leanProver) check(ctx context.Context, c Candidate) FormalProof {
 		result.Diagnostic = err.Error()
 		return result
 	}
-	proofCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	proofCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(proofCtx, p.lake, "env", "lean", path)
+	cmd := exec.CommandContext(proofCtx, p.lake, "env", "lean", "-DwarningAsError=true", path)
 	cmd.Dir = p.project
 	output, err := cmd.CombinedOutput()
 	if err != nil {

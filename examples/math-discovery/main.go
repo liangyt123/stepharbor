@@ -213,6 +213,7 @@ func run() error {
 	adaptive := flag.Bool("adaptive", false, "run bounded durable branching search")
 	shared := flag.Bool("shared-memory", false, "retrieve and publish verified examples using local Qdrant and Ollama")
 	leanProject := flag.String("lean-project", "", "optional prepared Lean/Mathlib project for adaptive formal verification")
+	leanSearch := flag.Bool("lean-search", false, "try LeanCopilot/ReProver proof search before deterministic proof")
 	maxCandidates := flag.Int("max-candidates", 32, "adaptive search evaluation budget (1–256)")
 	flag.Parse()
 	if *timeout <= 0 {
@@ -225,6 +226,9 @@ func run() error {
 	if *shared && (!*adaptive || *offline || !*feedback) {
 		return fmt.Errorf("shared-memory requires online adaptive mode with feedback")
 	}
+	if *leanSearch && *leanProject == "" {
+		return fmt.Errorf("lean-search requires a prepared LeanCopilot project via lean-project")
+	}
 	var prover *leanProver
 	if *leanProject != "" {
 		if !*adaptive {
@@ -234,6 +238,11 @@ func run() error {
 		prover, err = openLeanProver(*leanProject)
 		if err != nil {
 			return err
+		}
+		if *leanSearch {
+			if err := prover.enableSearch(); err != nil {
+				return err
+			}
 		}
 	}
 	if *adaptive {

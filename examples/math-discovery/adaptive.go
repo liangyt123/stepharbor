@@ -94,6 +94,9 @@ func branchChildWithProof(prover *leanProver) (*workflow.Plan[branch, comparison
 	version := "1"
 	if prover != nil {
 		version = "2-lean"
+		if prover.search {
+			version = "3-copilot"
+		}
 		stages = append(stages, workflow.Transform("formal-proof", func(ctx context.Context, b branch) (branch, error) {
 			if b.Result.Valid {
 				proof := prover.check(ctx, b.Node.Candidate)
@@ -228,6 +231,9 @@ func executeAdaptiveWithProof(ctx context.Context, db, id string, resume bool, r
 	if prover != nil {
 		version = fmt.Sprintf("2-lean-%x", sha256.Sum256([]byte(version+"/"+prover.identity)))
 		roundTimeout = 4 * time.Minute
+		if prover.search {
+			roundTimeout = 8 * time.Minute
+		}
 	}
 	h, err := stepharbor.BindSearch(app, "math-adaptive", version, search.Limits{
 		MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: maxCandidates, RoundTimeout: roundTimeout,
