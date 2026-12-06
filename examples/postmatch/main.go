@@ -1,4 +1,5 @@
 // Package main wires the Postmatch v2 demo application.
+// Assemble a content-matching service with external model calls and asynchronous review.
 package main
 
 import (
@@ -35,7 +36,9 @@ func main() {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Select local simulated providers or a configured external deployment.
 	demo := os.Getenv("POSTMATCH_DEMO") == "1"
+	// Choose storage for business records and workflow checkpoints.
 	db, err := openDB(demo)
 	if err != nil {
 		return err
@@ -54,6 +57,7 @@ func run() error {
 			return err
 		}
 	}
+	// Keep queue tables distinct from business tables.
 	store := gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "postmatch_v2_jobs", Events: "postmatch_v2_events", Results: "postmatch_v2_results"}}
 	if err := store.EnsureTables(ctx); err != nil {
 		return err
@@ -79,6 +83,7 @@ func run() error {
 		understandURL, decideURL, reviewURL = providers.URL, providers.URL, providers.URL
 		workers, claimBatch = 1, 1
 	}
+	// Share bounded CPU, network, database and live execution resources.
 	engineApp := engine.New(engine.Config{Resources: scheduler.ResourceConfig{CPUSlots: 8, NetworkSlots: 32, DatabaseSlots: 8, LiveSlots: 40}})
 	newClient := func(url string) (*httpkit.JSONClient, error) {
 		return engineApp.NewJSONClient(httpkit.JSONConfig{BaseURL: url, Timeout: 3 * time.Second, MaxResponseBytes: 1 << 20})
@@ -96,19 +101,24 @@ func run() error {
 		return err
 	}
 	stageMetrics := map[string]*metrics.Duration{"understand": {}, "decide": {}, "worker": {}}
+	// Define the external understanding operation and observe its duration.
 	understandOp, err := httpkit.JSONOperation[state, understanding](understandClient, "understanding", "/understand", 4*time.Second, metrics.ObserveOperation(stageMetrics["understand"]))
 	if err != nil {
 		return err
 	}
+	// Define the external persona decision operation.
 	decideOp, err := httpkit.JSONOperation[state, []decision](decideClient, "persona-decision", "/decide", 4*time.Second, metrics.ObserveOperation(stageMetrics["decide"]))
 	if err != nil {
 		return err
 	}
+	// Compose domain retrieval, memory loading, model operations and moderation.
 	plan, err := buildWorkflow(sqlPeopleSource{db: db}, sqlMemoryLoader{db: db}, reviewStarter(reviewClient, callbackURL, callbackToken), envInt("MEMORY_VERSION", 1), understandOp, decideOp)
 	if err != nil {
 		return err
 	}
+	// Expose business endpoints and callback handling.
 	router := newRouter(db, store, plan, engineApp, stageMetrics)
+	// Register managed operations, durable workers and the HTTP service together.
 	if err := engineApp.Use(
 		engine.WithManaged("understanding", understandOp),
 		engine.WithManaged("persona-decision", decideOp),
