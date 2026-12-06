@@ -8,8 +8,8 @@ import (
 	"log"
 
 	"stepharbor/plugins/matching"
-	"stepharbor/plugins/rank"
 	"stepharbor/plugins/retrieval"
+	"stepharbor/src/rank"
 )
 
 type room struct {

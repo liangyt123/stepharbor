@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"stepharbor/plugins/rank"
+	"stepharbor/src/rank"
 	"stepharbor/src/scheduler"
 	"stepharbor/src/workflow"
 )

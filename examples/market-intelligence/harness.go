@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"stepharbor/plugins/matching"
-	"stepharbor/plugins/rank"
 	"stepharbor/plugins/retrieval"
+	"stepharbor/src/rank"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )

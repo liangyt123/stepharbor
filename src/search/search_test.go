@@ -10,6 +10,7 @@ import (
 	"stepharbor/src/orchestration"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
+	"stepharbor/src/rank"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
@@ -56,12 +57,7 @@ func TestParameterSearch(t *testing.T) {
 			if len(rows) == 0 {
 				return s, errors.New("no evaluations")
 			}
-			best := rows[0]
-			for _, row := range rows[1:] {
-				if row.Value.Cost < best.Value.Cost {
-					best = row
-				}
-			}
+			best := rank.TopK(rows, 1, func(a, b search.Evaluation[parameter, objective]) bool { return a.Value.Cost < b.Value.Cost })[0]
 			if best.Failed || best.Cancelled {
 				return s, errors.New("evaluation failed")
 			}

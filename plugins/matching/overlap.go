@@ -1,35 +1,13 @@
 package matching
 
-import "stepharbor/plugins/rank"
+import "stepharbor/src/similarity"
 
-// OverlapCount returns the number of values in a also present in b.
+// OverlapCount delegates to the shared collection scoring primitive.
 func OverlapCount[T comparable](a, b []T) int {
-	count := 0
-	for _, value := range a {
-		for _, candidate := range b {
-			if value == candidate {
-				count++
-				break
-			}
-		}
-	}
-	return count
+	return similarity.OverlapCount(a, b)
 }
 
-// MeanTopCosine returns the mean of the strongest k similarities. It keeps
-// only k scores while scanning, so callers can refine vectors without sorting
-// or retaining a score for every memory item.
+// MeanTopCosine delegates to the shared vector scoring primitive.
 func MeanTopCosine(query UnitCosine, vectors [][]float32, k int) float64 {
-	if k <= 0 || len(vectors) == 0 {
-		return 0
-	}
-	best := make([]float64, 0, min(k, len(vectors)))
-	for _, vector := range vectors {
-		best = rank.InsertTopK(best, query.Score(vector), k, func(a, b float64) bool { return a > b })
-	}
-	var sum float64
-	for _, score := range best {
-		sum += score
-	}
-	return sum / float64(len(best))
+	return similarity.MeanTopCosine(query, vectors, k)
 }

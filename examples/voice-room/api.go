@@ -9,10 +9,10 @@ import (
 	"gorm.io/gorm"
 
 	"stepharbor/plugins/matching"
-	"stepharbor/plugins/rank"
 	"stepharbor/plugins/retrieval"
 	"stepharbor/src/httpkit"
 	gormqueue "stepharbor/src/queue/gorm"
+	"stepharbor/src/rank"
 )
 
 var validID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)

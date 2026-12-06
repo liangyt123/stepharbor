@@ -40,7 +40,11 @@ jobs:
             echo "Core must not import plugins"
             exit 1
           fi
-          if git grep -nE 'stepharbor/src/(cache|matching|retrieval|rank|executor|artifact)(/|")' -- '*.go'; then
+          if git grep -n 'stepharbor/plugins/rank' -- '*.go'; then
+            echo "Rank belongs to the core"
+            exit 1
+          fi
+          if git grep -nE 'stepharbor/src/(cache|matching|retrieval|executor|artifact)(/|")' -- '*.go'; then
             echo "Obsolete plugin import"
             exit 1
           fi
@@ -59,12 +63,12 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Cache and shared execution race checks
-        run: go test -race -count=1 -timeout=2m ./src/batch ./src/operation ./plugins/...
+        run: go test -race -count=1 -timeout=2m ./src/batch ./src/operation ./src/rank ./src/similarity ./plugins/...
       - name: Cache benchmark
         shell: bash
         run: |
           set -o pipefail
-          go test -run '^$' -bench . -benchmem -benchtime=100ms ./plugins/cache/... ./src/batch | tee cache-benchmark.txt
+          go test -run '^$' -bench . -benchmem -benchtime=100ms ./plugins/cache/... ./src/batch ./src/rank | tee cache-benchmark.txt
           cat cache-benchmark.txt >> "$GITHUB_STEP_SUMMARY"
 
   demos:

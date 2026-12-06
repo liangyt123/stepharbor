@@ -9,8 +9,8 @@ import (
 
 	"stepharbor/plugins/artifact"
 	"stepharbor/plugins/executor"
-	"stepharbor/plugins/rank"
 	"stepharbor/src/budget"
+	"stepharbor/src/rank"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )

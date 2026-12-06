@@ -9,7 +9,7 @@ import (
 	"slices"
 
 	"stepharbor/plugins/matching"
-	"stepharbor/plugins/rank"
+	"stepharbor/src/rank"
 )
 
 type speaker struct {
