@@ -53,8 +53,6 @@ type Config struct {
 	PollMin       time.Duration // defaults to min(2ms, Poll)
 	MaxLocalSteps int           // defaults to 4; 1 disables durable continuation
 
-	// Deprecated: use Performance; retained for existing callers.
-	PersistenceMode PersistenceMode
 	// Advanced overrides for controlled tuning and diagnostics.
 	ApplyBatch          int           // explicit 1 disables batching
 	ApplyDelay          time.Duration // defaults to 500 microseconds
