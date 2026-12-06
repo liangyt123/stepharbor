@@ -293,3 +293,15 @@ The composition node is one additional structural verification, not an
 extra model proposal. This is a deliberately limited structural split,
 not arbitrary lemma synthesis or recursive proof-state decomposition.
 Use new run IDs for the v2 theorem graph.
+
+### Recursive conjunction search (v3)
+
+Nested outer conjunctions are recursively decomposed to at most eight
+leaf targets (depth three). Each leaf has a stable path ID, independent
+recipe history and a fair share of the global attempt budget. A final
+composition node directly depends on all verified leaves, reconstructs
+the nested And.intro proof term and rechecks the original statement.
+Failed Lean receipts also record up to four bounded goal-display lines
+from diagnostics; these are planning hints, not executable subgoals.
+This is still structural decomposition, not a general Lean proof-state
+API. Use new run IDs for v3.

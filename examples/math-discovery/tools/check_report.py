@@ -153,18 +153,23 @@ def check_theorem(report):
     recipes = set()
     proved = False
     lemmas = report.get("Lemmas") or []
-    require(len(lemmas) in (0, 2), "invalid lemma list")
+    require(len(lemmas) == 0 or 2 <= len(lemmas) <= 8, "invalid lemma list")
+    targets = report.get("Targets") or []
+    target_map = {t["ID"]: t["Statement"] for t in targets}
+    require(len(target_map) == len(targets), "duplicate target ID")
+    require([t["Statement"] for t in targets] == (lemmas or [report["Statement"]]), "target statements mismatch")
+    require(all(t["ID"] and all(p in ("left", "right") for p in t["ID"].split("-")) for t in targets) if lemmas else list(target_map) == [""], "invalid target IDs")
     verified = {}
     for a in attempts:
         target = a.get("Target", "")
         key = (target, a["Recipe"])
         require(key not in recipes, "repeated recipe for target")
         recipes.add(key)
-        require(target in (("left", "right") if lemmas else ("",)), "invalid attempt target")
+        require(target in target_map, "invalid attempt target")
         p = a["Proof"]
         require(p["Status"] in ("proved", "error"), "invalid proof receipt")
         require(hashlib.sha256(p["Source"].encode()).hexdigest() == p["SourceSHA256"], "source hash mismatch")
-        goal = lemmas[0 if target == "left" else 1] if lemmas else report["Statement"]
+        goal = target_map[target]
         require("theorem research_goal : (" + goal + ") := by" in p["Source"], "changed proposition")
         if p["Status"] == "proved":
             if target:
@@ -173,11 +178,13 @@ def check_theorem(report):
                 proved = True
     composition = report.get("Composition")
     if composition:
-        require(len(lemmas) == 2 and set(verified) == {"left", "right"}, "missing verified lemmas")
+        require(len(lemmas) >= 2 and set(verified) == set(target_map), "missing verified lemmas")
         require(composition["Status"] in ("proved", "error"), "invalid composition status")
         require(hashlib.sha256(composition["Source"].encode()).hexdigest() == composition["SourceSHA256"], "composition hash mismatch")
         require("theorem research_goal : (" + report["Statement"] + ") := by" in composition["Source"], "changed final proposition")
-        require("exact And.intro research_left research_right" in composition["Source"], "missing composition")
+        require("exact And.intro " in composition["Source"], "missing composition")
+        for target, statement in target_map.items():
+            require("theorem research_" + target.replace("-", "_") + " : (" + statement + ") := by" in composition["Source"], "missing leaf proof")
         compose = next((n for n in report["GraphNodes"] if n["ID"] == "compose"), None)
         require(compose is not None and all(v in compose["DependsOn"] for v in verified.values()), "missing composition dependencies")
         proved = composition["Status"] == "proved"

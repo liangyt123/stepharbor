@@ -14,12 +14,13 @@ import (
 // FormalProof is distinct from the exact Go comparison. Only a successful
 // Lean process can produce proved/refuted.
 type FormalProof struct {
-	Status       string
-	Source       string
-	SourceSHA256 string
-	Diagnostic   string
-	Backend      string
-	Search       *ProofAttempt
+	Status         string
+	Source         string
+	SourceSHA256   string
+	Diagnostic     string
+	RemainingGoals []string
+	Backend        string
+	Search         *ProofAttempt
 }
 
 // ProofAttempt preserves the actual search input and outcome separately
@@ -164,6 +165,7 @@ func (p *leanProver) runProof(ctx context.Context, source, verdict, backend stri
 			result.Diagnostic = proofCtx.Err().Error()
 		} else {
 			result.Diagnostic = fmt.Sprintf("%v: %s", err, output[:min(len(output), 2048)])
+			result.RemainingGoals = remainingLeanGoals(string(output))
 		}
 		return result
 	}
@@ -203,4 +205,25 @@ func checkResearchAxioms(output string) error {
 		return nil
 	}
 	return fmt.Errorf("missing Lean axiom receipt")
+}
+
+// Extract bounded display goals from Lean diagnostics. These are hints for
+// the model, never executable propositions: local contexts can be essential.
+func remainingLeanGoals(output string) []string {
+	var goals []string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "⊢") {
+			continue
+		}
+		goal := []rune(strings.TrimSpace(strings.TrimPrefix(line, "⊢")))
+		if len(goal) == 0 {
+			continue
+		}
+		goals = append(goals, string(goal[:min(len(goal), 200)]))
+		if len(goals) == 4 {
+			break
+		}
+	}
+	return goals
 }

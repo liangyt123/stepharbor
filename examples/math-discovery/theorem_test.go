@@ -140,3 +140,44 @@ func TestConjunctionCompositionDAG(t *testing.T) {
 		t.Fatalf("composition resume mismatch: %v", err)
 	}
 }
+
+func TestRecursiveConjunctionDAG(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	t.Setenv("MATH_DISCOVERY_OLLAMA_URL", server.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	statement := "((True) ∧ (True)) ∧ ((True) ∧ (True))"
+	db := filepath.Join(t.TempDir(), "recursive.db")
+	check := func(_ context.Context, source, recipe string) FormalProof {
+		status := "error"
+		if recipe == "ring" || recipe == "compose" {
+			status = "proved"
+		}
+		return FormalProof{Status: status, Source: source, SourceSHA256: sourceDigest(source), Backend: "test-only"}
+	}
+	r, err := executeTheoremWithChecker(ctx, db, "recursive", "fixture", statement, 3, 6, false, false, "mock-checker", check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ProofStatus != "proved" || len(r.Targets) != 4 || len(r.Attempts) != 4 || r.Composition == nil {
+		t.Fatalf("unexpected recursive result: %+v", r)
+	}
+	node := r.GraphNodes[len(r.GraphNodes)-1]
+	if node.ID != "compose" || len(node.DependsOn) != 5 || !strings.Contains(r.Composition.Source, "And.intro (And.intro research_left_left research_left_right) (And.intro research_right_left research_right_right)") {
+		t.Fatalf("invalid recursive composition: %+v", r)
+	}
+	restored, err := executeTheoremWithChecker(ctx, db, "recursive", "fixture", statement, 3, 6, false, true, "mock-checker", check)
+	if err != nil || !reflect.DeepEqual(r, restored) {
+		t.Fatalf("recursive resume mismatch: %v", err)
+	}
+}
+
+func TestRemainingLeanGoals(t *testing.T) {
+	output := "Proof.lean:5:2: error: unsolved goals\ncase left\nn : ℕ\n⊢ n + 0 = n\ncase right\n⊢ True\n"
+	if goals := remainingLeanGoals(output); !reflect.DeepEqual(goals, []string{"n + 0 = n", "True"}) {
+		t.Fatalf("goals=%v", goals)
+	}
+}
