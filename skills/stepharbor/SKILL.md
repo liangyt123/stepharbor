@@ -18,7 +18,8 @@ For development, read [development reference](references/development.md), inspec
 3. Choose the smallest sufficient execution model. Prefer the application facade, then existing plugins and core primitives. Pure synchronous business computations can remain plain Go functions.
 4. Implement by reuse and deletion: replace duplication with existing contracts and remove superseded paths, state fields, flags, adapters and dependencies. Do not copy example infrastructure.
 5. When a genuine gap exists, extend the closest existing contract. Put execution invariants in core, reusable policy/integration in an existing plugin, and business meaning in the application. A new public API or plugin needs a concrete independent purpose and a simpler caller, not merely a renamed helper.
-6. Format, test and review the actual diff before committing. Explain what became simpler and identify remaining limitations.
+6. After implementing the feature, perform the mandatory capability harvest below. Reuse or extract eligible capabilities and simplify the actual caller before declaring the feature complete.
+7. Format, test and review the actual diff before committing. Explain what became simpler and identify remaining limitations.
 
 ## Non-negotiable design rules
 
@@ -28,6 +29,38 @@ For development, read [development reference](references/development.md), inspec
 - Extend an existing plugin before adding another. A plugin must remove actual duplication or provide an independent integration boundary. Core must not depend on domain-specific plugins.
 - Unpublished experimental functionality has one evolving design. Delete superseded implementations, use new version/run IDs for incompatible experimental checkpoints, and do not retain compatibility or migration machinery unless explicitly required. Protect released contracts and real user data; never delete stored data simply to reduce code.
 - Preserve idempotency, transaction boundaries, cancellation, bounded work and actual verification. Do not trade correctness or safety for fewer lines.
+
+## Mandatory post-implementation capability harvest
+
+Every feature, example and substantial refactor must include a second framework
+inventory after the business implementation works, before declaring it complete.
+Inspect the entire changed business path, not only newly added files. Discover
+capabilities that were absent from the framework at the start or became reusable
+only after implementing the real business flow.
+
+For each candidate capability, record the existing closest contract, concrete
+reuse case, ownership boundary, and disposition:
+
+- Reuse: if the capability already exists, replace the local implementation.
+- Extend: if an existing plugin or core contract is nearly sufficient, close
+  the smallest demonstrated gap there and migrate the business caller.
+- Extract: if a genuinely missing, stable, domain-independent capability has
+  actual duplication or a concrete independent consumer/use case, put it in
+  the closest plugin (core only for execution invariants), replace its original
+  local implementation, and add focused tests and documentation.
+- Keep local or defer: if it is domain-specific, unstable, merely a speculative
+  abstraction, or extraction increases total complexity without demonstrated
+  reuse, document the reason. Do not hide an unaddressed framework gap behind
+  a local wrapper.
+
+Harvesting is a completion gate, not permission to create a plugin for every
+helper. An extracted capability must be used by the actual business path;
+delete its superseded local mechanism and avoid compatibility wrappers for
+unreleased experiments. Update the capability map and relevant plugin/example
+documentation so subsequent development can discover and reuse it. Verify the
+new boundary and report production Go LOC, public API and duplication changes
+across the repository. If a worthwhile extraction cannot safely be completed,
+state the blocker and mark the harvest incomplete rather than claim convergence.
 
 ## Choose the smallest model
 
@@ -55,7 +88,7 @@ If editing through a remote API without a real formatter, use an available execu
 
 ## Definition of done
 
-The application expresses what to compute, validate, decide and publish. The framework owns how to execute, recover, coordinate and enforce generic limits. For refactors, report net production Go LOC for the application and entire repository separately from tests/docs, public API changes, removed duplicate state and execution paths. Moving code to plugins is not itself convergence. Explain any necessary increase. Run gofmt, focused tests, go test ./... and applicable integration/restart/failure/backend checks. Report actual results and pending checks honestly.
+The mandatory capability harvest is complete (or outstanding gaps and blockers are explicitly reported). The application expresses what to compute, validate, decide and publish. The framework owns how to execute, recover, coordinate and enforce generic limits. For refactors, report net production Go LOC for the application and entire repository separately from tests/docs, public API changes, removed duplicate state and execution paths. Moving code to plugins is not itself convergence. Explain any necessary increase. Run gofmt, focused tests, go test ./... and applicable integration/restart/failure/backend checks. Report actual results and pending checks honestly.
 
 ## Operating an existing service
 
