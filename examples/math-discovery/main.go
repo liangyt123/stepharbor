@@ -140,6 +140,6 @@ func run() error {
  if err!=nil{return err}
  result,err:=stepharbor.RunFlow(ctx,stepharbor.Config{Storage:stepharbor.SQLite(*db),Workers:1},plan,*id,State{})
  if err!=nil{return err}
- return json.NewEncoder(os.Stdout).Encode(result)
+ return json.NewEncoder(os.Stdout).Encode(summarize(result,*model,*offline,*feedback))
 }
 func main(){if err:=run();err!=nil{log.Fatal(err)}}
