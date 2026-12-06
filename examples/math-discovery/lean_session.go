@@ -48,6 +48,7 @@ type leanRPCEvent struct {
 type leanDiagnosticSession struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
+	stdout  io.ReadCloser
 	events  chan leanRPCEvent
 	done    chan struct{}
 	waited  chan struct{}
@@ -128,6 +129,7 @@ func startLeanDiagnosticSession(ctx context.Context, p *leanProver) *leanDiagnos
 	cmd := exec.CommandContext(ctx, p.lake, "env", "lean", "--server")
 	cmd.Dir = p.project
 	cmd.Stderr = io.Discard
+	cmd.WaitDelay = time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		os.RemoveAll(dir)
@@ -145,7 +147,7 @@ func startLeanDiagnosticSession(ctx context.Context, p *leanProver) *leanDiagnos
 		os.RemoveAll(dir)
 		return nil
 	}
-	s := &leanDiagnosticSession{cmd: cmd, stdin: stdin, dir: dir, uri: leanFileURI(path), events: make(chan leanRPCEvent, 16), done: make(chan struct{}), waited: make(chan struct{})}
+	s := &leanDiagnosticSession{cmd: cmd, stdin: stdin, stdout: stdout, dir: dir, uri: leanFileURI(path), events: make(chan leanRPCEvent, 16), done: make(chan struct{}), waited: make(chan struct{})}
 	go func() {
 		defer close(s.waited)
 		defer cmd.Wait()
@@ -184,6 +186,7 @@ func (s *leanDiagnosticSession) close() {
 	s.closed = true
 	close(s.done)
 	_ = s.stdin.Close()
+	_ = s.stdout.Close()
 	select {
 	case <-s.waited:
 	case <-time.After(time.Second):

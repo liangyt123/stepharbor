@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLeanRPCFrame(t *testing.T) {
@@ -50,6 +52,34 @@ func TestSessionUnsolvedNeverCertifies(t *testing.T) {
 func TestLeanDiagnosticVersionJSON(t *testing.T) {
 	var d leanPublishedDiagnostics
 	if err := json.Unmarshal([]byte(`{"uri":"file:///Proof.lean","version":3,"diagnostics":[{"severity":1,"message":"unsolved goals"}]}`), &d); err != nil || d.Version == nil || *d.Version != 3 || len(d.Diagnostics) != 1 {
+		t.Fatalf("diagnostics=%+v err=%v", d, err)
+	}
+}
+
+type bufferWriteCloser struct {
+	bytes.Buffer
+}
+
+func (*bufferWriteCloser) Close() error { return nil }
+
+func TestLeanSessionRejectsStaleDiagnostics(t *testing.T) {
+	s := &leanDiagnosticSession{stdin: &bufferWriteCloser{}, events: make(chan leanRPCEvent, 4), uri: "file:///Proof.lean", version: 4}
+	push := func(uri string, version int, message string) {
+		t.Helper()
+		raw, err := json.Marshal(leanPublishedDiagnostics{URI: uri, Version: &version, Diagnostics: []leanDiagnostic{{Severity: 1, Message: message}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.events <- leanRPCEvent{message: leanRPCMessage{Method: "textDocument/publishDiagnostics", Params: raw}}
+	}
+	push(s.uri, 3, "old")
+	push("file:///Other.lean", 4, "wrong document")
+	push(s.uri, 4, "current")
+	s.events <- leanRPCEvent{message: leanRPCMessage{ID: json.RawMessage("1"), Result: json.RawMessage("{}")}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	d, err := s.request(ctx, "textDocument/waitForDiagnostics", map[string]any{"uri": s.uri, "version": s.version})
+	if err != nil || d == nil || len(d.Diagnostics) != 1 || d.Diagnostics[0].Message != "current" {
 		t.Fatalf("diagnostics=%+v err=%v", d, err)
 	}
 }
