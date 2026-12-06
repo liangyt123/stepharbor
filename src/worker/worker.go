@@ -140,6 +140,9 @@ func New(cfg Config) (*Worker, error) {
 // Run starts the configured worker loops and returns after cancellation and
 // all currently executing handlers have stopped.
 func (w *Worker) Run(ctx context.Context) {
+	// A worker owns its execution scopes. Preserve the caller's cancellation
+	// and other values, but never inherit a goroutine-local CPU permit.
+	ctx = scheduler.WithScope(ctx, nil)
 	var workers sync.WaitGroup
 	if w.cfg.Outbox != nil {
 		workers.Add(1)
