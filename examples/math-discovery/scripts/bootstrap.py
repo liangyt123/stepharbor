@@ -1,0 +1,367 @@
+"""Shared local deployment launcher for Windows, WSL, Linux and macOS."""
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+EXAMPLE = Path(__file__).resolve().parents[1]
+ROOT = EXAMPLE.parents[1]
+OUT = EXAMPLE / "results"
+PROFILES = ("online", "offline", "lean", "copilot", "jev")
+DEFAULT_MODEL = json.loads((EXAMPLE / "models.json").read_text(encoding="utf-8"))["model"]
+MODEL_ENV = "MATH_DISCOVERY_MODEL"
+MEMORY_ENV = "MATH_DISCOVERY_SHARED_MEMORY"
+EMBEDDING_MODEL = "nomic-embed-text"
+WINDOWS = os.name == "nt"
+WSL = not WINDOWS and ("microsoft" in platform.release().lower() or "WSL_DISTRO_NAME" in os.environ)
+OLLAMA = "MATH_DISCOVERY_OLLAMA_URL"
+QDRANT = "MATH_DISCOVERY_QDRANT_URL"
+JEV = "MATH_DISCOVERY_JEV_URL"
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def command(name):
+    path = shutil.which(name)
+    if not path:
+        raise RuntimeError(f"Missing {name}; install it and make it available on PATH.")
+    return path
+
+
+def execute(args, *, cwd=ROOT, env=None, stdout=None, timeout=None):
+    log("> " + " ".join(map(str, args)))
+    subprocess.run(list(map(str, args)), cwd=cwd, env=env, stdout=stdout,
+                   check=True, timeout=timeout)
+
+
+def reachable(url):
+    try:
+        with OPENER.open(url, timeout=2) as response:
+            return response.status == 200
+    except (OSError, ValueError):
+        return False
+
+
+def wait_ready(url, seconds=45):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if reachable(url):
+            return True
+        time.sleep(1)
+    return False
+
+
+def base_url(value):
+    value = value.strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(value)
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname
+            or parsed.username or parsed.password or parsed.path
+            or parsed.query or parsed.fragment):
+        raise RuntimeError(f"Expected a service base URL, got {value!r}")
+    return value
+
+
+def windows_gateway():
+    if not WSL or not shutil.which("ip"):
+        return None
+    result = subprocess.run(["ip", "-4", "route", "show", "default"],
+                            capture_output=True, text=True, check=False)
+    match = re.search(r"\bvia\s+(\d+\.\d+\.\d+\.\d+)", result.stdout)
+    return match.group(1) if match else None
+
+
+def service_candidates(env, key, port, gateway=None):
+    if env.get(key):
+        return [base_url(env[key])]
+    candidates = [f"http://127.0.0.1:{port}"]
+    if gateway:
+        candidates.append(f"http://{gateway}:{port}")
+    return candidates
+
+
+def first_ready(candidates, path):
+    return next((url for url in candidates if reachable(url + path)), None)
+
+
+def ollama_command():
+    if WSL:
+        return shutil.which("ollama.exe") or shutil.which("ollama")
+    return shutil.which("ollama") or shutil.which("ollama.exe")
+
+
+def windows_exe(binary):
+    return WSL and bool(binary) and binary.lower().endswith(".exe")
+
+
+def ollama_env(env, url, binary):
+    result = dict(env)
+    result["OLLAMA_HOST"] = url
+    result["OLLAMA_NUM_PARALLEL"] = "1"
+    result["OLLAMA_MAX_LOADED_MODELS"] = "1"
+    if windows_exe(binary):
+        # WSL only forwards named variables to Windows processes.
+        names = ("OLLAMA_HOST", "OLLAMA_NUM_PARALLEL", "OLLAMA_MAX_LOADED_MODELS")
+        forwarded = [item for item in result.get("WSLENV", "").split(":")
+                     if item and item.split("/")[0] not in names]
+        result["WSLENV"] = ":".join(forwarded + [name + "/w" for name in names])
+    return result
+
+
+def start_ollama(binary, env):
+    OUT.mkdir(exist_ok=True)
+    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+               if WINDOWS else {"start_new_session": True})
+    log("Starting Ollama on loopback; logs: results/ollama.log")
+    with (OUT / "ollama.log").open("ab") as output:
+        subprocess.Popen([binary, "serve"], cwd=ROOT,
+                         env=ollama_env(env, "http://127.0.0.1:11434", binary),
+                         stdin=subprocess.DEVNULL, stdout=output,
+                         stderr=subprocess.STDOUT, **options)
+
+
+def model_name(name):
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+def installed_models(url):
+    with OPENER.open(url + "/api/tags", timeout=10) as response:
+        payload = json.load(response)
+    return {model_name(item.get("name") or item["model"])
+            for item in payload.get("models", [])}
+
+
+def pull_model(url, binary, env, model):
+    if binary:
+        execute([binary, "pull", model], env=ollama_env(env, url, binary))
+    else:
+        # A reachable explicitly configured server does not require a CLI.
+        log("Pulling " + model + " via Ollama API")
+        request = urllib.request.Request(
+            url + "/api/pull", data=json.dumps({"model": model, "stream": False}).encode(),
+            headers={"Content-Type": "application/json"})
+        with OPENER.open(request, timeout=3600) as response:
+            result = json.load(response)
+        if result.get("status") != "success":
+            raise RuntimeError("Ollama pull failed: " + str(result))
+
+
+def selected_model(env):
+    return env.get(MODEL_ENV, "").strip() or DEFAULT_MODEL
+
+
+def prepare_ollama(env, gateway):
+    candidates = service_candidates(env, OLLAMA, 11434, gateway)
+    binary = ollama_command()
+    url = first_ready(candidates, "/api/tags")
+    if not url and not env.get(OLLAMA):
+        if not binary:
+            raise RuntimeError("Install Ollama from https://ollama.com/download; WSL can use ollama.exe.")
+        # In NAT WSL, an existing Windows loopback-only instance cannot
+        # be reached from Linux. Do not start a conflicting server.
+        existing_windows = False
+        if windows_exe(binary):
+            try:
+                existing_windows = subprocess.run(
+                    [binary, "list"], env=ollama_env(env, "http://127.0.0.1:11434", binary),
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10
+                ).returncode == 0
+            except subprocess.TimeoutExpired:
+                pass
+        if not existing_windows:
+            start_ollama(binary, env)
+            end = time.monotonic() + 30
+            while not url and time.monotonic() < end:
+                url = first_ready(candidates, "/api/tags")
+                if not url:
+                    time.sleep(1)
+    if not url:
+        hint = ""
+        if WSL:
+            hint = (" Windows Ollama on loopback may be isolated by WSL NAT. "
+                    "Use WSL mirrored networking (Windows 11 22H2+) or configure a "
+                    "restricted Windows listener/firewall and set " + OLLAMA +
+                    " to its reachable address. See https://learn.microsoft.com/windows/wsl/networking. "
+                    "No firewall or listener settings were changed.")
+        raise RuntimeError("Cannot reach Ollama at " + ", ".join(candidates) + "." + hint)
+    env[OLLAMA] = url
+    log("Ollama: " + url + (" using " + binary if binary else " (HTTP)"))
+    model = selected_model(env)
+    env[MODEL_ENV] = model
+    models = installed_models(url)
+    if model_name(model) not in models:
+        pull_model(url, binary, env, model)
+        models = installed_models(url)
+    else:
+        log("Model already installed: " + model)
+    if model_name(model) not in models:
+        raise RuntimeError("Model not visible on selected Ollama: " + model)
+    # Never download a second model automatically. Reuse existing embedding
+    # weights only; the ordinary research workflow works without Qdrant.
+    memory = env.get(MEMORY_ENV, "auto").strip().lower()
+    if memory not in ("auto", "off", "required"):
+        raise RuntimeError(MEMORY_ENV + " must be auto, off or required")
+    available = model_name(EMBEDDING_MODEL) in models
+    if memory == "required" and not available:
+        raise RuntimeError("Shared memory requested but nomic-embed-text is not installed; no extra model was downloaded.")
+    env[MEMORY_ENV] = "required" if available and memory != "off" else "off"
+    if env[MEMORY_ENV] == "off":
+        log("Shared vector memory disabled; no extra model download. SQLite research state remains enabled.")
+
+
+def prepare_qdrant(env, gateway):
+    candidates = service_candidates(env, QDRANT, 6333, gateway)
+    url = first_ready(candidates, "/readyz")
+    if not url and not env.get(QDRANT):
+        docker = command("docker")
+        try:
+            execute([docker, "info"], stdout=subprocess.DEVNULL, timeout=15)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if not (WINDOWS or WSL):
+                raise RuntimeError("Docker daemon is unavailable; start it and retry.")
+            try:
+                execute([docker, "desktop", "start"], timeout=120)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                raise RuntimeError("Start Docker Desktop and enable WSL integration if applicable, then retry.")
+        execute([docker, "compose", "-f", EXAMPLE / "compose.yaml", "up", "-d"])
+        end = time.monotonic() + 45
+        while not url and time.monotonic() < end:
+            url = first_ready(candidates, "/readyz")
+            if not url:
+                time.sleep(1)
+    if not url:
+        raise RuntimeError("Qdrant not ready at " + ", ".join(candidates)
+                           + "; check Docker and " + QDRANT)
+    env[QDRANT] = url
+    log("Qdrant: " + url)
+
+
+def prepare_lean(env, mode):
+    # Elan's user-local installation is supported without root privileges.
+    elan_bin = Path.home() / ".elan" / "bin"
+    env["PATH"] = str(elan_bin) + os.pathsep + env.get("PATH", "")
+    lake = shutil.which("lake", path=env["PATH"])
+    if not lake:
+        if WINDOWS:
+            execute([command("winget"), "install", "--id", "Lean.Elan", "--exact",
+                     "--accept-package-agreements", "--accept-source-agreements"], env=env)
+        else:
+            curl = command("curl")
+            with tempfile.TemporaryDirectory() as temp:
+                installer = Path(temp) / "elan-init.sh"
+                execute([curl, "-fsSL", "https://elan.lean-lang.org/elan-init.sh", "-o", installer])
+                execute(["sh", installer, "-y", "--default-toolchain", "none", "--no-modify-path"], env=env)
+        lake = shutil.which("lake", path=env["PATH"])
+        if not lake:
+            raise RuntimeError("Elan installed but lake not found; reopen your shell or add ~/.elan/bin to PATH.")
+    project = EXAMPLE / ("lean-copilot" if mode == "copilot" else "lean")
+    if mode == "copilot":
+        for tool in ("git", "cmake", "git-lfs"):
+            command(tool)
+    # Lake selects the pinned version through the checked-in lean-toolchain.
+    execute([lake, "--version"], cwd=project, env=env)
+    manifest = project / "lake-manifest.json"
+    if not manifest.exists():
+        execute([lake, "update"], cwd=project, env=env)
+    execute([lake, "exe", "cache", "get"], cwd=project, env=env)
+    if mode == "copilot":
+        execute([lake, "exe", "LeanCopilot/download"], cwd=project, env=env)
+        execute([lake, "build", "LeanCopilot"], cwd=project, env=env)
+        if WINDOWS:
+            library = project / ".lake" / "packages" / "LeanCopilot" / ".lake" / "build" / "lib"
+            env["PATH"] = str(library) + os.pathsep + env["PATH"]
+
+
+def prepare(mode, env):
+    command("go")
+    if mode == "offline":
+        return
+    gateway = windows_gateway()
+    prepare_ollama(env, gateway)
+    if env[MEMORY_ENV] == "required":
+        prepare_qdrant(env, gateway)
+    if mode in ("lean", "copilot"):
+        prepare_lean(env, mode)
+    if mode == "jev":
+        urls = service_candidates(env, JEV, 8008, gateway)
+        url = first_ready(urls, "/openapi.json")
+        if not url:
+            raise RuntimeError("Start the optional JevAny service per README.md; checked " + ", ".join(urls))
+        env[JEV] = url
+
+
+def run_args(mode, run_id, resume, env=None):
+    env = env if env is not None else {}
+    model = selected_model(env)
+    args = ["go", "run", "./examples/math-discovery", "-adaptive", "-research-goals",
+            "-rounds", "10", "-max-candidates", "32", "-timeout", "90m",
+            "-id", run_id, "-db", OUT / "research.db", "-model", model, "-decision-model", model]
+    if mode == "offline":
+        args += ["-offline"]
+    else:
+        if env.get(MEMORY_ENV) == "required":
+            args += ["-shared-memory"]
+        if mode == "lean":
+            args += ["-lean-project", EXAMPLE / "lean"]
+        elif mode == "copilot":
+            args += ["-lean-project", EXAMPLE / "lean-copilot", "-lean-search"]
+        elif mode == "jev":
+            args += ["-jev"]
+    if resume:
+        args += ["-resume"]
+    return args
+
+
+def run(mode, run_id, resume, env):
+    OUT.mkdir(exist_ok=True)
+    target = OUT / (run_id + ".json")
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=OUT, prefix=".report.", delete=False) as output:
+            temp = Path(output.name)
+            execute(run_args(mode, run_id, resume, env), env=env, stdout=output)
+        execute([sys.executable, EXAMPLE / "tools" / "check_report.py", temp], env=env)
+        temp.replace(target)
+        print("Report: " + str(target))
+    finally:
+        if temp and temp.exists():
+            temp.unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("setup", "run"))
+    parser.add_argument("mode", choices=PROFILES, nargs="?", default="online")
+    parser.add_argument("run_id", nargs="?")
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+    if args.action == "run" and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run_id or ""):
+        parser.error("run requires an ID using letters, numbers, underscores or hyphens")
+    env = dict(os.environ)
+    try:
+        prepare(args.mode, env)
+        if args.action == "setup":
+            execute(["go", "test", "-count=1", "./examples/math-discovery"], env=env)
+            log("Setup complete. The run command also prepares dependencies automatically.")
+        else:
+            run(args.mode, args.run_id, args.resume, env)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        log("Deployment failed: " + str(error))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

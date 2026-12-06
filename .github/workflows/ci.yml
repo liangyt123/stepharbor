@@ -53,6 +53,28 @@ jobs:
       - name: Fast unit tests (no external services)
         run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
 
+      - name: Math discovery offline end-to-end and report validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s examples/math-discovery/scripts -p test_bootstrap.py
+          sh examples/math-discovery/scripts/run.sh offline ci-math-001
+          cp examples/math-discovery/results/ci-math-001.json /tmp/math-first.json
+          sh examples/math-discovery/scripts/run.sh offline ci-math-001 --resume
+          python3 - <<'PY'
+          import json
+          with open('/tmp/math-first.json') as f:
+              first = json.load(f)
+          with open('examples/math-discovery/results/ci-math-001.json') as f:
+              restored = json.load(f)
+          assert first == restored, 'resume changed completed report'
+          assert first['SearchStatus'] == 'converged'
+          assert first['Issued'] == 6 and first['Rounds'] == 6
+          assert not first['MissingGoals']
+          assert len(first['GraphNodes']) == 18
+          assert first['GraphNodes'][5]['DependsOn'] == ['r02-plan', 'r01-join', 'r02-b01']
+          PY
+
   cache-check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
