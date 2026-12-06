@@ -14,7 +14,6 @@ type DAGNodeReport struct {
 	Status    dag.Status
 }
 
-
 type Report struct {
 	Model            string
 	Offline          bool

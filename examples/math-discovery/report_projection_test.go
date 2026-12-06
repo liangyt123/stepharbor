@@ -9,7 +9,7 @@ import (
 func TestProjectGraphRejectsInvalidResults(t *testing.T) {
 	result := dag.Result[int]{
 		GraphSnapshot: dag.GraphSnapshot{Nodes: []dag.GraphNode{{ID: "a", Status: dag.Succeeded}, {ID: "b", Status: dag.Succeeded}}},
-		Values: map[string]int{"a": 1, "b": 2},
+		Values:        map[string]int{"a": 1, "b": 2},
 	}
 	parents := func(int) []string { return nil }
 	terminal := func(_ string, v int) bool { return v == 2 }
