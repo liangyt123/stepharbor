@@ -114,8 +114,8 @@ func (p *provider) complete(id string, ref artifact.Ref) error {
 	return nil
 }
 func plan(remote executor.Executor, blobs artifact.Store) (*workflow.Plan[trainingState, trainingState], error) {
-	return workflow.Build(workflow.Spec[trainingState, trainingState]{Name: "training", Version: "1", Start: "train", Result: func(s trainingState) trainingState { return s }, Steps: map[string]workflow.Step[trainingState]{
-		"train": {Async: &workflow.Async[trainingState]{
+	return workflow.Flow("training", "1", func(s trainingState) trainingState { return s },
+		workflow.Await("train", workflow.Async[trainingState]{
 			Timeout: time.Minute,
 			Start: func(ctx context.Context, info workflow.StepContext, s trainingState, key string) error {
 				raw, err := json.Marshal(request{info.JobID, key, s.Config})
@@ -156,6 +156,6 @@ func plan(remote executor.Executor, blobs artifact.Store) (*workflow.Plan[traini
 				s.Status = "timeout"
 				return workflow.Complete(s), nil
 			},
-		}},
-	}})
+		}),
+	)
 }
