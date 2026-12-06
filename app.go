@@ -18,10 +18,11 @@ var ErrNotRunning = errors.New("stepharbor: application is not running")
 // Config controls application assembly. Worker concurrency is per registered
 // plan, not a global concurrency limit; use Resources for shared permits.
 type Config struct {
-	Storage   Storage
-	Workers   int
-	Resources scheduler.ResourceConfig
-	OnError   func(error)
+	Storage     Storage
+	Workers     int
+	Performance worker.PerformanceProfile
+	Resources   scheduler.ResourceConfig
+	OnError     func(error)
 }
 
 // App owns one Engine lifecycle. Bind plans before Start; Close is idempotent
@@ -96,7 +97,7 @@ func (a *App) register(items ...registration) error {
 }
 
 func (a *App) workerConfig(n int) worker.Config {
-	return worker.Config{Concurrency: n, Resources: a.engine.Resources(), OnError: a.cfg.OnError}
+	return worker.Config{Concurrency: n, Performance: a.cfg.Performance, Resources: a.engine.Resources(), OnError: a.cfg.OnError}
 }
 
 // Start launches the registered workers through Engine. It returns after

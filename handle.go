@@ -19,7 +19,7 @@ type Handle[Q, R any] struct {
 	app           *App
 	name, version string
 	retryable     bool
-	enqueue       func(context.Context, queue.Transaction, string, Q) error
+	newJob        func(context.Context, string, Q, time.Time) (queue.Job, error)
 	await         func(context.Context, string) (R, error)
 }
 
@@ -30,8 +30,8 @@ func registrationName[S, R any](p *workflow.Plan[S, R]) string {
 func newHandle[Q, S, R any](a *App, p *workflow.Plan[S, R], input func(Q) S) *Handle[Q, R] {
 	return &Handle[Q, R]{
 		app: a, name: p.Name(), version: p.Version(),
-		enqueue: func(ctx context.Context, tx queue.Transaction, id string, q Q) error {
-			return p.Enqueue(ctx, a.backend.base, tx, id, p.Name(), input(q), time.Now().UTC())
+		newJob: func(ctx context.Context, id string, q Q, readyAt time.Time) (queue.Job, error) {
+			return p.NewJob(ctx, id, p.Name(), input(q), readyAt)
 		},
 		await: func(ctx context.Context, id string) (R, error) { return p.AwaitResult(ctx, a.backend.base, id, 0) },
 	}
@@ -112,7 +112,11 @@ func (h *Handle[Q, R]) Submit(ctx context.Context, id string, input Q) error {
 		return err
 	}
 	defer end()
-	return h.app.backend.base.Transact(ctx, func(tx queue.Transaction) error { return h.enqueue(ctx, tx, h.JobID(id), input) })
+	job, err := h.newJob(ctx, h.JobID(id), input, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	return h.app.backend.base.Transact(ctx, func(tx queue.Transaction) error { return h.app.backend.base.Enqueue(ctx, tx, job) })
 }
 
 // Await reads the persisted result or returns a terminal job error.
@@ -153,16 +157,5 @@ func BindSearch[S, C, R any](a *App, name, version string, limits search.Limits,
 	if err != nil {
 		return nil, err
 	}
-	pw, err := p.NewWorker(a.backend.base, a.backend.base, a.workerConfig(1))
-	if err != nil {
-		return nil, err
-	}
-	cw, err := child.NewWorker(a.backend.child, a.backend.base, a.workerConfig(a.cfg.Workers))
-	if err != nil {
-		return nil, err
-	}
-	if err := a.register(registration{registrationName(p), pw}, registration{registrationName(child), cw}); err != nil {
-		return nil, err
-	}
-	return newHandle(a, p, func(s S) search.State[S, C] { return search.State[S, C]{Data: s} }), nil
+	return bindJoined(a, p, child, func(s S) search.State[S, C] { return search.State[S, C]{Data: s} })
 }
