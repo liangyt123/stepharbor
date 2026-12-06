@@ -2,12 +2,14 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"stepharbor/src/queue"
+	"stepharbor/src/recovery"
 	"stepharbor/src/scheduler"
 )
 
@@ -306,5 +308,66 @@ func TestNestedWorkerCancellationReleasesPermits(t *testing.T) {
 	}
 	if outer.Stats().CPUUsed != 1 {
 		t.Fatal("outer CPU permit was not restored")
+	}
+}
+
+type failureAlertStore struct {
+	rollingStore
+	failure error
+	retries int
+	failed  int
+}
+
+func (s *failureAlertStore) Fail(_ context.Context, _ queue.Job, _ error) error {
+	s.failed++
+	return s.failure
+}
+
+func (s *failureAlertStore) Retry(_ context.Context, _ queue.Job, _ time.Time, _ error) error {
+	s.retries++
+	return nil
+}
+
+func TestHandlerFailureAlerts(t *testing.T) {
+	cause := errors.New("invalid business transition")
+	storageErr := errors.New("storage unavailable")
+	for _, tc := range []struct {
+		name       string
+		attempt    int
+		storeError error
+		wantAlert  error
+		wantFailed int
+		wantRetry  int
+	}{
+		{name: "retry", attempt: 1, wantRetry: 1},
+		{name: "terminal", attempt: 3, wantAlert: cause, wantFailed: 1},
+		{name: "terminal-persist-failure", attempt: 3, storeError: storageErr, wantAlert: storageErr, wantFailed: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &failureAlertStore{failure: tc.storeError}
+			var alerts []error
+			w, err := New(Config{
+				Store: store, Kind: "demo.*", Version: "1",
+				Recovery: recovery.Policy{MaxAttempts: 3},
+				Handler: func(context.Context, queue.Job) (queue.Transition, error) {
+					return queue.Transition{}, cause
+				},
+				OnError: func(err error) { alerts = append(alerts, err) },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.process(context.Background(), queue.Job{ID: "alert-job", Kind: "demo.step", Version: "1", Attempt: tc.attempt}, nil)
+			if store.failed != tc.wantFailed || store.retries != tc.wantRetry {
+				t.Fatalf("failed=%d retry=%d", store.failed, store.retries)
+			}
+			if tc.wantAlert == nil {
+				if len(alerts) != 0 {
+					t.Fatal(alerts)
+				}
+			} else if len(alerts) != 1 || !errors.Is(alerts[0], tc.wantAlert) {
+				t.Fatalf("alerts=%v want=%v", alerts, tc.wantAlert)
+			}
+		})
 	}
 }
