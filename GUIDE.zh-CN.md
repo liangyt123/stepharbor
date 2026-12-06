@@ -25,8 +25,9 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 |---|---|---|
 | 单任务 | RunTask | [任务](examples/quickstart/task/main.go) |
 | 顺序流程 | Flow + RunFlow | [流水线](examples/quickstart/pipeline/main.go) |
-| 多轮计算 | RunSearch | [自动化测试](examples/automated-testing/README.zh-CN.md) |
-| 递归任务树 | RunTree | [深度研究](examples/deep-research/README.zh-CN.md) |
+| 多轮计算 | RunSearch | [自动优化](examples/auto-optimizer/README.zh-CN.md) |
+| 递归任务树 | RunTree | [递归研究场景](examples/deep-research/README.zh-CN.md) |
+| 动态依赖、多父汇合 | BindDAG | [深度研究 DAG](examples/deep-research/README.zh-CN.md) |
 | 一轮并行分发 | FanOut + Handle | [群聊](examples/group-chat/README.zh-CN.md) |
 | 长期服务及多个工作流 | Open / Bind / Start / Close | [支付](examples/payment/README.zh-CN.md) |
 | 无状态计算 | plugins/matching、plugins/retrieval、src/rank、src/similarity | [语音匹配](examples/voice-matching/README.zh-CN.md) |
@@ -407,3 +408,7 @@ Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持�
 Build 校验逻辑图，并通过 `plan.ExecutionPlan()` 提供现有 ReplaySafe 执行权限。每条边记录端点声明及阶段上限是否允许连续执行；实际路径仍由运行结果、取消、等待、事务副作用及 Spawn 决定。分支、汇合和循环沿用现有运行时策略。运行时自动使用同一份编译后的边权限；编译保持既有 ReplaySafe 连续执行策略，不额外新增或删除检查点。
 
 Flow 中的 `workflow.Compute(name, transform)` 仅适用于确定性、无外部副作用、允许从之前检查点重放、共享一次执行超时及重试预算、且状态经过 Codec 往返保持业务语义的转换。普通 Transform、Do 不变，显式 Step.ReplaySafe 保留原有行为。不能满足契约时使用普通持久化阶段。框架无法证明任意 Go 回调等价；差分测试仅验证代表性流程。
+
+## 何时使用 DAG
+
+Workflow 表达内部控制流，Search 表达自适应候选决策，Tree 表达递归子任务所有权，DAG 表达 Workflow 实例之间的依赖。参见 [应用 API](docs/APPLICATION.zh-CN.md) 与 [DAG 中文说明](src/dag/README.zh-CN.md)。

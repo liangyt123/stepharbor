@@ -307,3 +307,7 @@ and coalescing delay for a stable comparison, rather than testing a moving
 the tested limit. Fixed profiles are unchanged. No dialect-specific policy,
 new public knob, or repeat execution is introduced. This improves the search
 procedure, not a guarantee of 95% throughput; long-run tests must verify it.
+
+## DAG persistence
+
+SQL uses `<prefix>_dag_runs`, `<prefix>_dag_nodes`, `<prefix>_dag_edges`; a composite ready index replaces a separate ready table. Redis uses native hashes, ordered adjacency and per-run sorted sets inside the existing staged-write queue Lua script. Fenced completion, dependency release, permits and downstream enqueue share one transaction. Canonical outputs remain in ordinary result storage. Graph worker routes must not be claimed by ordinary workers. SQL outbox and explicit graph retention/release are not implemented; Redis graph results are excluded from ordinary purge. No DAG-specific throughput measurement is claimed. See [DAG contract](../src/dag/README.md).

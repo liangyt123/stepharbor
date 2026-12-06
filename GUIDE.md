@@ -25,8 +25,9 @@ Supply a bounded context and handle err. This fragment belongs inside a function
 |---|---|---|
 | One task | RunTask | [Task](examples/quickstart/task/main.go) |
 | Ordered flow | Flow + RunFlow | [Pipeline](examples/quickstart/pipeline/main.go) |
-| Iterative computation | RunSearch | [Automated testing](examples/automated-testing/README.md) |
-| Recursive tree | RunTree | [Deep research](examples/deep-research/README.md) |
+| Iterative computation | RunSearch | [Auto optimizer](examples/auto-optimizer/README.md) |
+| Recursive tree | RunTree | [Recursive research scenarios](examples/deep-research/README.md) |
+| Dynamic dependencies, multiple parents | BindDAG | [Deep research DAG](examples/deep-research/README.md) |
 | One parallel round | FanOut + Handle | [Group chat](examples/group-chat/README.md) |
 | Long-running service, multiple plans | Open / Bind / Start / Close | [Payment](examples/payment/README.md) |
 | Stateless computation | plugins/matching, plugins/retrieval, src/rank, src/similarity | [Voice matching](examples/voice-matching/README.md) |
@@ -339,3 +340,7 @@ Reuse one App in a service: bind all plans before Start, then use Handle.Submit,
 Build validates the logical graph and records the existing ReplaySafe execution permissions in `plan.ExecutionPlan()`. Each edge reports whether inline chaining is permitted by its endpoints and the configured limit; actual execution still follows the chosen outcome, cancellation, waits, effects and spawn boundaries. Branches and cycles retain their existing runtime policy. The runtime consumes the same compiled edge permissions automatically; compilation preserves existing ReplaySafe chaining and does not introduce or remove checkpoints relative to that policy.
 
 Use `workflow.Compute(name, transform)` in Flow only for deterministic, side-effect-free transformations that tolerate replay from the preceding checkpoint, share a claim's timeout and attempt, and preserve business meaning across codec round trips. Ordinary Transform and Do remain unchanged. Explicit Step.ReplaySafe retains its existing opt-in behavior. If those guarantees cannot be made, retain ordinary durable stages. The framework cannot prove arbitrary Go callbacks equivalent. Differential tests compare representative workflows with chaining enabled and disabled; they do not prove arbitrary application code safe.
+
+## When to use DAG
+
+Use Workflow for internal control flow, Search for adaptive candidate decisions, Tree for recursive task ownership and DAG for dependency-driven execution across workflow instances. See the [DAG application API](docs/APPLICATION.md#dynamic-dependency-graphs) and [storage contract](src/dag/README.md).

@@ -14,14 +14,14 @@
 | [持久化审批](durable-review/README.zh-CN.md) | 回调与重启 | `go run ./examples/durable-review serve` |
 | [帖子匹配](postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [语音房](voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |
-| [科学发现](scientific-discovery/README.zh-CN.md) | 迭代实验 | `go run ./examples/scientific-discovery` |
+| [科学发现](scientific-discovery/README.zh-CN.md) | 自适应 Search + 证据 DAG | `go run ./examples/scientific-discovery` |
 | [新闻舆论](market-intelligence/README.zh-CN.md) | 时点证据 | `go run ./examples/market-intelligence` |
 | [自动优化](auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go run ./examples/auto-optimizer` |
-| [深度研究](deep-research/README.zh-CN.md) | 递归派生汇聚 | `go run ./examples/deep-research` |
+| [深度研究](deep-research/README.zh-CN.md) | 共享证据 DAG；递归树场景 | `go run ./examples/deep-research` |
 | [流式处理](streaming-etl/README.zh-CN.md) | 批处理与背压 | `go run ./examples/streaming-etl` |
 | [多智能体](multi-agent/README.zh-CN.md) | 审核与修订 | `go run ./examples/multi-agent` |
 | [模型训练](model-training/README.zh-CN.md) | 异步资源准入 | `go run ./examples/model-training` |
-| [自动化测试](automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
+| [自动化测试](automated-testing/README.zh-CN.md) | DAG 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
 | [项目自验证](self-ci/README.zh-CN.md) | 真实工程检查编排 | `go run ./examples/self-ci` |
 | [支付工作流](payment/README.zh-CN.md) | 异步支付、对账与退款 | `go run ./examples/payment` |
 | [群聊消息分发](group-chat/README.zh-CN.md) | 分片广播与离线历史 | `go run ./examples/group-chat` |
@@ -35,7 +35,8 @@
 - 单次计算：RunTask、RunFlow、RunSearch、RunTree。
 - 长期运行或组合应用：Open / Bind / Start / Close，使用 WithApp 管理作用域。
 - 支付、活动、群聊保留事务效果与持久化边界。
-- 自动化测试保留 Search，因为阶段推进与基础设施重试依赖前一轮结果。
+- 自动化测试和深度研究 HTTP 服务使用 BindDAG；旧 Search 与 Tree 场景保留为回归测试。
+- 科学发现保留 Search 实验决策，收敛后显式提交证据核验 DAG。
 - 跨进程审批及原子业务提交保留底层队列接口；无状态推荐与匹配不需要持久化 Worker。
 
 高级示例不必强行使用同一 API；优先选择能表达业务语义的最小接口。

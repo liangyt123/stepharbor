@@ -1,5 +1,7 @@
 # Independent durable DAG
 
+[简体中文](README.zh-CN.md)
+
 DAG is a dependency graph over ordinary StepHarbor workflow executions.
 It uses the same Worker, Queue, leases, retries, checkpoints and results,
 without a coordinator worker, search waves or per-node wakeup events.
