@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 
 	"stepharbor"
 	"stepharbor/internal/scenariotest"
@@ -86,6 +87,16 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			app, h := open()
 			defer app.Close()
+			if backend == "redis" {
+				called := false
+				err := h.SubmitSQL(ctx, "unsupported", []dag.Node[int]{{ID: "a"}}, func(*gorm.DB) error {
+					called = true
+					return nil
+				})
+				if err == nil || called {
+					t.Fatal("Redis invoked unsupported SQL callback")
+				}
+			}
 			must(t, h.Create(ctx, "graph", []dag.Node[int]{
 				{ID: "a", Input: 1},
 				{ID: "b", Input: 2},
@@ -126,6 +137,72 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			must(t, err)
 			if !got.Done() || got.Nodes[0].Status != dag.Failed || got.Nodes[2].Status != dag.Blocked || got.Nodes[3].Status != dag.Blocked || got.Values["e"] != 7 {
 				t.Fatalf("failure=%+v", got)
+			}
+		})
+	}
+}
+
+type graphAdmission struct {
+	ID string `gorm:"primaryKey"`
+}
+
+func TestDAGSubmitSQLAtomic(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres", "mysql"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			db := scenariotest.Open(t, backend, "graph_admissions", "graph_submit_jobs", "graph_submit_events", "graph_submit_results", "graph_submit_groups", "graph_submit_children", "graph_submit_cancellations", "graph_submit_dag_runs", "graph_submit_dag_nodes", "graph_submit_dag_edges")
+			must(t, db.AutoMigrate(&graphAdmission{}))
+			app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_submit_jobs", Events: "graph_submit_events", Results: "graph_submit_results"}}, "graph_submit"), Workers: 1})
+			must(t, err)
+			defer app.Close()
+			type task = dag.Task[int, int]
+			child, err := workflow.Flow("admission-child", "1", func(s task) int { return s.Input }, workflow.Transform("run", func(_ context.Context, s task) (task, error) { return s, nil }))
+			must(t, err)
+			h, err := stepharbor.BindDAG(app, "admission-graph", "1", dag.Limits{MaxNodes: 4, MaxParallel: 1}, child)
+			must(t, err)
+			must(t, app.Start(ctx))
+			write := func(id string) func(*gorm.DB) error {
+				return func(tx *gorm.DB) error { return tx.Create(&graphAdmission{ID: id}).Error }
+			}
+			nodes := []dag.Node[int]{{ID: "a", Input: 5}}
+			sentinel := errors.New("abort admission")
+			err = h.SubmitSQL(ctx, "callback-error", nodes, func(tx *gorm.DB) error {
+				if err := write("callback-error")(tx); err != nil {
+					return err
+				}
+				return sentinel
+			})
+			if !errors.Is(err, sentinel) {
+				t.Fatal(err)
+			}
+			err = h.SubmitSQL(ctx, "missing-parent", []dag.Node[int]{{ID: "a", DependsOn: []string{"missing"}}}, write("missing-parent"))
+			if err == nil {
+				t.Fatal("invalid graph admitted")
+			}
+			for _, id := range []string{"callback-error", "missing-parent"} {
+				if _, err := h.Snapshot(ctx, id); !errors.Is(err, dag.ErrGraphAbsent) {
+					t.Fatalf("graph persisted after rollback: %v", err)
+				}
+				var count int64
+				must(t, db.Model(&graphAdmission{}).Where("id = ?", id).Count(&count).Error)
+				if count != 0 {
+					t.Fatal("domain write survived rollback")
+				}
+			}
+			must(t, h.SubmitSQL(ctx, "accepted", nodes, write("accepted")))
+			if err := h.SubmitSQL(ctx, "accepted", nodes, write("duplicate")); !errors.Is(err, dag.ErrGraphExists) {
+				t.Fatalf("duplicate graph: %v", err)
+			}
+			var count int64
+			must(t, db.Model(&graphAdmission{}).Count(&count).Error)
+			if count != 1 {
+				t.Fatalf("unexpected admission count %d", count)
+			}
+			got, err := h.Await(ctx, "accepted")
+			must(t, err)
+			if !got.Done() || got.Values["a"] != 5 {
+				t.Fatalf("graph result=%+v", got)
 			}
 		})
 	}

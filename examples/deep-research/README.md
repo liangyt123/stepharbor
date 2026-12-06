@@ -80,7 +80,7 @@ curl -fsS http://127.0.0.1:8097/researches/first
 go test ./examples/deep-research
 ```
 
-Set RESEARCH_DIR to change the persistent data directory. The previous command-line automatic scenario is now triggered through HTTP; underlying scenario tests remain.
+Set RESEARCH_DIR to change the persistent data directory. The HTTP service now uses the DAG path described below; underlying recursive-tree scenario tests remain.
 
 ### DAG service
 
