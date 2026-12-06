@@ -156,6 +156,55 @@ local function cancelJob(job, reason)
     stage(payloads,'hash','HDEL',job.id)
 end
 
+local cancellations = root .. ':tree:cancellations'
+local pendingCancellations = root .. ':tree:pending'
+
+if op == 'begin_tree_cancel' then
+    local job = read(arg.id)
+    if not job or job.kind ~= arg.kind or job.version ~= arg.version then
+        return redis.error_reply('SH_JOB_MISSING')
+    end
+    if redis.call('HEXISTS',joinMembers,arg.id)==1 then
+        return redis.error_reply('SH_TREE_NOT_ACTIVE')
+    end
+    local prior = redis.call('HGET',cancellations,arg.id)
+    if prior then
+        local intent = cjson.decode(prior)
+        return {intent.reason, intent.finished and 1 or 0}
+    end
+    if job.state == 'ready' or job.state == 'running' then
+        cancelJob(job,arg.cause)
+    elseif job.state ~= 'failed' then
+        return redis.error_reply('SH_TREE_NOT_ACTIVE')
+    end
+    stage(cancellations,'hash','HSET',arg.id,cjson.encode({reason=arg.cause,finished=false}))
+    stage(pendingCancellations,'zset','ZADD',0,arg.id)
+    return flush() or {arg.cause,0}
+end
+
+if op == 'finish_tree_cancel' then
+    local raw = redis.call('HGET',cancellations,arg.id)
+    if not raw then return redis.error_reply('SH_JOB_MISSING') end
+    local intent = cjson.decode(raw)
+    intent.finished = true
+    stage(cancellations,'hash','HSET',arg.id,cjson.encode(intent))
+    stage(pendingCancellations,'zset','ZREM',arg.id)
+    return flush() or 1
+end
+
+if op == 'pending_tree_cancels' then
+    local ids = redis.call('ZRANGEBYLEX',pendingCancellations,'(' .. arg.after,'+','LIMIT',0,arg.limit)
+    local rows = {}
+    for _, id in ipairs(ids) do
+        local raw = redis.call('HGET',cancellations,id)
+        if not raw then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        local intent = cjson.decode(raw)
+        if intent.finished then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        rows[#rows+1] = {id,intent.reason}
+    end
+    return rows
+end
+
 if op == 'tree_groups' then
     local ids = redis.call('ZRANGEBYLEX', parentGroups(arg.id), '(' .. arg.after, '+', 'LIMIT', 0, arg.limit)
     local rows = {}
