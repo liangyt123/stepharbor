@@ -29,6 +29,8 @@ func cli() error {
 	flag.StringVar(&c.Benchmark, "benchmark", "", "fixed or coverage polynomial benchmark")
 	flag.BoolVar(&c.Rank, "rank", false, "rank candidates using the same installed model")
 	flag.StringVar(&c.JevURL, "jev-url", "", "optional local JevAny base URL for coverage decisions")
+	flag.StringVar(&c.VectorURL, "vector-url", "", "optional prepared Qdrant URL; existing nomic-embed-text required")
+	flag.BoolVar(&c.Copilot, "lean-copilot", false, "optional prepared LeanCopilot proof search")
 	flag.BoolVar(&c.PolynomialLean, "polynomial-lean", false, "optionally certify exact polynomial comparisons with Lean")
 	exploreTopic := flag.String("explore-topic", "", "exploratory research; no proof claims")
 	flag.IntVar(&c.Rounds, "rounds", 3, "rounds")
@@ -59,7 +61,7 @@ func cli() error {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	if *draft != "" || *exploreTopic != "" {
-		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session || c.Rank || c.JevURL != "" {
+		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session || c.Rank || c.JevURL != "" || c.VectorURL != "" || c.Copilot {
 			return fmt.Errorf("choose exactly one research mode")
 		}
 		if *exploreTopic != "" {
@@ -81,6 +83,12 @@ func cli() error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
+	if c.Copilot {
+		if c.Offline || c.Benchmark == "" {
+			return fmt.Errorf("LeanCopilot requires online benchmark")
+		}
+		c.PolynomialLean = true
+	}
 	if c.PolynomialLean && c.Benchmark == "" {
 		return fmt.Errorf("polynomial-lean requires benchmark mode")
 	}
@@ -97,6 +105,11 @@ func cli() error {
 			return err
 		}
 		identity = project.Identity
+		if c.Copilot {
+			if err := validateCopilotProject(project); err != nil {
+				return err
+			}
+		}
 		if c.Session {
 			session = lean.OpenSession(ctx, project.Dir, project.Lake)
 			if session != nil {
@@ -104,13 +117,27 @@ func cli() error {
 			}
 		}
 	}
-	result, err := run(ctx, c, identity, ollamaProposer(c), verify(project, c.Offline, session))
+	check := verify(project, c.Offline, session)
+	if c.Copilot {
+		check = func(ctx context.Context, candidate Candidate) (Receipt, error) {
+			if candidate.Polynomial == nil {
+				return Receipt{}, fmt.Errorf("Copilot requires polynomial candidate")
+			}
+			return verifyPolynomial(ctx, *candidate.Polynomial, project, false, true)
+		}
+	}
+	result, err := run(ctx, c, identity, ollamaProposer(c), check)
 	if err != nil {
 		return err
 	}
 	state, err := final(result)
 	if err != nil {
 		return err
+	}
+	if c.VectorURL != "" {
+		if _, err := vectorMemory(ctx, c, state.Findings, true); err != nil {
+			return err
+		}
 	}
 	if !c.Offline && c.Benchmark == "" {
 		if err := saveHints(ctx, c.DB, identity, state); err != nil {

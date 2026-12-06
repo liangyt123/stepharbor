@@ -109,6 +109,12 @@ func (c *JSONClient) Close() { c.config.Client.CloseIdleConnections() }
 // CallJSON sends one bounded JSON POST. Resource permits cover network I/O;
 // JSON encoding and decoding run outside the permit.
 func (c *JSONClient) CallJSON(ctx context.Context, path string, input, output any) error {
+	return c.CallJSONMethod(ctx, http.MethodPost, path, nil, input, output)
+}
+
+// CallJSONMethod reuses the bounded transport for fixed REST operations.
+// Query parameters are encoded separately from the endpoint path.
+func (c *JSONClient) CallJSONMethod(ctx context.Context, method, path string, query url.Values, input, output any) error {
 	if c == nil || c.config.Client == nil {
 		return errors.New("httpkit: client is required")
 	}
@@ -121,11 +127,22 @@ func (c *JSONClient) CallJSON(ctx context.Context, path string, input, output an
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(input)
+	u, err := url.Parse(endpoint)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if query != nil {
+		u.RawQuery = query.Encode()
+	}
+	var body io.Reader
+	if method != http.MethodGet || input != nil {
+		raw, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return err
 	}

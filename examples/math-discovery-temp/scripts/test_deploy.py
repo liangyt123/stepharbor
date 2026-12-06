@@ -31,6 +31,30 @@ class DeployTest(unittest.TestCase):
             self.assertIn("-jev-url", cmd)
             self.assertIn("-lean-project", cmd)
 
+    def test_optional_services_only_when_explicit(self):
+        with tempfile.TemporaryDirectory() as path:
+            output = Path(path)
+            a = deploy.arguments(["coverage", "vector", "--vector-memory"])
+            env = {deploy.shared.OLLAMA: "http://localhost:11434", deploy.shared.QDRANT: "http://localhost:6333"}
+            with patch.object(deploy.shared, "prepare") as prepare:
+                deploy.prepare(a, env)
+                prepare.assert_called_once_with("online", env)
+            self.assertEqual(env[deploy.shared.MEMORY_ENV], "required")
+            self.assertIn("-vector-url", deploy.run_args(a, env, output))
+            a = deploy.arguments(["fixed", "copilot", "--lean-copilot"])
+            with patch.object(deploy.shared, "prepare") as prepare, patch.object(deploy, "ORIGINAL", output):
+                with self.assertRaises(RuntimeError):
+                    deploy.prepare(a, env)
+                prepare.assert_called_once_with("online", env)
+                project = output / "lean-copilot"
+                project.mkdir()
+                (project / "lake-manifest.json").write_text("{}")
+                deploy.prepare(a, env)
+                cmd = deploy.run_args(a, env, output)
+                self.assertIn(project, cmd)
+                self.assertIn("-lean-copilot", cmd)
+                self.assertIn("-polynomial-lean", cmd)
+
     def test_failed_checker_preserves_report(self):
         a = deploy.arguments(["fixed", "ci", "--offline"])
         with tempfile.TemporaryDirectory() as path:

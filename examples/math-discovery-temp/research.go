@@ -35,18 +35,22 @@ type Receipt struct {
 	Auxiliary                                *Receipt
 	Polynomial                               *PolynomialResult
 	FormalStatus                             string
+	GoalCount                                int
+	Search                                   *CopilotAttempt
 }
 type Finding struct {
 	Candidate Candidate
 	Receipt   Receipt
 }
 type State struct {
-	Round       int
-	Status      string
-	Findings    []Finding
-	Memory      []Hint
-	Composition *Receipt
-	Decisions   []BenchmarkDecision
+	Round          int
+	Status         string
+	Findings       []Finding
+	Memory         []Hint
+	Composition    *Receipt
+	Decisions      []BenchmarkDecision
+	Pruning        ProofPruningStats
+	SharedEvidence []VectorEvidence
 }
 type Config struct {
 	DB, ID, Model, Endpoint, Statement, Topic string
@@ -57,6 +61,8 @@ type Config struct {
 	PolynomialLean                            bool
 	Rank                                      bool
 	JevURL                                    string
+	VectorURL                                 string
+	Copilot                                   bool
 }
 type input = policy.IterationInput[State, Candidate, Receipt]
 type output = policy.IterationOutput[State, Candidate, Receipt]
@@ -193,6 +199,7 @@ func verify(project *lean.Project, offline bool, sessions ...*lean.Session) veri
 		if len(sessions) > 0 && len(c.Leaves) == 0 {
 			if msg, matches, ok := diagnostics(ctx, sessions[0], s); ok {
 				r.Diagnostic, r.Display, r.Premises = msg, unsolved(msg), matches
+				r.GoalCount = countGoals(msg)
 				return r, nil
 			}
 		}
@@ -206,6 +213,7 @@ func verify(project *lean.Project, offline bool, sessions ...*lean.Session) veri
 		} else if err != nil {
 			r.Diagnostic = err.Error() + ": " + r.Diagnostic
 			r.Display = unsolved(string(raw))
+			r.GoalCount = countGoals(string(raw))
 			if r.Display != "" && len(c.Leaves) == 0 {
 				r.Premises = probePremises(ctx, project, s)
 			}
@@ -226,7 +234,10 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 			if f.Candidate.Equality != nil {
 				seen[equalityKey(*f.Candidate.Equality)] = true
 			} else {
-				seen[f.Candidate.Target+":"+f.Candidate.Path] = true
+				a, b, ok := proofKeys(f.Candidate)
+				if ok {
+					seen[a], seen[b] = true, true
+				}
 			}
 		}
 		if c.Topic != "" {
@@ -258,44 +269,14 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 			return out, nil
 		}
 		// Distribute the existing bounded frontier across unresolved leaves.
+		s.Pruning.PlanningCalls++
 		var groups [][]Candidate
 		tree := goals(c.Statement, "g", 0)
-		leaves := tree.leaves()
-		for _, leaf := range leaves {
+		for _, leaf := range tree.leaves() {
 			if leafProved(leaf, s) {
 				continue
 			}
-			var candidates []Candidate
-			var parents []policy.Branch[Finding]
-			history := policy.NewHistory(s.Findings, func(f Finding) policy.StateKey {
-				return policy.StateKey{ID: f.Receipt.NodeID, ParentID: f.Candidate.Parent, Fingerprint: f.Receipt.Display}
-			})
-			for _, f := range s.Findings {
-				if f.Candidate.Auxiliary != nil || f.Candidate.Target != leaf.ID || f.Receipt.Status != "unproved" || f.Receipt.Display == "" || len(strings.Split(f.Candidate.Path, "/")) >= 4 {
-					continue
-				}
-				obs := history.Observe(f, 4)
-				score := -len(strings.Split(f.Candidate.Path, "/")) - 2*obs.Visits + min(3, len(f.Receipt.Premises))
-				if obs.Repeated {
-					score -= 5
-				}
-				if obs.Stagnant {
-					score -= 8
-				}
-				if obs.AncestorCycle {
-					score -= 6
-				}
-				parents = append(parents, policy.Branch[Finding]{Value: f, Score: score, Visits: obs.Visits})
-			}
-			for _, f := range policy.Beam(parents, policy.BeamConfig{Min: 2, Max: 6}) {
-				next := append([]string(nil), actions...)
-				for _, name := range f.Receipt.Premises {
-					next = append(next, "apply:"+name, "exact:"+name)
-				}
-				for _, action := range next {
-					candidates = append(candidates, Candidate{Statement: leaf.Statement, Target: leaf.ID, Path: f.Candidate.Path + "/" + action, Parent: f.Receipt.NodeID})
-				}
-			}
+			candidates := proofFrontier(s, leaf, seen)
 			for _, hint := range s.Memory {
 				if hint.Statement == leaf.Statement && hint.Proved && initialPath(hint.Path) {
 					candidates = append(candidates, Candidate{Statement: leaf.Statement, Target: leaf.ID, Path: hint.Path})
@@ -307,13 +288,19 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 			groups = append(groups, candidates)
 		}
 		var available []Candidate
-		policy.Interleave(groups, 36, func(candidate Candidate) bool {
-			if !seen.Admit(candidate.Target + ":" + candidate.Path) {
+		s.Pruning.DeferredOptions += policy.Interleave(groups, 36, func(candidate Candidate) bool {
+			a, b, ok := proofKeys(candidate)
+			if !ok {
+				return false
+			}
+			if !seen.Admit(a, b) {
+				s.Pruning.DuplicatePaths++
 				return false
 			}
 			available = append(available, candidate)
 			return true
 		})
+		s.Pruning.OfferedOptions += len(available)
 		var selected []string
 		if !c.Offline && len(available) > 0 {
 			options := make([]string, len(available))
@@ -367,6 +354,7 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 		for _, key := range append(selected, keys...) {
 			if candidate, ok := allowed[key]; ok {
 				out = append(out, candidate)
+				s.Pruning.SelectedOptions++
 				delete(allowed, key)
 				if len(out) == limit {
 					break
@@ -400,6 +388,9 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	if (c.Rank && (c.Offline || c.Benchmark == "")) || (c.JevURL != "" && (c.Offline || c.Benchmark != "coverage")) {
 		return dag.Result[output]{}, fmt.Errorf("ranking requires online benchmark; JevAny requires online coverage")
 	}
+	if (c.VectorURL != "" || c.Copilot) && (c.Offline || c.Benchmark == "") || c.Copilot && !c.PolynomialLean {
+		return dag.Result[output]{}, fmt.Errorf("vector memory and LeanCopilot require online benchmark; Copilot requires polynomial-lean")
+	}
 	if c.Statement != "" {
 		if err := validateStatement(c.Statement); err != nil {
 			return dag.Result[output]{}, err
@@ -408,8 +399,15 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 		return dag.Result[output]{}, fmt.Errorf("topic too long")
 	}
 	limits := search.Limits{MaxRounds: c.Rounds, MaxPerRound: 3, MaxCandidates: c.Budget}
-	version := "4-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q/%q/%t/%t/%q", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session), c.Benchmark, c.PolynomialLean, c.Rank, c.JevURL))
+	version := "5-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q/%q/%t/%t/%q/%q/%t", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session), c.Benchmark, c.PolynomialLean, c.Rank, c.JevURL, c.VectorURL, c.Copilot))
 	seed := &State{}
+	if c.VectorURL != "" && !c.Resume {
+		var err error
+		seed.SharedEvidence, err = vectorMemory(ctx, c, nil, false)
+		if err != nil {
+			return dag.Result[output]{}, err
+		}
+	}
 	if !c.Offline && !c.Resume && c.Statement != "" {
 		var err error
 		seed.Memory, err = loadHints(ctx, c.DB, identity, goals(c.Statement, "g", 0))
@@ -419,7 +417,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	}
 	tree := goals(c.Statement, "g", 0)
 	return policy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[input]{Name: "math-temp", Version: version, ID: c.ID, Resume: c.Resume, Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: 1}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
-		return policy.IterationPlan("math-temp-node", "4", policy.Iteration[State, Candidate, Receipt]{
+		return policy.IterationPlan("math-temp-node", "5", policy.Iteration[State, Candidate, Receipt]{
 			Strategy: search.Strategy[*State, Candidate, Receipt]{Generate: generate(c, ask), Update: func(_ context.Context, s *State, rows []search.Evaluation[Candidate, Receipt]) (*State, error) {
 				for _, row := range rows {
 					s.Findings = append(s.Findings, Finding{row.Candidate, row.Value})

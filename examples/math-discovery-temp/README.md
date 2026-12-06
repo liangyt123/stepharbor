@@ -114,6 +114,53 @@ For example, after reviewing a draft:
 Optional vector retrieval remains pending. No real Ollama, Lean or JevAny
 service run is claimed by the fixture tests.
 
+## Version 5 — optional backends and proof pruning observations
+
+All theorem planning runs now include the 13 pruning counters in
+State.Pruning: duplicate paths, eligible/exhausted/deferred/selected parents,
+repeated/stagnant/cyclic displays, deferred/offered/selected options, peak
+beam width and planning calls. Paths are checked by both recipe and rendered
+code, and exhausted parents are excluded. Display observations change priority
+and width, not proof semantics. Counters aggregate actual calls, not unique
+global states; SelectedOptions counts ordinary offered proof paths (auxiliary
+checks consume the separate weighted verification budget). The report checker
+enforces parent accounting and width bounds. Use fresh IDs for v5.
+
+Optional polynomial vector memory:
+
+    python3 examples/math-discovery-temp/scripts/deploy.py coverage vector-v5 --vector-memory
+    python3 examples/math-discovery-temp/scripts/deploy.py coverage vector-v5-next --vector-memory
+
+Requires an already installed nomic-embed-text (768 dimensions) and Qdrant.
+The launcher reuses the existing preparation and never pulls an embedding
+model. It uses an isolated collection math_discovery_temp_nomic_v1. The
+eight nearest typed examples are independently recalculated and deduplicated,
+snapshot into the DAG seed, and included as advisory model feedback only.
+They do not count toward new evidence or coverage. Publishing uses stable
+IDs and acknowledged upsert after the graph completes. Resume reuses the
+original snapshot and can retry idempotent publication. Explicitly requested
+memory errors are surfaced, not silently hidden.
+
+Optional LeanCopilot polynomial certification:
+
+    python3 examples/math-discovery-temp/scripts/deploy.py coverage copilot-v5 --lean-copilot
+
+Requires the separately prepared original lean-copilot Lake project; the
+launcher does not prepare or download Copilot weights implicitly. The
+ordinary model and ordinary Mathlib mode remain unchanged. Copilot uses
+the fixed search_proof tactic on the exact same proposition, standalone Lean
+and the same transitive axiom allowlist. A failed search preserves its
+receipt and falls back to deterministic Mathlib proof construction in that
+project. Successful search and fallback each identify their actual source
+and hash. Exact polynomial truth is separate from formal proof status.
+No model-emitted Lean source is executed.
+
+For direct Go runs, use -vector-url with the configured Qdrant URL,
+or -lean-copilot -lean-project with the prepared Copilot project.
+Both options are online benchmark-only; they are disabled by default.
+The tests exercise protocol, snapshot, publication, fallback and counters
+using HTTP and process fixtures, not actual model inference.
+
 ## Parity gate (before replacement)
 
 Baseline at f61d986: original 26 production Go files, 4,020 physical
@@ -131,8 +178,7 @@ Implemented in the prototype:
 - offline test fixtures and proof-boundary tests.
 
 Still required before replacement:
-- richer pruning metrics and relevance ranking for reusable lemmas;
-- optional vector memory integration;
+- relevance-ranking parity for reusable lemmas and real backend validation of optional vector memory/Copilot;
 - real Lean and model tests;
 - parity against the original scenarios, including failure and restart,
   production LOC and API comparison. Do not delete the original until
@@ -158,4 +204,8 @@ Run on the machine with the installed MiniCPM5-2B model and prepared Mathlib:
 
 The output directory must be new. By default no model or dependency is downloaded; optionally add `--prepare` to reuse the existing bootstrap for the selected primary model and Mathlib. It never requests an embedding or LeanCopilot model. The gate requires real Ollama formalization, trusted conjunction proof/composition, rejection of a false theorem, actual model-generated arithmetic candidates certified by Lean, independent standalone replay with the axiom allowlist, and exact resume equality. A human-reviewed fixture is used for the theorem, not the model's draft. All reports, replay sources/logs and `acceptance.json` remain in the output directory; only exit 0 plus status passed counts as success. A missing backend, failed inference, unproved positive test, or failed replay returns nonzero. CI tests the harness logic without claiming a real service run. No real service is installed or executed merely by committing this gate.
 
-Capability harvest: reuse deploy.publish, report checks, existing bootstrap and the application's Lean/Ollama adapters. The independent replay is intentionally outside the application and does not introduce a second production execution path. Remaining optional vector memory, richer pruning statistics and LeanCopilot are not covered by this gate; keep the original until those requirements and real parity are satisfied.
+Capability harvest: reuse deploy.publish, report checks, existing bootstrap and the application's Lean/Ollama adapters. The independent replay is intentionally outside the application and does not introduce a second production execution path. The default gate does not exercise optional vector memory or LeanCopilot. Version 5 implements them; run the explicit optional commands above against prepared services and independently replay formal receipts before claiming full parity. Keep the original until real parity is satisfied.
+
+## Capability harvest (v5)
+
+The original Qdrant/Ollama transport logic was domain-independent. Rather than copying it, temp uses the new typed retrieval.VectorStore and EmbedOllama adapter; HTTPKit's CallJSONMethod shares the existing transport/resource/response-limit implementation for GET/PUT/POST instead of a second client. The adapter is in the existing retrieval plugin (no new plugin). The original example is retained as a baseline, including its old adapter until replacement. Actual adoption by temp and independent protocol tests are included. Copilot proof selection and pruning counters stay local: they express proof-specific receipt and scoring semantics, while existing Lean Project, search History/Beam/Interleave and Keys supply generic execution and selection. No extra scheduler, database or compatibility layer. The application and shared Go production code increase for the newly restored capabilities; assess total LOC at replacement.

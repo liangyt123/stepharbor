@@ -14,6 +14,16 @@ def proof(receipt, offline):
     source = receipt["Source"]
     require(hashlib.sha256(source.encode()).hexdigest() == receipt["SourceSHA256"], "source hash mismatch")
     require(not offline or (receipt["Status"] != "proved" and receipt.get("FormalStatus") != "proved"), "offline proof claim")
+    search = receipt.get("Search")
+    if search:
+        require(not offline and search["Status"] in ("proved", "unproved"), "invalid Copilot status")
+        require(hashlib.sha256(search["Source"].encode()).hexdigest() == search["SourceSHA256"], "Copilot source hash mismatch")
+        require(search["Source"].startswith("import LeanCopilot\n") and "  search_proof\n#print axioms research_goal" in search["Source"], "invalid Copilot source")
+        if search["Status"] == "proved":
+            require(receipt.get("FormalStatus") == "proved" and source == search["Source"], "missing Copilot proof")
+        else:
+            require(source != search["Source"], "missing independent fallback")
+            require(search["Source"].split(" := by\n", 1)[0] == "import LeanCopilot\n" + source.split(" := by\n", 1)[0], "Copilot changed target")
     if receipt["Status"] == "proved" or receipt.get("FormalStatus") == "proved":
         require("#print axioms research_goal" in source, "missing proof target receipt")
 
@@ -61,6 +71,19 @@ def check(report):
                 require(r["Equal"] == (e["X"]**e["N"] + e["Y"]**e["N"] == e["Z"]**e["N"]), "incorrect experiment")
         return {"kind": kind, "nodes": len(ids)}
     state, offline = report["State"], report["Offline"]
+    stats = state["Pruning"]
+    fields = ("DuplicatePaths", "EligibleParents", "RepeatedDisplays", "StagnantDisplays", "DeferredParents", "DeferredOptions", "ExhaustedParents", "CycleDisplays", "SelectedParents", "BeamWidthPeak", "OfferedOptions", "SelectedOptions", "PlanningCalls")
+    require(all(type(stats[k]) is int and stats[k] >= 0 for k in fields), "invalid pruning counters")
+    require(stats["EligibleParents"] == stats["ExhaustedParents"] + stats["SelectedParents"] + stats["DeferredParents"], "invalid frontier accounting")
+    require(stats["SelectedOptions"] <= stats["OfferedOptions"] and stats["BeamWidthPeak"] <= 6, "invalid search bounds")
+    shared = state.get("SharedEvidence") or []
+    require(len(shared) <= 8 and (not shared or (kind == "polynomial-benchmark" and not offline)), "invalid shared memory")
+    keys = set()
+    for e in shared:
+        a, b = (polynomial(e["Polynomial"][k]) for k in ("Left", "Right"))
+        key = "=".join(sorted(json.dumps(list(side), separators=(",", ":")) for side in (a, b)))
+        require(e["Key"] == key and e["Equal"] == (a == b) and key not in keys, "invalid remembered comparison")
+        keys.add(key)
     covered, receipts = set(), set()
     for f in state["Findings"] or []:
         c, r = f["Candidate"], f["Receipt"]

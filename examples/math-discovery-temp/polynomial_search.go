@@ -52,7 +52,7 @@ func polynomialCandidates(ctx context.Context, c Config, s *State, limit int, as
 			proposals = append(proposals, polynomialFixture(goals[i%len(goals)], s.Round*3+i))
 		}
 	} else {
-		reply, err := ask(ctx, fmt.Sprintf("Generate at most %d pairs of public integer polynomials as JSON {Polynomials:[{Left:[...],Right:[...]}]}. Coefficients ascending degree 0..8, -1000..1000. Aim at these exact comparison categories: %v. No executable code. Previous outcomes: %s", limit, goals, feedback(s)))
+		reply, err := ask(ctx, fmt.Sprintf("Generate at most %d pairs of public integer polynomials as JSON {Polynomials:[{Left:[...],Right:[...]}]}. Coefficients ascending degree 0..8, -1000..1000. Aim at these exact comparison categories: %v. No executable code. Previous outcomes: %s", limit, goals, feedback(s)+vectorFeedback(s.SharedEvidence)))
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +89,7 @@ func polynomialCandidates(ctx context.Context, c Config, s *State, limit int, as
 	s.Decisions = append(s.Decisions, decision)
 	return out, nil
 }
-func verifyPolynomial(ctx context.Context, p Polynomial, project *lean.Project, offline bool) (Receipt, error) {
+func verifyPolynomial(ctx context.Context, p Polynomial, project *lean.Project, offline bool, copilot ...bool) (Receipt, error) {
 	checked, err := inspectPolynomial(p)
 	if err != nil {
 		return Receipt{}, err
@@ -103,6 +103,20 @@ func verifyPolynomial(ctx context.Context, p Polynomial, project *lean.Project, 
 		r.Status = "equal"
 	}
 	if !offline && project != nil {
+		if len(copilot) > 0 && copilot[0] {
+			attempt, err := copilotCheck(ctx, project, src)
+			if err != nil {
+				return r, err
+			}
+			r.Search = &attempt
+			if attempt.Status == "proved" {
+				r.FormalStatus = "proved"
+				r.Source = attempt.Source
+				r.SourceSHA256 = attempt.SourceSHA256
+				r.Diagnostic = attempt.Diagnostic
+				return r, nil
+			}
+		}
 		raw, err := project.Check(ctx, src, 60*time.Second)
 		if ctx.Err() != nil {
 			return r, ctx.Err()

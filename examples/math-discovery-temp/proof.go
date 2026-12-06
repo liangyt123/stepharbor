@@ -174,11 +174,28 @@ func premises(raw string) []string {
 }
 func unsolved(raw string) string {
 	_, tail, ok := strings.Cut(raw, "unsolved goals")
-	if !ok || len(tail) > 16384 || !strings.Contains(tail, "⊢") {
+	if !ok || len(tail) > 16384 || strings.Count(raw, "unsolved goals") != 1 {
 		return ""
 	}
-	return digest(strings.TrimSpace(strings.Split(tail, "\ninfo:")[0]))
+	var lines []string
+	hasGoal := false
+	for _, line := range strings.Split(tail, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.Contains(line, "Proof.lean:") || strings.Contains(line, "error:") || strings.Contains(line, "warning:") || strings.Contains(line, "info:") {
+			break
+		}
+		if line == "" {
+			continue
+		}
+		hasGoal = hasGoal || strings.HasPrefix(line, "⊢")
+		lines = append(lines, line)
+	}
+	if !hasGoal {
+		return ""
+	}
+	return digest(strings.Join(lines, "\n"))
 }
+
 func diagnostics(ctx context.Context, session *lean.Session, src string) (string, []string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -237,6 +254,17 @@ func checked(ctx context.Context, c Candidate, check verifier, offline bool) (Re
 		return r, err
 	}
 	expected, err := source(c)
+	if err == nil && r.Search != nil {
+		if c.Polynomial == nil || offline || r.Search.Source != copilotSource(expected) || r.Search.SourceSHA256 != digest(r.Search.Source) || (r.Search.Status != "proved" && r.Search.Status != "unproved") {
+			return r, fmt.Errorf("invalid Copilot receipt")
+		}
+		if r.Search.Status == "proved" {
+			if r.FormalStatus != "proved" {
+				return r, fmt.Errorf("missing Copilot certification")
+			}
+			expected = r.Search.Source
+		}
+	}
 	if err != nil || r.Source != expected || r.SourceSHA256 != digest(expected) {
 		return r, fmt.Errorf("invalid proof receipt")
 	}
