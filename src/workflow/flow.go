@@ -1,0 +1,50 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+)
+
+// Stage names one durable graph step. Edges are inferred from the order in
+// Flow, but explicit early completion and asynchronous outcomes are retained.
+type Stage[S any] struct {
+	name string
+	step Step[S]
+}
+
+// Do declares a business handler that does not need engine metadata.
+func Do[S any](name string, run func(context.Context, S) (Outcome[S], error)) Stage[S] {
+	var step Step[S]
+	if run != nil {
+		step.Run = func(ctx context.Context, _ StepContext, s S) (Outcome[S], error) {
+			return run(ctx, s)
+		}
+	}
+	return Stage[S]{name: name, step: step}
+}
+
+// Wait declares an asynchronous stage using the existing callback contract.
+// Handlers retain access to the issued key and step metadata.
+func Wait[S any](name string, async Async[S]) Stage[S] {
+	return Stage[S]{name: name, step: Step[S]{Async: &async}}
+}
+
+// Flow builds an ordered durable graph. Each stage keeps its existing
+// checkpoint boundary. Branching to other targets requires an explicit Spec.
+func Flow[S, R any](name, version string, result func(S) R, stages ...Stage[S]) (*Plan[S, R], error) {
+	if len(stages) == 0 {
+		return nil, fmt.Errorf("workflow: flow requires stages")
+	}
+	steps := make(map[string]Step[S], len(stages))
+	for i, stage := range stages {
+		if _, ok := steps[stage.name]; ok {
+			return nil, fmt.Errorf("workflow: duplicate stage %q", stage.name)
+		}
+		step := stage.step
+		if i+1 < len(stages) {
+			step.Next = []string{stages[i+1].name}
+		}
+		steps[stage.name] = step
+	}
+	return Build(Spec[S, R]{Name: name, Version: version, Start: stages[0].name, Steps: steps, Result: result})
+}
