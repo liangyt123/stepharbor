@@ -102,12 +102,10 @@ jobs:
               go run ./examples/quickstart/pipeline | grep -Fx 'Hello, StepHarbor!'
               ;;
             room-recommendation)
-              go run ./examples/room-recommendation > rooms.txt
-              grep -Fx '1. Go Workshop (0.43)' rooms.txt
-              grep -Fx '2. Go Clinic (0.29)' rooms.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/room-recommendation
               ;;
             voice-matching)
-              go run ./examples/voice-matching | grep -Fx 'Lin matched with Riley (waiting 40s)'
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/voice-matching
               ;;
             activity-task)
               go test -count=1 -run '^TestActivityHTTP$' ./examples/activity-task
@@ -125,14 +123,17 @@ jobs:
               go test -count=1 -run '^TestServiceHTTP$' ./examples/multi-agent
               ;;
             market-intelligence)
-              go test -count=1 -run '^TestServiceHTTP
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/market-intelligence
+              ;;
             scientific-discovery)
               go test -count=1 -run '^TestServiceHTTP$' ./examples/scientific-discovery
               ;;
             auto-optimizer)
-              go test -count=1 -run '^TestServiceHTTP
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/auto-optimizer
+              ;;
             streaming-etl)
-              go test -count=1 -run '^TestServiceHTTP
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/streaming-etl
+              ;;
             group-chat)
               go test -count=1 -run '^TestGroupChatEndToEnd$' ./examples/group-chat
               ;;
