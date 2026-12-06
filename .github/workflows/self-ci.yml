@@ -1,6 +1,9 @@
 name: Self-CI
 on:
   pull_request:
+    paths:
+      - 'examples/self-ci/**'
+      - '.github/workflows/self-ci.yml'
   push:
     branches: [main]
   workflow_dispatch:

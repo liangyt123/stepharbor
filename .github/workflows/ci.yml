@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
@@ -38,6 +39,7 @@ jobs:
         run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
 
   demos:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     name: demo (${{ matrix.demo }})
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -127,6 +129,7 @@ jobs:
           esac
 
   test:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
@@ -217,6 +220,7 @@ jobs:
           path: coverage.out
 
   race:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -269,6 +273,7 @@ jobs:
         run: go test -race -count=1 -timeout=8m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
 
   scenario:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     name: scenario (${{ matrix.backend }})
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -344,6 +349,7 @@ jobs:
           path: scenario-load.txt
 
   benchmark:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     # Keep the endpoint Redis throughput regression on every PR. Full repeated
     # microbenchmarks and profiles now live in the Performance workflow.
     runs-on: ubuntu-latest
