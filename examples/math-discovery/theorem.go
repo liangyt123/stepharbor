@@ -311,8 +311,23 @@ func theoremPlan(statement, model string, rounds, budget int, offline bool, chec
 				if len(t.Parents) != 3 {
 					return t, fmt.Errorf("missing composition dependencies")
 				}
-				out.Attempts = t.Parents[0].Value.Attempts
-				left, right := t.Parents[1].Value.Attempt, t.Parents[2].Value.Attempt
+				var left, right *theoremAttempt
+				for _, parent := range t.Parents {
+					if parent.Value.Attempt == nil {
+						out.Attempts = parent.Value.Attempts
+						continue
+					}
+					a := parent.Value.Attempt
+					if a.NodeID != parent.ID {
+						return t, fmt.Errorf("lemma receipt node mismatch")
+					}
+					switch a.Target {
+					case "left":
+						left = a
+					case "right":
+						right = a
+					}
+				}
 				source, err := compositionSource(statement, left, right)
 				if err != nil {
 					return t, err
@@ -405,6 +420,12 @@ func executeTheorem(ctx context.Context, db, id, model, statement string, rounds
 			return prover.runProof(ctx, source, "proved", "Mathlib", 60*time.Second)
 		}
 	}
+	return executeTheoremWithChecker(ctx, db, id, model, statement, rounds, budget, offline, resume, identity, check)
+}
+
+// Tests can inject receipts to exercise composition orchestration without
+// claiming that Lean was run. The CLI always uses the concrete checker.
+func executeTheoremWithChecker(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, identity string, check theoremChecker) (TheoremReport, error) {
 	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
 	if err != nil {
 		return TheoremReport{}, err

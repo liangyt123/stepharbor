@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -100,5 +102,41 @@ func TestConjunctionDAGOffline(t *testing.T) {
 	}
 	if !targets["left"] || !targets["right"] {
 		t.Fatalf("missing target: %+v", r.Attempts)
+	}
+}
+
+func TestConjunctionCompositionDAG(t *testing.T) {
+	// Deliberately fake both inference and proof checking. This validates
+	// the graph/receipt flow, not mathematical correctness.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	t.Setenv("MATH_DISCOVERY_OLLAMA_URL", server.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	db := filepath.Join(t.TempDir(), "compose.db")
+	statement := "(True) ∧ (True)"
+	check := func(_ context.Context, source, recipe string) FormalProof {
+		status := "error"
+		if recipe == "ring" || recipe == "compose" {
+			status = "proved"
+		}
+		return FormalProof{Status: status, Source: source, SourceSHA256: sourceDigest(source), Backend: "test-only"}
+	}
+	r, err := executeTheoremWithChecker(ctx, db, "compose", "fixture", statement, 2, 4, false, false, "mock-checker", check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ProofStatus != "proved" || r.Composition == nil || r.Composition.Backend != "test-only" || len(r.GraphNodes) != 6 {
+		t.Fatalf("unexpected graph: %+v", r)
+	}
+	node := r.GraphNodes[len(r.GraphNodes)-1]
+	if node.ID != "compose" || !reflect.DeepEqual(node.DependsOn, []string{"r01-join", "r01-proof-1", "r01-proof-3"}) {
+		t.Fatalf("unexpected dependencies: %+v", node)
+	}
+	restored, err := executeTheoremWithChecker(ctx, db, "compose", "fixture", statement, 2, 4, false, true, "mock-checker", check)
+	if err != nil || !reflect.DeepEqual(r, restored) {
+		t.Fatalf("composition resume mismatch: %v", err)
 	}
 }
