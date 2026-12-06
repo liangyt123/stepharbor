@@ -45,7 +45,8 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 			if err := store.db.WithContext(ctx).Where("`group` = ? AND user BETWEEN ? AND ?", s.Message.Group, s.First, s.Last).Order("user").Find(&users).Error; err != nil {
 				return workflow.Outcome[shard]{}, err
 			}
-			if len(users) != s.Last-s.First+1 {
+			expected := s.Last - s.First + 1
+			if len(users) != expected {
 				return workflow.Outcome[shard]{}, errors.New("fixture membership changed")
 			}
 			rows := make([]delivery, 0, len(users))
@@ -88,7 +89,8 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 		n := (s.Members + shardSize - 1) / shardSize
 		out := make([]shard, 0, n)
 		for first := 1; first <= s.Members; first += shardSize {
-			last := min(first+shardSize-1, s.Members)
+			end := first + shardSize - 1
+			last := min(end, s.Members)
 			out = append(out, shard{Message: s.Message, First: first, Last: last})
 		}
 		return out, nil
@@ -101,8 +103,10 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 		// Validate every joined child, including its expected range.
 		for i, r := range rows {
 			first := i*shardSize + 1
-			last := min(first+shardSize-1, s.Members)
-			if r.First != first || r.Last != last || r.Online < 0 || r.Online > last-first+1 {
+			end := first + shardSize - 1
+			last := min(end, s.Members)
+			capacity := last - first + 1
+			if r.First != first || r.Last != last || r.Online < 0 || r.Online > capacity {
 			return s, fmt.Errorf("invalid shard receipt %d", i)
 			}
 			s.Online += r.Online
