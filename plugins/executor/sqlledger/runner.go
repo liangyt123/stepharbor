@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"stepharbor/plugins/executor"
+	"stepharbor/src/lifecycle"
 )
 
 // RunnerConfig is deliberately separate from workflow scheduling. Execute
@@ -28,10 +29,32 @@ type RunnerConfig struct {
 // must honor cancellation, and real external effects need their own fencing
 // or idempotency. All loops join before Run returns.
 func (l *Ledger) Run(ctx context.Context, cfg RunnerConfig) error {
+	return l.run(ctx, nil, cfg)
+}
+
+// Component adapts the runner to the application dependency phase.
+func (l *Ledger) Component(cfg RunnerConfig) lifecycle.DrainingComponent {
+	return func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
+		return func(ctx context.Context) error { return l.run(ctx, drain, cfg) }, nil, nil
+	}
+}
+
+func (l *Ledger) run(ctx context.Context, drain <-chan struct{}, cfg RunnerConfig) error {
 	if ctx == nil || cfg.Execute == nil || cfg.Notify == nil || cfg.Workers < 1 || cfg.Workers > 1000 || !validLease(cfg.Lease) || cfg.Poll <= 0 {
 		return executor.ErrInvalid
 	}
 	var wg sync.WaitGroup
+	claimCtx, stopClaims := context.WithCancel(ctx)
+	defer stopClaims()
+	if drain != nil {
+		go func() {
+			select {
+			case <-drain:
+				stopClaims()
+			case <-claimCtx.Done():
+			}
+		}()
+	}
 	report := func(err error) {
 		if err != nil && ctx.Err() == nil && cfg.OnError != nil {
 			cfg.OnError(err)
@@ -45,32 +68,36 @@ func (l *Ledger) Run(ctx context.Context, cfg RunnerConfig) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for ctx.Err() == nil {
-				records, err := claim(ctx, 1, cfg.Lease)
+			for claimCtx.Err() == nil {
+				records, err := claim(claimCtx, 1, cfg.Lease)
 				report(err)
 				for _, r := range records {
 					report(l.execute(ctx, cfg, r))
 				}
 				if len(records) == 0 || err != nil {
-					if !wait(ctx, cfg.Poll) {
+					if !wait(claimCtx, cfg.Poll) {
 						return
 					}
 				}
 			}
 		}()
 	}
-	wg.Add(1)
+	workersDone := make(chan struct{})
+	go func() { wg.Wait(); close(workersDone) }()
+	notifyCtx, stopNotify := context.WithCancel(ctx)
+	defer stopNotify()
+	notifierDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		for ctx.Err() == nil {
-			records, err := l.Undelivered(ctx, 64)
+		defer close(notifierDone)
+		for notifyCtx.Err() == nil {
+			records, err := l.Undelivered(notifyCtx, 64)
 			report(err)
 			if err == nil {
 				for _, r := range records {
-					if ctx.Err() != nil {
+					if notifyCtx.Err() != nil {
 						return
 					}
-					notifyCtx, cancel := context.WithTimeout(ctx, cfg.Lease)
+					notifyCtx, cancel := context.WithTimeout(notifyCtx, cfg.Lease)
 					err := cfg.Notify(notifyCtx, r)
 					if err == nil {
 						err = l.AckNotification(notifyCtx, r.Spec.ID)
@@ -79,12 +106,14 @@ func (l *Ledger) Run(ctx context.Context, cfg RunnerConfig) error {
 					report(err)
 				}
 			}
-			if !wait(ctx, cfg.Poll) {
+			if !wait(notifyCtx, cfg.Poll) {
 				return
 			}
 		}
 	}()
-	wg.Wait()
+	<-workersDone
+	stopNotify()
+	<-notifierDone
 	return nil
 }
 

@@ -47,6 +47,12 @@ type App struct {
 	draining               bool
 	drain                  chan struct{}
 	workerDone             []<-chan struct{}
+	ingressDone            []<-chan struct{}
+	dependencyDone         []<-chan struct{}
+	ingressDrain           chan struct{}
+	dependencyDrain        chan struct{}
+	shutdownOnce           sync.Once
+	shutdownErr            error
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	ready, done, closeDone chan struct{}
@@ -79,14 +85,16 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 	return &App{
-		cfg:        cfg,
-		backend:    b,
-		engine:     engine.New(engine.Config{Resources: cfg.Resources}),
-		registered: make(map[string]bool),
-		ready:      make(chan struct{}),
-		done:       make(chan struct{}),
-		closeDone:  make(chan struct{}),
-		drain:      make(chan struct{}),
+		cfg:             cfg,
+		backend:         b,
+		engine:          engine.New(engine.Config{Resources: cfg.Resources}),
+		registered:      make(map[string]bool),
+		ready:           make(chan struct{}),
+		done:            make(chan struct{}),
+		closeDone:       make(chan struct{}),
+		drain:           make(chan struct{}),
+		ingressDrain:    make(chan struct{}),
+		dependencyDrain: make(chan struct{}),
 	}, nil
 }
 
@@ -277,27 +285,21 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("stepharbor: shutdown context is required")
 	}
-	a.mu.Lock()
-	if !a.started || a.closed {
-		a.mu.Unlock()
-		return a.Abort()
+	// Serialize phase transitions; a concurrent caller with a shorter
+	// deadline can still escalate via Abort.
+	finished := make(chan struct{})
+	go func() {
+		a.shutdownOnce.Do(func() { a.shutdownErr = a.drainAndClose(ctx) })
+		close(finished)
+	}()
+	select {
+	case <-finished:
+		return a.shutdownErr
+	case <-ctx.Done():
+		err := a.Abort()
+		<-finished
+		return errors.Join(ctx.Err(), err, a.shutdownErr)
 	}
-	if !a.draining {
-		a.draining = true
-		close(a.drain)
-	}
-	done := append([]<-chan struct{}(nil), a.workerDone...)
-	a.mu.Unlock()
-	for _, stopped := range done {
-		select {
-		case <-stopped:
-		case <-a.done:
-			return a.Abort()
-		case <-ctx.Done():
-			return errors.Join(ctx.Err(), a.Abort())
-		}
-	}
-	return a.Abort()
 }
 
 // Abort cancels the execution context immediately, joins workers and handle

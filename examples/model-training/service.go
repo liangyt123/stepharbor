@@ -45,7 +45,6 @@ type trainingService struct {
 	app      *stepharbor.App
 	handle   *stepharbor.Handle[trainingState, trainingState]
 	capacity *resource.Budget
-	stop     func()
 	closeDB  func()
 }
 
@@ -90,9 +89,6 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 		return fail(err)
 	}
 	handle, err := stepharbor.Bind(app, p)
-	if err == nil {
-		err = app.Start(ctx)
-	}
 	if err != nil {
 		_ = app.Close()
 		return fail(err)
@@ -107,12 +103,18 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 		}
 		return handle.Signal(ctx, run.ID, req.Key, []byte("ready"))
 	}
-	stop := startDurableSimulator(ctx, remote, blobs, capacity, deliver, func(err error) { log.Print(err) })
-	return &trainingService{db: db, app: app, handle: handle, capacity: capacity, stop: stop, closeDB: closeDB}, nil
+	if err := app.UseDependency("executor", ledger.Component(simulatorConfig(blobs, capacity, deliver, func(err error) { log.Print(err) }))); err != nil {
+		_ = app.Abort()
+		return fail(err)
+	}
+	if err := app.Start(ctx); err != nil {
+		_ = app.Abort()
+		return fail(err)
+	}
+	return &trainingService{db: db, app: app, handle: handle, capacity: capacity, closeDB: closeDB}, nil
 }
 
 func (s *trainingService) Close() {
-	s.stop()
 	_ = s.app.Close()
 	s.closeDB()
 }
