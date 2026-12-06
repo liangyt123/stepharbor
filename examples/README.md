@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Sixteen executable examples demonstrate distinct computation patterns. Each includes run instructions, an architecture diagram, expected behavior, and boundaries.
+Seventeen executable examples demonstrate distinct computation patterns. Each includes run instructions, an architecture diagram, expected behavior, and boundaries.
 
 | Example | Pattern | Entry point |
 |---|---|---|
@@ -22,6 +22,7 @@ Sixteen executable examples demonstrate distinct computation patterns. Each incl
 | [Multi-agent](multi-agent/README.md) | Review and revision | `go run ./examples/multi-agent` |
 | [Model training](model-training/README.md) | Async resource admission | `go run ./examples/model-training` |
 | [Automated testing](automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
+| [Self-CI](self-ci/README.md) | Real engineering check orchestration | `go run ./examples/self-ci` |
 
 `internal/exampletest` is shared example-test glue built on the repository's `internal/scenariotest`; it is neither an application nor a public API. Use disposable test databases only. `internal/demoruntime` is shared local SQLite and worker assembly for runnable examples; it is not a second execution engine or a public API.
 
