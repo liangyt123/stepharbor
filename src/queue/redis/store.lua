@@ -156,6 +156,19 @@ local function cancelJob(job, reason)
     stage(payloads,'hash','HDEL',job.id)
 end
 
+if op == 'tree_groups' then
+    local ids = redis.call('ZRANGEBYLEX', parentGroups(arg.id), '(' .. arg.after, '+', 'LIMIT', 0, arg.limit)
+    local rows = {}
+    for _, id in ipairs(ids) do
+        local g = readGroup(id)
+        if not g or g.parent ~= arg.id or g.expected < 1 or g.expected > 1000 then
+            return redis.error_reply('SH_JOIN_INCONSISTENT')
+        end
+        rows[#rows+1] = {id, g.expected}
+    end
+    return rows
+end
+
 if op == 'cancel_task' then
     local job = read(arg.id)
     if not job or job.kind ~= arg.kind or job.version ~= arg.version then
