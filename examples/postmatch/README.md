@@ -86,3 +86,5 @@ When upgrading an existing example database, stop old Postmatch workers before s
 ## Runtime and shutdown contract
 
 Engine supervises model operations, workers and the HTTP service together. HTTP failures propagate to the runtime and cancel sibling components. Clients allocated during startup are also closed on return.
+
+Memory vectors use a version-scoped Ristretto SWR cache with a one-minute soft TTL, five-minute hard TTL and an estimated 32 MiB vector cost budget (not an RSS cap). Missing vectors are cached as empty results; publish updated memory under a new version. Engine manages refresh lifecycle. Foreground loads reuse the active worker's database permit; background refresh retains its own bounded worker limit.

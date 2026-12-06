@@ -18,10 +18,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	ristrettostore "stepharbor/src/cache/ristretto"
 	"stepharbor/src/engine"
 	"stepharbor/src/httpkit"
 	"stepharbor/src/lifecycle"
 	"stepharbor/src/metrics"
+	"stepharbor/src/operation"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/recovery"
@@ -115,8 +117,27 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Cache immutable, versioned memory vectors; absent rows are negative entries.
+	memoryCache, err := ristrettostore.NewScopedLoader(time.Minute, sqlMemoryLoader{db: db}.GetMany,
+		ristrettostore.Config[ristrettostore.ScopedKey[int, string], [][]float32]{
+			Key: func(k ristrettostore.ScopedKey[int, string]) string {
+				return fmt.Sprintf("%d:%s", k.Scope, k.Key)
+			},
+			Cost: func(v [][]float32) int64 {
+				cost := int64(1)
+				for _, vector := range v {
+					cost += int64(len(vector)) * 4
+				}
+				return cost
+			},
+			HardTTL: 5 * time.Minute, MaxCost: 32 << 20, NumCounters: 20000, BufferItems: 64,
+		}, ristrettostore.WithMissingZero(), ristrettostore.WithLoadResource(operation.DatabasePolicy()))
+	if err != nil {
+		return err
+	}
+	defer memoryCache.Close()
 	// Compose domain retrieval, memory loading, model operations and moderation.
-	plan, err := buildWorkflow(sqlPeopleSource{db: db}, sqlMemoryLoader{db: db}, reviewStarter(reviewClient, callbackURL, callbackToken), envInt("MEMORY_VERSION", 1), understandOp, decideOp)
+	plan, err := buildWorkflow(sqlPeopleSource{db: db}, memoryCache, reviewStarter(reviewClient, callbackURL, callbackToken), envInt("MEMORY_VERSION", 1), understandOp, decideOp)
 	if err != nil {
 		return err
 	}
@@ -124,6 +145,7 @@ func run() error {
 	router := newRouter(db, store, plan, engineApp, stageMetrics)
 	// Register managed operations, durable workers and the HTTP service together.
 	if err := engineApp.Use(
+		engine.WithManaged("memory-cache", memoryCache),
 		engine.WithManaged("understanding", understandOp),
 		engine.WithManaged("persona-decision", decideOp),
 		engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{
