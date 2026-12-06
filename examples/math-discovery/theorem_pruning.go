@@ -8,12 +8,12 @@ import (
 // Counts are accumulated across actual planner calls, not distinct global
 // states. Deferred branches are heuristic choices, never declared impossible.
 type ProofPruningStats struct {
-	DuplicatePaths    int
-	EligibleParents   int
-	RepeatedDisplays  int
-	StagnantDisplays  int
-	DeferredParents   int
-	DeferredOptions   int
+	DuplicatePaths   int
+	EligibleParents  int
+	RepeatedDisplays int
+	StagnantDisplays int
+	DeferredParents  int
+	DeferredOptions  int
 }
 
 func (s *ProofPruningStats) add(other ProofPruningStats) {
