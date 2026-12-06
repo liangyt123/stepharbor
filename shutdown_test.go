@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"stepharbor"
+	"stepharbor/src/lifecycle"
 	"stepharbor/src/queue"
 	"stepharbor/src/workflow"
 )
@@ -302,5 +303,97 @@ func TestDefaultCloseAndContextCancellationDrain(t *testing.T) {
 				t.Fatal(got, calls.Load())
 			}
 		})
+	}
+}
+
+func TestShutdownComponentOrder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "phases.db")), Workers: 1})
+	must(t, err)
+	defer app.Abort()
+	ingress, releaseIngress := make(chan struct{}), make(chan struct{})
+	dependency := make(chan struct{})
+	worker, releaseWorker := make(chan struct{}), make(chan struct{})
+	h, err := stepharbor.BindTask(app, "phases", "1", func(ctx context.Context, n int) (int, error) {
+		close(worker)
+		select {
+		case <-releaseWorker:
+			return n, nil
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	})
+	must(t, err)
+	must(t, app.UseIngress("ingress", func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
+		return func(ctx context.Context) error {
+			select {
+			case <-drain:
+				close(ingress)
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			select {
+			case <-releaseIngress:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}, nil, nil
+	}))
+	must(t, app.UseDependency("dependency", func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
+		return func(ctx context.Context) error {
+			select {
+			case <-drain:
+				close(dependency)
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}, nil, nil
+	}))
+	must(t, app.Start(ctx))
+	done := make(chan error, 1)
+	go func() { done <- app.Close() }()
+	select {
+	case <-ingress:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	must(t, h.Submit(ctx, "accepted", 1))
+	select {
+	case <-worker:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	close(releaseIngress)
+	for {
+		_, err := h.Status(ctx, "accepted")
+		if errors.Is(err, stepharbor.ErrNotRunning) {
+			break
+		}
+		must(t, err)
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	select {
+	case <-dependency:
+		t.Fatal("dependency stopped before worker")
+	default:
+	}
+	close(releaseWorker)
+	select {
+	case err := <-done:
+		must(t, err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case <-dependency:
+	default:
+		t.Fatal("dependency did not drain")
 	}
 }

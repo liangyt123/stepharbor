@@ -247,12 +247,16 @@ func (a *App) Start(ctx context.Context) error {
 // begin prevents storage shutdown during a handle call and cancels local
 // waiting on application shutdown. It never cancels a persisted job.
 func (a *App) begin(ctx context.Context) (context.Context, func(), error) {
+	return a.beginOperation(ctx, false)
+}
+
+func (a *App) beginOperation(ctx context.Context, callback bool) (context.Context, func(), error) {
 	if ctx == nil {
 		return nil, nil, errors.New("stepharbor: context is required")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.started || a.closed || a.draining || a.ctx.Err() != nil {
+	if !a.started || a.closed || (a.draining && !callback) || a.ctx.Err() != nil {
 		return nil, nil, ErrNotRunning
 	}
 	select {
@@ -328,4 +332,20 @@ func (a *App) Abort() error {
 	a.closeErr = errors.Join(a.runErr, storageErr)
 	close(a.closeDone)
 	return a.closeErr
+}
+
+// Wait joins the running application and its cleanup.
+func (a *App) Wait() error {
+	a.mu.Lock()
+	started := a.started
+	a.mu.Unlock()
+	if !started {
+		return ErrNotRunning
+	}
+	select {
+	case <-a.closeDone:
+		return a.closeErr
+	case <-a.done:
+		return a.Abort()
+	}
 }
