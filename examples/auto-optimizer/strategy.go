@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/rank"
+	"stepharbor/plugins/rank"
 	"stepharbor/src/search"
 	"stepharbor/src/worker"
 	"stepharbor/src/workflow"

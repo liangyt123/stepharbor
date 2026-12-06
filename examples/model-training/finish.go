@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
 )
 
 // Both the runnable simulator and integration test use the same completion

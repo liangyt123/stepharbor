@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"stepharbor"
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
 	"stepharbor/src/resource"
 )
 

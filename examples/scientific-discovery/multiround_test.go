@@ -11,9 +11,9 @@ import (
 
 	"stepharbor/examples/internal/exampletest"
 	"stepharbor/internal/scenariotest"
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
 	"stepharbor/src/budget"
-	"stepharbor/src/executor"
+	"stepharbor/plugins/executor"
 	"stepharbor/src/orchestration"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"

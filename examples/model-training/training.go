@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"stepharbor/src/artifact"
-	"stepharbor/src/executor"
+	"stepharbor/plugins/artifact"
+	"stepharbor/plugins/executor"
 	"stepharbor/src/workflow"
 )
 

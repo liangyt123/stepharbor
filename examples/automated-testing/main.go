@@ -12,8 +12,8 @@ import (
 
 	"stepharbor"
 	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/src/artifact"
-	"stepharbor/src/executor"
+	"stepharbor/plugins/artifact"
+	"stepharbor/plugins/executor"
 	"stepharbor/src/search"
 )
 

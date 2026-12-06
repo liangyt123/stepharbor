@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"stepharbor/examples/internal/exampletest"
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
 	"stepharbor/src/queue"
 	"stepharbor/src/resource"
 )

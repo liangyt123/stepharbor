@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"time"
 
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
 	"stepharbor/src/budget"
-	"stepharbor/src/executor"
-	"stepharbor/src/rank"
+	"stepharbor/plugins/executor"
+	"stepharbor/plugins/rank"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
