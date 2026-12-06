@@ -60,3 +60,7 @@ benchmark. The durable queue results are the demonstration sink, not an
 exactly-once external sink contract.
 Run `go test -v ./examples/streaming-etl` or set
 STEPHARBOR_SCENARIO_LOAD=1 for the larger burst.
+
+## Application contract
+
+App.Manage owns the batch Operation lifecycle. The source window controls backpressure; the Operation controls batching and estimated memory admission.

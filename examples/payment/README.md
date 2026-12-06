@@ -52,3 +52,7 @@ Payment demo complete
 ## Boundaries
 
 Educational demo, not production payment software. Amounts are integer USD minor units; the journal is single-entry receipts, not double-entry accounting. Reconciliation is explicitly submitted, not a scheduled sweep; unknown results can be queried again with a new reconciliation job ID. The mock channel serializes writes within one process; a real provider must enforce durable idempotency and concurrency constraints. Production needs order authorization, risk controls, signature verification, replay protection, scheduled reconciliation, audit, accounting and reliable notifications. A local transaction cannot undo external charges or refunds. Channel cancellation is distinct from workflow cancellation. Restart tests close and reopen the application; they do not inject abrupt process crashes.
+
+## Application contract
+
+The restart test uses a short lease to exercise recovery when an external payment request exists but its local wait checkpoint may not yet be committed. Production leases must cover normal execution; unknown outcomes are reconciled by querying, not charging again.

@@ -53,3 +53,7 @@ STEPHARBOR_SCENARIO_LOAD=1 go test -v ./examples/streaming-etl
 ## 能力边界
 
 有限合成闭环输入；没有 Kafka、数据仓库、持续定速负载或硬堆内存限制。
+
+## 应用契约
+
+通过 App.Manage 注册批处理 Operation，统一启动与关闭；业务窗口负责背压，Operation 负责批量执行及内存预算。
