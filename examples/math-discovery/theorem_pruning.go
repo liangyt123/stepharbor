@@ -96,16 +96,10 @@ func triedProofCode(previous []theoremAttempt) map[string]bool {
 }
 
 func rankedContinuationParents(previous []theoremAttempt, stats *ProofPruningStats) []theoremAttempt {
-	byID := map[string]theoremAttempt{}
-	visits := map[string]int{}
-	for _, a := range previous {
-		byID[a.NodeID] = a
-		if a.ContinuationOf != "" {
-			visits[a.ContinuationOf]++
-		}
-	}
+	history := searchpolicy.NewHistory(previous, func(a theoremAttempt) searchpolicy.StateKey {
+		return searchpolicy.StateKey{ID: a.NodeID, ParentID: a.ContinuationOf, Fingerprint: a.Proof.StateDisplayHash}
+	})
 	tried := triedProofCode(previous)
-	seenDisplay := map[string]bool{}
 	var choices []searchpolicy.Branch[theoremAttempt]
 	for _, a := range previous {
 		if !canContinue(a) {
@@ -116,41 +110,25 @@ func rankedContinuationParents(previous []theoremAttempt, stats *ProofPruningSta
 			stats.ExhaustedParents++
 			continue
 		}
-		score := -len(strings.Split(a.Recipe, "/")) - 2*visits[a.NodeID]
-		hash := a.Proof.StateDisplayHash
-		if hash != "" {
-			if seenDisplay[hash] {
-				stats.RepeatedDisplays++
-				score -= 5
-			}
-			seenDisplay[hash] = true
+		state := history.Observe(a, maxProofSteps)
+		score := -len(strings.Split(a.Recipe, "/")) - 2*state.Visits
+		if state.Repeated {
+			stats.RepeatedDisplays++
+			score -= 5
 		}
-		if parent, ok := byID[a.ContinuationOf]; ok {
-			if hash != "" && hash == parent.Proof.StateDisplayHash {
-				stats.StagnantDisplays++
-				score -= 8
-			}
-			if len(a.Proof.RemainingGoals) < len(parent.Proof.RemainingGoals) {
-				score += 4
-			}
-			// Detect a repeated display farther up this path. Cap traversal
-			// even if a malformed imported receipt contains a parent cycle.
-			ancestorID := parent.ContinuationOf
-			for depth := 0; depth < maxProofSteps && ancestorID != ""; depth++ {
-				ancestor, ok := byID[ancestorID]
-				if !ok {
-					break
-				}
-				if hash != "" && hash == ancestor.Proof.StateDisplayHash {
-					stats.CycleDisplays++
-					score -= 6
-					break
-				}
-				ancestorID = ancestor.ContinuationOf
-			}
+		if state.Stagnant {
+			stats.StagnantDisplays++
+			score -= 8
+		}
+		if state.HasParent && len(a.Proof.RemainingGoals) < len(state.Parent.Proof.RemainingGoals) {
+			score += 4
+		}
+		if state.AncestorCycle {
+			stats.CycleDisplays++
+			score -= 6
 		}
 		score += min(3, len(a.Proof.Premises))
-		choices = append(choices, searchpolicy.Branch[theoremAttempt]{Value: a, Score: score, Visits: visits[a.NodeID]})
+		choices = append(choices, searchpolicy.Branch[theoremAttempt]{Value: a, Score: score, Visits: state.Visits})
 	}
 	out := searchpolicy.Beam(choices, searchpolicy.BeamConfig{
 		Min: minContinuationBeam, Max: maxContinuationBeam,

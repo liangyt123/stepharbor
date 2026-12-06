@@ -12,3 +12,5 @@ candidate identities. No new worker, database, queue or scheduler is created.
 A deferred branch is not a logically invalid branch. See the math-discovery
 example for a caller with Lean-specific scoring, and `src/rank` for shared
 ranking primitives.
+
+`NewHistory` indexes a caller's durable state snapshot and reports branch visits, repeated fingerprints, direct stagnation and bounded ancestor recurrence. Only caller-observed states enter duplicate tracking. Fingerprints are caller-defined and may be heuristic; scoring and pruning decisions remain application-owned.

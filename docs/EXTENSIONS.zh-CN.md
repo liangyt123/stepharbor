@@ -101,3 +101,5 @@ go test -race ./...
 `plugins/lean.Project.Check` 复用独立 Lean 进程、超时与有界输出；数学命题和公理校验仍由应用负责。
 
 `plugins/knowledge` 提供类型化 SQLite 知识目录、作用域隔离、有界优先级查询与原子幂等迁移；业务验证及相关度由调用方负责。参见[知识库插件](../plugins/knowledge/README.md)。
+
+`plugins/search.NewHistory` 提供泛型历史状态观察（访问次数、前驱、重复指纹、停滞、祖先循环），不维护持久化状态，也不擅自判定领域等价。
