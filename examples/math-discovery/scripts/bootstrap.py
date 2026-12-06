@@ -308,6 +308,8 @@ def run_args(mode, run_id, resume, env=None, topic=None, rounds=None, theorem_fi
     args = ["go", "run", "./examples/math-discovery", "-adaptive", "-research-goals",
             "-rounds", "10", "-max-candidates", "32", "-timeout", "90m",
             "-id", run_id, "-db", OUT / "research.db", "-model", model, "-decision-model", model]
+    if mode == "research" and topic:
+        return ["go", "run", "./examples/math-discovery", "-formalize-topic", topic, "-model", model, "-timeout", "10m"]
     if theorem_file:
         # Up to 15 distinct recipes, three per round; two structural nodes per round.
         budget = max_nodes or 15
@@ -354,6 +356,21 @@ def run(mode, run_id, resume, env, topic=None, rounds=None, theorem_file=None, m
             temp = Path(output.name)
             execute(run_args(mode, run_id, resume, env, topic, rounds, theorem_file, max_nodes), env=env, stdout=output)
         execute([sys.executable, EXAMPLE / "tools" / "check_report.py", temp], env=env)
+        if mode == "research" and topic:
+            report = json.loads(temp.read_text(encoding="utf-8"))
+            if report["Status"] == "needs-review":
+                statement = report["Draft"]["Statement"]
+                candidate = OUT / (run_id + ".theorem.txt")
+                content = statement + "\n"
+                # Never overwrite a human-edited or previously approved file.
+                try:
+                    with candidate.open("x", encoding="utf-8", newline="\n") as stream:
+                        stream.write(content)
+                except FileExistsError:
+                    if candidate.read_text(encoding="utf-8") != content:
+                        raise RuntimeError("Existing theorem draft differs; use a new ID")
+                print("Candidate (NOT verified): " + statement)
+                print("Review the assumptions and limitations in the report, then explicitly pass --theorem-file " + str(candidate) + " with a new proof ID.")
         temp.replace(target)
         print("Report: " + str(target))
     finally:
@@ -381,7 +398,10 @@ def main():
         if not args.theorem_file.is_file():
             parser.error("theorem file not found")
     elif args.mode == "research" and args.action == "run":
-        parser.error("research requires --theorem-file; use online --topic for exploration")
+        if not args.topic or not args.topic.strip() or len(args.topic.strip()) > 1000:
+            parser.error("research requires --topic for a draft or --theorem-file for a confirmed proposition")
+        if args.resume or args.rounds is not None or args.max_attempts is not None:
+            parser.error("formalization draft does not accept --resume, --rounds or --max-attempts; use these for the confirmed proof")
     elif args.max_attempts is not None:
         parser.error("--max-attempts requires --theorem-file")
     elif args.topic is not None:
@@ -393,7 +413,7 @@ def main():
     if args.topic or args.theorem_file or args.mode == "research":
         env[MEMORY_ENV] = "off"
     try:
-        prepare(args.mode, env)
+        prepare("online" if args.mode == "research" and args.topic else args.mode, env)
         if args.action == "setup":
             execute(["go", "test", "-count=1", "./examples/math-discovery"], env=env)
             log("Setup complete. The run command also prepares dependencies automatically.")

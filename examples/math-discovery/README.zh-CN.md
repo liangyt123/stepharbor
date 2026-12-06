@@ -83,3 +83,14 @@ MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples
 
 ### 跨任务证明记忆（v7）
 在线形式化研究在现有 SQLite 中记录普通 Mathlib 成功与失败回执。按 Lean/Mathlib 环境标识与完全相同的叶子命题检索；成功策略在当前允许的候选中优先，失败策略降权但不禁止。新任务将提示快照写入根 DAG，恢复时不重新读取动态索引。所有路径仍需重新由 Lean 验证。排除离线、模拟与辅助引理回执；写入幂等。当前为精确匹配的策略记忆，尚非通用语义知识库。v7 使用新 ID。
+
+### 自然语言自动形式化（待人工确认）
+
+```sh
+sh examples/math-discovery/scripts/run.sh research fermat-draft --topic "寻找费马大定理的初等证明"
+# 检查 results/fermat-draft.json 和 results/fermat-draft.theorem.txt
+# 确认或编辑命题后，使用新 ID 启动正式证明搜索
+sh examples/math-discovery/scripts/run.sh research fermat-proof --theorem-file examples/math-discovery/results/fermat-draft.theorem.txt
+```
+
+第一步只使用已有 Ollama 模型，生成候选命题、解释、假设、限制及哈希，不安装 Lean、不执行候选，也不会声明证明成功。不覆盖已经编辑过的候选文件。第二步须由用户明确选择可信且语义正确的命题；例如“初等证明”这一方法限制并非 Lean 定理本身所能保证。无法表达的问题返回解释，不自动转为更简单的命题。

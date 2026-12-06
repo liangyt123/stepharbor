@@ -235,6 +235,7 @@ func run() error {
 	jev := flag.Bool("jev", false, "use local JevAny typed decisions for adaptive research goals")
 	topic := flag.String("topic", "", "user-supplied public mathematical question; exploratory DAG mode")
 	theoremFile := flag.String("theorem-file", "", "trusted single-line Lean proposition, not a Lean program")
+	formalizeTopic := flag.String("formalize-topic", "", "propose a Lean proposition for human review; never execute it")
 	flag.Parse()
 	decisionExplicit := false
 	flag.Visit(func(f *flag.Flag) {
@@ -252,6 +253,16 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
+	if *formalizeTopic != "" {
+		if *theoremFile != "" || *topic != "" || *offline || *resume || *shared || *leanProject != "" || *leanSearch || *jev || *legacySearch || *goals {
+			return fmt.Errorf("formalize-topic is an independent, nonexecuting proposal mode")
+		}
+		r, err := formalizeQuestion(ctx, *model, strings.TrimSpace(*formalizeTopic))
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(r)
+	}
 	if *theoremFile != "" {
 		if *topic != "" || *shared || *leanSearch || *jev || *legacySearch || *goals {
 			return fmt.Errorf("theorem-file is a separate proof mode")

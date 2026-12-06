@@ -60,6 +60,13 @@ class BootstrapTest(unittest.TestCase):
         self.assertNotIn("-shared-memory", args)
         self.assertEqual(args[args.index("-model") + 1], args[args.index("-decision-model") + 1])
 
+    def test_formalization_args(self):
+        args = bootstrap.run_args("research", "draft", False, {}, topic="Fermat Last Theorem")
+        self.assertIn("-formalize-topic", args)
+        self.assertNotIn("-lean-project", args)
+        self.assertNotIn("-theorem-file", args)
+        self.assertNotIn("-shared-memory", args)
+
     def test_resume_args(self):
         args = bootstrap.run_args("copilot", "abc", True, {bootstrap.MEMORY_ENV: "required"})
         self.assertIn("-resume", args)

@@ -369,3 +369,24 @@ Use a fresh ID for v6.
 
 ### Local proof memory (v7)
 Online formal research indexes successful and failed ordinary Mathlib receipts in the existing SQLite database. Lookup matches exact leaf statement text and pinned Lean/Mathlib environment identity; matching successful recipes rank first among currently authorized candidates, and historical failures are demoted, not excluded. A new run snapshots hints in the root DAG input, so resume does not reread a changing index. All selected paths still undergo a fresh Lean check. Mock/offline and auxiliary receipts are excluded. Writes are idempotent and happen after the DAG closes. This is exact-match recipe memory, not semantic retrieval or a general library of generated lemmas. Use new IDs for v7.
+
+### Natural-language formalization drafts
+
+```sh
+sh examples/math-discovery/scripts/run.sh research fermat-draft --topic "Find an elementary proof of Fermat's Last Theorem"
+# Review results/fermat-draft.json and results/fermat-draft.theorem.txt.
+# Edit the proposition if necessary. Explicitly select the reviewed text:
+sh examples/math-discovery/scripts/run.sh research fermat-proof --theorem-file examples/math-discovery/results/fermat-draft.theorem.txt
+```
+
+The first command only uses the existing Ollama model to propose a
+single-line proposition, explanation, assumptions and limitations. It
+does not install Lean, elaborate the draft, or attempt a proof. The
+candidate and hash are recorded in the JSON report, and a separate
+candidate file is written without overwriting a reviewed file. The user
+must confirm the semantic translation and trust the input before
+starting the second command with a new ID. In particular an elementary
+proof constraint is not captured by the theorem statement. Unsupported
+questions produce an explanation rather than an executable candidate.
+This is human-reviewed autoformalization, not automatic equivalence
+checking or a proof of Fermat's Last Theorem.

@@ -278,9 +278,27 @@ def check_topic(report):
             "finite_checks": count, "proof_status": report["ProofStatus"]}
 
 
+def check_formalization(report):
+    require(report["ProofStatus"] == "unverified", "draft cannot certify a theorem")
+    require(report["Status"] in ("needs-review", "unsupported"), "invalid draft status")
+    require(isinstance(report["Topic"], str) and 1 <= len(report["Topic"]) <= 1000, "invalid question")
+    draft = report["Draft"]
+    require(isinstance(draft["Explanation"], str) and 1 <= len(draft["Explanation"]) <= 1500, "invalid explanation")
+    for field in ("Assumptions", "Limitations"):
+        values = draft.get(field) or []
+        require(isinstance(values, list) and len(values) <= 8 and all(isinstance(v, str) and 1 <= len(v) <= 300 for v in values), "invalid draft metadata")
+    statement = draft["Statement"]
+    if report["Status"] == "needs-review":
+        require(isinstance(statement, str) and 1 <= len(statement.encode()) <= 4096 and "\n" not in statement and "\r" not in statement, "invalid candidate")
+        require(hashlib.sha256(statement.encode()).hexdigest() == report["StatementSHA256"], "candidate hash mismatch")
+    else:
+        require(statement == "" and report["StatementSHA256"] == "", "unsupported draft contains candidate")
+    return {"kind": report["Kind"], "status": report["Status"], "proof_status": report["ProofStatus"]}
+
+
 if __name__ == "__main__":
     with open(sys.argv[1], encoding="utf-8-sig") as source:
         report = json.load(source)
         kind = report.get("Kind")
-        result = check_theorem(report) if kind == "theorem-research" else check_topic(report) if kind == "topic-research" else check(report)
+        result = check_formalization(report) if kind == "formalization-draft" else check_theorem(report) if kind == "theorem-research" else check_topic(report) if kind == "topic-research" else check(report)
         print(json.dumps(result, sort_keys=True))
