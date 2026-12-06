@@ -76,11 +76,7 @@ func TestGroupChatReplayAndHistory(t *testing.T) {
 		}
 		func() {
 			defer app.Close()
-			strategy, child, err := setup(store)
-			if err != nil {
-				t.Fatal(err)
-			}
-			h, err := stepharbor.BindSearch(app, "group-chat", "1", limits(), strategy, child)
+			h, err := bindChat(app, store)
 			if err != nil {
 				t.Fatal(err)
 			}
