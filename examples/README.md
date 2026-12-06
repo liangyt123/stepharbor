@@ -39,3 +39,7 @@ Nineteen executable examples demonstrate distinct computation patterns. Each inc
 - Cross-process approval and atomic business submission retain low-level queue interfaces; stateless recommendation and matching need no durable worker.
 
 Advanced examples need not use identical APIs; choose the smallest interface that preserves business semantics.
+
+## Example conventions
+
+Prefer the public application facade for ordinary durable workflows. Keep the default command focused on one realistic use case; put deliberate duplicate submissions, restarts and fault injection in tests or clearly named opt-in demos. Retain essential domain validation and lightweight smoke checks relied on by integration tests. Label synthetic providers and advanced low-level examples explicitly. Do not remove transaction, identity or recovery boundaries merely to shorten code.

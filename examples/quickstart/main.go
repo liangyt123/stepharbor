@@ -1,12 +1,16 @@
-// Show explicit branches without a worker or persistent database.
+// Run a typed branching workflow through the durable application API.
 package main
 
 import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
+	"stepharbor"
 	"stepharbor/src/workflow"
 )
 
@@ -14,9 +18,9 @@ type state struct {
 	Text string
 }
 
-func main() {
+func buildPlan() (*workflow.Plan[state, string], error) {
 	// Declare the state, legal transitions, and final result before execution.
-	plan, err := workflow.Build(workflow.Spec[state, string]{
+	return workflow.Build(workflow.Spec[state, string]{
 		Name: "greeting", Version: "1", Start: "normalize",
 		Steps: map[string]workflow.Step[state]{
 			"normalize": {Next: []string{"greet", "default"}, Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
@@ -38,25 +42,30 @@ func main() {
 		},
 		Result: func(s state) string { return s.Text },
 	})
-	if err != nil {
+}
+
+func main() {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
-	// Exercise both branches using the low-level plan API directly.
-	for _, input := range []string{" StepHarbor ", " "} {
-		current := plan.Start()
-		s := state{Text: input}
-		for {
-			// Execute one step manually; this demo deliberately does not start durable workers.
-			out, err := plan.Execute(context.Background(), current, workflow.StepContext{}, s)
-			if err != nil {
-				log.Fatal(err)
-			}
-			s = out.State
-			if out.Complete {
-				fmt.Println(plan.Result(s))
-				break
-			}
-			current = out.Next
-		}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-quickstart-")
+	if err != nil {
+		return err
 	}
+	defer os.RemoveAll(dir)
+	plan, err := buildPlan()
+	if err != nil {
+		return err
+	}
+	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))}, plan, "greeting-001", state{Text: " StepHarbor "})
+	if err != nil {
+		return err
+	}
+	fmt.Println(result)
+	return nil
 }

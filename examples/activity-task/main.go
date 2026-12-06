@@ -1,5 +1,4 @@
 // Activity tasks award points once when a participant meets an activity goal.
-// Award points when a participant meets a goal, without duplicating the award.
 package main
 
 import (
@@ -93,10 +92,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Submit qualifying, duplicate, and nonqualifying cases to demonstrate the rule.
+	// Submit each participant's progress once. Duplicate awards are covered by tests.
 	jobs := []stepharbor.Submission[task]{
 		{ID: "lin-first", Input: task{Activity: "launch-week", Participant: "lin", CompletedActions: 3}},
-		{ID: "lin-again", Input: task{Activity: "launch-week", Participant: "lin", CompletedActions: 4}},
 		{ID: "sam-first", Input: task{Activity: "launch-week", Participant: "sam", CompletedActions: 1}},
 	}
 	// Use the application API for atomic batch admission and durable results.

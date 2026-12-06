@@ -6,6 +6,7 @@
 
 ```sh
 go run ./examples/payment
+go run ./examples/payment -timeout-demo
 go test -v ./examples/payment
 ```
 
@@ -30,7 +31,7 @@ flowchart TD
 
 ## 阅读顺序
 
-- `main.go`：创建数据库、绑定三个工作流，执行正常支付、超时对账、部分退款和剩余金额退款。
+- `main.go`：创建数据库、绑定三个工作流，默认执行正常支付和退款；`-timeout-demo` 单独演示超时对账。
 - `payment.go`：校验、异步等待、查询及独立对账。
 - `provider.go`：模拟渠道、持久化幂等标识、不可逆终态和退款上限。
 - `ledger.go`：唯一收据、同一 SQL 事务内写入账本与工作流终态。
@@ -41,11 +42,9 @@ flowchart TD
 
 ```text
 Payment: paid
-Timeout: unknown
-Reconciliation: paid
 Refund: 2500 minor units
 Refund: 7500 minor units
-Journal: 4 entries; net=5000 minor units
+Journal: 3 entries; net=0 minor units
 Payment demo complete
 ```
 
@@ -56,3 +55,5 @@ Payment demo complete
 ## 应用契约
 
 重启测试使用短租约，验证外部支付请求已提交但本地等待检查点可能尚未提交时的恢复。生产环境租约需覆盖正常执行时间；超时未知状态通过独立对账任务查询，不重新扣款。
+
+可选超时演示保留四条账本记录（净额 5000 最小货币单位）；测试覆盖两种模式。

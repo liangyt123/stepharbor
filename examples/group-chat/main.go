@@ -55,9 +55,6 @@ func run(ctx context.Context, path string, count int) error {
 		if err := store.accept(ctx, m); err != nil {
 			return err
 		}
-		if err := store.accept(ctx, m); err != nil {
-			return err
-		}
 		report, err := handle.Run(ctx, m.ID, fanout{Message: metadata(m), Members: count})
 		if err != nil {
 			return err

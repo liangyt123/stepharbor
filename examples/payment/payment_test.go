@@ -14,7 +14,7 @@ import (
 func TestPaymentEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := run(ctx, t.TempDir()); err != nil {
+	if err := run(ctx, t.TempDir(), true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -174,5 +174,13 @@ func TestPaymentRestartAndDuplicateReconciliation(t *testing.T) {
 	var n int64
 	if err := db.Model(&ledgerEntry{}).Count(&n).Error; err != nil || n != 1 {
 		t.Fatalf("expected one capture receipt, got %d, %v", n, err)
+	}
+}
+
+func TestNormalPayment(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := run(ctx, t.TempDir(), false); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -52,7 +53,7 @@ func waitRequest(ctx context.Context, p *provider, id string) (channelPayment, e
 	}
 }
 
-func run(ctx context.Context, dir string) error {
+func run(ctx context.Context, dir string, demonstrateTimeout bool) error {
 	db, closeDB, err := openDB(filepath.Join(dir, "merchant.db"))
 	if err != nil {
 		return err
@@ -127,34 +128,36 @@ func run(ctx context.Context, dir string) error {
 		return fmt.Errorf("expected paid, got %s", paid.Status)
 	}
 	fmt.Println("Payment: paid")
-	// No callback arrives for the second order. A timeout is not a decline.
-	late := payment{ID: "order-002", Amount: 5000, Currency: "USD"}
-	if err := payments.Submit(ctx, late.ID, late); err != nil {
-		return err
+	if demonstrateTimeout {
+		// No callback arrives for the second order. A timeout is not a decline.
+		late := payment{ID: "order-002", Amount: 5000, Currency: "USD"}
+		if err := payments.Submit(ctx, late.ID, late); err != nil {
+			return err
+		}
+		if _, err := waitRequest(ctx, p, late.ID); err != nil {
+			return err
+		}
+		unknown, err := payments.Await(ctx, late.ID)
+		if err != nil {
+			return err
+		}
+		if unknown.Status != "unknown" {
+			return fmt.Errorf("expected unknown, got %s", unknown.Status)
+		}
+		fmt.Println("Timeout: unknown")
+		if err := p.decide(ctx, late.ID, "paid"); err != nil {
+			return err
+		}
+		// Query only; do not submit a new charge after a lost callback.
+		resolved, err := reconcile.Run(ctx, "reconcile-001", late)
+		if err != nil {
+			return err
+		}
+		if resolved.Status != "paid" {
+			return fmt.Errorf("expected reconciled payment, got %s", resolved.Status)
+		}
+		fmt.Println("Reconciliation: paid")
 	}
-	if _, err := waitRequest(ctx, p, late.ID); err != nil {
-		return err
-	}
-	unknown, err := payments.Await(ctx, late.ID)
-	if err != nil {
-		return err
-	}
-	if unknown.Status != "unknown" {
-		return fmt.Errorf("expected unknown, got %s", unknown.Status)
-	}
-	fmt.Println("Timeout: unknown")
-	if err := p.decide(ctx, late.ID, "paid"); err != nil {
-		return err
-	}
-	// Query only; do not submit a new charge after a lost callback.
-	resolved, err := reconcile.Run(ctx, "reconcile-001", late)
-	if err != nil {
-		return err
-	}
-	if resolved.Status != "paid" {
-		return fmt.Errorf("expected reconciled payment, got %s", resolved.Status)
-	}
-	fmt.Println("Reconciliation: paid")
 	for _, r := range []refund{
 		{ID: "refund-001", OrderID: order.ID, Amount: 2500},
 		{ID: "refund-002", OrderID: order.ID, Amount: 7500},
@@ -176,7 +179,7 @@ func run(ctx context.Context, dir string) error {
 	for _, e := range entries {
 		net += e.Amount
 	}
-	if len(entries) != 4 || net != 5000 {
+	if demonstrateTimeout && (len(entries) != 4 || net != 5000) || !demonstrateTimeout && (len(entries) != 3 || net != 0) {
 		return fmt.Errorf("unexpected journal: %d entries, net %d", len(entries), net)
 	}
 	fmt.Printf("Journal: %d entries; net=%d minor units\n", len(entries), net)
@@ -185,6 +188,8 @@ func run(ctx context.Context, dir string) error {
 }
 
 func main() {
+	timeoutDemo := flag.Bool("timeout-demo", false, "also demonstrate timeout and reconciliation")
+	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	dir, err := os.MkdirTemp("", "stepharbor-payment-")
@@ -192,7 +197,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
-	if err := run(ctx, dir); err != nil {
+	if err := run(ctx, dir, *timeoutDemo); err != nil {
 		log.Fatal(err)
 	}
 }

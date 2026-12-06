@@ -6,7 +6,7 @@
 
 ## Overview
 
-A pure Go graph normalizes a name and chooses one declared branch. No queue or external service is used.
+A typed graph normalizes a name and chooses a declared branch. RunFlow executes it through the durable runtime with a temporary SQLite database.
 
 ## Architecture
 
@@ -31,15 +31,15 @@ go run ./examples/quickstart
 
 ## Expected behavior
 
-Prints Hello, StepHarbor! and Hello, world!.
+Prints `Hello, StepHarbor!`. Both branches are covered by tests.
 
 ## Boundaries
 
-This calls Plan.Execute directly, not a durable worker.
+RunFlow manages the durable worker; no manual step loop or external service is needed.
 
 ## Durable task quickstart
 
-Run `go run ./examples/quickstart/task` to print `Result: 42`. This entry point uses the public application API, unlike the original pure Go branch example. See the [application guide](../../docs/APPLICATION.md).
+Run `go run ./examples/quickstart/task` to print `Result: 42`. This entry point uses the same public application API for a single task. See the [application guide](../../docs/APPLICATION.md).
 
 ## Durable linear workflow
 

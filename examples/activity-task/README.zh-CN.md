@@ -36,7 +36,7 @@ go test -v ./examples/activity-task
 
 ## 预期结果
 
-Lin 两次请求只获得一次积分；Sam 未达标。
+Lin 获得一次积分；Sam 未达标。重复请求由场景测试覆盖。
 
 ## 能力边界
 

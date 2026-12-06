@@ -6,6 +6,7 @@ Learn durable payment orchestration using a simulated channel and fake money. No
 
 ```sh
 go run ./examples/payment
+go run ./examples/payment -timeout-demo
 go test -v ./examples/payment
 ```
 
@@ -30,7 +31,7 @@ Merchant and channel use separate SQLite files. Domain code owns amounts, identi
 
 ## Read the code
 
-- `main.go`: bind three workflows, run normal payment, timeout reconciliation, partial and remaining refunds.
+- `main.go`: bind three workflows, run normal payment and refunds; optional `-timeout-demo` demonstrates timeout reconciliation.
 - `payment.go`: validation, asynchronous wait, inspection and separate reconciliation.
 - `provider.go`: simulated channel, persistent idempotency, immutable decisions and refund cap.
 - `ledger.go`: unique receipts committed with terminal workflow state in one SQL transaction.
@@ -41,11 +42,9 @@ Expected output:
 
 ```text
 Payment: paid
-Timeout: unknown
-Reconciliation: paid
 Refund: 2500 minor units
 Refund: 7500 minor units
-Journal: 4 entries; net=5000 minor units
+Journal: 3 entries; net=0 minor units
 Payment demo complete
 ```
 
@@ -56,3 +55,5 @@ Educational demo, not production payment software. Amounts are integer USD minor
 ## Application contract
 
 The restart test uses a short lease to exercise recovery when an external payment request exists but its local wait checkpoint may not yet be committed. Production leases must cover normal execution; unknown outcomes are reconciled by querying, not charging again.
+
+The optional timeout demo retains the four-entry journal (net 5000 minor units); tests exercise both modes.

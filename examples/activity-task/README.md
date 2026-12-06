@@ -31,7 +31,7 @@ go test -v ./examples/activity-task
 
 ## Expected behavior
 
-Lin receives one award even with two requests; Sam does not meet the goal.
+Lin receives one award; Sam does not meet the goal. Duplicate requests are covered by scenario tests.
 
 ## Boundaries
 
