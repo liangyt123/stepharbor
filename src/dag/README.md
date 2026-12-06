@@ -120,3 +120,16 @@ not yet provided. SQL outbox mode is explicitly rejected in this first
 implementation. Redis must implement the same graph contract inside the
 existing queue Lua transaction, including fence validation, not as a
 second independent Redis transaction.
+
+### Redis backend
+
+The Redis adapter is `queue/redis.NewGraphStore`. It implements the same
+independent contract using graph run/node hashes, ordered incoming and
+outgoing adjacency lists and per-run ready/position sorted sets. Terminal
+updates and downstream enqueue use the existing fenced queue Lua script,
+including its staged-write key-type validation. Graph inputs are passed
+as binary arguments; an append is capped at 16 MiB. Redis graph results
+are excluded from ordinary completed-job purge until an explicit graph
+retention contract is implemented. SQL currently has no such purge path.
+The shared TestIndependentDAG contract runs against SQLite, PostgreSQL,
+MySQL and Redis when their test service environment variables are set.

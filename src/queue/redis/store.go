@@ -136,12 +136,16 @@ func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
 	// Binary arguments bypass JSON and base64. Transaction items each have
 	// one payload argument; an apply carries the checkpoint and result.
 	switch value := arg.(type) {
+	case graphRequest:
+		for _, payload := range value.payloads {
+			args = append(args, payload)
+		}
 	case []request:
 		for _, item := range value {
 			args = append(args, item.Payload)
 		}
 	case request:
-		if op == "apply" || op == "spawn" || op == "child_apply" {
+		if op == "apply" || op == "spawn" || op == "child_apply" || op == "dag_apply" {
 			args = append(args, value.Payload, value.Result)
 			for _, payload := range value.ChildPayloads {
 				args = append(args, payload)

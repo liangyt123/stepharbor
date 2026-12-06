@@ -3,19 +3,24 @@ package sql_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"stepharbor/internal/scenariotest"
 	"stepharbor/src/dag"
 	dagsql "stepharbor/src/dag/sql"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
+	redisqueue "stepharbor/src/queue/redis"
 )
 
 func TestIndependentDAG(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres", "mysql"} {
+	for _, backend := range []string{"sqlite", "postgres", "mysql", "redis"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
@@ -25,13 +30,32 @@ func TestIndependentDAG(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			db := scenariotest.Open(t, backend, "graph_jobs", "graph_events", "graph_results", "graph_dag_runs", "graph_dag_nodes", "graph_dag_edges")
-			base := gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_jobs", Events: "graph_events", Results: "graph_results"}}
-			open := func() *dagsql.Store {
-				store, err := dagsql.New(base, "graph")
-				must(err)
-				must(store.EnsureTables(ctx))
-				return store
+			var base queue.ResultReader
+			var open func() dag.Store
+			if backend == "redis" {
+				addr := os.Getenv("STEPHARBOR_REDIS_TEST_ADDR")
+				if addr == "" {
+					t.Skip("requires Redis")
+				}
+				client := redis.NewClient(&redis.Options{Addr: addr})
+				defer client.Close()
+				q := redisqueue.Store{Client: client, Prefix: fmt.Sprintf("dag-test-%d", time.Now().UnixNano())}
+				base = q
+				open = func() dag.Store {
+					store, err := redisqueue.NewGraphStore(q)
+					must(err)
+					return store
+				}
+			} else {
+				db := scenariotest.Open(t, backend, "graph_jobs", "graph_events", "graph_results", "graph_dag_runs", "graph_dag_nodes", "graph_dag_edges")
+				q := gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_jobs", Events: "graph_events", Results: "graph_results"}}
+				base = q
+				open = func() dag.Store {
+					store, err := dagsql.New(q, "graph")
+					must(err)
+					must(store.EnsureTables(ctx))
+					return store
+				}
 			}
 			s := open()
 			node := func(run, id string, parents ...string) dag.NodeSpec {

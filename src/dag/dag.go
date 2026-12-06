@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"stepharbor/src/dag/model"
 	"stepharbor/src/orchestration"
 	"stepharbor/src/recovery"
 	"stepharbor/src/search"
@@ -36,14 +37,14 @@ type Task[Q, R any] struct {
 	Parents []Parent[R]
 }
 
-type Status string
+type Status = model.Status
 
 const (
-	Pending   Status = "pending"
-	Succeeded Status = "succeeded"
-	Failed    Status = "failed"
-	Cancelled Status = "cancelled"
-	Blocked   Status = "blocked"
+	Pending   = model.Pending
+	Succeeded = model.Succeeded
+	Failed    = model.Failed
+	Cancelled = model.Cancelled
+	Blocked   = model.Blocked
 )
 
 type Record[Q, R any] struct {

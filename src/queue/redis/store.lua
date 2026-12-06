@@ -177,6 +177,190 @@ local function cancelJob(job, reason)
     stage(payloads,'hash','HDEL',job.id)
 end
 
+-- Independent graph persistence. All mutations share the same staged
+-- writes and type checks as ordinary queue transitions.
+local dagRuns = root .. ':dag:runs'
+local dagNodes = root .. ':dag:nodes'
+local dagJobs = root .. ':dag:payloads'
+local dagParents = root .. ':dag:parents'
+local dagChildren = root .. ':dag:children'
+local function dagOrder(run) return root .. ':dag:order:' .. run end
+local function dagReady(run) return root .. ':dag:ready:' .. run end
+
+local function dagRead(hash,id)
+    local raw=redis.call('HGET',hash,id)
+    if raw then return cjson.decode(raw) end
+end
+local function dagWrite(hash,id,value)
+    stage(hash,'hash','HSET',id,cjson.encode(value))
+end
+
+-- A local overlay keeps all graph changes invisible until flush, including
+-- edges/ready nodes created earlier within a single append.
+local changedNodes, changedChildren, newPayloads, newlyReady = {}, {}, {}, {}
+local function graphNode(id)
+    return changedNodes[id] or dagRead(dagNodes,id)
+end
+local function graphSave(n)
+    changedNodes[n.id]=n
+    dagWrite(dagNodes,n.id,n)
+end
+local function graphReady(run,n)
+    newlyReady[n.id]=n.position
+    stage(dagReady(run),'zset','ZADD',n.position,n.id)
+end
+local function graphDispatch(g)
+    local free=g.max_parallel-g.in_flight
+    if free<0 or g.terminal+g.in_flight>g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
+    if free>0 then
+        local ids=redis.call('ZRANGE',dagReady(g.id),0,free-1)
+        local positions={}
+        for _,id in ipairs(ids) do
+            local n=graphNode(id)
+            if not n then return redis.error_reply('SH_DAG_INCONSISTENT') end
+            if n.status=='pending' and n.remaining==0 then positions[id]=n.position end
+        end
+        for id,pos in pairs(newlyReady) do
+            local n=graphNode(id)
+            if n.status=='pending' and n.remaining==0 then positions[id]=pos end
+        end
+        local ready={}
+        for id,_ in pairs(positions) do ready[#ready+1]=id end
+        table.sort(ready,function(a,b) return positions[a]<positions[b] end)
+        for i=1,math.min(free,#ready) do
+            local n=graphNode(ready[i])
+            if not n or n.run~=g.id or not n.job or read(n.id) or redis.call('HEXISTS',joinMembers,n.id)==1 then
+                return redis.error_reply('SH_DAG_INCONSISTENT')
+            end
+            local payload=newPayloads[n.id] or redis.call('HGET',dagJobs,n.id)
+            if not payload then return redis.error_reply('SH_DAG_INCONSISTENT') end
+            save(n.job)
+            stage(payloads,'hash','HSET',n.id,payload)
+            stage(dagJobs,'hash','HDEL',n.id)
+            stage(dagReady(g.id),'zset','ZREM',n.id)
+            n.status,n.job='queued',nil
+            graphSave(n)
+            g.in_flight=g.in_flight+1
+        end
+    end
+    dagWrite(dagRuns,g.id,g)
+end
+
+local function graphAppend(g,specs)
+    if #specs<1 or g.count+#specs>g.max_nodes then return redis.error_reply('SH_DAG_BUDGET') end
+    for i,spec in ipairs(specs) do
+        local id=spec.job.id
+        if graphNode(id) or read(id) then return redis.error_reply('SH_JOB_EXISTS') end
+        local n={id=id,run=g.id,name=spec.name,status='pending',remaining=0,position=g.count,error='',job=spec.job}
+        for _,pid in ipairs(spec.parents) do
+            local p=graphNode(pid)
+            if not p or p.run~=g.id then return redis.error_reply('SH_DAG_DEPENDENCY') end
+            if p.status=='failed' or p.status=='blocked' or p.status=='cancelled' then
+                n.status,n.error='blocked','dependency did not succeed'
+            elseif p.status~='succeeded' then
+                n.remaining=n.remaining+1
+            end
+            local children=changedChildren[pid] or dagRead(dagChildren,pid) or {}
+            children[#children+1]=id
+            changedChildren[pid]=children
+        end
+        dagWrite(dagParents,id,spec.parents)
+        stage(dagOrder(g.id),'zset','ZADD',n.position,id)
+        if n.status=='blocked' then
+            g.terminal=g.terminal+1
+            n.job=nil
+        else
+            newPayloads[id]=ARGV[2+i]
+            stage(dagJobs,'hash','HSET',id,ARGV[2+i])
+            if n.remaining==0 then graphReady(g.id,n) end
+        end
+        graphSave(n)
+        g.count=g.count+1
+    end
+    for id,children in pairs(changedChildren) do dagWrite(dagChildren,id,children) end
+    return graphDispatch(g)
+end
+
+local function graphFinish(id,status,reason)
+    local n=graphNode(id)
+    if not n or n.status~='queued' then return redis.error_reply('SH_DAG_INCONSISTENT') end
+    local g=dagRead(dagRuns,n.run)
+    if not g or g.in_flight<1 then return redis.error_reply('SH_DAG_INCONSISTENT') end
+    n.status,n.error=status,reason
+    graphSave(n)
+    g.in_flight,g.terminal=g.in_flight-1,g.terminal+1
+    local todo={id}
+    local pos=1
+    while pos<=#todo do
+        local children=dagRead(dagChildren,todo[pos]) or {}
+        pos=pos+1
+        for _,cid in ipairs(children) do
+            local c=graphNode(cid)
+            if not c or c.run~=g.id then return redis.error_reply('SH_DAG_INCONSISTENT') end
+            if c.status~='blocked' then
+                if c.status~='pending' or c.remaining<1 then return redis.error_reply('SH_DAG_INCONSISTENT') end
+                if status=='succeeded' then
+                    c.remaining=c.remaining-1
+                    if c.remaining==0 then graphReady(g.id,c) end
+                else
+                    c.status,c.error,c.job='blocked','dependency did not succeed',nil
+                    g.terminal=g.terminal+1
+                    stage(dagJobs,'hash','HDEL',cid)
+                    todo[#todo+1]=cid
+                end
+                graphSave(c)
+            end
+        end
+    end
+    return graphDispatch(g)
+end
+
+if op=='dag_create' or op=='dag_append' then
+    local g=dagRead(dagRuns,arg.run)
+    if op=='dag_create' then
+        if g then return redis.error_reply('SH_DAG_EXISTS') end
+        g={id=arg.run,max_nodes=arg.max_nodes,max_parallel=arg.max_parallel,sealed=arg.sealed or false,count=0,in_flight=0,terminal=0}
+    elseif not g then
+        return redis.error_reply('SH_DAG_ABSENT')
+    elseif g.sealed then
+        return redis.error_reply('SH_DAG_SEALED')
+    end
+    local err=graphAppend(g,arg.nodes)
+    if err then return err end
+    return flush() or 'OK'
+end
+
+if op=='dag_seal' or op=='dag_snapshot' or op=='dag_parents' then
+    local g=dagRead(dagRuns,arg.run)
+    if not g then return redis.error_reply('SH_DAG_ABSENT') end
+    if op=='dag_seal' then
+        g.sealed=true
+        dagWrite(dagRuns,g.id,g)
+        return flush() or 'OK'
+    end
+    if op=='dag_parents' then
+        local n=graphNode(arg.node)
+        if not n or n.run~=g.id then return redis.error_reply('SH_DAG_ABSENT') end
+        local refs={}
+        for _,id in ipairs(dagRead(dagParents,n.id) or {}) do
+            local p=graphNode(id)
+            if not p or p.run~=g.id then return redis.error_reply('SH_DAG_INCONSISTENT') end
+            refs[#refs+1]={ID=p.name,JobID=p.id}
+        end
+        if #refs==0 then return '[]' end
+        return cjson.encode(refs)
+    end
+    local ids=redis.call('ZRANGE',dagOrder(g.id),0,-1)
+    if #ids~=g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
+    local nodes={}
+    for _,id in ipairs(ids) do
+        local n=graphNode(id)
+        if not n or n.run~=g.id then return redis.error_reply('SH_DAG_INCONSISTENT') end
+        nodes[#nodes+1]={ID=n.name,JobID=n.id,Status=n.status,Remaining=n.remaining,Error=n.error}
+    end
+    return cjson.encode({ID=g.id,MaxNodes=g.max_nodes,MaxParallel=g.max_parallel,Sealed=g.sealed,InFlight=g.in_flight,Terminal=g.terminal,Nodes=nodes})
+end
+
 local cancellations = root .. ':tree:cancellations'
 local pendingCancellations = root .. ':tree:pending'
 
@@ -185,7 +369,7 @@ if op == 'begin_tree_cancel' then
     if not job or job.kind ~= arg.kind or job.version ~= arg.version then
         return redis.error_reply('SH_JOB_MISSING')
     end
-    if redis.call('HEXISTS',joinMembers,arg.id)==1 then
+    if arg.id:sub(1,4)=='dag:' or redis.call('HEXISTS',joinMembers,arg.id)==1 then
         return redis.error_reply('SH_TREE_NOT_ACTIVE')
     end
     local prior = redis.call('HGET',cancellations,arg.id)
@@ -244,7 +428,7 @@ if op == 'cancel_task' then
     if not job or job.kind ~= arg.kind or job.version ~= arg.version then
         return 0
     end
-    if redis.call('HEXISTS',joinMembers,arg.id)==1 then
+    if arg.id:sub(1,4)=='dag:' or redis.call('HEXISTS',joinMembers,arg.id)==1 then
         return 2
     end
     if job.state == 'cancelled' then return 1 end
@@ -526,6 +710,7 @@ local job = read(arg.id)
 local before
 if job then before = {kind = job.kind, version = job.version, state = job.state} end
 if op == 'replay' then
+    if arg.id:sub(1,4)=='dag:' then return redis.error_reply('SH_JOB_NOT_FAILED') end
     if not job or job.state ~= 'failed' or not matches(job, arg.kind, arg.version) then
         return redis.error_reply('SH_JOB_NOT_FAILED')
     end
@@ -542,7 +727,7 @@ else
         if job.attempt <= 0 then return redis.error_reply('SH_LEASE_LOST') end
         job.state, job.ready_at, job.lease_until = 'ready', now, nil
         job.fence, job.attempt = job.fence + 1, job.attempt - 1
-    elseif op == 'apply' or op == 'spawn' or op == 'child_apply' then
+    elseif op == 'apply' or op == 'spawn' or op == 'child_apply' or op == 'dag_apply' then
         job.state, job.ready_at = 'ready', now
         job.lease_until, job.wait_key, job.wait_until, job.last_error = nil, nil, nil, nil
         job.attempt, job.fence = 0, job.fence + 1
@@ -570,15 +755,20 @@ else
             end
         else
             job.state = 'done'
-            stage(completed, 'zset', 'ZADD', now, job.id)
+            if op~='dag_apply' then stage(completed, 'zset', 'ZADD', now, job.id) end
             stage(payloads, 'hash', 'HDEL', job.id)
             if op ~= 'child_apply' and ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
             if op == 'child_apply' then
                 local err = recordTerminal(job,false,'',ARGV[4])
                 if err then return err end
+            elseif op == 'dag_apply' then
+                local err=graphFinish(job.id,'succeeded','')
+                if err then return err end
+            elseif job.id:sub(1,4)=='dag:' then
+                return redis.error_reply('SH_DAG_ROUTE')
             end
         end
-    elseif op == 'retry' or op == 'fail' or op == 'child_fail' then
+    elseif op == 'retry' or op == 'fail' or op == 'child_fail' or op == 'dag_fail' then
         job.lease_until, job.last_error = nil, arg.cause
         if op == 'retry' then
             job.state, job.ready_at = 'ready', arg.ready_at
@@ -587,6 +777,11 @@ else
             if op == 'child_fail' then
                 local err = recordTerminal(job,true,arg.cause,'')
                 if err then return err end
+            elseif op == 'dag_fail' then
+                local err=graphFinish(job.id,'failed',arg.cause)
+                if err then return err end
+            elseif job.id:sub(1,4)=='dag:' then
+                return redis.error_reply('SH_DAG_ROUTE')
             end
         end
     end
