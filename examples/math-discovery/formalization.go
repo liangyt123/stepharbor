@@ -4,94 +4,56 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"stepharbor/plugins/llm/ollama"
 )
 
-// A draft is only a translation proposal. It has not been elaborated by
-// Lean or checked for semantic equivalence to the user's question.
-type FormalizationDraft struct {
-	Statement   string
-	Explanation string
-	Assumptions []string
-	Limitations []string
+type Draft struct {
+	Statement, Explanation   string
+	Assumptions, Limitations []string
+}
+type DraftReport struct {
+	Kind, Topic, Status, ProofStatus, StatementSHA256 string
+	Draft                                             Draft
 }
 
-type FormalizationReport struct {
-	Kind            string
-	Topic           string
-	Model           string
-	Status          string
-	Draft           *FormalizationDraft
-	StatementSHA256 string
-	ProofStatus     string
+func validText(s string, n int) bool {
+	return strings.TrimSpace(s) != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= n && strings.IndexFunc(s, unicode.IsControl) < 0
 }
-
-func validDraftText(s string, limit int) bool {
-	return strings.TrimSpace(s) != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit &&
-		strings.IndexFunc(s, unicode.IsControl) < 0
-}
-
-func validateFormalizationDraft(d FormalizationDraft) error {
-	if err := validateProposition(d.Statement); err != nil {
-		return err
-	}
-	if strings.TrimSpace(d.Statement) != d.Statement || !validDraftText(d.Explanation, 1500) || len(d.Assumptions) > 8 || len(d.Limitations) > 8 {
-		return fmt.Errorf("invalid formalization explanation or metadata")
+func reviewDraft(topic string, d Draft) (DraftReport, error) {
+	r := DraftReport{Kind: "formalization-draft", Topic: topic, Status: "unsupported", ProofStatus: "unverified", Draft: d}
+	if !validText(topic, 1000) || !validText(d.Explanation, 1500) {
+		return r, fmt.Errorf("invalid question or explanation")
 	}
 	for _, values := range [][]string{d.Assumptions, d.Limitations} {
-		for _, value := range values {
-			if !validDraftText(value, 300) {
-				return fmt.Errorf("invalid formalization metadata")
+		if len(values) > 8 {
+			return r, fmt.Errorf("excess metadata")
+		}
+		for _, v := range values {
+			if !validText(v, 300) {
+				return r, fmt.Errorf("invalid metadata")
 			}
 		}
 	}
-	// The existing proposition validator is a lexical filter, not a
-	// sandbox. Do not elaborate or run a model-proposed expression here.
-	return nil
+	if d.Statement != "" {
+		if strings.TrimSpace(d.Statement) != d.Statement {
+			return r, fmt.Errorf("invalid proposition whitespace")
+		}
+		if err := validateStatement(d.Statement); err != nil {
+			return r, err
+		}
+		r.Status = "needs-review"
+		r.StatementSHA256 = digest(d.Statement)
+	}
+	return r, nil
 }
-
-func formalizeQuestion(ctx context.Context, model, topic string) (FormalizationReport, error) {
-	if !validDraftText(topic, 1000) {
-		return FormalizationReport{}, fmt.Errorf("question must contain 1–1000 characters without control characters")
+func formalize(ctx context.Context, c Config, topic string) (DraftReport, error) {
+	if !validText(topic, 1000) {
+		return DraftReport{}, fmt.Errorf("question must contain 1–1000 characters without controls")
 	}
-	payload := map[string]any{
-		"model": model, "stream": false, "format": "json", "keep_alive": 0,
-		"options": map[string]any{"num_ctx": 4096, "num_predict": 1024},
-		"prompt":  "Translate the user's public mathematics question into ONE Lean 4 proposition (not a theorem declaration, program or proof). Preserve quantifiers, domains, hypotheses and conclusion. Do not simplify to a different goal. A proof-method constraint (such as elementary proof) is not encoded by a proposition; explicitly list that limitation. Return JSON with Statement (single-line proposition using ordinary arithmetic and logic notation), Explanation (plain-language reading in the user's language), Assumptions (array), Limitations (array). If the question is open-ended, ambiguous, or cannot be expressed in the restricted notation, return an empty Statement and explain why. No executable code, tactics, imports, axioms or proof. Question: " + topic,
-	}
-	applyThinkingOptions(payload, model, true)
-	draft, err := ollama.GenerateJSON[FormalizationDraft](ctx, ollama.Config{Endpoint: ollamaURL() + "/api/generate", Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, payload)
+	d, err := modelJSON[Draft](ctx, c, "Translate the public mathematics question into one single-line Lean 4 proposition using arithmetic and logic, NOT executable code or a proof. Preserve domains, quantifiers, hypotheses and conclusion. Return JSON Statement, Explanation, Assumptions, Limitations. Explicitly note proof-method constraints that the proposition cannot express. If unsupported, return empty Statement and explain. Human review is mandatory. Question: "+topic)
 	if err != nil {
-		return FormalizationReport{}, fmt.Errorf("formalization: %w", err)
+		return DraftReport{}, err
 	}
-	report := FormalizationReport{Kind: "formalization-draft", Topic: topic, Model: model, Status: "needs-review", ProofStatus: "unverified"}
-	if draft.Statement == "" {
-		report.Status = "unsupported"
-		if !validDraftText(draft.Explanation, 1500) {
-			return FormalizationReport{}, fmt.Errorf("missing explanation for unsupported question")
-		}
-		if len(draft.Assumptions) != 0 || len(draft.Limitations) != 0 {
-			for _, values := range [][]string{draft.Assumptions, draft.Limitations} {
-				if len(values) > 8 {
-					return FormalizationReport{}, fmt.Errorf("excessive formalization metadata")
-				}
-				for _, value := range values {
-					if !validDraftText(value, 300) {
-						return FormalizationReport{}, fmt.Errorf("invalid formalization metadata")
-					}
-				}
-			}
-		}
-	} else {
-		if err := validateFormalizationDraft(draft); err != nil {
-			return FormalizationReport{}, fmt.Errorf("rejected formalization: %w", err)
-		}
-		report.StatementSHA256 = sourceDigest(draft.Statement)
-	}
-	report.Draft = &draft
-	return report, nil
+	return reviewDraft(topic, d)
 }

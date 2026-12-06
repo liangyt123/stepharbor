@@ -1,74 +1,108 @@
 package main
 
 import (
-	"sort"
+	"context"
+	"database/sql"
 	"strings"
+
+	"stepharbor/plugins/knowledge"
 )
 
-type Reference struct {
-	ID       string
-	Keywords string
-	Text     string
+// Hints are advisory; every selected recipe is checked again.
+type Hint struct {
+	Statement, Path string
+	Proved          bool
+	Auxiliary       *Equality
 }
 
-var references = []Reference{
-	{"coefficients", "polynomial equality coefficient degree", "Two integer polynomials are equal exactly when every corresponding coefficient is equal."},
-	{"zero-padding", "duplicate zero degree normalization", "Appending high-degree zero coefficients leaves a polynomial unchanged."},
-	{"symmetry", "duplicate equality symmetry", "Equality is symmetric: reversing the sides gives the same assertion."},
-	{"addition", "polynomial addition coefficient", "Polynomial addition is coefficientwise."},
-	{"distribution", "polynomial multiplication distribution", "Multiplication distributes over addition in the integer polynomial ring."},
-}
+const catalog = "math-temp-recipes-v2"
 
-// retrieve ranks the small curated corpus by distinct keyword overlap.
-func retrieve(query string, limit int) []Reference {
-	if limit <= 0 {
-		return nil
+func loadHints(ctx context.Context, path, identity string, g *goal) ([]Hint, error) {
+	store, err := knowledge.OpenSQLite(ctx, path)
+	if err != nil {
+		return nil, err
 	}
-	words := map[string]bool{}
-	for _, word := range strings.Fields(strings.ToLower(query)) {
-		words[word] = true
-	}
-	type hit struct {
-		ref   Reference
-		score int
-	}
-	var hits []hit
-	for _, ref := range references {
-		score := 0
-		for _, word := range strings.Fields(ref.Keywords) {
-			if words[word] {
-				score++
+	defer store.Close()
+	var out []Hint
+	err = store.View(ctx, func(tx *sql.Tx) error {
+		for _, leaf := range g.leaves() {
+			rows, err := knowledge.List[Hint](ctx, tx, catalog, identity, []string{leaf.Statement}, 8)
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				if row.Value.Statement == leaf.Statement && initialPath(row.Value.Path) {
+					out = append(out, row.Value)
+				}
 			}
 		}
-		if score > 0 {
-			hits = append(hits, hit{ref, score})
+		if g.Left == nil {
+			var domains []string
+			if strings.Contains(g.Statement, "ℕ") || strings.Contains(g.Statement, "Nat") {
+				domains = append(domains, "Nat")
+			}
+			if strings.Contains(g.Statement, "ℤ") || strings.Contains(g.Statement, "Int") {
+				domains = append(domains, "Int")
+			}
+			if len(domains) > 0 {
+				rows, err := knowledge.List[Hint](ctx, tx, catalog+"-aux", identity, domains, 4)
+				if err != nil {
+					return err
+				}
+				for _, row := range rows {
+					h := row.Value
+					if h.Auxiliary != nil && h.Proved {
+						if stmt, _, err := inspectEquality(*h.Auxiliary); err == nil && stmt != g.Statement && stmt == h.Statement && initialPath(h.Auxiliary.Path) {
+							out = append(out, h)
+						}
+					}
+				}
+			}
 		}
-	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
-	if limit > len(hits) {
-		limit = len(hits)
-	}
-	out := make([]Reference, 0, limit)
-	for _, h := range hits[:limit] {
-		out = append(out, h.ref)
-	}
-	return out
+		return nil
+	})
+	return out, err
 }
-
-func referenceContext(s State) string {
-	query := "polynomial equality coefficient"
-	if s.Duplicates > 0 {
-		query += " duplicate normalization"
+func saveHints(ctx context.Context, path, identity string, s State) error {
+	store, err := knowledge.OpenSQLite(ctx, path)
+	if err != nil {
+		return err
 	}
-	if s.Invalid > 0 {
-		query += " degree"
-	}
-	var out strings.Builder
-	for _, ref := range retrieve(query, 3) {
-		out.WriteString("\nReference ")
-		out.WriteString(ref.ID)
-		out.WriteString(": ")
-		out.WriteString(ref.Text)
-	}
-	return out.String()
+	defer store.Close()
+	return store.Update(ctx, func(tx *sql.Tx) error {
+		for _, f := range s.Findings {
+			c, r := f.Candidate, f.Receipt
+			if c.Auxiliary != nil && r.Auxiliary != nil {
+				lemma, err := auxiliaryCandidate(c)
+				if err == nil {
+					c, r = lemma, *r.Auxiliary
+				}
+			}
+			if c.Equality != nil && r.Status == "proved" {
+				expected, err := source(c)
+				if err == nil && r.Source == expected && r.SourceSHA256 == digest(expected) {
+					h := Hint{Statement: c.Statement, Path: c.Path, Proved: true, Auxiliary: c.Equality}
+					if err := knowledge.Insert(ctx, tx, catalog+"-aux", identity, knowledge.Record[Hint]{Group: c.Equality.Domain, ID: digest(equalityKey(*c.Equality) + c.Path), Priority: 1, Value: h}); err != nil {
+						return err
+					}
+				}
+			}
+			if !initialPath(c.Path) || (r.Status != "proved" && r.Status != "unproved") {
+				continue
+			}
+			expected, err := source(c)
+			if err != nil || r.Source != expected || r.SourceSHA256 != digest(expected) {
+				continue
+			}
+			priority := 0
+			if r.Status == "proved" {
+				priority = 1
+			}
+			h := Hint{Statement: c.Statement, Path: c.Path, Proved: r.Status == "proved"}
+			if err := knowledge.Insert(ctx, tx, catalog, identity, knowledge.Record[Hint]{Group: c.Statement, ID: digest(c.Path + ":" + r.Status), Priority: priority, Value: h}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

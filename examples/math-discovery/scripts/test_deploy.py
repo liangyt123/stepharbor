@@ -42,7 +42,7 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(env[deploy.shared.MEMORY_ENV], "required")
             self.assertIn("-vector-url", deploy.run_args(a, env, output))
             a = deploy.arguments(["fixed", "copilot", "--lean-copilot"])
-            with patch.object(deploy.shared, "prepare") as prepare, patch.object(deploy, "ORIGINAL", output):
+            with patch.object(deploy.shared, "prepare") as prepare, patch.object(deploy, "EXAMPLE", output):
                 with self.assertRaises(RuntimeError):
                     deploy.prepare(a, env)
                 prepare.assert_called_once_with("online", env)

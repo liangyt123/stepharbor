@@ -1,4 +1,4 @@
-"""Prepare the shared local services and publish a checked temp report."""
+"""Prepare the shared local services and publish a checked math discovery report."""
 import argparse
 import json
 import os
@@ -8,8 +8,6 @@ import tempfile
 from pathlib import Path
 
 EXAMPLE = Path(__file__).resolve().parents[1]
-ORIGINAL = EXAMPLE.parent / "math-discovery"
-sys.path.insert(0, str(ORIGINAL / "scripts"))
 import bootstrap as shared
 
 
@@ -62,7 +60,7 @@ def prepare(a, env):
     shared.prepare(profile, env)
     if a.lean_copilot:
         env["PATH"] = str(Path.home() / ".elan" / "bin") + os.pathsep + env.get("PATH", "")
-        project = ORIGINAL / "lean-copilot"
+        project = EXAMPLE / "lean-copilot"
         if not (project / "lake-manifest.json").is_file():
             raise RuntimeError("LeanCopilot project must already be prepared; no extra model was downloaded")
         if shared.WINDOWS:
@@ -73,7 +71,7 @@ def prepare(a, env):
 
 
 def run_args(a, env, output):
-    cmd = ["go", "run", "./examples/math-discovery-temp", "-db", output / "research.db", "-id", a.id, "-model", shared.selected_model(env), "-rounds", str(a.rounds), "-budget", str(a.budget)]
+    cmd = ["go", "run", "./examples/math-discovery", "-db", output / "research-v5.db", "-id", a.id, "-model", shared.selected_model(env), "-rounds", str(a.rounds), "-budget", str(a.budget)]
     if not a.offline:
         cmd += ["-endpoint", env[shared.OLLAMA].rstrip("/") + "/api/generate"]
     if a.mode in ("coverage", "fixed"):
@@ -83,7 +81,7 @@ def run_args(a, env, output):
     else:
         cmd += [{"discover": "-topic", "explore": "-explore-topic", "draft": "-formalize-topic"}[a.mode], a.topic]
     if needs_lean(a) and not a.offline:
-        cmd += ["-lean-project", ORIGINAL / ("lean-copilot" if a.lean_copilot else "lean")]
+        cmd += ["-lean-project", EXAMPLE / ("lean-copilot" if a.lean_copilot else "lean")]
     for name, enabled in (("offline", a.offline), ("resume", a.resume), ("rank", a.rank), ("polynomial-lean", a.polynomial_lean), ("lean-session", a.lean_session)):
         if enabled:
             cmd.append("-" + name)

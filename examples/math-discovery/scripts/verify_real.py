@@ -83,7 +83,7 @@ def installed_environment(env, prepare):
         require(shared.model_name(shared.selected_model(env)) in shared.installed_models(url), "selected model not installed; no model was downloaded")
     lake = shutil.which("lake", path=env.get("PATH"))
     require(lake, "Lake not found; prepare Mathlib first or use --prepare")
-    project = deploy.ORIGINAL / "lean"
+    project = deploy.EXAMPLE / "lean"
     require((project / "lake-manifest.json").is_file(), "Mathlib project not prepared; use --prepare")
     return project, lake
 

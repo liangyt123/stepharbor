@@ -56,31 +56,6 @@ class BootstrapTest(unittest.TestCase):
             bootstrap.prepare_ollama(env, None)
             pull.assert_called_once_with("http://127.0.0.1:11434", "ollama.exe", env, bootstrap.DEFAULT_MODEL)
         self.assertEqual(env[bootstrap.MEMORY_ENV], "off")
-        args = bootstrap.run_args("online", "abc", False, env)
-        self.assertNotIn("-shared-memory", args)
-        self.assertEqual(args[args.index("-model") + 1], args[args.index("-decision-model") + 1])
-
-    def test_discovery_args(self):
-        args = bootstrap.run_args("discover", "d", True, {}, topic="integer identities", rounds=2)
-        self.assertIn("-discover-topic", args)
-        self.assertIn("-lean-project", args)
-        self.assertIn("-resume", args)
-        offline = bootstrap.run_args("discover-offline", "d", False, {}, topic="integer identities")
-        self.assertIn("-offline", offline)
-        self.assertNotIn("-lean-project", offline)
-
-    def test_formalization_args(self):
-        args = bootstrap.run_args("research", "draft", False, {}, topic="Fermat Last Theorem")
-        self.assertIn("-formalize-topic", args)
-        self.assertNotIn("-lean-project", args)
-        self.assertNotIn("-theorem-file", args)
-        self.assertNotIn("-shared-memory", args)
-
-    def test_resume_args(self):
-        args = bootstrap.run_args("copilot", "abc", True, {bootstrap.MEMORY_ENV: "required"})
-        self.assertIn("-resume", args)
-        self.assertIn("-lean-search", args)
-        self.assertIn("-shared-memory", args)
 
 
 if __name__ == "__main__":

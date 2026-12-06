@@ -1,5 +1,7 @@
 #!/usr/bin/env sh
+# Use existing prepared local services; never download a second model.
 set -eu
 scripts=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-command -v python3 >/dev/null || { echo 'Install Python 3 first.' >&2; exit 1; }
-exec python3 "$scripts/bootstrap.py" run "$@"
+root=$(CDPATH= cd -- "$scripts/../../.." && pwd)
+cd "$root"
+exec go run ./examples/math-discovery "$@"
