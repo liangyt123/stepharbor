@@ -1,6 +1,7 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="开发者文档 | StepHarbor"><title>开发者文档 · StepHarbor</title><link rel="stylesheet" href="style.css?v=20261206-2"></head><body><header><nav aria-label="Navigation"><a class="brand" href="zh.html"><span>Step</span>Harbor</a><div class="links"><a href="zh.html">首页</a><a href="docs-zh.html">文档中心</a><a href="performance-zh.html">性能评估</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs.html">English</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>从这里开始构建</h1><p>选择计算模式，阅读真实 Go 代码，并查阅源码文档。</p></div><section id="quickstart"><h2>快速开始</h2><p>Go 1.24+；SQLite 示例需要 CGO 和 C 编译器。从克隆后的模块根目录运行。</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
 cd stepharbor
-go run ./examples/quickstart/task</code></pre></div><p class="note">下面的示例注册一个普通 Go 函数，再交给 StepHarbor 执行。展开 Task 即可查看每一步的代码注释。</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>四种应用接入方式</h2><p>切换查看可运行示例的完整入口源码。Search 和 Tree 还依赖同目录其他 Go 文件，请在完整仓库中运行。</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — 持久化任务</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>package main
+go run ./examples/quickstart/task</code></pre></div><p class="note">下面的示例注册一个普通 Go 函数，再交给 StepHarbor 执行。展开 Task 即可查看每一步的代码注释。</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>四种应用接入方式</h2><p>切换查看可运行示例的完整入口源码。Search 和 Tree 还依赖同目录其他 Go 文件，请在完整仓库中运行。</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — 持久化任务</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>// Run a normal Go function as a durable task; doubling 21 produces 42.
+package main
 
 import (
 	"context"
@@ -20,40 +21,29 @@ func main() {
 }
 
 func run() error {
-	// 限制整个示例和 Worker 的运行时间。
+	// Set a deadline for the demo's lifetime and its work.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// 使用临时目录，避免留下示例数据库。
+	// Create an isolated directory for this run's local state.
 	dir, err := os.MkdirTemp("", "stepharbor-task-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// 创建运行时，选择 SQLite 保存任务执行状态。
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))})
-	if err != nil {
-		return err
-	}
-	// 退出时停止 Worker，并关闭框架拥有的存储。
-	defer app.Close()
-	// 注册业务函数：将输入乘以 2。名称和版本用于标识任务。
-	task, err := stepharbor.BindTask(app, "double", "1", func(_ context.Context, n int) (int, error) { return n * 2, nil })
-	if err != nil {
-		return err
-	}
-	// 使用生命周期 Context 启动已注册的 Worker。
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
-	// 使用逻辑 ID 提交任务，等待持久化结果（42）。
-	result, err := task.Run(ctx, "job-001", 21)
+	// Run a durable function with an explicit database and stable job identity.
+	result, err := stepharbor.RunTask(ctx,
+		stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))},
+		"double", "1", "job-001", 21,
+		func(_ context.Context, n int) (int, error) { return n * 2, nil },
+	)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Result: %d\n", result)
 	return nil
 }
-</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — 线性工作流</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>package main
+</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — 线性工作流</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>// Chain two typed string transformations into a durable workflow.
+package main
 
 import (
 	"context"
@@ -75,23 +65,16 @@ func main() {
 }
 
 func run() error {
-	// 限制整个示例和 Worker 的运行时间。
+	// Set a deadline for the demo's lifetime and its work.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// 使用临时目录，避免留下示例数据库。
+	// Create an isolated directory for this run's local state.
 	dir, err := os.MkdirTemp("", "stepharbor-pipeline-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// 创建运行时，选择 SQLite 保存任务执行状态。
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))})
-	if err != nil {
-		return err
-	}
-	// 退出时停止 Worker，并关闭框架拥有的存储。
-	defer app.Close()
-	// 声明两个顺序步骤：去除空格，再生成问候语。
+	// Declare the ordered transformations: trim whitespace, then add a greeting.
 	plan, err := workflow.Linear("greeting", "1", func(s string) string { return s },
 		workflow.LinearStep[string]{Name: "normalize", Run: func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }},
 		workflow.LinearStep[string]{Name: "greet", Run: func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }},
@@ -99,24 +82,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// 启动 Worker 前注册工作流。
-	greeting, err := stepharbor.Bind(app, plan)
-	if err != nil {
-		return err
-	}
-	// 使用生命周期 Context 启动已注册的 Worker。
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
-	// 提交输入，等待两个步骤执行完毕。
-	result, err := greeting.Run(ctx, "greeting-001", " StepHarbor ")
+	// Execute the durable flow with a scoped runtime.
+	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))}, plan, "greeting-001", " StepHarbor ")
 	if err != nil {
 		return err
 	}
 	fmt.Println(result)
 	return nil
 }
-</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — 迭代搜索</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/main.go</div><pre tabindex="0"><code>package main
+</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — 迭代搜索</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/main.go</div><pre tabindex="0"><code>// Iteratively revise a proposal using rule-based simulated reviewers.
+package main
 
 import (
 	"context"
@@ -137,41 +112,26 @@ func main() {
 }
 
 func run() error {
-	// 限制整个示例和 Worker 的运行时间。
+	// Set a deadline for the demo's lifetime and its work.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	// 使用临时目录，避免留下示例数据库。
+	// Create an isolated directory for this run's local state.
 	dir, err := os.MkdirTemp("", "stepharbor-agents-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// 创建运行时，选择 SQLite 保存任务执行状态。
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2})
-	if err != nil {
-		return err
-	}
-	// 退出时停止 Worker，并关闭框架拥有的存储。
-	defer app.Close()
+	// Provide the initial proposal as durable search state.
 	initial := discussion{Draft: "release plan"}
 	fmt.Println("Proposal:", initial.Draft)
 	fmt.Println("Reviewers: correctness and risk (rule-based simulated agents)")
-	// 在同目录源码中定义候选生成、评估和停止规则。
+	// Define review roles, the evaluation workflow and the revision policy.
 	strategy, child, err := reviewSetup()
 	if err != nil {
 		return err
 	}
-	// 注册多轮搜索及其子评估工作流。
-	handle, err := stepharbor.BindSearch(app, "collaboration", "1", reviewLimits(), strategy, child)
-	if err != nil {
-		return err
-	}
-	// 使用生命周期 Context 启动已注册的 Worker。
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
-	// 提交根计算任务并等待最终结果。
-	report, err := handle.Run(ctx, "review", initial)
+	// Execute the complete bounded search using a scoped runtime.
+	report, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2}, "collaboration", "1", reviewLimits(), strategy, child, "review", initial)
 	if err != nil {
 		return err
 	}
@@ -181,6 +141,7 @@ func run() error {
 	fmt.Println("Revised proposal:", report.Data.Draft)
 	fmt.Printf("Rounds: %d; reviews: %d\n", report.Round, report.Issued)
 	fmt.Printf("Consensus: %t\n", report.Status == search.Converged &amp;&amp; report.Data.Approved)
+	// Require both workflow convergence and domain approval.
 	if report.Status != search.Converged || !report.Data.Approved {
 		return fmt.Errorf("review did not reach consensus: %s", report.Status)
 	}
