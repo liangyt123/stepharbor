@@ -94,6 +94,7 @@ See the [application API guide](docs/APPLICATION.md). The application facade reu
 | [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
 | [Self-CI](examples/self-ci/README.md) | Real engineering check orchestration | `go run ./examples/self-ci` |
 | [Payment workflow](examples/payment/README.md) | Async settlement, reconciliation and refunds | `go run ./examples/payment` |
+| [Group chat](examples/group-chat/README.md) | Sharded fan-out and offline history | `go run ./examples/group-chat` |
 
 ## Validation
 
