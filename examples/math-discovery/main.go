@@ -234,6 +234,7 @@ func run() error {
 	goals := flag.Bool("research-goals", false, "enable bounded polynomial coverage goals and early convergence")
 	jev := flag.Bool("jev", false, "use local JevAny typed decisions for adaptive research goals")
 	topic := flag.String("topic", "", "user-supplied public mathematical question; exploratory DAG mode")
+	theoremFile := flag.String("theorem-file", "", "trusted single-line Lean proposition, not a Lean program")
 	flag.Parse()
 	decisionExplicit := false
 	flag.Visit(func(f *flag.Flag) {
@@ -251,6 +252,30 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
+	if *theoremFile != "" {
+		if *topic != "" || *shared || *leanSearch || *jev || *legacySearch || *goals {
+			return fmt.Errorf("theorem-file is a separate proof mode")
+		}
+		statement, err := readProposition(*theoremFile)
+		if err != nil {
+			return err
+		}
+		var prover *leanProver
+		if !*offline {
+			if *leanProject == "" {
+				return fmt.Errorf("theorem-file requires lean-project")
+			}
+			prover, err = openLeanProver(*leanProject)
+			if err != nil {
+				return err
+			}
+		}
+		r, err := executeTheorem(ctx, *db, *id, *model, statement, *rounds, min(*maxCandidates, len(recipeOrder)), *offline, *resume, prover)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(r)
+	}
 	if strings.TrimSpace(*topic) != "" {
 		if *shared || *leanProject != "" || *leanSearch || *jev || *legacySearch || *goals {
 			return fmt.Errorf("topic mode uses its own exploratory DAG; benchmark-only memory, Lean and goal flags are unsupported")

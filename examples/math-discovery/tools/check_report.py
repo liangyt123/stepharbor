@@ -146,6 +146,30 @@ def check(report):
             "new_to_snapshot": len(seen - prior), "search_status": report.get("SearchStatus", "")}
 
 
+def check_theorem(report):
+    require(report["ProofStatus"] in ("proved", "unproved"), "invalid theorem status")
+    attempts = report["Attempts"]
+    require(1 <= len(attempts) <= 15, "invalid attempt count")
+    recipes = set()
+    proved = False
+    for a in attempts:
+        require(a["Recipe"] not in recipes, "repeated recipe")
+        recipes.add(a["Recipe"])
+        p = a["Proof"]
+        require(p["Status"] in ("proved", "error"), "invalid proof receipt")
+        require(hashlib.sha256(p["Source"].encode()).hexdigest() == p["SourceSHA256"], "source hash mismatch")
+        require("theorem research_goal : (" + report["Statement"] + ") := by" in p["Source"], "changed proposition")
+        proved = proved or p["Status"] == "proved"
+    require((report["ProofStatus"] == "proved") == proved, "proof status mismatch")
+    require(not report["Offline"] or not proved, "offline proof claim")
+    seen = set()
+    for n in report["GraphNodes"]:
+        require(n["ID"] not in seen and n["Status"] == "succeeded", "invalid theorem node")
+        require(all(p in seen for p in n.get("DependsOn") or []), "invalid theorem dependency")
+        seen.add(n["ID"])
+    return {"kind": report["Kind"], "attempts": len(attempts), "proof_status": report["ProofStatus"]}
+
+
 def check_topic(report):
     require(report["Kind"] == "topic-research" and report["ProofStatus"] == "unverified",
             "topic research cannot certify a theorem")
@@ -189,4 +213,6 @@ def check_topic(report):
 if __name__ == "__main__":
     with open(sys.argv[1], encoding="utf-8-sig") as source:
         report = json.load(source)
-        print(json.dumps(check_topic(report) if report.get("Kind") == "topic-research" else check(report), sort_keys=True))
+        kind = report.get("Kind")
+        result = check_theorem(report) if kind == "theorem-research" else check_topic(report) if kind == "topic-research" else check(report)
+        print(json.dumps(result, sort_keys=True))

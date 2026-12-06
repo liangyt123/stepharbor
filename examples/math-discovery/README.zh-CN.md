@@ -28,3 +28,14 @@ sh examples/math-discovery/scripts/run.sh online benchmark-002
 ```
 
 固定基准保留六类多项式目标、可选向量记忆和 Lean/LeanCopilot 验证。完整配置见 [英文说明](README.md)。
+
+## 形式化证明研究（第一版）
+
+```sh
+printf '%s\n' '∀ x : ℤ, x + 0 = x' > theorem.txt
+sh examples/math-discovery/scripts/run.sh research proof-001 --theorem-file theorem.txt --rounds 5 --max-attempts 15
+```
+
+输入是用户确认的单行 Lean 命题，不是可执行 Lean 程序。系统自动准备 Mathlib，模型只选择预定义证明动作；DAG 追加实际候选、独立运行 Lean、汇聚结果并根据失败诊断继续搜索。证明成功或预算耗尽时停止。报告记录原命题、候选证明源码、哈希、验证结果和 DAG 依赖。离线测试不会声明证明成功。
+
+当前属于有限的整目标证明动作搜索，不支持任意引理生成、自动形式化或证明组合。标准 Mathlib 公理仍允许使用。复杂定理（包括费马大定理）不应期待通过有限动作自动解决。请勿将不可信来源的命题文件当作可信输入。

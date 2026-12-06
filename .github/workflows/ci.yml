@@ -76,6 +76,9 @@ jobs:
           PY
           sh examples/math-discovery/scripts/run.sh offline ci-topic-001 --topic 'Fermat Last Theorem' --rounds 2
           sh examples/math-discovery/scripts/run.sh offline ci-topic-001 --topic 'Fermat Last Theorem' --rounds 2 --resume
+          printf '%s\n' '∀ x : ℤ, x + 0 = x' > /tmp/math-theorem.txt
+          sh examples/math-discovery/scripts/run.sh offline ci-theorem-001 --theorem-file /tmp/math-theorem.txt --rounds 2 --max-attempts 4
+          sh examples/math-discovery/scripts/run.sh offline ci-theorem-001 --theorem-file /tmp/math-theorem.txt --rounds 2 --max-attempts 4 --resume
 
   cache-check:
     runs-on: ubuntu-latest

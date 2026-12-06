@@ -259,3 +259,16 @@ one-download constraint. No comparison run is started automatically.
 To override the single model, set `MATH_DISCOVERY_MODEL` before launch
 or edit models.json. Earlier examples showing explicit old model names
 are optional compatibility examples, not setup requirements.
+
+## Formal theorem research (bounded first implementation)
+
+Provide a trusted, single-line proposition, not a Lean program. For example:
+
+```sh
+printf '%s\n' '∀ x : ℤ, x + 0 = x' > theorem.txt
+sh examples/math-discovery/scripts/run.sh research theorem-001 --theorem-file theorem.txt --rounds 5 --max-attempts 15
+```
+
+This profile prepares Mathlib automatically and uses the same installed model. The DAG begins with a planner, appends up to three distinct fixed tactic recipes, verifies each against the unchanged proposition, then joins the receipts. Failed diagnostics inform the next selection; success or budget exhaustion seals the graph. The model cannot emit executable Lean. The accepted proposition syntax is deliberately restricted; do not use untrusted proposition files. The verifier uses the pinned Mathlib environment, warning-as-error, heartbeat and process deadlines. Standard Mathlib axioms may be used; no additional imports or user axioms are generated. The report contains the exact checked source, hash and verdict, not an independent proof replay. Offline mode tests topology and must never claim proof. This is bounded whole-goal tactic selection, not yet automatic natural-language formalization, arbitrary lemma synthesis, proof-state extraction or general proof composition.
+
+For Fermat, the expression `∀ a b c n : ℕ, 0 < a → 0 < b → 0 < c → 2 < n → a ^ n + b ^ n ≠ c ^ n` is an example of a user-confirmed proposition; these limited tactics should not be expected to prove it. Use online --topic to investigate mathematical approaches separately.

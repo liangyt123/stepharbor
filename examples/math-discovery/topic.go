@@ -64,13 +64,13 @@ type TopicNode struct {
 }
 
 type TopicReport struct {
-	Kind              string
-	Topic             string
-	Model             string
-	Offline           bool
-	Rounds            int
-	ProofStatus       string
-	Nodes             []TopicNode
+	Kind        string
+	Topic       string
+	Model       string
+	Offline     bool
+	Rounds      int
+	ProofStatus string
+	Nodes       []TopicNode
 }
 
 func topicNodes(topic string, rounds int) []dag.Node[topicInput] {

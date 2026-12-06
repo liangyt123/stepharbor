@@ -17,7 +17,7 @@ from pathlib import Path
 EXAMPLE = Path(__file__).resolve().parents[1]
 ROOT = EXAMPLE.parents[1]
 OUT = EXAMPLE / "results"
-PROFILES = ("online", "offline", "lean", "copilot", "jev")
+PROFILES = ("online", "offline", "lean", "copilot", "jev", "research")
 DEFAULT_MODEL = json.loads((EXAMPLE / "models.json").read_text(encoding="utf-8"))["model"]
 MODEL_ENV = "MATH_DISCOVERY_MODEL"
 MEMORY_ENV = "MATH_DISCOVERY_SHARED_MEMORY"
@@ -292,7 +292,7 @@ def prepare(mode, env):
     prepare_ollama(env, gateway)
     if env[MEMORY_ENV] == "required":
         prepare_qdrant(env, gateway)
-    if mode in ("lean", "copilot"):
+    if mode in ("lean", "copilot", "research"):
         prepare_lean(env, mode)
     if mode == "jev":
         urls = service_candidates(env, JEV, 8008, gateway)
@@ -302,12 +302,25 @@ def prepare(mode, env):
         env[JEV] = url
 
 
-def run_args(mode, run_id, resume, env=None, topic=None, rounds=None):
+def run_args(mode, run_id, resume, env=None, topic=None, rounds=None, theorem_file=None, max_nodes=None):
     env = env if env is not None else {}
     model = selected_model(env)
     args = ["go", "run", "./examples/math-discovery", "-adaptive", "-research-goals",
             "-rounds", "10", "-max-candidates", "32", "-timeout", "90m",
             "-id", run_id, "-db", OUT / "research.db", "-model", model, "-decision-model", model]
+    if theorem_file:
+        # Up to 15 distinct recipes, three per round; two structural nodes per round.
+        budget = max_nodes or 15
+        args = ["go", "run", "./examples/math-discovery", "-theorem-file", theorem_file,
+                "-rounds", str(rounds or 5), "-max-candidates", str(budget), "-timeout", "90m",
+                "-id", run_id, "-db", OUT / "research.db", "-model", model]
+        if mode == "offline":
+            args += ["-offline"]
+        else:
+            args += ["-lean-project", EXAMPLE / "lean"]
+        if resume:
+            args += ["-resume"]
+        return args
     if topic:
         args = ["go", "run", "./examples/math-discovery", "-topic", topic, "-rounds", str(rounds or 1),
                 "-timeout", "90m", "-id", run_id, "-db", OUT / "research.db", "-model", model]
@@ -332,14 +345,14 @@ def run_args(mode, run_id, resume, env=None, topic=None, rounds=None):
     return args
 
 
-def run(mode, run_id, resume, env, topic=None, rounds=None):
+def run(mode, run_id, resume, env, topic=None, rounds=None, theorem_file=None, max_nodes=None):
     OUT.mkdir(exist_ok=True)
     target = OUT / (run_id + ".json")
     temp = None
     try:
         with tempfile.NamedTemporaryFile(dir=OUT, prefix=".report.", delete=False) as output:
             temp = Path(output.name)
-            execute(run_args(mode, run_id, resume, env, topic, rounds), env=env, stdout=output)
+            execute(run_args(mode, run_id, resume, env, topic, rounds, theorem_file, max_nodes), env=env, stdout=output)
         execute([sys.executable, EXAMPLE / "tools" / "check_report.py", temp], env=env)
         temp.replace(target)
         print("Report: " + str(target))
@@ -355,17 +368,29 @@ def main():
     parser.add_argument("run_id", nargs="?")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--topic", help="public mathematical research question")
+    parser.add_argument("--theorem-file", type=Path, help="trusted single-line Lean proposition file")
+    parser.add_argument("--max-attempts", type=int, choices=range(1, 16), help="proof recipe budget (default 15)")
     parser.add_argument("--rounds", type=int, choices=range(1, 9), help="topic research rounds (default 1)")
     args = parser.parse_args()
     if args.action == "run" and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run_id or ""):
         parser.error("run requires an ID using letters, numbers, underscores or hyphens")
-    if args.topic is not None:
+    if args.theorem_file is not None:
+        if args.action != "run" or args.mode not in ("research", "offline") or args.topic is not None:
+            parser.error("--theorem-file requires research/offline run and no --topic")
+        args.theorem_file = args.theorem_file.resolve()
+        if not args.theorem_file.is_file():
+            parser.error("theorem file not found")
+    elif args.mode == "research" and args.action == "run":
+        parser.error("research requires --theorem-file; use online --topic for exploration")
+    elif args.max_attempts is not None:
+        parser.error("--max-attempts requires --theorem-file")
+    elif args.topic is not None:
         if args.action != "run" or args.mode not in ("online", "offline") or not args.topic.strip() or len(args.topic.strip()) > 1000:
             parser.error("--topic requires online/offline run and a 1–1000 character question")
     elif args.rounds is not None:
         parser.error("--rounds requires --topic")
     env = dict(os.environ)
-    if args.topic:
+    if args.topic or args.theorem_file or args.mode == "research":
         env[MEMORY_ENV] = "off"
     try:
         prepare(args.mode, env)
@@ -373,7 +398,7 @@ def main():
             execute(["go", "test", "-count=1", "./examples/math-discovery"], env=env)
             log("Setup complete. The run command also prepares dependencies automatically.")
         else:
-            run(args.mode, args.run_id, args.resume, env, args.topic, args.rounds)
+            run(args.mode, args.run_id, args.resume, env, args.topic, args.rounds, args.theorem_file, args.max_attempts)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         log("Deployment failed: " + str(error))
         return 1

@@ -1,0 +1,413 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"stepharbor"
+	"stepharbor/src/dag"
+	"stepharbor/src/workflow"
+)
+
+// This deliberately bounded adapter never executes model-generated Lean.
+// Users select a trusted theorem statement; the model chooses fixed recipes.
+var proofRecipes = map[string]string{
+	"ring":             "ring",
+	"omega":            "omega",
+	"norm_num":         "norm_num",
+	"simp":             "simp",
+	"exact_search":     "exact?",
+	"aesop":            "aesop",
+	"intro_omega":      "intros; omega",
+	"intro_ring":       "intros; ring",
+	"intro_simp":       "intros; simp",
+	"intro_aesop":      "intros; aesop",
+	"intro_exact":      "intros; exact?",
+	"nlinarith":        "nlinarith",
+	"linarith":         "linarith",
+	"intro_nlinarith":  "intros; nlinarith",
+	"intro_linarith":   "intros; linarith",
+}
+
+var recipeOrder = []string{
+	"ring", "omega", "norm_num", "simp", "exact_search", "aesop",
+	"intro_omega", "intro_ring", "intro_simp", "intro_aesop", "intro_exact",
+	"nlinarith", "linarith", "intro_nlinarith", "intro_linarith",
+}
+
+// Accept a small, declarative proposition grammar rather than arbitrary Lean
+// commands. Only identifiers, numbers, parentheses and standard arithmetic/
+// logic symbols are admitted. No strings, comments, macros or tactic blocks.
+func validateProposition(s string) error {
+	if len(s) == 0 || len(s) > 4096 {
+		return fmt.Errorf("proposition must contain 1–4096 bytes")
+	}
+	for _, r := range s {
+		if strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_ ():+-*/^=<>.,∀∃→∧∨¬≠≤≥ℕℤℚℝ", r) {
+			continue
+		}
+		return fmt.Errorf("unsupported proposition character %q", r)
+	}
+	for _, bad := range []string{":=", "--", "/-", "-/", ".."} {
+		if strings.Contains(s, bad) {
+			return fmt.Errorf("unsupported proposition syntax %q", bad)
+		}
+	}
+	// Reject command, metaprogramming, and proof-introducing tokens.
+	for _, token := range strings.FieldsFunc(s, func(r rune) bool {
+		return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", r)
+	}) {
+		switch token {
+		case "by", "sorry", "sorryAx", "admit", "axiom", "theorem", "def", "opaque", "unsafe", "import", "run_tac", "run_elab", "set_option", "let", "in", "do", "match", "macro", "elab", "syntax", "where", "have", "show", "fun", "nomatch", "if", "then", "else":
+			return fmt.Errorf("unsupported proposition token %q", token)
+		}
+	}
+	return nil
+}
+
+func readProposition(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > 4096 {
+		return "", fmt.Errorf("proposition file exceeds 4096 bytes")
+	}
+	s := strings.TrimSpace(string(data))
+	if err := validateProposition(s); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+func proofSource(statement, recipe string) (string, error) {
+	if err := validateProposition(statement); err != nil {
+		return "", err
+	}
+	tactic, ok := proofRecipes[recipe]
+	if !ok {
+		return "", fmt.Errorf("unknown proof recipe %q", recipe)
+	}
+	// No model-controlled tactics, imports, identifiers or options.
+	// The kernel verifies the complete, unchanged proposition.
+	return "import Mathlib\nset_option autoImplicit false\nset_option maxHeartbeats 200000\n\ntheorem research_goal : (" + statement + ") := by\n  " + tactic + "\n#print axioms research_goal\n", nil
+}
+
+type theoremAttempt struct {
+	Recipe string
+	Proof  FormalProof
+}
+
+type theoremOutput struct {
+	Recipes  []string
+	Attempt  *theoremAttempt
+	Attempts []theoremAttempt
+	Status   string
+	Parents  []string
+}
+
+type theoremInput struct {
+	Role   string
+	Round  int
+	Recipe string
+	Result theoremOutput
+}
+
+type theoremTask = dag.Task[theoremInput, theoremOutput]
+type theoremGraph = stepharbor.GraphHandle[theoremInput, theoremOutput]
+
+type TheoremReport struct {
+	Kind        string
+	Statement   string
+	Model       string
+	Offline     bool
+	ProofStatus string
+	Attempts    []theoremAttempt
+	GraphNodes  []DAGNodeReport
+}
+
+func chooseRecipes(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool) ([]string, error) {
+	seen := map[string]bool{}
+	for _, a := range previous {
+		seen[a.Recipe] = true
+	}
+	var available []string
+	for _, name := range recipeOrder {
+		if !seen[name] {
+			available = append(available, name)
+		}
+	}
+	width = min(width, len(available))
+	if width == 0 {
+		return nil, nil
+	}
+	fallback := available[:width]
+	if offline {
+		return fallback, nil
+	}
+	var diagnostics []string
+	for _, a := range previous[max(0, len(previous)-4):] {
+		diagnostic := []rune(a.Proof.Diagnostic)
+		if len(diagnostic) > 500 {
+			diagnostic = diagnostic[:500]
+		}
+		diagnostics = append(diagnostics, a.Recipe+": "+string(diagnostic))
+	}
+	payload := map[string]any{
+		"model": model, "stream": false, "format": "json", "keep_alive": 0,
+		"options": map[string]any{"num_ctx": 4096, "num_predict": 256},
+		"prompt": fmt.Sprintf("Select up to %d different available Lean proof recipes for the exact proposition. Return only JSON with Recipes (array of recipe names). Do not write code or change the proposition. Proposition: %s. Available: %v. Earlier failed diagnostics: %v.", width, statement, available, diagnostics),
+	}
+	applyThinkingOptions(payload, model, true)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ollamaURL()+"/api/generate", bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 300 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return fallback, nil
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fallback, nil
+	}
+	var response struct{ Response string }
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&response); err != nil {
+		return fallback, nil
+	}
+	var choice struct{ Recipes []string }
+	d := json.NewDecoder(strings.NewReader(response.Response))
+	d.DisallowUnknownFields()
+	if d.Decode(&choice) != nil || d.Decode(new(any)) != io.EOF || len(choice.Recipes) == 0 || len(choice.Recipes) > width {
+		return fallback, nil
+	}
+	for _, name := range choice.Recipes {
+		if proofRecipes[name] == "" || seen[name] {
+			return fallback, nil
+		}
+		seen[name] = true
+	}
+	return choice.Recipes, nil
+}
+
+func theoremPlanID(round int) string { return fmt.Sprintf("r%02d-plan", round) }
+func theoremJoinID(round int) string { return fmt.Sprintf("r%02d-join", round) }
+
+func appendTheorem(ctx context.Context, graph *theoremGraph, id string, nodes []dag.Node[theoremInput]) error {
+	snapshot, err := graph.Snapshot(ctx, id)
+	if err != nil {
+		return err
+	}
+	present := map[string]bool{}
+	for _, n := range snapshot.Nodes {
+		present[n.ID] = true
+	}
+	count := 0
+	for _, n := range nodes {
+		if present[n.ID] {
+			count++
+		}
+	}
+	if count == len(nodes) {
+		return nil
+	}
+	if count != 0 {
+		return fmt.Errorf("partial theorem expansion")
+	}
+	return graph.Append(ctx, id, nodes)
+}
+
+type theoremChecker func(context.Context, string, string) FormalProof
+
+func theoremPlan(statement, model string, rounds, budget int, offline bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
+	return workflow.Flow("theorem-node", "1", func(t theoremTask) theoremOutput { return t.Input.Result },
+		workflow.Transform("investigate", func(ctx context.Context, t theoremTask) (theoremTask, error) {
+			out := theoremOutput{}
+			for _, parent := range t.Parents {
+				out.Parents = append(out.Parents, parent.ID)
+			}
+			switch t.Input.Role {
+			case "plan":
+				if len(t.Parents) > 0 {
+					out.Attempts = t.Parents[0].Value.Attempts
+				}
+				recipes, err := chooseRecipes(ctx, model, statement, out.Attempts, min(3, budget-len(out.Attempts)), offline)
+				if err != nil {
+					return t, err
+				}
+				out.Recipes = recipes
+				if len(recipes) == 0 {
+					out.Status = "unproved"
+				}
+			case "attempt":
+				source, err := proofSource(statement, t.Input.Recipe)
+				if err != nil {
+					return t, err
+				}
+				proof := check(ctx, source, t.Input.Recipe)
+				if err := ctx.Err(); err != nil {
+					return t, err
+				}
+				out.Attempt = &theoremAttempt{Recipe: t.Input.Recipe, Proof: proof}
+			case "join":
+				if len(t.Parents) < 2 {
+					return t, fmt.Errorf("missing proof attempts")
+				}
+				out.Attempts = append(out.Attempts, t.Parents[0].Value.Attempts...)
+				for _, parent := range t.Parents[1:] {
+					if parent.Value.Attempt == nil {
+						return t, fmt.Errorf("missing proof receipt")
+					}
+					a := *parent.Value.Attempt
+					out.Attempts = append(out.Attempts, a)
+					if a.Proof.Status == "proved" && !offline {
+						out.Status = "proved"
+					}
+				}
+				if out.Status == "" && (t.Input.Round >= rounds || len(out.Attempts) >= budget || len(out.Attempts) >= len(recipeOrder)) {
+					out.Status = "unproved"
+				}
+			default:
+				return t, fmt.Errorf("invalid theorem node role")
+			}
+			t.Input.Result = out
+			return t, nil
+		}),
+		workflow.Transform("expand", func(ctx context.Context, t theoremTask) (theoremTask, error) {
+			out := t.Input.Result
+			if out.Status != "" {
+				return t, (*graph).Seal(ctx, t.GraphID)
+			}
+			switch t.Input.Role {
+			case "plan":
+				deps := []string{t.ID}
+				var nodes []dag.Node[theoremInput]
+				for i, recipe := range out.Recipes {
+					id := fmt.Sprintf("r%02d-proof-%d", t.Input.Round, i+1)
+					nodes = append(nodes, dag.Node[theoremInput]{ID: id, Input: theoremInput{Role: "attempt", Round: t.Input.Round, Recipe: recipe}, DependsOn: []string{t.ID}})
+					deps = append(deps, id)
+				}
+				nodes = append(nodes, dag.Node[theoremInput]{ID: theoremJoinID(t.Input.Round), Input: theoremInput{Role: "join", Round: t.Input.Round}, DependsOn: deps})
+				return t, appendTheorem(ctx, *graph, t.GraphID, nodes)
+			case "join":
+				next := t.Input.Round + 1
+				return t, appendTheorem(ctx, *graph, t.GraphID, []dag.Node[theoremInput]{{ID: theoremPlanID(next), Input: theoremInput{Role: "plan", Round: next}, DependsOn: []string{t.ID}}})
+			default:
+				return t, nil
+			}
+		}))
+}
+
+func awaitTheorem(ctx context.Context, graph *theoremGraph, id string) (dag.Result[theoremOutput], error) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		s, err := graph.Snapshot(ctx, id)
+		if err != nil {
+			return dag.Result[theoremOutput]{}, err
+		}
+		if s.Done() {
+			return graph.Await(ctx, id)
+		}
+		if !s.Sealed && len(s.Nodes) > 0 && s.Terminal == len(s.Nodes) {
+			if err := graph.Seal(ctx, id); err != nil {
+				return dag.Result[theoremOutput]{}, err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return dag.Result[theoremOutput]{}, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func executeTheorem(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, prover *leanProver) (TheoremReport, error) {
+	if err := validateProposition(statement); err != nil {
+		return TheoremReport{}, err
+	}
+	if rounds < 1 || rounds > 8 || budget < 1 || budget > len(recipeOrder) {
+		return TheoremReport{}, fmt.Errorf("theorem mode: rounds 1–8, candidate budget 1–%d", len(recipeOrder))
+	}
+	if !offline && prover == nil {
+		return TheoremReport{}, fmt.Errorf("theorem mode requires a prepared Lean project")
+	}
+	identity := "offline-fixture"
+	check := func(_ context.Context, source, _ string) FormalProof {
+		return FormalProof{Status: "error", Backend: "offline-fixture", Source: source, SourceSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(source))), Diagnostic: "offline fixture: Lean not executed"}
+	}
+	if !offline {
+		identity = prover.identity
+		check = func(ctx context.Context, source, _ string) FormalProof {
+			return prover.runProof(ctx, source, "proved", "Mathlib", 60*time.Second)
+		}
+	}
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
+	if err != nil {
+		return TheoremReport{}, err
+	}
+	defer app.Close()
+	var graph *theoremGraph
+	plan, err := theoremPlan(statement, model, rounds, budget, offline, check, &graph)
+	if err != nil {
+		return TheoremReport{}, err
+	}
+	version := fmt.Sprintf("1-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q", statement, model, rounds, budget, offline, identity))))
+	graph, err = stepharbor.BindDAG(app, "math-theorem", version, dag.Limits{MaxNodes: budget + 2*rounds, MaxParallel: 1}, plan)
+	if err != nil {
+		return TheoremReport{}, err
+	}
+	if err := app.Start(ctx); err != nil {
+		return TheoremReport{}, err
+	}
+	if !resume {
+		if err := graph.Create(ctx, id, []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1}}}); err != nil {
+			return TheoremReport{}, err
+		}
+	}
+	result, err := awaitTheorem(ctx, graph, id)
+	if err != nil {
+		return TheoremReport{}, err
+	}
+	report := TheoremReport{Kind: "theorem-research", Statement: statement, Model: model, Offline: offline}
+	for _, node := range result.Nodes {
+		if node.Status != dag.Succeeded {
+			return TheoremReport{}, fmt.Errorf("theorem node %s %s: %s", node.ID, node.Status, node.Error)
+		}
+		value := result.Values[node.ID]
+		report.GraphNodes = append(report.GraphNodes, DAGNodeReport{ID: node.ID, DependsOn: value.Parents, Status: node.Status})
+		if value.Status != "" {
+			if report.ProofStatus != "" {
+				return TheoremReport{}, fmt.Errorf("multiple terminal theorem states")
+			}
+			report.ProofStatus = value.Status
+			report.Attempts = value.Attempts
+		}
+	}
+	if report.ProofStatus == "" {
+		return TheoremReport{}, fmt.Errorf("missing terminal theorem state")
+	}
+	return report, nil
+}
