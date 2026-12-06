@@ -52,7 +52,12 @@ func TestFanOut(t *testing.T) {
 	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "fanout.db")), Workers: 2}
 	must(t, stepharbor.WithApp(ctx, cfg, func(app *stepharbor.App) error {
 		child, err := workflow.Linear("square", "1", func(n int) int { return n },
-			workflow.LinearStep[int]{Name: "square", Run: func(_ context.Context, n int) (int, error) { return n * n, nil }},
+			workflow.LinearStep[int]{Name: "square", Run: func(_ context.Context, n int) (int, error) {
+				if n < 0 {
+					return 0, errors.New("negative item")
+				}
+				return n * n, nil
+			}},
 		)
 		if err != nil {
 			return err
@@ -83,7 +88,7 @@ func TestFanOut(t *testing.T) {
 		if got.Status != search.Converged || got.Data.Total != 14 || got.Round != 1 || got.Issued != 3 {
 			t.Fatalf("fan-out result: %+v", got)
 		}
-		for id, bad := range map[string]state{"empty": {}, "over-budget": {Items: []int{1, 2, 3, 4}}} {
+		for id, bad := range map[string]state{"empty": {}, "over-budget": {Items: []int{1, 2, 3, 4}}, "child-failure": {Items: []int{-1}}} {
 			if _, err := h.Run(ctx, id, bad); err == nil {
 				t.Fatal("invalid split accepted")
 			}
