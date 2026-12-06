@@ -2,12 +2,14 @@ package stepharbor_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"stepharbor"
 	"stepharbor/src/dag"
+	"stepharbor/src/recovery"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
@@ -64,5 +66,40 @@ func TestDAGDynamicDiamondAndReopen(t *testing.T) {
 	must(t, err)
 	if got.Status != search.Converged || got.Issued != 4 || got.Nodes[3].Value != 11 {
 		t.Fatalf("restored=%+v", got)
+	}
+}
+
+func TestDAGFailureDoesNotStopIndependentBranch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "failure.db")), Workers: 2}
+	app, err := stepharbor.Open(ctx, cfg)
+	must(t, err)
+	defer app.Close()
+	type task = dag.Task[int, int]
+	child, err := workflow.Flow("dag-failure-child", "1", func(s task) int { return s.Input },
+		workflow.Transform("run", func(_ context.Context, s task) (task, error) {
+			if s.Input < 0 {
+				return s, recovery.Permanent(errors.New("negative input"))
+			}
+			return s, nil
+		}))
+	must(t, err)
+	h, err := stepharbor.BindDAG(app, "dag-failure", "1", dag.Limits{MaxNodes: 5, MaxParallel: 2, WaveTimeout: 5 * time.Second}, nil, child)
+	must(t, err)
+	must(t, app.Start(ctx))
+	got, err := h.Run(ctx, "failure", []dag.Node[int]{
+		{ID: "a", Input: -1},
+		{ID: "b", Input: 2},
+		{ID: "c", DependsOn: []string{"a", "b"}},
+		{ID: "d", DependsOn: []string{"c"}},
+		{ID: "e", Input: 5, DependsOn: []string{"b"}},
+	})
+	must(t, err)
+	if got.Status != search.Converged || got.Issued != 3 || len(got.Nodes) != 5 ||
+		got.Nodes[0].Status != dag.Failed || got.Nodes[1].Status != dag.Succeeded ||
+		got.Nodes[2].Status != dag.Blocked || got.Nodes[3].Status != dag.Blocked ||
+		got.Nodes[4].Status != dag.Succeeded {
+		t.Fatalf("result=%+v", got)
 	}
 }
