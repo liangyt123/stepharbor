@@ -49,7 +49,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Cache and shared execution race checks
-        run: go test -race -count=1 -timeout=2m ./src/cache/... ./src/batch ./src/operation
+        run: go test -race -count=1 -timeout=2m ./src/cache/... ./src/batch ./src/operation ./plugins/...
       - name: Cache benchmark
         shell: bash
         run: |
