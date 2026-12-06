@@ -6,7 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/matching"
+	"stepharbor/src/similarity"
 )
 
 type personaRow struct {
@@ -61,7 +61,7 @@ func (s sqlPeopleSource) Page(ctx context.Context, q matchQuery, shard, cursor s
 		}
 		norm := row.Norm
 		if norm == 0 {
-			norm = matching.SquaredNorm(vector)
+			norm = similarity.SquaredNorm(vector)
 		}
 		people = append(people, persona{ID: row.ID, Name: row.Name, OwnerID: row.OwnerID, Interests: interests, Active: row.Active, Topic: row.Topic, Vector: vector, Norm: norm})
 	}

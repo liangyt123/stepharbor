@@ -27,10 +27,37 @@ type Metrics struct {
 // observe ctx cancellation, and replies must not block on departed callers.
 // Closing the queue flushes its last batch; cancellation stops collection.
 func Run[T any](ctx context.Context, queue <-chan T, options Options, handle func([]T)) {
+	run(ctx, queue, options, handle, nil, nil)
+}
+
+// RunGrouped collects consecutive compatible items using the same bounded
+// collector as Run. A group boundary retains the first item of the next
+// group for the next batch. Discard receives collected but unhandled items
+// on cancellation; the queue owner must drain items still in the channel.
+func RunGrouped[T any](ctx context.Context, queue <-chan T, options Options, sameGroup func(T, T) bool, handle, discard func([]T)) {
+	if sameGroup == nil || discard == nil {
+		panic("batch: group and discard callbacks are required")
+	}
+	run(ctx, queue, options, handle, sameGroup, discard)
+}
+
+func run[T any](ctx context.Context, queue <-chan T, options Options, handle func([]T), sameGroup func(T, T) bool, discard func([]T)) {
 	if options.MaxSize < 1 || options.MaxWait < 0 || handle == nil {
 		panic("invalid batch options")
 	}
 	items := make([]T, 0, options.MaxSize)
+	var pending T
+	hasPending := false
+	defer func() {
+		if discard != nil {
+			if len(items) > 0 {
+				discard(items)
+			}
+			if hasPending {
+				discard([]T{pending})
+			}
+		}
+	}()
 	// The module targets Go 1.20: stop and drain before resetting a timer.
 	var timer *time.Timer
 	defer func() {
@@ -41,12 +68,22 @@ func Run[T any](ctx context.Context, queue <-chan T, options Options, handle fun
 	for {
 		var first T
 		var ok bool
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return
-		case first, ok = <-queue:
-			if !ok {
+		}
+		if hasPending {
+			first = pending
+			var zero T
+			pending = zero
+			hasPending = false
+		} else {
+			select {
+			case <-ctx.Done():
 				return
+			case first, ok = <-queue:
+				if !ok {
+					return
+				}
 			}
 		}
 		items = append(items[:0], first)
@@ -74,6 +111,10 @@ func Run[T any](ctx context.Context, queue <-chan T, options Options, handle fun
 						closed = true
 						break collect
 					}
+					if sameGroup != nil && !sameGroup(first, next) {
+						pending, hasPending = next, true
+						break collect
+					}
 					items = append(items, next)
 				default:
 					break collect
@@ -90,6 +131,10 @@ func Run[T any](ctx context.Context, queue <-chan T, options Options, handle fun
 			case next, ok := <-queue:
 				if !ok {
 					closed = true
+					break collect
+				}
+				if sameGroup != nil && !sameGroup(first, next) {
+					pending, hasPending = next, true
 					break collect
 				}
 				items = append(items, next)
@@ -117,6 +162,7 @@ func Run[T any](ctx context.Context, queue <-chan T, options Options, handle fun
 		for i := range items {
 			items[i] = zero
 		}
+		items = items[:0]
 		if closed {
 			return
 		}

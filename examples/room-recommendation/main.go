@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"log"
 
-	"stepharbor/src/matching"
+	"stepharbor/plugins/matching"
+	"stepharbor/plugins/retrieval"
 	"stepharbor/src/rank"
-	"stepharbor/src/retrieval"
 )
 
 type room struct {

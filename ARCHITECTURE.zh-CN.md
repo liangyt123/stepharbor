@@ -15,7 +15,7 @@ flowchart TB
   end
   subgraph COMP["通用计算组合"]
     M["matching"]
-    R["retrieval + rank"]
+    R["retrieval"]
     S["search"]
     O["orchestration"]
     M --> R
@@ -27,6 +27,9 @@ flowchart TB
     P["Auto / Latency / Throughput"]
     SC["scheduler + resource"]
     OP["operation + batch"]
+    ALG["rank + similarity"]
+    M --> ALG
+    R --> ALG
     W --> WK --> P
     WK --> SC
     W -. 可选 .-> OP
@@ -65,7 +68,8 @@ flowchart TB
 | queue/gorm, queue/redis | 权威状态、事件、结果 |
 | orchestration | 派生汇聚、直接取消与回收 |
 | search | 有界迭代搜索 |
-| matching, retrieval, rank | 候选、分页与排序 |
+| plugins/matching, plugins/retrieval | 候选编排与分页召回 |
+| src/rank, src/similarity | 通用 TopK、过滤、向量与集合评分 |
 | scheduler, resource | 瞬时容量与估算内存 |
 | budget | 累计资源记账 |
 | executor, artifact | 外部执行与内容引用 |
@@ -137,3 +141,9 @@ Fence 不代表外部恰好一次；SQL 分组 Effect 共享回滚；Redis pipel
 参见[场景验证](examples/SCENARIOS.zh-CN.md)和[性能](examples/PERFORMANCE.zh-CN.md)。模拟场景不证明生产 SLA、金融 Alpha 或真实 GPU 能力。
 
 持久续接、Fence、合批及自适应策略详见[持久化设计](docs/PERSISTENCE.zh-CN.md)。
+
+## 插件边界
+
+`plugins/cache` 包含缓存策略、SWR、Ristretto/Redis 适配和向量缓存装配，依赖核心 Batch、Operation、Scheduler 与 Lifecycle；核心不得反向依赖插件。
+
+匹配、召回、外部执行和产物存储属于可选插件，分别位于 `plugins/matching`、`plugins/retrieval`、`plugins/executor`、`plugins/artifact`。通用排序与相似度原语位于核心层 `src/rank`、`src/similarity`；Matching 保留原数学接口的兼容转发。

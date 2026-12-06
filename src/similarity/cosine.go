@@ -1,4 +1,5 @@
-package matching
+// Package similarity provides reusable vector and collection scoring primitives.
+package similarity
 
 import "math"
 

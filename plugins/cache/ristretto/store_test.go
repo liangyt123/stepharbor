@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	ristrettostore "stepharbor/src/cache/ristretto"
+	ristrettostore "stepharbor/plugins/cache/ristretto"
 )
 
 func TestStoreBoundsCostAndRejectsExpiredEntries(t *testing.T) {

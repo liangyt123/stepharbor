@@ -12,12 +12,13 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/src/cache"
-	"stepharbor/src/matching"
+	"stepharbor/plugins/cache"
+	"stepharbor/plugins/matching"
+	"stepharbor/plugins/retrieval"
 	"stepharbor/src/operation"
 	"stepharbor/src/queue"
 	"stepharbor/src/rank"
-	"stepharbor/src/retrieval"
+	"stepharbor/src/similarity"
 	"stepharbor/src/workflow"
 )
 
@@ -74,7 +75,7 @@ type decision struct {
 type matchQuery struct {
 	OwnerID string
 	Topic   string
-	Vector  matching.UnitCosine
+	Vector  similarity.UnitCosine
 }
 
 func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLoader cache.BatchLoader[int, string, [][]float32], startReview func(context.Context, workflow.StepContext, state, string) error, memoryVersion int, understandOp *operation.Operation[state, understanding], decideOp *operation.Operation[state, []decision]) (*workflow.Plan[state, result], error) {
@@ -115,7 +116,7 @@ func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLo
 			if candidate.Value.Topic != "" && candidate.Value.Topic == q.Topic {
 				labels = 1
 			}
-			score := .60*candidate.Score + .25*labels + .15*matching.MeanTopCosine(q.Vector, memories[candidate.Value.ID], 3)
+			score := .60*candidate.Score + .25*labels + .15*similarity.MeanTopCosine(q.Vector, memories[candidate.Value.ID], 3)
 			candidate.Score = math.Round(score*1e6) / 1e6
 			if candidate.Score >= .5 {
 				best = rank.InsertTopK(best, candidate, refinedLimit, func(a, b retrieval.Scored[persona]) bool {
@@ -171,7 +172,7 @@ func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLo
 			if len(s.Tags) > 0 {
 				topic = s.Tags[0]
 			}
-			return matchQuery{OwnerID: s.OwnerID, Topic: topic, Vector: matching.PrepareUnitCosine(s.Vector)}
+			return matchQuery{OwnerID: s.OwnerID, Topic: topic, Vector: similarity.PrepareUnitCosine(s.Vector)}
 		}, func(s state, ranked []retrieval.Scored[persona]) state {
 			s.Candidates, s.Vector = ranked, nil
 			return s

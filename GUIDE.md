@@ -29,7 +29,7 @@ Supply a bounded context and handle err. This fragment belongs inside a function
 | Recursive tree | RunTree | [Deep research](examples/deep-research/README.md) |
 | One parallel round | FanOut + Handle | [Group chat](examples/group-chat/README.md) |
 | Long-running service, multiple plans | Open / Bind / Start / Close | [Payment](examples/payment/README.md) |
-| Stateless computation | matching, retrieval, rank | [Voice matching](examples/voice-matching/README.md) |
+| Stateless computation | plugins/matching, plugins/retrieval, src/rank, src/similarity | [Voice matching](examples/voice-matching/README.md) |
 
 Start with the [Application API](docs/APPLICATION.md). Ordinary ordered flows need no manually declared Steps map:
 
@@ -98,7 +98,7 @@ if err != nil { return err }
 top, err := strategy.TopK(ctx, query, 20)
 ```
 
-retrieval.TopKStep adapts a strategy to a typed workflow step using a state-to-query projection and a result mapping. Implement retrieval.ShardedSource with stable cursors and domain-defined filters/scores. Total scan cost still depends on catalog size and shard count. matching composes retrieval and reranking; rank provides reusable Top-K.
+retrieval.TopKStep adapts a strategy to a typed workflow step using a state-to-query projection and a result mapping. Implement retrieval.ShardedSource with stable cursors and domain-defined filters/scores. Total scan cost still depends on catalog size and shard count. matching composes retrieval and reranking; `src/rank` provides reusable Top-K and `src/similarity` provides mathematical scoring primitives.
 
 ## 3. Advanced: native transactions and durable workers
 
@@ -166,6 +166,8 @@ Profiles do not change fencing, retries, leases or ordinary effect atomicity. Ex
 Pass redisqueue.Store{Client: client, Prefix: "people"} as both queue and events store. It persists checkpoints, callbacks, results, leases and failed jobs. Transact stages Enqueue/EmitEvent writes and commits them atomically. Structured Spawn is supported; arbitrary transaction Effects require SQL. Use a dedicated persistent standalone Redis with AOF, durable storage and noeviction. Retention is explicit. Redis Notifier can independently wake SQL workers. See [durable review](examples/durable-review/README.md).
 
 ## 4. Cache
+
+Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Manage` or `engine.WithManaged`.
 
 cache provides typed stale-while-revalidate, request coalescing, batch loading and read-through. The authoritative loader remains explicit. Inject cache.BatchLoader.GetMany; use Ristretto or Redis adapters, or an in-memory fixture.
 
@@ -292,7 +294,7 @@ Observe callbacks must be concurrency-safe and nonblocking. metrics, tracing, di
 
 SQL uses transactional SpawnEffect; Redis uses structured Outcome.Spawn. Parent workers use the base Store and dedicated child kinds use the join-aware ChildStore. A waiting parent does not occupy a worker. WaitAll requires all terminal children; WaitAny, WaitFirstSuccess and WaitQuorum expose frozen decisions through Decision. Results still requires all terminal receipts. Timeouts do not automatically cancel remote work. ReleaseGroup requires a completed parent and terminal direct children.
 
-Search composes Generate, Update and Stop with a child plan, using a durable Next between rounds. MaxRounds, MaxPerRound and MaxCandidates bound issued evaluations. Callbacks must tolerate replay. Use Budget for cumulative usage, Executor for provider-owned idempotent execution, and Artifact for verified evidence references. See [search](src/search/README.md), [budget](src/budget/README.md), [executor](src/executor/README.md) and [scientific discovery](examples/scientific-discovery/README.md).
+Search composes Generate, Update and Stop with a child plan, using a durable Next between rounds. MaxRounds, MaxPerRound and MaxCandidates bound issued evaluations. Callbacks must tolerate replay. Use Budget for cumulative usage, Executor for provider-owned idempotent execution, and Artifact for verified evidence references. See [search](src/search/README.md), [budget](src/budget/README.md), [executor](plugins/executor/README.md) and [scientific discovery](examples/scientific-discovery/README.md).
 
 ## 9. Persistence and tuning
 

@@ -22,7 +22,7 @@
 
 ```mermaid
 flowchart TD
-  A["应用策略"] --> B["search · matching · retrieval · rank"]
+  A["应用策略"] --> B["search · matching · retrieval"]
   A --> C["workflow"]
   B --> C --> D["worker · recovery"]
   B --> H["orchestration"]
@@ -116,3 +116,5 @@ go test -race ./...
 ## 开源协议
 
 本项目采用 [Apache License 2.0](LICENSE) 开源协议。项目归属声明见 [NOTICE](NOTICE)。第三方组件仍适用各自的许可协议。
+
+可选缓存插件见 [plugins/cache](plugins/cache/README.md)，核心执行层不依赖插件。

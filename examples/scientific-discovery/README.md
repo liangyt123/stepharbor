@@ -69,7 +69,7 @@ Set group.Policy to orchestration.WaitAny (first terminal result), WaitFirstSucc
 
 ## Remote executor and immutable artifacts
 
-Run `go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery`. This separate scenario uses a loopback HTTP execution service, SQLite execution ledger and local artifact storage. It submits 20 (200 in load mode) experiments with duplicate requests, recreates service/client, verifies artifacts and selects the correct optimum. The separate multi-round scenario below integrates the same executor contract with the durable parent/child workflow. See [executor contract](../../src/executor/README.md) for the adapter contract and limitations.
+Run `go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery`. This separate scenario uses a loopback HTTP execution service, SQLite execution ledger and local artifact storage. It submits 20 (200 in load mode) experiments with duplicate requests, recreates service/client, verifies artifacts and selects the correct optimum. The separate multi-round scenario below integrates the same executor contract with the durable parent/child workflow. See [executor contract](../../plugins/executor/README.md) for the adapter contract and limitations.
 
 ## SQL child completion batching
 

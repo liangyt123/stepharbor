@@ -29,7 +29,7 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 | 递归任务树 | RunTree | [深度研究](examples/deep-research/README.zh-CN.md) |
 | 一轮并行分发 | FanOut + Handle | [群聊](examples/group-chat/README.zh-CN.md) |
 | 长期服务及多个工作流 | Open / Bind / Start / Close | [支付](examples/payment/README.zh-CN.md) |
-| 无状态计算 | matching、retrieval、rank | [语音匹配](examples/voice-matching/README.zh-CN.md) |
+| 无状态计算 | plugins/matching、plugins/retrieval、src/rank、src/similarity | [语音匹配](examples/voice-matching/README.zh-CN.md) |
 
 先阅读 [Application API](docs/APPLICATION.zh-CN.md)。普通顺序流程不需要自己构建 Steps map：
 
@@ -190,7 +190,9 @@ SQLite 和 Redis 的运行步骤见 [持久化审批](examples/durable-review/RE
 
 ## 4. 缓存
 
-`cache` 提供 typed SWR、请求合并、批量回源和 read-through 策略；存储由注入的回调或 `cache/ristretto` 提供。Redis read-through 在 `cache/redis`，可以关闭缓存而保留权威数据源读取。SWR 后台刷新需要随服务生命周期调用 `Run(ctx)`。
+缓存已整体迁入 [`plugins/cache`](plugins/cache/README.md)。向量缓存可直接使用 `stepharbor/plugins/cache/vectors`，通过 `App.Manage` 或 `engine.WithManaged` 管理生命周期。
+
+`cache` 提供 typed SWR、请求合并、批量回源和 read-through 策略；存储由注入的回调或 `plugins/cache/ristretto` 提供。Redis read-through 在 `plugins/cache/redis`，可以关闭缓存而保留权威数据源读取。SWR 后台刷新需要随服务生命周期调用 `Run(ctx)`。
 
 业务只依赖 `cache.BatchLoader[Scope, Key, Value]` 的 `GetMany`。生产环境可注入 `ristretto.ScopedLoader`，测试或 mock 环境可注入普通 map 实现；回源始终是显式传入的 `load(ctx, scope, keys)` 回调。
 
@@ -327,7 +329,7 @@ worker, err := plan.NewWorker(store, store, worker.Config{
 - `resource`：按预计内存用量为任务分配预算。
 - `recovery`：定义重试与退避，查询和重放失败任务。
 - `cache`：typed SWR、请求合并、read-through 和 Redis/Ristretto 适配器。
-- `matching`、`retrieval`、`rank`：分别负责编排检索与重排、分页扫描与粗筛、通用 Top-K。
+- `plugins/matching`、`plugins/retrieval`：编排检索与重排、分页扫描与粗筛。核心层 `src/rank`、`src/similarity` 提供通用 Top-K、向量与集合评分。
 - `codec`：类型化状态、结果、向量与版本化记录编码。
 - `orchestration`：动态 Spawn/Join、提前决策、直接取消与显式 Group 回收。
 - `search`：基于同一 Workflow 的泛型 Generate/Update/Stop。
@@ -392,7 +394,7 @@ Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取�
 
 SQL 使用事务 SpawnEffect，Redis 使用结构化 Outcome.Spawn。父 Worker 使用基础 Store，子任务 Kind 使用感知汇聚的 ChildStore。父任务持久等待时不占用 Worker。WaitAll 等待全部终态；WaitAny、WaitFirstSuccess、WaitQuorum 通过 Decision 读取冻结快照，Results 仍要求全部终态。超时不自动取消直接子任务，更不保证远端执行终止。显式 ReleaseGroup 要求父任务完成且直接子任务全部终态。
 
-Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持久 Next 切换代次，使用 MaxRounds、MaxPerRound 与 MaxCandidates 限制派发量。回调可重放，不执行非幂等副作用。累计费用与实验预算使用 Budget；Executor 需要提供幂等执行服务，Artifact 保存可校验的证据引用。参见[搜索](src/search/README.zh-CN.md)、[预算](src/budget/README.zh-CN.md)、[外部执行](src/executor/README.zh-CN.md)与[科研示例](examples/scientific-discovery/README.zh-CN.md)。
+Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持久 Next 切换代次，使用 MaxRounds、MaxPerRound 与 MaxCandidates 限制派发量。回调可重放，不执行非幂等副作用。累计费用与实验预算使用 Budget；Executor 需要提供幂等执行服务，Artifact 保存可校验的证据引用。参见[搜索](src/search/README.zh-CN.md)、[预算](src/budget/README.zh-CN.md)、[外部执行](plugins/executor/README.zh-CN.md)与[科研示例](examples/scientific-discovery/README.zh-CN.md)。
 
 ## 扩展开发与运行边界
 

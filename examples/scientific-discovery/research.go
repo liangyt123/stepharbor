@@ -2,16 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"time"
 
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
+	"stepharbor/plugins/executor"
 	"stepharbor/src/budget"
-	"stepharbor/src/executor"
 	"stepharbor/src/rank"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
@@ -105,7 +103,7 @@ func researchChild(ledger budget.Store, exec executor.Executor, blobs artifact.S
 		Name: "research-evaluation", Version: "1", Start: "execute", Result: func(s hypothesis) evidence { return s.Output },
 		Steps: map[string]workflow.Step[hypothesis]{"execute": {Run: func(ctx context.Context, info workflow.StepContext, s hypothesis) (workflow.Outcome[hypothesis], error) {
 			var zero workflow.Outcome[hypothesis]
-			id := fmt.Sprintf("%x", sha256.Sum256([]byte(info.JobID)))
+			id := executor.ExecutionID(info.JobID)
 			units := budget.Units{Experiments: 1}
 			reservation, err := ledger.Reserve(ctx, s.Ledger, id, units)
 			if err != nil {
@@ -123,6 +121,9 @@ func researchChild(ledger budget.Store, exec executor.Executor, blobs artifact.S
 			if err != nil {
 				return zero, err
 			} // Unknown execution: retain held units.
+			if err := status.Validate(id); err != nil {
+				return zero, err
+			}
 			if !status.State.Terminal() {
 				return zero, errors.New("fixture execution is not terminal")
 			}
@@ -133,13 +134,7 @@ func researchChild(ledger budget.Store, exec executor.Executor, blobs artifact.S
 			if status.State != executor.Succeeded || len(status.Output) != 1 {
 				return zero, fmt.Errorf("experiment %s", status.State)
 			}
-			reader, err := blobs.Open(ctx, status.Output[0])
-			if err != nil {
-				return zero, err
-			}
-			var report experimentReport
-			err = json.NewDecoder(reader).Decode(&report)
-			reader.Close()
+			report, err := artifact.ReadJSON[experimentReport](ctx, blobs, status.Output[0], 1<<20)
 			if err != nil {
 				return zero, err
 			}

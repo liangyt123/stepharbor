@@ -77,46 +77,7 @@ func (o *Operation[Q, R]) Start(ctx context.Context) error {
 		return nil
 	}
 	p, err := batch.OpenProcessor(ctx, *o.cfg.Batch, func(batchCtx context.Context, items []Q) batch.Outcome[R] {
-		started := time.Now()
-		callCtx, cancel := o.callContext(batchCtx)
-		defer cancel()
-		callCtx, endSpan := tracing.Start(callCtx, o.cfg.Tracer, "operation/"+o.cfg.Name)
-		release, err := o.acquireMemory(callCtx, items)
-		if err != nil {
-			endSpan(err)
-			results := make([]batch.Result[R], len(items))
-			for i := range results {
-				results[i].Err = err
-			}
-			if o.cfg.Observe != nil {
-				elapsed := time.Since(started)
-				for range results {
-					o.cfg.Observe(Observation{Name: o.cfg.Name, Duration: elapsed, Err: err})
-				}
-			}
-			return batch.Outcome[R]{Results: results}
-		}
-		defer release()
-		var results []batch.Result[R]
-		err = o.runResource(callCtx, func(resourceCtx context.Context) error {
-			results = o.cfg.HandleMany(resourceCtx, items)
-			return nil
-		})
-		spanErr := err
-		if err != nil {
-			results = make([]batch.Result[R], len(items))
-			for i := range results {
-				results[i].Err = err
-			}
-		}
-		endSpan(spanErr)
-		if o.cfg.Observe != nil {
-			elapsed := time.Since(started)
-			for _, result := range results {
-				o.cfg.Observe(Observation{Name: o.cfg.Name, Duration: elapsed, Err: result.Err})
-			}
-		}
-		return batch.Outcome[R]{Results: results}
+		return o.executeBatch(batchCtx, items)
 	})
 	if err != nil {
 		o.started = false
@@ -127,58 +88,80 @@ func (o *Operation[Q, R]) Start(ctx context.Context) error {
 }
 
 func (o *Operation[Q, R]) Execute(ctx context.Context, input Q) (R, error) {
+	return o.submit(ctx, input, false)
+}
+
+func (o *Operation[Q, R]) TryExecute(ctx context.Context, input Q) (R, error) {
+	return o.submit(ctx, input, true)
+}
+
+func (o *Operation[Q, R]) submit(ctx context.Context, input Q, nonblocking bool) (R, error) {
+	var zero R
 	if ctx == nil {
-		var zero R
 		return zero, errors.New("operation: context is required")
 	}
 	if err := o.state(); err != nil {
-		var zero R
 		return zero, err
 	}
 	if o.processor != nil {
+		if nonblocking {
+			return o.processor.TrySubmit(ctx, input)
+		}
 		return o.processor.Submit(ctx, input)
 	}
 	return o.execute(ctx, input)
 }
 
-func (o *Operation[Q, R]) TryExecute(ctx context.Context, input Q) (R, error) {
-	if ctx == nil {
-		var zero R
-		return zero, errors.New("operation: context is required")
+func (o *Operation[Q, R]) executeBatch(ctx context.Context, items []Q) batch.Outcome[R] {
+	started := time.Now()
+	var results []batch.Result[R]
+	err := o.invoke(ctx, items, func(callCtx context.Context) error {
+		results = o.cfg.HandleMany(callCtx, items)
+		return nil
+	})
+	if err != nil {
+		results = make([]batch.Result[R], len(items))
+		for i := range results {
+			results[i].Err = err
+		}
 	}
-	if err := o.state(); err != nil {
-		var zero R
-		return zero, err
+	if o.cfg.Observe != nil {
+		elapsed := time.Since(started)
+		for _, result := range results {
+			o.cfg.Observe(Observation{Name: o.cfg.Name, Duration: elapsed, Err: result.Err})
+		}
 	}
-	if o.processor != nil {
-		return o.processor.TrySubmit(ctx, input)
-	}
-	return o.execute(ctx, input)
+	return batch.Outcome[R]{Results: results}
 }
 
 func (o *Operation[Q, R]) execute(ctx context.Context, input Q) (R, error) {
 	started := time.Now()
-	callCtx, cancel := o.callContext(ctx)
-	defer cancel()
-	callCtx, endSpan := tracing.Start(callCtx, o.cfg.Tracer, "operation/"+o.cfg.Name)
-	release, err := o.acquireMemory(callCtx, []Q{input})
-	if err != nil {
-		endSpan(err)
-		var zero R
-		return zero, err
-	}
-	defer release()
 	var result R
-	err = o.runResource(callCtx, func(resourceCtx context.Context) error {
+	err := o.invoke(ctx, []Q{input}, func(callCtx context.Context) error {
 		var runErr error
-		result, runErr = o.cfg.Handle(resourceCtx, input)
+		result, runErr = o.cfg.Handle(callCtx, input)
 		return runErr
 	})
-	endSpan(err)
 	if o.cfg.Observe != nil {
 		o.cfg.Observe(Observation{Name: o.cfg.Name, Duration: time.Since(started), Err: err})
 	}
 	return result, err
+}
+
+// invoke owns common timeout, tracing, memory admission and resource policy.
+func (o *Operation[Q, R]) invoke(ctx context.Context, inputs []Q, run func(context.Context) error) error {
+	callCtx, cancel := o.callContext(ctx)
+	defer cancel()
+	callCtx, endSpan := tracing.Start(callCtx, o.cfg.Tracer, "operation/"+o.cfg.Name)
+	release, err := o.acquireMemory(callCtx, inputs)
+	if err != nil {
+		endSpan(err)
+		return err
+	}
+	defer release()
+	err = o.runResource(callCtx, run)
+	endSpan(err)
+	return err
 }
 
 func (o *Operation[Q, R]) runResource(ctx context.Context, run func(context.Context) error) error {

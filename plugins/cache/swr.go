@@ -7,6 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"stepharbor/src/batch"
+	"stepharbor/src/operation"
 )
 
 type State uint8
@@ -66,6 +69,9 @@ type Options[K comparable, V any] struct {
 	// RefreshGroup keeps keys from different logical loaders in separate batches.
 	// Empty groups are treated as one shared batch.
 	RefreshGroup func(K) string
+	// LoadResource optionally shares resource admission across foreground
+	// misses and background refreshes. Fresh hits never acquire permits.
+	LoadResource operation.ResourcePolicy
 	Lookup       func(K) (Entry[V], bool)
 	Load         func(context.Context, []K) (map[K]V, error)
 	Store        func([]K, map[K]V, time.Time)
@@ -76,15 +82,18 @@ type Options[K comparable, V any] struct {
 // and batches hard misses. Storage eviction and value ownership remain
 // explicit caller policies. Values should be treated as immutable.
 type SWR[K comparable, V any] struct {
-	options Options[K, V]
-	flights Group[K, V]
-	refresh chan refreshTask[K, V]
-	mu      sync.Mutex
-	stopped bool
-	runOnce sync.Once
-	workers sync.WaitGroup
-	counts  [6]atomic.Int64
-	loads   atomic.Int64
+	options       Options[K, V]
+	loader        *operation.Operation[[]K, map[K]V]
+	refreshLoader *operation.Operation[[]K, map[K]V]
+	flights       Group[K, V]
+	refresh       chan refreshTask[K, V]
+	mu            sync.Mutex
+	stopped       bool
+	started       bool
+	cancel        context.CancelFunc
+	done          chan struct{}
+	counts        [6]atomic.Int64
+	loads         atomic.Int64
 }
 
 type refreshTask[K comparable, V any] struct {
@@ -116,7 +125,32 @@ func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
 	if options.RefreshRate < 0 || options.RefreshRate > 1 {
 		panic("cache: invalid SWR refresh rate")
 	}
-	return &SWR[K, V]{options: options, refresh: make(chan refreshTask[K, V], options.RefreshBuffer)}
+	loader, err := operation.New(operation.Config[[]K, map[K]V]{
+		Name: "cache-load", Resource: options.LoadResource, Handle: options.Load,
+	})
+	if err != nil {
+		panic(err)
+	}
+	refreshLoader, err := operation.New(operation.Config[[]K, map[K]V]{
+		Name: "cache-refresh", Timeout: options.RefreshTimeout,
+		Resource: options.LoadResource, Handle: options.Load,
+	})
+	if err != nil {
+		panic(err)
+	}
+	// Direct operations allocate no background workers. Foreground loads
+	// remain available before Run and after the refresh service stops.
+	if err := loader.Start(context.Background()); err != nil {
+		panic(err)
+	}
+	if err := refreshLoader.Start(context.Background()); err != nil {
+		panic(err)
+	}
+	return &SWR[K, V]{
+		options: options, loader: loader, refreshLoader: refreshLoader,
+		refresh: make(chan refreshTask[K, V], options.RefreshBuffer),
+		done:    make(chan struct{}),
+	}
 }
 
 func (c *SWR[K, V]) observe(event Event) {
@@ -211,7 +245,7 @@ func (c *SWR[K, V]) Fetch(ctx context.Context, keys []K, consume func(K, V)) err
 	}
 	// Complete owned loads before waiting on other flights. Overlapping
 	// batches cannot create a circular wait.
-	c.fill(ctx, leaders)
+	c.fill(ctx, leaders, c.loader.Execute)
 	for _, f := range waiting {
 		value, err := f.Wait(ctx)
 		if err != nil {
@@ -254,7 +288,7 @@ func (c *SWR[K, V]) offer(flights []*Flight[K, V]) {
 	}
 }
 
-func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V]) {
+func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V], load func(context.Context, []K) (map[K]V, error)) {
 	if len(flights) == 0 {
 		return
 	}
@@ -263,7 +297,7 @@ func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V]) {
 		keys[i] = f.Key()
 	}
 	c.loads.Add(1)
-	data, err := c.options.Load(ctx, keys)
+	data, err := load(ctx, keys)
 	if err == nil {
 		for _, key := range keys {
 			if _, ok := data[key]; !ok {
@@ -283,25 +317,78 @@ func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V]) {
 	}
 }
 
-// Run owns the bounded background refresh queue. Call once with the
-// service context. Cancellation releases queued flights and stops future
-// refresh admission. Callers may still perform synchronous hard loads.
+// Start starts the single-use background refresh service. Foreground loads
+// remain independent of its lifetime.
+func (c *SWR[K, V]) Start(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("cache: refresh context is required")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.started || c.stopped {
+		return errors.New("cache: refresh service already started or stopped")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	c.started = true
+	c.cancel = cancel
+	go c.runRefresh(runCtx)
+	return nil
+}
+
+// Run adapts the managed service to context-driven callers.
 func (c *SWR[K, V]) Run(ctx context.Context) {
-	c.runOnce.Do(func() {
-		for i := 0; i < c.options.RefreshWorkers; i++ {
-			c.workers.Add(1)
-			go c.refreshWorker(ctx)
-		}
-	})
+	if err := c.Start(ctx); err != nil {
+		return
+	}
+	<-c.done
+}
+
+// Close stops refresh admission, cancels and joins refresh workers and
+// releases queued flights. It does not disable synchronous cache loads.
+func (c *SWR[K, V]) Close() {
+	c.mu.Lock()
+	c.stopped = true
+	cancel := c.cancel
+	started := c.started
+	if !started {
+		c.started = true
+	}
+	c.mu.Unlock()
+	if !started {
+		c.drainRefresh(context.Canceled)
+		close(c.done)
+	} else if cancel != nil {
+		cancel()
+	}
+	<-c.done
+}
+
+func (c *SWR[K, V]) runRefresh(ctx context.Context) {
+	var workers sync.WaitGroup
+	for i := 0; i < c.options.RefreshWorkers; i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			c.refreshWorker(ctx)
+		}()
+	}
 	<-ctx.Done()
 	c.mu.Lock()
 	c.stopped = true
 	c.mu.Unlock()
-	c.workers.Wait()
+	workers.Wait()
+	c.drainRefresh(ctx.Err())
+	close(c.done)
+}
+
+func (c *SWR[K, V]) drainRefresh(err error) {
 	for {
 		select {
 		case task := <-c.refresh:
-			c.reject([]*Flight[K, V]{task.flight}, ctx.Err())
+			c.reject([]*Flight[K, V]{task.flight}, err)
 		default:
 			return
 		}
@@ -309,47 +396,23 @@ func (c *SWR[K, V]) Run(ctx context.Context) {
 }
 
 func (c *SWR[K, V]) refreshWorker(ctx context.Context) {
-	defer c.workers.Done()
-	var pending *refreshTask[K, V]
-	for {
-		var first refreshTask[K, V]
-		if pending != nil {
-			first = *pending
-			pending = nil
-		} else {
-			select {
-			case <-ctx.Done():
-				return
-			case first = <-c.refresh:
-			}
+	batch.RunGrouped(ctx, c.refresh, batch.Options{
+		MaxSize: c.options.RefreshBatchSize,
+		MaxWait: c.options.RefreshBatchWait,
+	}, func(a, b refreshTask[K, V]) bool {
+		return a.group == b.group
+	}, func(tasks []refreshTask[K, V]) {
+		flights := make([]*Flight[K, V], len(tasks))
+		for i, task := range tasks {
+			flights[i] = task.flight
 		}
-		batch := []*Flight[K, V]{first.flight}
-		timer := time.NewTimer(c.options.RefreshBatchWait)
-	collect:
-		for len(batch) < c.options.RefreshBatchSize {
-			select {
-			case <-ctx.Done():
-				break collect
-			case task := <-c.refresh:
-				if task.group != first.group {
-					pending = &task
-					break collect
-				}
-				batch = append(batch, task.flight)
-			case <-timer.C:
-				break collect
-			}
+		c.fill(ctx, flights, c.refreshLoader.Execute)
+	}, func(tasks []refreshTask[K, V]) {
+		var zero V
+		for _, task := range tasks {
+			c.flights.Complete(task.flight, zero, ctx.Err())
 		}
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-		op, cancel := context.WithTimeout(ctx, c.options.RefreshTimeout)
-		c.fill(op, batch)
-		cancel()
-	}
+	})
 }
 
 // SWRStats is a read-only snapshot of the cache's execution counters.

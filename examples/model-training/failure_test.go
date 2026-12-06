@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/executor"
+	"stepharbor/plugins/executor"
 	"stepharbor/src/workflow"
 )
 

@@ -7,7 +7,8 @@ import (
 	"io"
 	"time"
 
-	"stepharbor/src/cache"
+	"stepharbor/plugins/cache"
+	"stepharbor/src/operation"
 )
 
 // ScopedKey is kept as an alias for the Ristretto loader's public API.
@@ -21,6 +22,7 @@ type loaderConfig struct {
 	batchWait   time.Duration
 	refreshRate float64
 	missingZero bool
+	resource    operation.ResourcePolicy
 }
 
 type LoaderOption func(*loaderConfig)
@@ -35,6 +37,11 @@ func WithRefreshScheduling(workers, batchSize int, batchWait time.Duration, rate
 	return func(c *loaderConfig) {
 		c.workers, c.batchSize, c.batchWait, c.refreshRate = workers, batchSize, batchWait, rate
 	}
+}
+
+// WithLoadResource shares resource admission for cache misses and refreshes.
+func WithLoadResource(policy operation.ResourcePolicy) LoaderOption {
+	return func(c *loaderConfig) { c.resource = policy }
 }
 
 // WithMissingZero treats omitted keys from a successful load as negative
@@ -75,6 +82,7 @@ func NewScopedLoader[S, K comparable, V any](
 		RefreshBatchSize: opt.batchSize,
 		RefreshBatchWait: opt.batchWait,
 		RefreshRate:      opt.refreshRate,
+		LoadResource:     opt.resource,
 		Lookup:           backend.Lookup,
 		Store:            backend.Store,
 		Load: func(ctx context.Context, keys []ScopedKey[S, K]) (map[ScopedKey[S, K]]V, error) {
@@ -124,8 +132,16 @@ func (c *ScopedLoader[S, K, V]) Get(ctx context.Context, scope S, id K) (V, erro
 
 func (c *ScopedLoader[S, K, V]) MaxCost() int64 { return c.backend.MaxCost() }
 
-func (c *ScopedLoader[S, K, V]) Run(ctx context.Context) { c.swr.Run(ctx) }
-func (c *ScopedLoader[S, K, V]) Close()                  { c.backend.Close() }
+// Start implements lifecycle.Managed and starts background refresh.
+func (c *ScopedLoader[S, K, V]) Start(ctx context.Context) error { return c.swr.Start(ctx) }
+func (c *ScopedLoader[S, K, V]) Run(ctx context.Context)         { c.swr.Run(ctx) }
+
+// Close joins refresh workers before closing the backing store. Callers
+// must stop foreground cache users before closing the loader.
+func (c *ScopedLoader[S, K, V]) Close() {
+	c.swr.Close()
+	c.backend.Close()
+}
 
 type LoaderStats struct {
 	cache.SWRStats

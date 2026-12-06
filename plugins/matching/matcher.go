@@ -116,14 +116,11 @@ func (m Matcher[F, C, R]) Match(ctx context.Context, features F) ([]R, error) {
 // Intermediate candidates remain local to the call; only apply's state is
 // persisted after the step completes.
 func WorkflowStep[S, F, C, R any](next []string, matcher Matcher[F, C, R], features func(S) F, apply func(S, []R) S) workflow.Step[S] {
-	return workflow.Step[S]{Next: append([]string(nil), next...), Run: func(ctx context.Context, _ workflow.StepContext, state S) (workflow.Outcome[S], error) {
-		if features == nil || apply == nil {
-			return workflow.Outcome[S]{}, errors.New("matching: workflow feature projection and state update are required")
+	var update func(S, []R) (workflow.Outcome[S], error)
+	if apply != nil {
+		update = func(state S, results []R) (workflow.Outcome[S], error) {
+			return workflow.Continue(apply(state, results)), nil
 		}
-		results, err := matcher.Match(ctx, features(state))
-		if err != nil {
-			return workflow.Outcome[S]{}, err
-		}
-		return workflow.Continue(apply(state, results)), nil
-	}}
+	}
+	return workflow.CallStep(next, matcher.Match, features, update, errors.New("matching: workflow feature projection and state update are required"))
 }

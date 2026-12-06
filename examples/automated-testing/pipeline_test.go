@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"stepharbor/examples/internal/exampletest"
-	"stepharbor/src/artifact"
-	"stepharbor/src/executor"
+	"stepharbor/plugins/artifact"
+	"stepharbor/plugins/executor"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )

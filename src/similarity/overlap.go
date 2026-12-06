@@ -1,4 +1,4 @@
-package matching
+package similarity
 
 import "stepharbor/src/rank"
 

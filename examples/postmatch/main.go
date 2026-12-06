@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	cacheplugin "stepharbor/plugins/cache/vectors"
 	"stepharbor/src/engine"
 	"stepharbor/src/httpkit"
 	"stepharbor/src/lifecycle"
@@ -115,8 +116,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Cache versioned memory vectors using the reusable cache plugin.
+	memoryCache, err := cacheplugin.VersionedVectors(engineApp.Resources(), 32<<20, sqlMemoryLoader{db: db}.GetMany)
+	if err != nil {
+		return err
+	}
+	defer memoryCache.Close()
 	// Compose domain retrieval, memory loading, model operations and moderation.
-	plan, err := buildWorkflow(sqlPeopleSource{db: db}, sqlMemoryLoader{db: db}, reviewStarter(reviewClient, callbackURL, callbackToken), envInt("MEMORY_VERSION", 1), understandOp, decideOp)
+	plan, err := buildWorkflow(sqlPeopleSource{db: db}, memoryCache, reviewStarter(reviewClient, callbackURL, callbackToken), envInt("MEMORY_VERSION", 1), understandOp, decideOp)
 	if err != nil {
 		return err
 	}
@@ -124,6 +131,7 @@ func run() error {
 	router := newRouter(db, store, plan, engineApp, stageMetrics)
 	// Register managed operations, durable workers and the HTTP service together.
 	if err := engineApp.Use(
+		engine.WithManaged("memory-cache", memoryCache),
 		engine.WithManaged("understanding", understandOp),
 		engine.WithManaged("persona-decision", decideOp),
 		engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{

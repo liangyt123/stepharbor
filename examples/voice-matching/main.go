@@ -8,7 +8,7 @@ import (
 	"log"
 	"slices"
 
-	"stepharbor/src/matching"
+	"stepharbor/plugins/matching"
 	"stepharbor/src/rank"
 )
 

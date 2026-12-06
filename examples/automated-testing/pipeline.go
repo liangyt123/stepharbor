@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"time"
 
-	"stepharbor/src/artifact"
-	"stepharbor/src/executor"
+	"stepharbor/plugins/artifact"
+	"stepharbor/plugins/executor"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
@@ -220,7 +217,7 @@ func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan
 	}
 	run := func(ctx context.Context, info workflow.StepContext, m MatrixCase) (workflow.Outcome[MatrixCase], error) {
 		var zero workflow.Outcome[MatrixCase]
-		id := fmt.Sprintf("%x", sha256.Sum256([]byte(info.JobID)))
+		id := executor.ExecutionID(info.JobID)
 		key := workflow.CallbackKey(info.JobID, "run", info.Generation, info.ReplayCount)
 		result := MatrixResult{Stage: m.Stage, Environment: m.Environment, CaseID: m.Case.ID, Attempt: m.Attempt, ExecutionID: id}
 		finish := func(status Outcome, detail string) (workflow.Outcome[MatrixCase], error) {
@@ -269,17 +266,11 @@ func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan
 			return finish(Unresolved, "runner did not produce a confirmed test report")
 		}
 		ref := status.Output[0]
-		reader, err := blobs.Open(ctx, ref)
+		evidence, err := artifact.ReadJSON[Evidence](ctx, blobs, ref, 16384)
 		if err != nil {
 			return zero, err
 		}
-		defer reader.Close()
-		raw, err := io.ReadAll(io.LimitReader(reader, 16385))
-		if err != nil {
-			return zero, err
-		}
-		var evidence Evidence
-		if len(raw) > 16384 || json.Unmarshal(raw, &evidence) != nil || evidence.ExecutionID != id || len(evidence.Detail) > 4096 {
+		if evidence.ExecutionID != id || len(evidence.Detail) > 4096 {
 			return zero, errors.New("autotest: invalid runner evidence")
 		}
 		switch evidence.Outcome {

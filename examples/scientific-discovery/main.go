@@ -11,9 +11,9 @@ import (
 
 	"stepharbor"
 	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
+	"stepharbor/plugins/executor"
 	"stepharbor/src/budget"
-	"stepharbor/src/executor"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/search"
 )

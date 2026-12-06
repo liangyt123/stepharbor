@@ -34,10 +34,42 @@ jobs:
             gofmt -d .
             exit 1
           fi
+      - name: Plugin dependency boundary
+        run: |
+          if git grep -n 'stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**'; then
+            echo "Core must not import plugins"
+            exit 1
+          fi
+          if git grep -n 'stepharbor/plugins/rank' -- '*.go'; then
+            echo "Rank belongs to the core"
+            exit 1
+          fi
+          if git grep -nE 'stepharbor/src/(cache|matching|retrieval|executor|artifact)(/|")' -- '*.go'; then
+            echo "Obsolete plugin import"
+            exit 1
+          fi
       - name: Vet
         run: go vet ./...
       - name: Fast unit tests (no external services)
         run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+
+  cache-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Cache and shared execution race checks
+        run: go test -race -count=1 -timeout=2m ./src/batch ./src/operation ./src/rank ./src/similarity ./plugins/...
+      - name: Cache benchmark
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -run '^$' -bench . -benchmem -benchtime=100ms ./plugins/cache/... ./src/batch ./src/rank | tee cache-benchmark.txt
+          cat cache-benchmark.txt >> "$GITHUB_STEP_SUMMARY"
 
   demos:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')

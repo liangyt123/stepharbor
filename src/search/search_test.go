@@ -54,6 +54,9 @@ func TestParameterSearch(t *testing.T) {
 			return all[:min(limit, len(all))], nil
 		},
 		Update: func(_ context.Context, s tuning, rows []search.Evaluation[parameter, objective]) (tuning, error) {
+			if len(rows) == 0 {
+				return s, errors.New("no evaluations")
+			}
 			best := rank.TopK(rows, 1, func(a, b search.Evaluation[parameter, objective]) bool { return a.Value.Cost < b.Value.Cost })[0]
 			if best.Failed || best.Cancelled {
 				return s, errors.New("evaluation failed")

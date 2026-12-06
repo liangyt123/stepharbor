@@ -5,11 +5,13 @@ package executor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"regexp"
 	"time"
 
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
 )
 
 var (
@@ -33,6 +35,13 @@ func (s State) Terminal() bool { return s == Succeeded || s == Failed || s == Ca
 var idPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
 
 func ValidID(id string) bool { return idPattern.MatchString(id) }
+
+// ExecutionID derives a stable remote identity from a caller-owned logical key.
+// Use the same key on retries; distinct logical attempts must use distinct keys.
+func ExecutionID(key string) string {
+	digest := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(digest[:])
+}
 
 // Spec.Kind selects a trusted service-defined operation, not a shell command.
 // Deadline is absolute and must be stable across retries. Input holds

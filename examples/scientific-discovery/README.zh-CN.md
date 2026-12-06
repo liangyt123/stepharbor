@@ -64,7 +64,7 @@ go test -v -run TestScientificMultiroundScenario ./examples/scientific-discovery
 go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery
 ```
 
-详细契约见[外部执行](../../src/executor/README.zh-CN.md)、[累计预算](../../src/budget/README.zh-CN.md)与[迭代搜索](../../src/search/README.zh-CN.md)。
+详细契约见[外部执行](../../plugins/executor/README.zh-CN.md)、[累计预算](../../src/budget/README.zh-CN.md)与[迭代搜索](../../src/search/README.zh-CN.md)。
 
 ## 统一搜索路径
 

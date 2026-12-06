@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/matching"
+	"stepharbor/plugins/matching"
+	"stepharbor/plugins/retrieval"
 	"stepharbor/src/rank"
-	"stepharbor/src/retrieval"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
