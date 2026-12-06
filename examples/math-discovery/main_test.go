@@ -3,6 +3,10 @@ package main
 import (
  "context"
  "testing"
+ "path/filepath"
+ "time"
+
+ "stepharbor"
 )
 
 func TestVerify(t *testing.T) {
@@ -41,4 +45,15 @@ func TestPlanBounds(t *testing.T) {
   if _,err:=buildPlan(n,"fixture",true,true);err==nil {t.Fatalf("accepted invalid round count %d",n)}
  }
  if _,err:=buildPlan(3,"fixture",true,true);err!=nil {t.Fatal(err)}
+}
+
+func TestOfflineWorkflow(t *testing.T) {
+ ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
+ defer cancel()
+ plan,err:=buildPlan(3,"fixture",true,true)
+ if err!=nil {t.Fatal(err)}
+ result,err:=stepharbor.RunFlow(ctx,stepharbor.Config{Storage:stepharbor.SQLite(filepath.Join(t.TempDir(),"experiment.db")),Workers:1},plan,"offline-integration",State{})
+ if err!=nil {t.Fatal(err)}
+ if result.Round!=3 || len(result.History)!=3 || len(result.Seen)!=4 {t.Fatalf("unexpected result: %+v",result)}
+ if result.History[0].Accepted!=1 || result.History[1].Duplicates!=1 || result.History[2].Rejected!=1 {t.Fatalf("unexpected history: %+v",result.History)}
 }
