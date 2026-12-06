@@ -67,9 +67,9 @@ type Result[Q, R any] struct {
 }
 
 type Limits struct {
-	MaxNodes     int
-	MaxParallel  int
-	WaveTimeout  time.Duration
+	MaxNodes    int
+	MaxParallel int
+	WaveTimeout time.Duration
 }
 
 // Expand may append new nodes after a fully joined wave. It must be
