@@ -28,7 +28,7 @@ type Store interface {
 type Fixture struct {
 	Base  Store
 	Child queue.Store
-	Join  search.JoinBackend
+	Join  orchestration.JoinReader
 }
 
 func Must(t *testing.T, err error) {
