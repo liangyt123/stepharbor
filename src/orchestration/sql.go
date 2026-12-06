@@ -57,7 +57,7 @@ func NewSQL(base gormqueue.Store, prefix string) (*SQL, error) {
 		return nil, errors.New("orchestration: invalid SQL store or prefix")
 	}
 	groups, children := prefix+"_groups", prefix+"_children"
-	cancellations := prefix+"_cancellations"
+	cancellations := prefix + "_cancellations"
 	// Resolve the same defaults as the base adapter, and validate all names
 	// before constructing any query.
 	names := base.Tables
