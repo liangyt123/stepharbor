@@ -402,3 +402,12 @@ var (
 	_ queue.OutboxStatus      = ChildStore{}
 	_ queue.OutboxStore       = ChildStore{}
 )
+
+// listTreeGroups reads one ordered page of lineage after the parent is fenced.
+func (s *SQL) listTreeGroups(ctx context.Context, parent, after string) ([]treeGroup, error) {
+	var rows []treeGroup
+	err := s.base.DB.WithContext(ctx).Table(s.groups).
+		Select("id", "expected").Where("parent_id = ? AND id > ?", parent, after).
+		Order("id").Limit(treePageSize).Find(&rows).Error
+	return rows, err
+}
