@@ -127,7 +127,7 @@ func evaluate(_ context.Context, s State) (State, error) {
 }
 
 func generate(ctx context.Context, model string, previous State, feedback bool) (State, error) {
-	request := map[string]any{"model": model, "stream": false, "format": "json", "options": map[string]any{"num_ctx": 2048, "num_predict": 1024}, "prompt": "Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
+	request := map[string]any{"model": model, "stream": false, "format": "json", "keep_alive": 0, "options": map[string]any{"num_ctx": 2048, "num_predict": 1024}, "prompt": "Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
 	if previous.ActiveGoal != "" {
 		request["prompt"] = request["prompt"].(string) + "\nResearch target: " + goalDescription(previous.ActiveGoal) + ". Generate comparisons that exercise this target. Do not assert a proof or novelty."
 	}

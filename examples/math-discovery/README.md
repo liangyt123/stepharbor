@@ -156,3 +156,35 @@ go run ./examples/math-discovery -adaptive -jev -decision-model qwen2.5:0.5b -ro
 ```
 
 The 4B checkpoint requires about 8 GB of BF16 weights before runtime overhead; CPU deployment is optional and needs sufficient RAM (upstream suggests about 12 GB free). It does not fit a 6 GB GPU in the documented BF16 mode. Ollama remains the default inference backend; JevAny is a separate optional policy service, not trained specifically on this benchmark. The rule fixture demonstrates convergence, not autonomous mathematical discovery. No framework or general DAG changes are included.
+
+## Consolidated setup and execution
+
+Prerequisites: Go, CGO/C compiler, Python 3, and for online profiles a running local Ollama server and Docker Compose. Configure the Ollama **server** with OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 before launching it on a small GPU. The generator now also requests keep_alive=0 after inference. The scripts never install system packages or silently start a JevAny server.
+
+| Profile | Components |
+| --- | --- |
+| offline | Go fixtures, SQLite, coverage check |
+| online (default) | Ollama generation/ranking/embedding, Qdrant |
+| lean | online + Lean/Mathlib |
+| copilot | online + LeanCopilot |
+| jev | online + separately started JevAny |
+
+Linux / WSL / macOS:
+
+```sh
+sh examples/math-discovery/scripts/setup.sh online
+sh examples/math-discovery/scripts/run.sh online research-001
+# same profile and ID to retry or resume
+sh examples/math-discovery/scripts/run.sh online research-001 --resume
+```
+
+Windows PowerShell:
+
+```powershell
+powershell -File examples/math-discovery/scripts/setup.ps1 -Mode online
+powershell -File examples/math-discovery/scripts/run.ps1 -Mode online -Id research-001
+```
+
+The setup script checks dependencies, pulls required Ollama models, waits for Qdrant readiness, optionally prepares the selected Lean project and runs Go tests. The run script uses a durable SQLite file under `results/`, checks the JSON report independently, then moves it into its final filename. Use a new ID for each experiment. Keep the same profile when resuming. The script uses the coverage benchmark and a maximum of 32 issued children / 10 rounds, not an open-ended search. Native LeanCopilot prerequisites must already be installed; use WSL for easier Linux-native build support.
+
+The Python report checker uses only the standard library. It checks normalized keys, exact polynomial verdicts, coefficient mismatches, counts, branch lineage, goal coverage and proof source hashes. It does not replay Lean or certify novelty. `PriorKnown` and `NewToSnapshot` compare the run's unique verified examples against the retrieved snapshot (at most eight examples), not the entire database or mathematical literature. `ProofCounts` counts reported checker outcomes. Zero missing goals means benchmark coverage, not scientific discovery.
