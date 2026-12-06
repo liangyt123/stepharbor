@@ -36,12 +36,12 @@ jobs:
           fi
       - name: Plugin dependency boundary
         run: |
-          if git grep -n 'stepharbor/plugins/' -- 'src/*.go' 'src/**/*.go' '*.go' ':!plugins/**' ':!examples/**' ':!internal/**'; then
+          if git grep -n 'stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**'; then
             echo "Core must not import plugins"
             exit 1
           fi
-          if git grep -n 'stepharbor/src/cache' -- '*.go'; then
-            echo "Obsolete cache import"
+          if git grep -nE 'stepharbor/src/(cache|matching|retrieval|rank|executor|artifact)(/|")' -- '*.go'; then
+            echo "Obsolete plugin import"
             exit 1
           fi
       - name: Vet

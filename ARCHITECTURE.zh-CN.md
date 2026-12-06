@@ -141,3 +141,5 @@ Fence 不代表外部恰好一次；SQL 分组 Effect 共享回滚；Redis pipel
 ## 插件边界
 
 `plugins/cache` 包含缓存策略、SWR、Ristretto/Redis 适配和向量缓存装配，依赖核心 Batch、Operation、Scheduler 与 Lifecycle；核心不得反向依赖插件。
+
+匹配、召回、排序、外部执行和产物存储也属于可选插件，分别位于 `plugins/matching`、`plugins/retrieval`、`plugins/rank`、`plugins/executor`、`plugins/artifact`。

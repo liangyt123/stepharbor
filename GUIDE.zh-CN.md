@@ -359,7 +359,7 @@ worker, err := plan.NewWorker(store, store, worker.Config{
 ```sh
 go test -shuffle=on -count=5 ./...
 go test -race ./...
-go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
+go test ./plugins/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ```
 
 ## 持久化记录编码
@@ -394,7 +394,7 @@ Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取�
 
 SQL 使用事务 SpawnEffect，Redis 使用结构化 Outcome.Spawn。父 Worker 使用基础 Store，子任务 Kind 使用感知汇聚的 ChildStore。父任务持久等待时不占用 Worker。WaitAll 等待全部终态；WaitAny、WaitFirstSuccess、WaitQuorum 通过 Decision 读取冻结快照，Results 仍要求全部终态。超时不自动取消直接子任务，更不保证远端执行终止。显式 ReleaseGroup 要求父任务完成且直接子任务全部终态。
 
-Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持久 Next 切换代次，使用 MaxRounds、MaxPerRound 与 MaxCandidates 限制派发量。回调可重放，不执行非幂等副作用。累计费用与实验预算使用 Budget；Executor 需要提供幂等执行服务，Artifact 保存可校验的证据引用。参见[搜索](src/search/README.zh-CN.md)、[预算](src/budget/README.zh-CN.md)、[外部执行](src/executor/README.zh-CN.md)与[科研示例](examples/scientific-discovery/README.zh-CN.md)。
+Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持久 Next 切换代次，使用 MaxRounds、MaxPerRound 与 MaxCandidates 限制派发量。回调可重放，不执行非幂等副作用。累计费用与实验预算使用 Budget；Executor 需要提供幂等执行服务，Artifact 保存可校验的证据引用。参见[搜索](src/search/README.zh-CN.md)、[预算](src/budget/README.zh-CN.md)、[外部执行](plugins/executor/README.zh-CN.md)与[科研示例](examples/scientific-discovery/README.zh-CN.md)。
 
 ## 扩展开发与运行边界
 

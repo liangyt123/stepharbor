@@ -141,3 +141,5 @@ See [persistence internals](docs/PERSISTENCE.md) for continuation, fencing, batc
 ## Plugin boundary
 
 `plugins/cache` owns cache policies, SWR, Ristretto/Redis adapters and vector-cache assembly. It depends on core Batch, Operation, Scheduler and Lifecycle; core must not import plugins.
+
+Matching, retrieval, ranking, external execution and artifact storage are optional plugins under `plugins/matching`, `plugins/retrieval`, `plugins/rank`, `plugins/executor`, and `plugins/artifact`.

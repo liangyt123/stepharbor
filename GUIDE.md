@@ -294,7 +294,7 @@ Observe callbacks must be concurrency-safe and nonblocking. metrics, tracing, di
 
 SQL uses transactional SpawnEffect; Redis uses structured Outcome.Spawn. Parent workers use the base Store and dedicated child kinds use the join-aware ChildStore. A waiting parent does not occupy a worker. WaitAll requires all terminal children; WaitAny, WaitFirstSuccess and WaitQuorum expose frozen decisions through Decision. Results still requires all terminal receipts. Timeouts do not automatically cancel remote work. ReleaseGroup requires a completed parent and terminal direct children.
 
-Search composes Generate, Update and Stop with a child plan, using a durable Next between rounds. MaxRounds, MaxPerRound and MaxCandidates bound issued evaluations. Callbacks must tolerate replay. Use Budget for cumulative usage, Executor for provider-owned idempotent execution, and Artifact for verified evidence references. See [search](src/search/README.md), [budget](src/budget/README.md), [executor](src/executor/README.md) and [scientific discovery](examples/scientific-discovery/README.md).
+Search composes Generate, Update and Stop with a child plan, using a durable Next between rounds. MaxRounds, MaxPerRound and MaxCandidates bound issued evaluations. Callbacks must tolerate replay. Use Budget for cumulative usage, Executor for provider-owned idempotent execution, and Artifact for verified evidence references. See [search](src/search/README.md), [budget](src/budget/README.md), [executor](plugins/executor/README.md) and [scientific discovery](examples/scientific-discovery/README.md).
 
 ## 9. Persistence and tuning
 
@@ -317,7 +317,7 @@ Run from the module root. With CGO, SQLite tests execute locally. Set disposable
 ```sh
 go test -shuffle=on -count=5 ./...
 go test -race ./...
-go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
+go test ./plugins/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ```
 
 For the paced Redis load test, set STEPHARBOR_LOAD_TEST=1 and STEPHARBOR_REDIS_TEST_ADDR, then run:
