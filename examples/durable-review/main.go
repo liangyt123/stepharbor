@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"stepharbor/src/httpkit"
+	"stepharbor/src/lifecycle"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	redisqueue "stepharbor/src/queue/redis"
@@ -104,15 +105,18 @@ func run() error {
 		mux.Handle("/callback", httpkit.EventHandler(store, store, func(r *http.Request) bool {
 			return r.Header.Get("X-Callback-Token") == "local-demo"
 		}))
-		workerDone := make(chan struct{})
-		go func() {
-			defer close(workerDone)
-			worker.Run(ctx)
-		}()
-		err = httpkit.Serve(ctx, "127.0.0.1:8090", mux)
-		stop()
-		<-workerDone
-		return err
+		var services lifecycle.Group
+		if err := services.AddService("review-worker", worker.Run, nil); err != nil {
+			return err
+		}
+		if err := services.Add("callback-api", func(context.Context) (lifecycle.Runner, func(), error) {
+			return func(ctx context.Context) error {
+				return httpkit.Serve(ctx, "127.0.0.1:8090", mux)
+			}, nil, nil
+		}); err != nil {
+			return err
+		}
+		return services.Run(ctx)
 	default:
 		return errors.New("usage: durable-review serve | enqueue ID | result ID")
 	}
