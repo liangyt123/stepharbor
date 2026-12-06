@@ -77,12 +77,12 @@ func rankCandidates(ctx context.Context, endpoint, model string, candidates []Ca
 		return nil, err
 	}
 	payload := map[string]any{
-		"model": model,
-		"stream": false,
-		"format": "json",
+		"model":      model,
+		"stream":     false,
+		"format":     "json",
 		"keep_alive": 0,
-		"options": map[string]any{"num_ctx": 2048, "num_predict": 128, "temperature": 0},
-		"prompt": fmt.Sprintf("Order these integer polynomial comparison examples for presentation, placing varied coefficient patterns first. Return only a JSON object with Order, a permutation of the zero-based indices 0 through %d. Do not decide mathematical truth. Examples: %s", len(candidates)-1, data),
+		"options":    map[string]any{"num_ctx": 2048, "num_predict": 128, "temperature": 0},
+		"prompt":     fmt.Sprintf("Order these integer polynomial comparison examples for presentation, placing varied coefficient patterns first. Return only a JSON object with Order, a permutation of the zero-based indices 0 through %d. Do not decide mathematical truth. Examples: %s", len(candidates)-1, data),
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

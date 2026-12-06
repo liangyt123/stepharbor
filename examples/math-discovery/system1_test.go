@@ -11,7 +11,7 @@ import (
 func TestDecisionModelOrderingAndFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name, response, source string
-		first int
+		first                  int
 	}{
 		{"valid", "{\"Order\":[1,0]}", "ollama:fixture", 1},
 		{"duplicate", "{\"Order\":[1,1]}", "rules-fallback", 0},

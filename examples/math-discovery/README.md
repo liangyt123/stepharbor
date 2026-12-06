@@ -33,7 +33,7 @@ For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the O
 | -offline | false | Deterministic fixtures |
 | -feedback | true | Include curated references and prior round counts in prompt |
 
-Use fresh IDs for independent runs. Do not assume reusing an ID resumes a run: the underlying submission API rejects duplicate IDs. Durable state is retained in SQLite. Use `-resume` with the same ID, database and workflow configuration to await an existing run. The v7 workflow plan is incompatible with older plan versions; use fresh IDs for new experiments. Cancellation of the CLI wait is not equivalent to durable cancellation.
+Use fresh IDs for independent runs. Do not assume reusing an ID resumes a run: the underlying submission API rejects duplicate IDs. Durable state is retained in SQLite. Use `-resume` with the same ID, database and workflow configuration to await an existing run. The v8 workflow plan is incompatible with older plan versions; use fresh IDs for new experiments. Cancellation of the CLI wait is not equivalent to durable cancellation.
 
 ## Workflow and output
 
@@ -43,7 +43,7 @@ The JSON report contains model settings, cumulative counts, round count, unique 
 
 ## Limitations
 
-Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Shared memory across independent runs, dynamic DAG execution and formal proof are not yet implemented. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
+Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Shared memory across independent runs and formal proof are not yet implemented. Adaptive mode uses durable fan-out/join with bounded research lineage; general DAG merging and arbitrary task dependencies are not implemented. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
 
 ## Optional lightweight decision model
 
@@ -55,3 +55,15 @@ go run ./examples/math-discovery -decision-model qwen2.5:0.5b -rounds 3 -id rank
 ```
 
 The decision model requests a 2048-token context, at most 128 generated tokens, and `keep_alive: 0` to release its allocation after ranking. Actual model switching latency and memory usage depend on the Ollama server. The default empty decision model avoids downloading another model.
+
+## Adaptive research branches
+
+Use the existing StepHarbor `BindSearch` API, rather than a second graph scheduler. The parent proposes candidate comparisons, ranks them, skips already-seen valid pairs, and spawns one durable child verification per remaining candidate up to the evaluation budget. The join records results in ranking order. The first accepted result (or first rejected result when none is accepted) becomes the parent of the next batch; when feedback is enabled, its bounded evidence is included in the next model prompt. The report contains the explicit branch IDs and parent IDs, completion statuses, number of issued children and terminal search status. This is a rooted research tree (a restricted DAG), not arbitrary graph execution, and its ranking is not a mathematical proof.
+
+```sh
+go run ./examples/math-discovery -adaptive -offline -rounds 3 -max-candidates 5 -id branches-001
+go run ./examples/math-discovery -adaptive -offline -rounds 3 -max-candidates 5 -id branches-001 -resume
+go run ./examples/math-discovery -adaptive -decision-model qwen2.5:0.5b -rounds 8 -max-candidates 32 -id branches-online-001
+```
+
+Each round issues at most eight children. The budget caps all issued children, including failures; the engine stops on exhausted rounds, exhausted candidate budget or no remaining candidates. The offline fixture demonstrates branching and budget accounting only. Use the same mode, model, feedback, limits, ID and database when resuming. The adaptive workflow has its own identity. Model calls are read-only inference and may repeat on retry; this is not a strict token or wall-clock compute budget. A timed-out join does not guarantee child cancellation.

@@ -37,6 +37,10 @@ type State struct {
 	Decisions       []Decision
 	DecisionHistory [][]Decision
 	DecisionSources []string
+	ResearchNodes   []ResearchNode
+	ResearchParent  string
+	SearchStatus    string
+	Issued          int
 }
 type RoundResult struct {
 	Accepted, Rejected, Duplicates, Invalid int
@@ -121,7 +125,7 @@ func evaluate(_ context.Context, s State) (State, error) {
 func generate(ctx context.Context, model string, previous State, feedback bool) (State, error) {
 	request := map[string]any{"model": model, "stream": false, "format": "json", "options": map[string]any{"num_ctx": 2048, "num_predict": 1024}, "prompt": "Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
 	if feedback {
-		request["prompt"] = request["prompt"].(string) + referenceContext(previous)
+		request["prompt"] = request["prompt"].(string) + referenceContext(previous) + branchFeedback(previous)
 	}
 	if feedback && len(previous.History) > 0 {
 		last := previous.History[len(previous.History)-1]
@@ -190,7 +194,7 @@ func buildPlanWithDecision(rounds int, model string, offline, feedback bool, dec
 			workflow.Transform(fmt.Sprintf("verify-%02d", i), evaluate),
 		)
 	}
-	version := fmt.Sprintf("7-r%d-offline%t-feedback%t-model%x-decision%x", rounds, offline, feedback, sha256.Sum256([]byte(model)), sha256.Sum256([]byte(decisionModel)))
+	version := fmt.Sprintf("8-%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%t/%t/%q/%q", rounds, offline, feedback, model, decisionModel))))
 	return workflow.Flow("math-discovery", version, func(s State) State { return s }, stages...)
 }
 
@@ -204,6 +208,8 @@ func run() error {
 	rounds := flag.Int("rounds", 3, "number of research rounds (1–32)")
 	timeout := flag.Duration("timeout", 10*time.Minute, "wall-clock deadline")
 	resume := flag.Bool("resume", false, "await an existing run with identical configuration")
+	adaptive := flag.Bool("adaptive", false, "run bounded durable branching search")
+	maxCandidates := flag.Int("max-candidates", 32, "adaptive search evaluation budget (1–256)")
 	flag.Parse()
 	if *timeout <= 0 {
 		return fmt.Errorf("timeout must be positive")
@@ -212,6 +218,13 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
+	if *adaptive {
+		result, err := executeAdaptive(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(summarize(result, *model, *offline, *feedback))
+	}
 	plan, err := buildPlanWithDecision(*rounds, *model, *offline, *feedback, *decisionModel)
 	if err != nil {
 		return err

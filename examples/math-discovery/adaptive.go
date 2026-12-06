@@ -1,0 +1,222 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"time"
+
+	"stepharbor"
+	"stepharbor/src/search"
+	"stepharbor/src/workflow"
+)
+
+// ResearchNode records a completed child and the prior branch that informed it.
+// IDs are scoped to one research run. Parents always belong to earlier rounds.
+type ResearchNode struct {
+	ID, Parent, Status, Source string
+	Round, Index, Priority     int
+	Candidate                  Candidate
+}
+
+type branch struct {
+	Node   ResearchNode
+	Result comparison
+}
+
+type comparison struct {
+	Equal, Valid bool
+}
+
+func branchFeedback(s State) string {
+	for i := len(s.ResearchNodes) - 1; i >= 0; i-- {
+		n := s.ResearchNodes[i]
+		if n.ID == s.ResearchParent {
+			return fmt.Sprintf("\nPrevious selected polynomial comparison: Left=%v Right=%v status=%s. Produce varied new examples, not equivalent copies.", n.Candidate.Left, n.Candidate.Right, n.Status)
+		}
+	}
+	return ""
+}
+
+// selectBranches preserves the selected ranking but does not spend a child
+// execution on a valid identity already checked in this or an earlier round.
+func selectBranches(s State, limit int) []branch {
+	if limit <= 0 {
+		return nil
+	}
+	out := make([]branch, 0, min(limit, len(s.Candidates)))
+	local := map[string]bool{}
+	for _, i := range evaluationOrder(s) {
+		c := s.Candidates[i]
+		if _, valid := verify(c); valid {
+			key := candidateKey(c)
+			if s.Seen[key] || local[key] {
+				continue
+			}
+			local[key] = true
+		}
+		source := "rules"
+		if len(s.DecisionSources) > 0 {
+			source = s.DecisionSources[len(s.DecisionSources)-1]
+		}
+		priority := 0
+		for _, d := range s.Decisions {
+			if d.Index == i {
+				priority = d.Priority
+				break
+			}
+		}
+		out = append(out, branch{Node: ResearchNode{
+			ID: fmt.Sprintf("r%02d-b%02d", s.Round+1, len(out)+1),
+			Parent: s.ResearchParent, Round: s.Round + 1, Index: i,
+			Priority: priority, Source: source, Candidate: c,
+		}})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+func branchChild() (*workflow.Plan[branch, comparison], error) {
+	return workflow.Flow("math-comparison", "1", func(b branch) comparison { return b.Result },
+		workflow.Transform("verify", func(_ context.Context, b branch) (branch, error) {
+			b.Result.Equal, b.Result.Valid = verify(b.Node.Candidate)
+			return b, nil
+		}))
+}
+
+func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch, comparison]) (State, error) {
+	if s.Seen == nil {
+		s.Seen = map[string]bool{}
+	}
+	s.Accepted, s.Rejected, s.Duplicates, s.Invalid = 0, 0, 0, 0
+	s.Candidates = nil
+	s.Decisions = nil
+	acceptedParent, rejectedParent := "", ""
+	for _, row := range rows {
+		n := row.Candidate.Node
+		if n.Round != s.Round+1 || n.Parent != s.ResearchParent {
+			return s, fmt.Errorf("branch lineage mismatch")
+		}
+		s.Candidates = append(s.Candidates, n.Candidate)
+		s.Decisions = append(s.Decisions, Decision{Index: n.Index, Priority: n.Priority})
+		switch {
+		case row.Cancelled:
+			n.Status = "cancelled"
+		case row.Failed:
+			n.Status = "failed"
+		case !row.Value.Valid:
+			n.Status = "invalid"
+			s.Invalid++
+			s.Evidence = append(s.Evidence, EvidenceRecord{Round: n.Round, Status: n.Status})
+		default:
+			key := candidateKey(n.Candidate)
+			if s.Seen[key] {
+				n.Status = "duplicate"
+				s.Duplicates++
+				s.Evidence = append(s.Evidence, EvidenceRecord{Round: n.Round, Key: key, Status: n.Status})
+				break
+			}
+			s.Seen[key] = true
+			record := recordEvidence(n.Round, key, n.Candidate, row.Value.Equal)
+			n.Status = record.Status
+			s.Evidence = append(s.Evidence, record)
+			if row.Value.Equal {
+				s.Accepted++
+				if acceptedParent == "" {
+					acceptedParent = n.ID
+				}
+			} else {
+				s.Rejected++
+				if rejectedParent == "" {
+					rejectedParent = n.ID
+				}
+			}
+		}
+		s.ResearchNodes = append(s.ResearchNodes, n)
+	}
+	if len(rows) > 0 {
+		s.DecisionSources = append(s.DecisionSources, rows[0].Candidate.Node.Source)
+		s.DecisionHistory = append(s.DecisionHistory, append([]Decision(nil), s.Decisions...))
+	}
+	if acceptedParent != "" {
+		s.ResearchParent = acceptedParent
+	} else if rejectedParent != "" {
+		s.ResearchParent = rejectedParent
+	}
+	s.Round++
+	s.History = append(s.History, RoundResult{s.Accepted, s.Rejected, s.Duplicates, s.Invalid})
+	return s, nil
+}
+
+func adaptiveStrategy(model, decisionModel string, offline, feedback bool) search.Strategy[State, branch, comparison] {
+	return search.Strategy[State, branch, comparison]{
+		Generate: func(ctx context.Context, s State, limit int) ([]branch, error) {
+			// Do not expand a round that produced no valid new evidence.
+			if s.Round > 0 && s.Accepted+s.Rejected == 0 {
+				return nil, nil
+			}
+			// Keep Generate replayable: modifications are local to this round;
+			// only the branch values survive in the parent's pending checkpoint.
+			s.Decisions = nil
+			s.DecisionHistory = nil
+			s.DecisionSources = nil
+			if offline {
+				n := int64(s.Round + 1)
+				s.Candidates = []Candidate{{[]int64{1, n}, []int64{1, n, 0}}, {[]int64{n}, []int64{n + 1}}}
+			} else {
+				var err error
+				s, err = generate(ctx, model, s, feedback)
+				if err != nil {
+					return nil, err
+				}
+			}
+			s, err := decideWithModel(ctx, s, decisionModel, offline, "http://127.0.0.1:11434/api/generate")
+			if err != nil {
+				return nil, err
+			}
+			return selectBranches(s, limit), nil
+		},
+		Update: collectBranches,
+		Stop:   func(State) bool { return false },
+	}
+}
+
+func executeAdaptive(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool) (State, error) {
+	if rounds < 1 || rounds > 32 || maxCandidates < 1 || maxCandidates > 256 {
+		return State{}, fmt.Errorf("adaptive rounds must be 1–32 and candidates 1–256")
+	}
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
+	if err != nil {
+		return State{}, err
+	}
+	defer app.Close()
+	child, err := branchChild()
+	if err != nil {
+		return State{}, err
+	}
+	version := fmt.Sprintf("1-%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%t/%t/%q/%q", rounds, maxCandidates, offline, feedback, model, decisionModel))))
+	h, err := stepharbor.BindSearch(app, "math-adaptive", version, search.Limits{
+		MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: maxCandidates, RoundTimeout: time.Minute,
+	}, adaptiveStrategy(model, decisionModel, offline, feedback), child)
+	if err != nil {
+		return State{}, err
+	}
+	if err := app.Start(ctx); err != nil {
+		return State{}, err
+	}
+	if !resume {
+		if err := h.Submit(ctx, id, State{}); err != nil {
+			return State{}, err
+		}
+	}
+	result, err := h.Await(ctx, id)
+	if err != nil {
+		return State{}, err
+	}
+	s := result.Data
+	s.SearchStatus = string(result.Status)
+	s.Issued = result.Issued
+	return s, nil
+}
