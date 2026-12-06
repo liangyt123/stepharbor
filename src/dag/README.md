@@ -90,3 +90,33 @@ notification contract. It must retain global in-flight limits, immutable
 node identities, group deadlines, cancellation fencing and terminal
 receipt consumption across restart. Do not poll via an unbounded Next
 loop or invoke blocking waits from worker handlers.
+
+## Independent event-driven storage (development)
+
+The new `dag.Store` contract and `src/dag/sql` adapter provide an
+independent, append-only graph with three tables: `<prefix>_dag_runs`,
+`<prefix>_dag_nodes`, and `<prefix>_dag_edges`. The pending node's opaque
+initial queue job is staged until all parents succeed and a graph permit
+is available; queued/blocked nodes no longer retain the staged payload.
+The ordinary queue owns execution attempts and canonical results.
+
+`Create`, `Append`, and `Seal` are atomic graph operations. Append only
+accepts dependencies on previously declared nodes (including earlier
+entries of the same batch). The graph remains extendable while unsealed,
+even if temporarily idle. A sealed graph is done when every node is
+terminal. `WorkerStore` wraps the existing queue's fenced Apply/Fail:
+a terminal transition, direct dependency release or descendant blocking,
+permit refill and downstream enqueue commit together. No join receipts,
+coordinator job, or event notification are needed for scheduling.
+
+The graph store is currently a low-level SQL implementation; `BindDAG`
+still uses the older wave adapter. Use dedicated worker routes for graph
+nodes; never execute or replay them through the unwrapped queue. A graph
+node's immutable parent references are resolved via `Parents` and the
+existing queue ResultReader, not by running user code in the transaction.
+Retain parent results until all consumers have finished. Explicit graph
+cancellation, node replay, typed binding and Redis implementation are
+not yet provided. SQL outbox mode is explicitly rejected in this first
+implementation. Redis must implement the same graph contract inside the
+existing queue Lua transaction, including fence validation, not as a
+second independent Redis transaction.
