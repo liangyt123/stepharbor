@@ -71,6 +71,8 @@ jobs:
           assert first['SearchStatus'] == 'converged'
           assert first['Issued'] == 6 and first['Rounds'] == 6
           assert not first['MissingGoals']
+          assert len(first['GraphNodes']) == 18
+          assert first['GraphNodes'][5]['DependsOn'] == ['r02-plan', 'r01-join', 'r02-b01']
           PY
 
   cache-check:

@@ -111,12 +111,37 @@ def check(report):
         require(set(report.get("MissingGoals") or []) == GOALS - covered, "coverage mismatch")
         if report["SearchStatus"] == "converged":
             require(covered == GOALS, "false convergence")
+    graph = report.get("GraphNodes") or []
+    if graph:
+        graph_ids = set()
+        expected = {}
+        for i in range(1, report["Rounds"] + 1):
+            plan_id, join_id = f"r{i:02d}-plan", f"r{i:02d}-join"
+            previous = [f"r{i-1:02d}-join"] if i > 1 else []
+            expected[plan_id] = previous
+            branches = [n["ID"] for n in nodes if n["Round"] == i]
+            for branch_id in branches:
+                expected[branch_id] = [plan_id]
+            expected[join_id] = [plan_id] + previous + branches
+        if report["SearchStatus"] == "no_candidates":
+            i = report["Rounds"] + 1
+            expected[f"r{i:02d}-plan"] = [f"r{i-1:02d}-join"] if i > 1 else []
+        require(len(graph) == len(expected), "DAG node count mismatch")
+        require(len(nodes) == report["Issued"], "DAG candidate count mismatch")
+        for n in graph:
+            node_id = n["ID"]
+            deps = n.get("DependsOn") or []
+            require(node_id not in graph_ids and node_id in expected, "unexpected DAG node")
+            require(n["Status"] == "succeeded", "unsuccessful DAG node in completed report")
+            require(deps == expected[node_id], "DAG dependency mismatch")
+            require(all(p in graph_ids for p in deps), "DAG parent not declared earlier")
+            graph_ids.add(node_id)
     prior = {checked(e)[0] for e in report.get("SharedEvidence") or []}
     if "PriorKnown" in report:
         require(report["PriorKnown"] == len(prior & seen), "known count mismatch")
         require(report["NewToSnapshot"] == len(seen - prior), "snapshot count mismatch")
     return {"checked": len(seen), "rounds": report["Rounds"],
-            "issued": report.get("Issued", 0), "coverage_categories": len(covered),
+            "issued": report.get("Issued", 0), "dag_nodes": len(graph), "coverage_categories": len(covered),
             "proof_receipts": dict(proof_counts), "known_in_snapshot": len(prior & seen),
             "new_to_snapshot": len(seen - prior), "search_status": report.get("SearchStatus", "")}
 
