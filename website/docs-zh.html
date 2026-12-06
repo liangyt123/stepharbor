@@ -41,8 +41,7 @@ func run() error {
 	}
 	fmt.Printf("Result: %d\n", result)
 	return nil
-}
-</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — 线性工作流</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>// Chain two typed string transformations into a durable workflow.
+}</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — 线性工作流</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>// Chain two typed string transformations into a durable workflow.
 package main
 
 import (
@@ -75,9 +74,9 @@ func run() error {
 	}
 	defer os.RemoveAll(dir)
 	// Declare the ordered transformations: trim whitespace, then add a greeting.
-	plan, err := workflow.Linear("greeting", "1", func(s string) string { return s },
-		workflow.LinearStep[string]{Name: "normalize", Run: func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }},
-		workflow.LinearStep[string]{Name: "greet", Run: func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }},
+	plan, err := workflow.Flow("greeting", "1", func(s string) string { return s },
+		workflow.Transform("normalize", func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }),
+		workflow.Transform("greet", func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }),
 	)
 	if err != nil {
 		return err
@@ -89,8 +88,7 @@ func run() error {
 	}
 	fmt.Println(result)
 	return nil
-}
-</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — 迭代搜索</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/main.go</div><pre tabindex="0"><code>// Iteratively revise a proposal using rule-based simulated reviewers.
+}</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — 迭代搜索</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/main.go</div><pre tabindex="0"><code>// Iteratively revise a proposal using rule-based simulated reviewers.
 package main
 
 import (
@@ -146,8 +144,8 @@ func run() error {
 		return fmt.Errorf("review did not reach consensus: %s", report.Status)
 	}
 	return nil
-}
-</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — 递归任务树</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/deep-research/main.go</div><pre tabindex="0"><code>package main
+}</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — 递归任务树</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/deep-research/main.go</div><pre tabindex="0"><code>// Recursively split a synthetic question and collect its leaf topics.
+package main
 
 import (
 	"context"
@@ -167,41 +165,25 @@ func main() {
 }
 
 func run() error {
-	// 限制整个示例和 Worker 的运行时间。
+	// Set a deadline for the demo's lifetime and its work.
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	// 使用临时目录，避免留下示例数据库。
+	// Create an isolated directory for this run's local state.
 	dir, err := os.MkdirTemp("", "stepharbor-research-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// 创建运行时，选择 SQLite 保存任务执行状态。
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
-	if err != nil {
-		return err
-	}
-	// 退出时停止 Worker，并关闭框架拥有的存储。
-	defer app.Close()
 	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
 	fmt.Println("  Availability -&gt; failure modes / recovery")
 	fmt.Println("  Operations   -&gt; monitoring / capacity")
-	// 注册根任务及递归子任务计划。
-	handle, err := stepharbor.BindTree(app, plans)
-	if err != nil {
-		return err
-	}
-	// 使用生命周期 Context 启动已注册的 Worker。
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
 	// Even a single recursive worker can finish the tree: durable waits
 	// release execution capacity instead of blocking the worker.
-	// 提交根计算任务并等待最终结果。
-	report, err := handle.Run(ctx, "root", question{Path: "q", Depth: 2})
+	report, err := stepharbor.RunTree(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1}, plans, "root", question{Path: "q", Depth: 2})
 	if err != nil {
 		return err
 	}
+	// Translate the synthetic leaf identities into human-readable research topics.
 	topics := map[string]string{"qaa": "failure modes", "qab": "recovery", "qba": "monitoring", "qbb": "capacity"}
 	fmt.Println("Research report (illustrative leaf topics, not retrieved evidence):")
 	for _, leaf := range report.Leaves {
@@ -209,7 +191,6 @@ func run() error {
 	}
 	fmt.Printf("Research complete: %d leaves\n", len(report.Leaves))
 	return nil
-}
-</code></pre></div><p><code>go run ./examples/deep-research</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/main.go">GitHub 源码 ↗</a></p></div></details></div></section><section id="business-examples"><h2>业务实战：支付与群聊</h2><p>在克隆后的仓库根目录运行。两个示例都包含带注释的 Go 源码、SQLite 集成测试和双语指南。</p><div class="grid"><article class="card"><h3>支付工作流</h3><p>校验订单 → 等待渠道 → 查询结果 → 入账或对账</p><div class="terminal"><pre><code>go run ./examples/payment
+}</code></pre></div><p><code>go run ./examples/deep-research</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/main.go">GitHub 源码 ↗</a></p></div></details></div></section><section id="business-examples"><h2>业务实战：支付与群聊</h2><p>在克隆后的仓库根目录运行。两个示例都包含带注释的 Go 源码、SQLite 集成测试和双语指南。</p><div class="grid"><article class="card"><h3>支付工作流</h3><p>校验订单 → 等待渠道 → 查询结果 → 入账或对账</p><div class="terminal"><pre><code>go run ./examples/payment
 go test -v ./examples/payment</code></pre></div><p class="note">模拟支付渠道，真实 SQLite 事务，不涉及真实资金。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/payment/README.zh-CN.md">查看完整指南 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/payment/main.go">入口源码 ↗</a></article><article class="card"><h3>群聊消息分发</h3><p>接收消息 → 万人群拆为 20 片 → 批量记录推送意图 → 汇总</p><div class="terminal"><pre><code>go run ./examples/group-chat
 go test -v ./examples/group-chat</code></pre></div><p class="note">模拟群成员与持久化推送意图，不包含真实 WebSocket 或客户端送达保证。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.zh-CN.md">查看完整指南 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/main.go">入口源码 ↗</a></article></div></section><section><h2>文档索引</h2><div class="grid"><article class="card"><div class="num">01</div><h3>快速入门</h3><p>克隆仓库并运行最小示例。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/README.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">02</div><h3>应用 API</h3><p>初始化、绑定、启动、提交、等待与关闭。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">03</div><h3>开发指南</h3><p>工作流构建与运行时原语。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/GUIDE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">04</div><h3>架构设计</h3><p>分层、统一运行时与持久化契约。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/ARCHITECTURE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">05</div><h3>持久化机制</h3><p>围栏、批处理与持久化续跑。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/PERSISTENCE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">06</div><h3>任务树生命周期</h3><p>取消意图与恢复边界。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/TREE-LIFECYCLE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">07</div><h3>业务示例</h3><p>19 种可运行计算模式。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/README.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">08</div><h3>测试验证</h3><p>临时测试后端、Race 与场景验证。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/SCENARIOS.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">09</div><h3>性能报告</h3><p>历史性能分析与已验证记录。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/PERFORMANCE.zh-CN.md">阅读原始文档 ↗</a></article></div></section></main><footer><span>StepHarbor · Go workflow orchestration</span><a href="https://github.com/liangyt123/stepharbor">GitHub / liangyt123/stepharbor</a></footer></body></html>

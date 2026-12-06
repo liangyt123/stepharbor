@@ -41,8 +41,7 @@ func run() error {
 	}
 	fmt.Printf("Result: %d\n", result)
 	return nil
-}
-</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — Linear workflow</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>// Chain two typed string transformations into a durable workflow.
+}</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — Linear workflow</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>// Chain two typed string transformations into a durable workflow.
 package main
 
 import (
@@ -75,9 +74,9 @@ func run() error {
 	}
 	defer os.RemoveAll(dir)
 	// Declare the ordered transformations: trim whitespace, then add a greeting.
-	plan, err := workflow.Linear("greeting", "1", func(s string) string { return s },
-		workflow.LinearStep[string]{Name: "normalize", Run: func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }},
-		workflow.LinearStep[string]{Name: "greet", Run: func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }},
+	plan, err := workflow.Flow("greeting", "1", func(s string) string { return s },
+		workflow.Transform("normalize", func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }),
+		workflow.Transform("greet", func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }),
 	)
 	if err != nil {
 		return err
@@ -89,8 +88,7 @@ func run() error {
 	}
 	fmt.Println(result)
 	return nil
-}
-</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — Iterative search</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/main.go</div><pre tabindex="0"><code>// Iteratively revise a proposal using rule-based simulated reviewers.
+}</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — Iterative search</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/main.go</div><pre tabindex="0"><code>// Iteratively revise a proposal using rule-based simulated reviewers.
 package main
 
 import (
@@ -146,8 +144,8 @@ func run() error {
 		return fmt.Errorf("review did not reach consensus: %s", report.Status)
 	}
 	return nil
-}
-</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — Recursive tree</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/deep-research/main.go</div><pre tabindex="0"><code>package main
+}</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — Recursive tree</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/deep-research/main.go</div><pre tabindex="0"><code>// Recursively split a synthetic question and collect its leaf topics.
+package main
 
 import (
 	"context"
@@ -167,41 +165,25 @@ func main() {
 }
 
 func run() error {
-	// Limit the lifetime of this demo, including its workers.
+	// Set a deadline for the demo's lifetime and its work.
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	// Use a temporary directory so this demo leaves no database behind.
+	// Create an isolated directory for this run's local state.
 	dir, err := os.MkdirTemp("", "stepharbor-research-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// Open the runtime and choose SQLite to store execution state.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
-	if err != nil {
-		return err
-	}
-	// Stop workers and close owned storage on exit.
-	defer app.Close()
 	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
 	fmt.Println("  Availability -&gt; failure modes / recovery")
 	fmt.Println("  Operations   -&gt; monitoring / capacity")
-	// Register the root and recursive child plans.
-	handle, err := stepharbor.BindTree(app, plans)
-	if err != nil {
-		return err
-	}
-	// Start registered workers using the lifetime context.
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
 	// Even a single recursive worker can finish the tree: durable waits
 	// release execution capacity instead of blocking the worker.
-	// Submit the root computation and wait for its final result.
-	report, err := handle.Run(ctx, "root", question{Path: "q", Depth: 2})
+	report, err := stepharbor.RunTree(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1}, plans, "root", question{Path: "q", Depth: 2})
 	if err != nil {
 		return err
 	}
+	// Translate the synthetic leaf identities into human-readable research topics.
 	topics := map[string]string{"qaa": "failure modes", "qab": "recovery", "qba": "monitoring", "qbb": "capacity"}
 	fmt.Println("Research report (illustrative leaf topics, not retrieved evidence):")
 	for _, leaf := range report.Leaves {
@@ -209,7 +191,6 @@ func run() error {
 	}
 	fmt.Printf("Research complete: %d leaves\n", len(report.Leaves))
 	return nil
-}
-</code></pre></div><p><code>go run ./examples/deep-research</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/main.go">Source on GitHub ↗</a></p></div></details></div></section><section id="business-examples"><h2>Business examples: payment and group chat</h2><p>Run from the cloned repository root. Both examples include annotated Go source, SQLite integration tests and bilingual guides.</p><div class="grid"><article class="card"><h3>Payment workflow</h3><p>Validate → wait for channel → inspect → record receipt or reconcile</p><div class="terminal"><pre><code>go run ./examples/payment
+}</code></pre></div><p><code>go run ./examples/deep-research</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/main.go">Source on GitHub ↗</a></p></div></details></div></section><section id="business-examples"><h2>Business examples: payment and group chat</h2><p>Run from the cloned repository root. Both examples include annotated Go source, SQLite integration tests and bilingual guides.</p><div class="grid"><article class="card"><h3>Payment workflow</h3><p>Validate → wait for channel → inspect → record receipt or reconcile</p><div class="terminal"><pre><code>go run ./examples/payment
 go test -v ./examples/payment</code></pre></div><p class="note">Simulated channel, real SQLite transactions; no real money.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/payment/README.md">Read the guide ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/payment/main.go">Source ↗</a></article><article class="card"><h3>Group chat</h3><p>Accept message → 20 shards for 10,000 members → batch intents → join</p><div class="terminal"><pre><code>go run ./examples/group-chat
 go test -v ./examples/group-chat</code></pre></div><p class="note">Synthetic membership and durable intents; no real WebSocket or device delivery guarantee.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.md">Read the guide ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/main.go">Source ↗</a></article></div></section><section><h2>Documentation library</h2><div class="grid"><article class="card"><div class="num">01</div><h3>Getting started</h3><p>Clone and run the minimal example.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/README.md">Read source documentation ↗</a></article><article class="card"><div class="num">02</div><h3>Application API</h3><p>Open, bind, start, submit, await and close.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.md">Read source documentation ↗</a></article><article class="card"><div class="num">03</div><h3>Developer guide</h3><p>Workflow construction and runtime primitives.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/GUIDE.md">Read source documentation ↗</a></article><article class="card"><div class="num">04</div><h3>Architecture</h3><p>Layers, shared runtime and persistence contracts.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/ARCHITECTURE.md">Read source documentation ↗</a></article><article class="card"><div class="num">05</div><h3>Persistence</h3><p>Fencing, batching and continuation.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/PERSISTENCE.md">Read source documentation ↗</a></article><article class="card"><div class="num">06</div><h3>Tree lifecycle</h3><p>Cancellation intents and recovery boundaries.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/TREE-LIFECYCLE.md">Read source documentation ↗</a></article><article class="card"><div class="num">07</div><h3>Examples</h3><p>Nineteen runnable computation patterns.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/README.md">Read source documentation ↗</a></article><article class="card"><div class="num">08</div><h3>Validation</h3><p>Disposable backends, race and scenario tests.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/SCENARIOS.md">Read source documentation ↗</a></article><article class="card"><div class="num">09</div><h3>Performance</h3><p>Historical profiling and verified snapshots.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/PERFORMANCE.md">Read source documentation ↗</a></article></div></section></main><footer><span>StepHarbor · Go workflow orchestration</span><a href="https://github.com/liangyt123/stepharbor">GitHub / liangyt123/stepharbor</a></footer></body></html>
