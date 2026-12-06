@@ -59,19 +59,8 @@ func verify(c Candidate) (bool, bool) {
 			}
 		}
 	}
-	for i := 0; i < 9; i++ {
-		var a, b int64
-		if i < len(c.Left) {
-			a = c.Left[i]
-		}
-		if i < len(c.Right) {
-			b = c.Right[i]
-		}
-		if a != b {
-			return false, true
-		}
-	}
-	return true, true
+	_, mismatch := coefficientMismatch(c)
+	return !mismatch, true
 }
 
 // candidateKey normalizes trailing zero coefficients and symmetric equality.

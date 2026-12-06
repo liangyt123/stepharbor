@@ -74,12 +74,12 @@ const maxContinuationBeam = 6
 // A parent is only eligible for the frontier if it has at least one
 // untried, nonduplicate rendered continuation. No display hash is used
 // as proof of semantic equivalence.
-func remainingContinuationActions(a theoremAttempt, tried map[string]bool) []string {
+func remainingContinuationPaths(a theoremAttempt, tried map[string]bool) []string {
 	var out []string
 	for _, action := range append(premiseActions(a), continuationActions...) {
-		code, err := recipeTactics(a.Recipe + "/" + action)
-		if err == nil && !tried[code] {
-			out = append(out, action)
+		path := a.Recipe + "/" + action
+		if code, err := recipeTactics(path); err == nil && !tried[code] {
+			out = append(out, path)
 		}
 	}
 	return out
@@ -95,18 +95,24 @@ func triedProofCode(previous []theoremAttempt) map[string]bool {
 	return out
 }
 
-func rankedContinuationParents(previous []theoremAttempt, stats *ProofPruningStats) []theoremAttempt {
+type continuationCandidate struct {
+	theoremAttempt
+	Paths []string
+}
+
+func rankedContinuationParents(previous []theoremAttempt, stats *ProofPruningStats) []continuationCandidate {
 	history := searchpolicy.NewHistory(previous, func(a theoremAttempt) searchpolicy.StateKey {
 		return searchpolicy.StateKey{ID: a.NodeID, ParentID: a.ContinuationOf, Fingerprint: a.Proof.StateDisplayHash}
 	})
 	tried := triedProofCode(previous)
-	var choices []searchpolicy.Branch[theoremAttempt]
+	var choices []searchpolicy.Branch[continuationCandidate]
 	for _, a := range previous {
 		if !canContinue(a) {
 			continue
 		}
 		stats.EligibleParents++
-		if len(remainingContinuationActions(a, tried)) == 0 {
+		paths := remainingContinuationPaths(a, tried)
+		if len(paths) == 0 {
 			stats.ExhaustedParents++
 			continue
 		}
@@ -128,7 +134,7 @@ func rankedContinuationParents(previous []theoremAttempt, stats *ProofPruningSta
 			score -= 6
 		}
 		score += min(3, len(a.Proof.Premises))
-		choices = append(choices, searchpolicy.Branch[theoremAttempt]{Value: a, Score: score, Visits: state.Visits})
+		choices = append(choices, searchpolicy.Branch[continuationCandidate]{Value: continuationCandidate{a, paths}, Score: score, Visits: state.Visits})
 	}
 	out := searchpolicy.Beam(choices, searchpolicy.BeamConfig{
 		Min: minContinuationBeam, Max: maxContinuationBeam,

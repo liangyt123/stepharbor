@@ -237,13 +237,12 @@ func checkAuxiliary(ctx context.Context, proposal AuxiliaryProposal, counterexam
 	if err != nil {
 		return FormalProof{}, err
 	}
-	var proof FormalProof
-	if witness := findArithmeticCounterexample(proposal); counterexamples && witness != nil {
-		proof = counterexampleReceipt(source, witness)
-	} else {
-		return checkedProof(ctx, source, proposal.Recipe, check)
+	if counterexamples {
+		if witness := findArithmeticCounterexample(proposal); witness != nil {
+			return counterexampleReceipt(source, witness), ctx.Err()
+		}
 	}
-	return proof, ctx.Err()
+	return checkedProof(ctx, source, proposal.Recipe, check)
 }
 
 // checkedProof is the single receipt boundary for formal proof execution.

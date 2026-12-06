@@ -22,6 +22,14 @@ func recordEvidence(round int, key string, c Candidate, equal bool) EvidenceReco
 		return r
 	}
 	r.Status = "rejected"
+	if mismatch, ok := coefficientMismatch(c); ok {
+		r.Mismatch = &mismatch
+	}
+	return r
+}
+
+// Compare the same bounded coefficient sequence for verification and evidence.
+func coefficientMismatch(c Candidate) (CoefficientMismatch, bool) {
 	for i := 0; i < 9; i++ {
 		var a, b int64
 		if i < len(c.Left) {
@@ -31,11 +39,10 @@ func recordEvidence(round int, key string, c Candidate, equal bool) EvidenceReco
 			b = c.Right[i]
 		}
 		if a != b {
-			r.Mismatch = &CoefficientMismatch{Degree: i, Left: a, Right: b}
-			break
+			return CoefficientMismatch{Degree: i, Left: a, Right: b}, true
 		}
 	}
-	return r
+	return CoefficientMismatch{}, false
 }
 
 func beginRound(s *State) {

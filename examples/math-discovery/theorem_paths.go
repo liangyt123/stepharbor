@@ -112,12 +112,9 @@ func rankedAvailableRecipes(previous []theoremAttempt, offline bool) ([]string, 
 	}
 	if !offline {
 		parents := rankedContinuationParents(previous, &stats)
-		tried := triedProofCode(previous)
 		groups := make([][]string, len(parents))
 		for i, a := range parents {
-			for _, action := range remainingContinuationActions(a, tried) {
-				groups[i] = append(groups[i], a.Recipe+"/"+action)
-			}
+			groups[i] = a.Paths
 		}
 		stats.DeferredOptions += searchpolicy.Interleave(groups, maxContinuationOptions, add)
 	}
