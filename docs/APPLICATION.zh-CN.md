@@ -28,7 +28,9 @@ go run ./examples/quickstart/task
 
 Submit 持久提交初始检查点，Await 读取持久结果，Run 依次执行二者。二者并非同一事务。重复 ID 由存储拒绝；提交结果不确定时，应对账或等待原 ID，而不是随意换 ID。Handle.JobID 返回由流程名、版本及逻辑 ID 确定的稳定物理 ID。兼容检查点应保持版本稳定。此入口生成的 ID 不会自动定位旧接口直接提交的原始 ID。
 
-Await 沿用 Plan.AwaitResult 语义：没有结果的缺失或失败任务等待至调用方超时。取消等待不等同取消持久任务，必要时使用底层恢复与取消接口。任务可能重放，外部副作用须幂等，不保证外部执行恰好一次。
+Status 返回持久任务的元数据（状态、最近错误、尝试次数与重放次数）。Await 与底层 Plan.AwaitResult 共享终态处理：SQL 与 Redis 直接返回 queue.ErrJobNotFound、queue.ErrJobFailed、queue.ErrJobCancelled 或 queue.ErrResultUnavailable；只有仍在执行的任务继续等待。已完成结果的正常读取路径不额外查询任务状态。第三方仅实现 ResultReader 的适配器没有终态检查能力。
+
+Retry 仅支持 BindTask 创建的单步任务，使用现有失败重放机制。失败终态才能重放，保留原输入及逻辑 ID。复杂工作流与 Search 返回 ErrReplayUnsupported，避免破坏派生任务的不可变收据与恢复协议。重放请求需由操作者串行化，响应不确定时应先查询状态。取消等待不等同取消持久任务；派生任务组取消仍使用 orchestration 的已有接口。任务可能重放，外部副作用须幂等。
 
 ## 顺序工作流
 

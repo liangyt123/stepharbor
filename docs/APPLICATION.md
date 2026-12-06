@@ -28,7 +28,9 @@ go run ./examples/quickstart/task
 
 Handle.Submit commits the initial checkpoint; Await reads persisted results; Run combines them. Submit and Await are separate operations. Duplicate IDs are rejected by the store; after an ambiguous submission, reconcile or await the existing ID rather than changing it. The stable physical ID from Handle.JobID is scoped to the workflow name, version and logical ID. Keep versions stable for compatible persisted checkpoints. New application IDs do not address legacy jobs enqueued with raw IDs.
 
-Await inherits Plan.AwaitResult: a missing or failed job without a result waits until the caller deadline. Cancelling a caller's wait does not cancel the durable job. Use the low-level recovery/cancellation APIs where needed. Retried handlers must tolerate replay; no exactly-once external effects are promised.
+Status returns durable metadata: state, last error, attempts and replay count. Await and Plan.AwaitResult share terminal-state handling. SQL and Redis return queue.ErrJobNotFound, queue.ErrJobFailed, queue.ErrJobCancelled or queue.ErrResultUnavailable directly; only active jobs continue waiting. The successful result path does not perform an additional status read. Third-party result-only readers have no terminal inspection capability.
+
+Retry is restricted to single-step BindTask handles and uses existing failed-job replay. It requires a failed terminal state and preserves input and logical identity. Complex workflows and Search return ErrReplayUnsupported to protect immutable child receipts and recovery semantics. Serialize operator replay requests; reconcile ambiguous responses with Status. Cancelling a wait does not cancel the persisted job; group cancellation remains available through orchestration. Handlers must tolerate replay; external effects must be idempotent.
 
 ## Linear workflows
 

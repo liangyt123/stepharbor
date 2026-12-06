@@ -24,6 +24,8 @@ type store interface {
 	queue.Store
 	queue.Events
 	queue.ResultReader
+	queue.JobInspector
+	queue.RecoveryStore
 }
 
 type backend struct {

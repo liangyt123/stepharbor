@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"stepharbor"
+	"stepharbor/src/queue"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
@@ -56,7 +57,7 @@ func TestApplicationLifecycle(t *testing.T) {
 	if err := task.Submit(ctx, "one", 100); err == nil {
 		t.Fatal("duplicate submission accepted")
 	}
-	// Concurrent close must cancel and join local result waits.
+	// Concurrent close must be safe even when a handle call races with it.
 	waited := make(chan error, 1)
 	go func() { _, err := task.Await(context.Background(), "missing"); waited <- err }()
 	var wg sync.WaitGroup
@@ -128,9 +129,17 @@ func testApplicationSearch(t *testing.T, storage stepharbor.Storage) {
 		t.Fatal("join child could be rebound to base store")
 	}
 	must(t, app.Start(ctx))
+	if err := h.Retry(ctx, "test"); !errors.Is(err, stepharbor.ErrReplayUnsupported) {
+		t.Fatal(err)
+	}
 	got, err := h.Run(ctx, "test", state{})
 	must(t, err)
 	if got.Status != search.Converged || got.Data.Total != 13 || got.Issued != 2 {
 		t.Fatal(got)
+	}
+	s, err := h.Status(ctx, "test")
+	must(t, err)
+	if s.State != queue.JobDone || s.ID != h.JobID("test") {
+		t.Fatal(s)
 	}
 }

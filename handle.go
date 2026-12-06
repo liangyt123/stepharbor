@@ -18,6 +18,7 @@ import (
 type Handle[Q, R any] struct {
 	app           *App
 	name, version string
+	retryable     bool
 	enqueue       func(context.Context, queue.Transaction, string, Q) error
 	await         func(context.Context, string) (R, error)
 }
@@ -84,7 +85,12 @@ func BindTask[Q, R any](a *App, name, version string, fn func(context.Context, Q
 	if err != nil {
 		return nil, err
 	}
-	return bindPlan(a, p, func(q Q) taskState[Q, R] { return taskState[Q, R]{Input: q} })
+	h, err := bindPlan(a, p, func(q Q) taskState[Q, R] { return taskState[Q, R]{Input: q} })
+	if err != nil {
+		return nil, err
+	}
+	h.retryable = true
+	return h, nil
 }
 
 // JobID returns the physical ID used by queue inspection and callback APIs.
@@ -109,8 +115,8 @@ func (h *Handle[Q, R]) Submit(ctx context.Context, id string, input Q) error {
 	return h.app.backend.base.Transact(ctx, func(tx queue.Transaction) error { return h.enqueue(ctx, tx, h.JobID(id), input) })
 }
 
-// Await reads the persisted result. Missing or failed jobs without results
-// wait until ctx expires, as in Plan.AwaitResult. Set a caller deadline.
+// Await reads the persisted result or returns a terminal job error.
+// Set a caller deadline for jobs that are still active.
 // Cancelling this wait does not cancel the durable job.
 func (h *Handle[Q, R]) Await(ctx context.Context, id string) (R, error) {
 	var zero R
