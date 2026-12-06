@@ -149,3 +149,13 @@ Reuse: the existing IterationPlan serves polynomial coverage/fixed search; Round
 ## Capability harvest (v4)
 
 Reuse: same Ollama typed JSON generation and Keys for bounded permutations; httpkit.JSONClient for JevAny; original bootstrap dependency preparation for deployment. Keep target choices, width policy, exact arithmetic, and prompt semantics local. The deployment entry shares service preparation but currently depends on the original example layout; move the shared launcher during replacement. No new public framework APIs or plugins. The duplicated report publication flow is a small candidate for consolidation when the original launcher is removed, rather than adding an extra permanent wrapper. Production Go LOC: 1,795 (10 files). Vector retrieval and real backend verification remain outstanding.
+
+## Real backend acceptance (required before replacement)
+
+Run on the machine with the installed MiniCPM5-2B model and prepared Mathlib:
+
+    python3 examples/math-discovery-temp/scripts/verify_real.py --output examples/math-discovery-temp/results/real-v4-001
+
+The output directory must be new. By default no model or dependency is downloaded; optionally add `--prepare` to reuse the existing bootstrap for the selected primary model and Mathlib. It never requests an embedding or LeanCopilot model. The gate requires real Ollama formalization, trusted conjunction proof/composition, rejection of a false theorem, actual model-generated arithmetic candidates certified by Lean, independent standalone replay with the axiom allowlist, and exact resume equality. A human-reviewed fixture is used for the theorem, not the model's draft. All reports, replay sources/logs and `acceptance.json` remain in the output directory; only exit 0 plus status passed counts as success. A missing backend, failed inference, unproved positive test, or failed replay returns nonzero. CI tests the harness logic without claiming a real service run. No real service is installed or executed merely by committing this gate.
+
+Capability harvest: reuse deploy.publish, report checks, existing bootstrap and the application's Lean/Ollama adapters. The independent replay is intentionally outside the application and does not introduce a second production execution path. Remaining optional vector memory, richer pruning statistics and LeanCopilot are not covered by this gate; keep the original until those requirements and real parity are satisfied.

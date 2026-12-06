@@ -86,7 +86,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s examples/math-discovery-temp/scripts -p test_deploy.py
+          python3 -m unittest discover -s examples/math-discovery-temp/scripts -p 'test_*.py'
           d=$(mktemp -d)
           for mode in coverage explore; do
             if [ "$mode" = coverage ]; then
