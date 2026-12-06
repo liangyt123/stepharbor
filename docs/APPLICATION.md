@@ -134,3 +134,5 @@ CustomStorage accepts an initialized StorageAdapter. Base, Child, Join and Tree 
 recovery.Permanent(err) preserves the cause and prevents automatic retry. CPU, network, database and live-job permits remain under the shared scheduler.
 
 Ordinary PRs run fast CI; add the full-ci label or dispatch CI for complete validation. Dispatch Performance separately. Before release, verify full tests, race checks, performance results and documentation against the same revision.
+
+See the [extension guide](EXTENSIONS.md) for code fragments and validation contracts.

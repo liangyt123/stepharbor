@@ -8,7 +8,7 @@
 
 使用同一运行时执行静态流程、异步回调、动态任务派生、多轮搜索与并行汇聚。业务只提供类型化状态和领域策略；框架负责调度、持久化、租约、恢复与资源准入。
 
-[架构](ARCHITECTURE.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [示例](examples/README.zh-CN.md) · [场景验证](examples/SCENARIOS.zh-CN.md) · [性能](examples/PERFORMANCE.zh-CN.md)
+[架构](ARCHITECTURE.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [扩展开发](docs/EXTENSIONS.zh-CN.md) · [示例](examples/README.zh-CN.md) · [场景验证](examples/SCENARIOS.zh-CN.md) · [性能](examples/PERFORMANCE.zh-CN.md)
 
 ## 核心能力
 

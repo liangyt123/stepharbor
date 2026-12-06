@@ -134,3 +134,5 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 `recovery.Permanent(err)` 保留原始错误并禁止自动重试。CPU、网络、数据库及 Live Permit 仍由统一调度器管理。
 
 日常 PR 执行快速 CI；添加 full-ci 标签或手动运行 CI 进行完整验收；Performance 单独手动执行。发布前检查对应提交的完整测试、Race、性能结果与文档一致性。
+
+完整扩展代码与测试契约见 [扩展开发指南](EXTENSIONS.zh-CN.md)。

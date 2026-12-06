@@ -8,7 +8,7 @@
 
 Run static graphs, asynchronous callbacks, dynamic fan-out, iterative search, and parallel joins on one runtime. Define typed state and domain policies; StepHarbor handles scheduling, persistence, leases, recovery, and resource admission.
 
-[Architecture](ARCHITECTURE.md) · [Guide](GUIDE.md) · [Examples](examples/README.md) · [Validation](examples/SCENARIOS.md) · [Performance](examples/PERFORMANCE.md)
+[Architecture](ARCHITECTURE.md) · [Guide](GUIDE.md) · [Extensions](docs/EXTENSIONS.md) · [Examples](examples/README.md) · [Validation](examples/SCENARIOS.md) · [Performance](examples/PERFORMANCE.md)
 
 ## Core capabilities
 
