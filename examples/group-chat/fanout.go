@@ -59,7 +59,11 @@ func setup(store *chatStore) (search.Strategy[fanout, shard, receipt], *workflow
 				}
 				s.Result = receipt{First: s.First, Last: s.Last, Online: len(rows)}
 				// The child result and all notification intents commit together.
-				return workflow.CompleteWithGroupedEffect(s, commitDeliveries(rows...)), nil
+				if len(rows) == 0 {
+					return workflow.Complete(s), nil
+				}
+				// Commit the entire shard as one grouped effect.
+				return workflow.CompleteWithGroupedEffect(s, commitDeliveries(rows)), nil
 			}},
 		},
 	})
