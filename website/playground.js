@@ -5,7 +5,7 @@
   const root = document.querySelector("#playground");
   if (!root) return;
   const $ = selector => root.querySelector(selector);
-  const workers = [...root.querySelectorAll("[data-worker]")];
+  const workers = Array.from(root.querySelectorAll("[data-worker]"));
   const states = {
     idle: tr("Idle", "空闲"), ready: tr("Ready", "就绪"), running: tr("Running", "执行中"),
     waiting: tr("Waiting", "等待汇聚"), retry: tr("Retry pending", "等待重试"),
@@ -15,8 +15,9 @@
   const log = message => {
     const item = document.createElement("li");
     item.textContent = message;
-    $("#pg-log").prepend(item);
-    while ($("#pg-log").children.length > 18) $("#pg-log").lastElementChild.remove();
+    const list = $("#pg-log");
+    list.insertBefore(item, list.firstChild);
+    while ($("#pg-log").children.length > 18) list.removeChild(list.lastElementChild);
   };
   function paint(node, state) {
     node.dataset.state = state;
@@ -50,7 +51,7 @@
     jobs = [];
     inflight = completed = retries = 0;
     [$("#pg-parent"), ...workers, $("#pg-join")].forEach(n => paint(n, "idle"));
-    $("#pg-log").replaceChildren();
+    $("#pg-log").textContent = "";
     log(tr("Ready. Select a scenario and run.", "准备就绪。选择场景并运行。"));
     stats();
   }
@@ -139,4 +140,6 @@
   $("#pg-cancel").addEventListener("click", cancel);
   $("#pg-reset").addEventListener("click", reset);
   reset();
+  $("#pg-reset").disabled = false;
+  $("#pg-status").textContent = tr("Ready — choose a scenario and press Run.", "准备就绪 — 选择场景后点击运行。");
 })();

@@ -1,6 +1,6 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Developer documentation | StepHarbor"><title>Developer documentation · StepHarbor</title><link rel="stylesheet" href="style.css"></head><body><header><nav aria-label="Navigation"><a class="brand" href="index.html"><span>Step</span>Harbor</a><div class="links"><a href="index.html">Home</a><a href="docs.html">Documentation</a><a href="performance.html">Performance</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs-zh.html">中文</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>Build with StepHarbor</h1><p>Choose a computation pattern, inspect real Go code, and follow the source documentation.</p></div><section id="quickstart"><h2>Quickstart</h2><p>Go 1.24+; SQLite examples require CGO and a C compiler. Run from the cloned module root.</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Developer documentation | StepHarbor"><title>Developer documentation · StepHarbor</title><link rel="stylesheet" href="style.css?v=20261206-2"></head><body><header><nav aria-label="Navigation"><a class="brand" href="index.html"><span>Step</span>Harbor</a><div class="links"><a href="index.html">Home</a><a href="docs.html">Documentation</a><a href="performance.html">Performance</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs-zh.html">中文</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>Build with StepHarbor</h1><p>Choose a computation pattern, inspect real Go code, and follow the source documentation.</p></div><section id="quickstart"><h2>Quickstart</h2><p>Go 1.24+; SQLite examples require CGO and a C compiler. Run from the cloned module root.</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
 cd stepharbor
-go run ./examples/quickstart/task</code></pre></div><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>Four application entry points</h2><p>Switch between complete source files from runnable examples. Search and Tree also rely on their sibling Go files; use the full repository to run them.</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — Durable task</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>package main
+go run ./examples/quickstart/task</code></pre></div><p class="note">The example below registers a normal Go function and runs it through StepHarbor. Expand Task to see each step explained in code.</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>Four application entry points</h2><p>Switch between complete source files from runnable examples. Search and Tree also rely on their sibling Go files; use the full repository to run them.</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — Durable task</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>package main
 
 import (
 	"context"
@@ -20,25 +20,32 @@ func main() {
 }
 
 func run() error {
+	// Limit the lifetime of this demo, including its workers.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// Use a temporary directory so this demo leaves no database behind.
 	dir, err := os.MkdirTemp("", "stepharbor-task-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	// Open the runtime and choose SQLite to store execution state.
 	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))})
 	if err != nil {
 		return err
 	}
+	// Stop workers and close owned storage on exit.
 	defer app.Close()
+	// Register the business function: double the input. Name and version identify the plan.
 	task, err := stepharbor.BindTask(app, "double", "1", func(_ context.Context, n int) (int, error) { return n * 2, nil })
 	if err != nil {
 		return err
 	}
+	// Start registered workers using the lifetime context.
 	if err := app.Start(ctx); err != nil {
 		return err
 	}
+	// Submit with a logical ID and wait for the persisted result (42).
 	result, err := task.Run(ctx, "job-001", 21)
 	if err != nil {
 		return err
@@ -68,18 +75,23 @@ func main() {
 }
 
 func run() error {
+	// Limit the lifetime of this demo, including its workers.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// Use a temporary directory so this demo leaves no database behind.
 	dir, err := os.MkdirTemp("", "stepharbor-pipeline-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	// Open the runtime and choose SQLite to store execution state.
 	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))})
 	if err != nil {
 		return err
 	}
+	// Stop workers and close owned storage on exit.
 	defer app.Close()
+	// Describe two ordered steps: trim whitespace, then build a greeting.
 	plan, err := workflow.Linear("greeting", "1", func(s string) string { return s },
 		workflow.LinearStep[string]{Name: "normalize", Run: func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }},
 		workflow.LinearStep[string]{Name: "greet", Run: func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }},
@@ -87,13 +99,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Register the workflow before starting workers.
 	greeting, err := stepharbor.Bind(app, plan)
 	if err != nil {
 		return err
 	}
+	// Start registered workers using the lifetime context.
 	if err := app.Start(ctx); err != nil {
 		return err
 	}
+	// Submit the input and wait for both steps to complete.
 	result, err := greeting.Run(ctx, "greeting-001", " StepHarbor ")
 	if err != nil {
 		return err
@@ -122,32 +137,40 @@ func main() {
 }
 
 func run() error {
+	// Limit the lifetime of this demo, including its workers.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	// Use a temporary directory so this demo leaves no database behind.
 	dir, err := os.MkdirTemp("", "stepharbor-agents-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	// Open the runtime and choose SQLite to store execution state.
 	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2})
 	if err != nil {
 		return err
 	}
+	// Stop workers and close owned storage on exit.
 	defer app.Close()
 	initial := discussion{Draft: "release plan"}
 	fmt.Println("Proposal:", initial.Draft)
 	fmt.Println("Reviewers: correctness and risk (rule-based simulated agents)")
+	// Define candidate generation, evaluation and stopping rules in sibling files.
 	strategy, child, err := reviewSetup()
 	if err != nil {
 		return err
 	}
+	// Register the iterative search and its child evaluation workflow.
 	handle, err := stepharbor.BindSearch(app, "collaboration", "1", reviewLimits(), strategy, child)
 	if err != nil {
 		return err
 	}
+	// Start registered workers using the lifetime context.
 	if err := app.Start(ctx); err != nil {
 		return err
 	}
+	// Submit the root computation and wait for its final result.
 	report, err := handle.Run(ctx, "review", initial)
 	if err != nil {
 		return err
@@ -183,30 +206,37 @@ func main() {
 }
 
 func run() error {
+	// Limit the lifetime of this demo, including its workers.
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	// Use a temporary directory so this demo leaves no database behind.
 	dir, err := os.MkdirTemp("", "stepharbor-research-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	// Open the runtime and choose SQLite to store execution state.
 	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
 	if err != nil {
 		return err
 	}
+	// Stop workers and close owned storage on exit.
 	defer app.Close()
 	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
 	fmt.Println("  Availability -&gt; failure modes / recovery")
 	fmt.Println("  Operations   -&gt; monitoring / capacity")
+	// Register the root and recursive child plans.
 	handle, err := stepharbor.BindTree(app, plans)
 	if err != nil {
 		return err
 	}
+	// Start registered workers using the lifetime context.
 	if err := app.Start(ctx); err != nil {
 		return err
 	}
 	// Even a single recursive worker can finish the tree: durable waits
 	// release execution capacity instead of blocking the worker.
+	// Submit the root computation and wait for its final result.
 	report, err := handle.Run(ctx, "root", question{Path: "q", Depth: 2})
 	if err != nil {
 		return err

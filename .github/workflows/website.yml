@@ -1,10 +1,10 @@
 name: Website
 on:
   pull_request:
-    paths: ['website/**', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', '.github/workflows/website.yml']
   push:
     branches: [main]
-    paths: ['website/**', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', '.github/workflows/website.yml']
   workflow_dispatch:
 
 permissions:
@@ -56,9 +56,34 @@ jobs:
           print(f'{len(pages)} HTML pages, assets and repository links validated.')
           PY
 
+  browser:
+    # Playwright 1.58 supports Ubuntu 24.04, not the newer latest image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser test tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/website-browser" --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/website-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Test desktop and mobile touch interaction
+        run: |
+          node --check website/playground.js
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory website > /tmp/stepharbor-website.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8765/index.html >/dev/null; then break; fi
+            sleep 1
+          done
+          NODE_PATH="$RUNNER_TEMP/website-browser/node_modules" node tests/website/mobile.cjs
+
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: validate
+    needs: [validate, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
