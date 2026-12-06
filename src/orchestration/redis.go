@@ -84,3 +84,18 @@ func (s RedisChildStore) EventWithDeadline(ctx context.Context, id, key string, 
 }
 
 var _ queue.DeadlineEvents = RedisChildStore{}
+
+func (s Redis) listTreeGroups(ctx context.Context, parent, after string) ([]treeGroup, error) {
+	rows, err := s.Base.TreeGroups(ctx, parent, after, treePageSize)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]treeGroup, len(rows))
+	for i, row := range rows {
+		out[i] = treeGroup{ID: row.ID, Expected: row.Expected}
+	}
+	return out, nil
+}
+
+var _ treeGroups = Redis{}
+var _ treeGroups = (*SQL)(nil)
