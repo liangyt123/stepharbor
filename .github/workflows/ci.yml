@@ -57,6 +57,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s examples/math-discovery/scripts -p test_bootstrap.py
           sh examples/math-discovery/scripts/run.sh offline ci-math-001
           cp examples/math-discovery/results/ci-math-001.json /tmp/math-first.json
           sh examples/math-discovery/scripts/run.sh offline ci-math-001 --resume
