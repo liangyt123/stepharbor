@@ -213,6 +213,7 @@ func run() error {
 	}
 	return json.NewEncoder(os.Stdout).Encode(summarize(result, *model, *offline, *feedback))
 }
+
 // execute uses the existing durable handle rather than resubmitting on resume.
 func execute(ctx context.Context, db string, plan *workflow.Plan[State, State], id string, resume bool) (State, error) {
 	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
