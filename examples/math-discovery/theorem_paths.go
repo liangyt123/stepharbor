@@ -83,30 +83,46 @@ func continuationParent(recipe string, previous []theoremAttempt) string {
 }
 
 func availableRecipes(previous []theoremAttempt, offline bool) []string {
+	out, _ := rankedAvailableRecipes(previous, offline)
+	return out
+}
+
+func rankedAvailableRecipes(previous []theoremAttempt, offline bool) ([]string, ProofPruningStats) {
+	var stats ProofPruningStats
 	seen := map[string]bool{}
+	rendered := map[string]bool{}
 	for _, a := range previous {
 		seen[a.Recipe] = true
+		if code, err := recipeTactics(a.Recipe); err == nil {
+			rendered[code] = true
+		}
 	}
 	var out []string
 	add := func(recipe string) {
-		if !seen[recipe] {
-			out = append(out, recipe)
-			seen[recipe] = true
+		if seen[recipe] {
+			stats.DuplicatePaths++
+			return
 		}
+		code, err := recipeTactics(recipe)
+		if err != nil {
+			return
+		}
+		if rendered[code] {
+			stats.DuplicatePaths++
+			return
+		}
+		out = append(out, recipe)
+		seen[recipe], rendered[code] = true, true
 	}
 	if !offline {
-		// Prefer extending recent progress, but keep initial recipes
-		// available as alternative branches.
-		for i := len(previous) - 1; i >= 0 && len(out) < maxContinuationOptions; i-- {
-			a := previous[i]
-			if !canContinue(a) {
-				continue
-			}
+		parents := rankedContinuationParents(previous, &stats)
+		for _, a := range parents {
 			for _, step := range append(premiseActions(a), continuationActions...) {
-				add(a.Recipe + "/" + step)
 				if len(out) >= maxContinuationOptions {
-					break
+					stats.DeferredOptions++
+					continue
 				}
+				add(a.Recipe + "/" + step)
 			}
 		}
 	}
@@ -118,7 +134,7 @@ func availableRecipes(previous []theoremAttempt, offline bool) []string {
 			add(name)
 		}
 	}
-	return out
+	return out, stats
 }
 
 // An extension may only consume the actual failed predecessor on the

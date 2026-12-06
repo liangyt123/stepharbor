@@ -414,3 +414,6 @@ receipt, and novelty is always not-assessed. This mode explores a
 restricted arithmetic grammar, not arbitrary mathematical conjectures,
 and does not certify the user's natural-language topic. Use identical
 configuration and --resume for the same run.
+
+### Bounded pruning and exact counterexamples
+The theorem planner ranks extendable prefixes using bounded Lean unsolved-goal display hashes (including printed local context), repeated/stagnant display penalties, path depth, and premise matches. Only the top three continuation parents enter each round's candidate frontier; remaining parents are deferred, not proven impossible. Duplicate rendered tactic sequences are excluded. All original recipes remain eligible. Report Pruning counts actual planner observations, not globally distinct states. Discovery and generated auxiliary equalities are checked by bounded exact integer arithmetic before Lean, with Nat subtraction saturating at zero. A concrete unequal assignment yields a refuted discovery (or rejected auxiliary), with an independently checkable witness; no counterexample found does not prove the proposition. No canonical Lean-state equivalence or complete search guarantee. Use fresh run IDs for theorem v9 and discovery v2.

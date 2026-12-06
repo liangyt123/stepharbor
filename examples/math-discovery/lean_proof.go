@@ -15,14 +15,16 @@ import (
 // FormalProof is distinct from the exact Go comparison. Only a successful
 // Lean process can produce proved/refuted.
 type FormalProof struct {
-	Status         string
-	Source         string
-	SourceSHA256   string
-	Diagnostic     string
-	RemainingGoals []string
-	Premises       []string
-	Backend        string
-	Search         *ProofAttempt
+	Status           string
+	Source           string
+	SourceSHA256     string
+	Diagnostic       string
+	RemainingGoals   []string
+	Premises         []string
+	Backend          string
+	Search           *ProofAttempt
+	StateDisplayHash string
+	Counterexample   *ArithmeticCounterexample
 }
 
 // ProofAttempt preserves the actual search input and outcome separately
@@ -174,6 +176,7 @@ func (p *leanProver) runProof(ctx context.Context, source, verdict, backend stri
 		} else {
 			result.Diagnostic = fmt.Sprintf("%v: %s", err, output[:min(len(output), 2048)])
 			result.RemainingGoals = remainingLeanGoals(string(output))
+			result.StateDisplayHash = leanStateDisplayHash(string(output))
 		}
 		return result
 	}

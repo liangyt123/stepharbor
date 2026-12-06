@@ -132,6 +132,7 @@ type theoremOutput struct {
 	Composition *FormalProof
 	Auxiliary   *AuxiliaryReceipt
 	Memory      []ProofMemoryEntry
+	Pruning     ProofPruningStats
 }
 
 type theoremInput struct {
@@ -161,10 +162,19 @@ type TheoremReport struct {
 	Targets     []TheoremTarget
 	Composition *FormalProof
 	Memory      []ProofMemoryEntry
+	Pruning     ProofPruningStats
 }
 
 func chooseRecipes(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool, memory ...ProofMemoryEntry) ([]string, error) {
-	available := prioritizeRemembered(availableRecipes(previous, offline), memory)
+	return chooseRecipesRanked(ctx, model, statement, previous, width, offline, nil, memory...)
+}
+
+func chooseRecipesRanked(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool, stats *ProofPruningStats, memory ...ProofMemoryEntry) ([]string, error) {
+	available, observations := rankedAvailableRecipes(previous, offline)
+	if stats != nil {
+		stats.add(observations)
+	}
+	available = prioritizeRemembered(available, memory)
 	width = min(width, len(available))
 	if width == 0 {
 		return nil, nil
@@ -261,7 +271,7 @@ func appendTheorem(ctx context.Context, graph *theoremGraph, id string, nodes []
 type theoremChecker func(context.Context, string, string) FormalProof
 
 func theoremPlan(statement, model string, rounds, budget int, offline, synthesize bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
-	return workflow.Flow("theorem-node", "8", func(t theoremTask) theoremOutput { return t.Input.Result },
+	return workflow.Flow("theorem-node", "9", func(t theoremTask) theoremOutput { return t.Input.Result },
 		workflow.Transform("investigate", func(ctx context.Context, t theoremTask) (theoremTask, error) {
 			out := theoremOutput{}
 			for _, parent := range t.Parents {
@@ -290,7 +300,7 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 						width -= 2
 					}
 				}
-				choices, err := chooseTheoremChoices(ctx, model, statement, out.Attempts, width, offline, out.Memory...)
+				choices, err := chooseTheoremChoicesRanked(ctx, model, statement, out.Attempts, width, offline, &out.Pruning, out.Memory...)
 				if err != nil {
 					return t, err
 				}
@@ -323,7 +333,12 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 				if err != nil {
 					return t, err
 				}
-				proof := check(ctx, source, t.Input.Auxiliary.Recipe)
+				var proof FormalProof
+				if witness := findArithmeticCounterexample(*t.Input.Auxiliary); witness != nil && !offline {
+					proof = counterexampleReceipt(source, witness)
+				} else {
+					proof = check(ctx, source, t.Input.Auxiliary.Recipe)
+				}
 				if err := ctx.Err(); err != nil {
 					return t, err
 				}
@@ -536,7 +551,7 @@ func executeTheoremWithMemory(ctx context.Context, db, id, model, statement stri
 	if err != nil {
 		return TheoremReport{}, err
 	}
-	version := fmt.Sprintf("8-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
+	version := fmt.Sprintf("9-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
 	graph, err = stepharbor.BindDAG(app, "math-theorem", version, dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1}, plan)
 	if err != nil {
 		return TheoremReport{}, err
@@ -559,6 +574,7 @@ func executeTheoremWithMemory(ctx context.Context, db, id, model, statement stri
 			return TheoremReport{}, fmt.Errorf("theorem node %s %s: %s", node.ID, node.Status, node.Error)
 		}
 		value := result.Values[node.ID]
+		report.Pruning.add(value.Pruning)
 		report.GraphNodes = append(report.GraphNodes, DAGNodeReport{ID: node.ID, DependsOn: value.Parents, Status: node.Status})
 		if value.Status != "" {
 			if report.ProofStatus != "" {

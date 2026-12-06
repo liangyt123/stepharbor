@@ -208,6 +208,9 @@ def check_theorem(report):
             lemma_node = auxiliary["NodeID"]
             require(lemma_node in graph_by_id and lemma_node in (graph_by_id[node_id].get("DependsOn") or []), "missing auxiliary dependency")
             require(lemma["Status"] in ("proved", "error") and hashlib.sha256(lemma["Source"].encode()).hexdigest() == lemma["SourceSHA256"], "invalid auxiliary receipt")
+            if lemma.get("Counterexample"):
+                require(lemma["Status"] == "error" and lemma["Backend"] == "counterexample", "invalid auxiliary counterexample")
+                check_arithmetic_counterexample(auxiliary["Proposal"], lemma["Counterexample"])
             if lemma["Status"] != "proved":
                 require(p["Status"] == "error" and p["Backend"] == "not-run" and not p["Source"], "unverified auxiliary used")
             else:
@@ -301,6 +304,41 @@ def check_formalization(report):
     return {"kind": report["Kind"], "status": report["Status"], "proof_status": report["ProofStatus"]}
 
 
+def check_arithmetic_counterexample(proposal, witness):
+    # Independent exact evaluator for the bounded expression grammar.
+    import ast
+    require(proposal["Domain"] in ("Int", "Nat"), "invalid domain")
+    x, y = witness["X"], witness["Y"]
+    require(type(x) is int and type(y) is int and abs(x) <= 5 and abs(y) <= 5, "invalid witness")
+    nat = proposal["Domain"] == "Nat"
+    require(not nat or min(x, y) >= 0, "negative Nat witness")
+    def evaluate(node):
+        if isinstance(node, ast.Name) and node.id in ("x", "y"):
+            return x if node.id == "x" else y
+        if isinstance(node, ast.Constant) and type(node.value) is int and 0 <= node.value <= 1000:
+            return node.value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult)):
+            a, b = evaluate(node.left), evaluate(node.right)
+            result = a + b if isinstance(node.op, ast.Add) else a * b if isinstance(node.op, ast.Mult) else max(0, a-b) if nat else a-b
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "pow" and len(node.args) == 2 and not node.keywords:
+            require(isinstance(node.args[1], ast.Constant) and type(node.args[1].value) is int and 0 <= node.args[1].value <= 8, "invalid power")
+            base, exponent = evaluate(node.args[0]), node.args[1].value
+            require(base.bit_length() * exponent <= 4096, "oversized witness")
+            result = base ** exponent
+        else:
+            raise ValueError("unsupported arithmetic witness")
+        require(result.bit_length() <= 4096, "oversized witness")
+        return result
+    # Go accepts decimal literals with leading zeros which it renders
+    # using decimal values. Normalize them for Python's AST parser.
+    def expression(text):
+        require(isinstance(text, str) and len(text) <= 200, "invalid expression")
+        normalized = re.sub(r"\b0+(\d+)\b", lambda m: str(int(m.group(0))), text)
+        return evaluate(ast.parse(normalized.strip(), mode="eval").body)
+    a, b = expression(proposal["Left"]), expression(proposal["Right"])
+    require(a != b and str(a) == witness["Left"] and str(b) == witness["Right"], "incorrect counterexample")
+
+
 def check_discovery(report):
     require(report["Novelty"] == "not-assessed", "novelty not established")
     rounds = report["Rounds"]
@@ -310,6 +348,7 @@ def check_discovery(report):
     previous = []
     statements = set()
     proved = 0
+    metrics = {"Counterexamples": 0, "Duplicates": 0, "InvalidOrEmpty": 0, "ProofAttempts": 0}
     for i, finding in enumerate(report["Findings"], 1):
         plan, verify = f"r{i:02d}-propose", f"r{i:02d}-verify"
         for node, node_id, deps in zip(report["GraphNodes"][2*i-2:2*i], (plan, verify), (previous, [plan])):
@@ -317,18 +356,29 @@ def check_discovery(report):
         previous = [verify]
         require(finding["Round"] == i and finding["NodeID"] == verify, "invalid finding identity")
         status = finding["Status"]
-        require(status in ("skipped", "unproved", "proved"), "invalid finding status")
+        require(status in ("skipped", "unproved", "proved", "refuted"), "invalid finding status")
         if status == "skipped":
             require(not finding["Statement"] and finding["Proposal"] is None and finding["Proof"] is None, "skipped finding has evidence")
+            require(finding["SkipReason"] in ("duplicate", "no-valid-proposal"), "invalid skip reason")
+            metrics["Duplicates" if finding["SkipReason"] == "duplicate" else "InvalidOrEmpty"] += 1
             continue
+        require(not finding["SkipReason"], "unexpected skip reason")
         statement, proof = finding["Statement"], finding["Proof"]
         require(statement not in statements and finding["Proposal"] is not None, "duplicate or missing conjecture")
         statements.add(statement)
         require(hashlib.sha256(proof["Source"].encode()).hexdigest() == proof["SourceSHA256"], "invalid proof hash")
         require("theorem research_goal : (" + statement + ") := by" in proof["Source"], "changed conjecture")
         require((status == "proved") == (proof["Status"] == "proved") and (not report["Offline"] or status != "proved"), "invalid proof claim")
+        if status == "refuted":
+            require(proof["Backend"] == "counterexample" and proof["Status"] == "error", "invalid counterexample receipt")
+            check_arithmetic_counterexample(finding["Proposal"], proof["Counterexample"])
+            metrics["Counterexamples"] += 1
+        else:
+            require(not proof.get("Counterexample"), "unexpected counterexample")
+            metrics["ProofAttempts"] += 1
         proved += status == "proved"
-    return {"kind": report["Kind"], "rounds": rounds, "proved": proved, "novelty": report["Novelty"]}
+    require(report["Pruning"] == metrics, "incorrect discovery pruning metrics")
+    return {"kind": report["Kind"], "rounds": rounds, "proved": proved, "novelty": report["Novelty"], "pruning": metrics}
 
 
 if __name__ == "__main__":

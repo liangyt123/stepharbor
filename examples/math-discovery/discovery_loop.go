@@ -12,12 +12,13 @@ import (
 )
 
 type DiscoveryFinding struct {
-	Round     int
-	NodeID    string
-	Statement string
-	Proposal  *AuxiliaryProposal
-	Status    string
-	Proof     *FormalProof
+	Round      int
+	NodeID     string
+	Statement  string
+	Proposal   *AuxiliaryProposal
+	Status     string
+	Proof      *FormalProof
+	SkipReason string
 }
 
 type DiscoveryReport struct {
@@ -29,6 +30,7 @@ type DiscoveryReport struct {
 	Novelty    string
 	Findings   []DiscoveryFinding
 	GraphNodes []DAGNodeReport
+	Pruning    DiscoveryPruningStats
 }
 
 type discoveryInput struct {
@@ -38,9 +40,10 @@ type discoveryInput struct {
 }
 
 type discoveryOutput struct {
-	Proposal *AuxiliaryProposal
-	History  []DiscoveryFinding
-	Parents  []string
+	Proposal   *AuxiliaryProposal
+	History    []DiscoveryFinding
+	Parents    []string
+	SkipReason string
 }
 
 type discoveryTask = dag.Task[discoveryInput, discoveryOutput]
@@ -145,7 +148,7 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 		return DiscoveryReport{}, err
 	}
 	defer app.Close()
-	plan, err := workflow.Flow("discovery-node", "1", func(t discoveryTask) discoveryOutput { return t.Input.Output },
+	plan, err := workflow.Flow("discovery-node", "2", func(t discoveryTask) discoveryOutput { return t.Input.Output },
 		workflow.Transform("investigate", func(ctx context.Context, t discoveryTask) (discoveryTask, error) {
 			var out discoveryOutput
 			if len(t.Parents) > 0 {
@@ -158,6 +161,7 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 				if err != nil {
 					return t, err
 				}
+				out.SkipReason = "no-valid-proposal"
 				if p != nil {
 					key, err := conjectureKey(*p)
 					if err == nil {
@@ -174,6 +178,9 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 						}
 						if !duplicate {
 							out.Proposal = p
+							out.SkipReason = ""
+						} else {
+							out.SkipReason = "duplicate"
 						}
 					}
 				}
@@ -181,7 +188,7 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 				if len(t.Parents) != 1 {
 					return t, fmt.Errorf("missing conjecture proposal")
 				}
-				f := DiscoveryFinding{Round: t.Input.Round, NodeID: t.ID, Status: "skipped"}
+				f := DiscoveryFinding{Round: t.Input.Round, NodeID: t.ID, Status: "skipped", SkipReason: t.Parents[0].Value.SkipReason}
 				if p := t.Parents[0].Value.Proposal; p != nil {
 					statement, err := auxiliaryStatement(*p)
 					if err != nil {
@@ -191,7 +198,12 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 					if err != nil {
 						return t, err
 					}
-					proof := check(ctx, source, p.Recipe)
+					var proof FormalProof
+					if witness := findArithmeticCounterexample(*p); witness != nil {
+						proof = counterexampleReceipt(source, witness)
+					} else {
+						proof = check(ctx, source, p.Recipe)
+					}
 					if err := ctx.Err(); err != nil {
 						return t, err
 					}
@@ -199,7 +211,9 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 						return t, fmt.Errorf("invalid discovery proof receipt")
 					}
 					f.Statement, f.Proposal, f.Proof, f.Status = statement, p, &proof, "unproved"
-					if !offline && proof.Status == "proved" {
+					if proof.Counterexample != nil {
+						f.Status = "refuted"
+					} else if !offline && proof.Status == "proved" {
 						f.Status = "proved"
 					}
 				}
@@ -213,7 +227,7 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 	if err != nil {
 		return DiscoveryReport{}, err
 	}
-	version := "1-" + sourceDigest(fmt.Sprintf("%q/%q/%d/%t/%q", topic, model, rounds, offline, identity))
+	version := "2-" + sourceDigest(fmt.Sprintf("%q/%q/%d/%t/%q", topic, model, rounds, offline, identity))
 	graph, err := stepharbor.BindDAG(app, "math-discovery-loop", version, dag.Limits{MaxNodes: 2 * rounds, MaxParallel: 1}, plan)
 	if err != nil {
 		return DiscoveryReport{}, err
@@ -244,5 +258,24 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 	if len(report.Findings) != rounds || len(report.GraphNodes) != 2*rounds {
 		return DiscoveryReport{}, fmt.Errorf("incomplete discovery report")
 	}
+	for _, f := range report.Findings {
+		switch {
+		case f.Status == "refuted":
+			report.Pruning.Counterexamples++
+		case f.SkipReason == "duplicate":
+			report.Pruning.Duplicates++
+		case f.Status == "skipped":
+			report.Pruning.InvalidOrEmpty++
+		default:
+			report.Pruning.ProofAttempts++
+		}
+	}
 	return report, nil
+}
+
+type DiscoveryPruningStats struct {
+	Counterexamples int
+	Duplicates      int
+	InvalidOrEmpty  int
+	ProofAttempts   int
 }
