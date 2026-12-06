@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="开发者文档 | StepHarbor"><title>开发者文档 · StepHarbor</title><link rel="stylesheet" href="style.css?v=20261206-2"></head><body><header><nav aria-label="Navigation"><a class="brand" href="zh.html"><span>Step</span>Harbor</a><div class="links"><a href="zh.html">首页</a><a href="docs-zh.html">文档中心</a><a href="performance-zh.html">性能评估</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs.html">English</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>从这里开始构建</h1><p>选择计算模式，阅读真实 Go 代码，并查阅源码文档。</p></div><section id="quickstart"><h2>快速开始</h2><p>Go 1.24+；SQLite 示例需要 CGO 和 C 编译器。从克隆后的模块根目录运行。</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
 cd stepharbor
-go run ./examples/quickstart/task</code></pre></div><p class="note">下面的示例注册一个普通 Go 函数，再交给 StepHarbor 执行。展开 Task 即可查看每一步的代码注释。</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>四种应用接入方式</h2><p>切换查看可运行示例的完整入口源码。Search 和 Tree 还依赖同目录其他 Go 文件，请在完整仓库中运行。</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — 持久化任务</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>// Run a normal Go function as a durable task; doubling 21 produces 42.
+go run ./examples/quickstart/task</code></pre></div><p class="note">下面的示例注册一个普通 Go 函数，再交给 StepHarbor 执行。展开 Task 即可查看每一步的代码注释。</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>五种应用接入方式</h2><p>查看调用片段与真实源码。Search 与 Tree 保留为独立编排方式；DAG 示例使用实际 GraphHandle 接口。</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — 持久化任务</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>// Run a normal Go function as a durable task; doubling 21 produces 42.
 package main
 
 import (
@@ -144,53 +144,25 @@ func run() error {
 		return fmt.Errorf("review did not reach consensus: %s", report.Status)
 	}
 	return nil
-}</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — 递归任务树</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/deep-research/main.go</div><pre tabindex="0"><code>// Recursively split a synthetic question and collect its leaf topics.
-package main
-
-import (
-	"context"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
-	"time"
-
-	"stepharbor"
-)
-
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func run() error {
-	// Set a deadline for the demo's lifetime and its work.
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	// Create an isolated directory for this run's local state.
-	dir, err := os.MkdirTemp("", "stepharbor-research-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
-	fmt.Println("  Availability -&gt; failure modes / recovery")
-	fmt.Println("  Operations   -&gt; monitoring / capacity")
-	// Even a single recursive worker can finish the tree: durable waits
-	// release execution capacity instead of blocking the worker.
-	report, err := stepharbor.RunTree(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1}, plans, "root", question{Path: "q", Depth: 2})
-	if err != nil {
-		return err
-	}
-	// Translate the synthetic leaf identities into human-readable research topics.
-	topics := map[string]string{"qaa": "failure modes", "qab": "recovery", "qba": "monitoring", "qbb": "capacity"}
-	fmt.Println("Research report (illustrative leaf topics, not retrieved evidence):")
-	for _, leaf := range report.Leaves {
-		fmt.Printf("  %s: %s\n", leaf, topics[leaf])
-	}
-	fmt.Printf("Research complete: %d leaves\n", len(report.Leaves))
-	return nil
-}</code></pre></div><p><code>go run ./examples/deep-research</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/main.go">GitHub 源码 ↗</a></p></div></details></div></section><section id="business-examples"><h2>业务实战：支付与群聊</h2><p>在克隆后的仓库根目录运行。两个示例都包含带注释的 Go 源码、SQLite 集成测试和双语指南。</p><div class="grid"><article class="card"><h3>支付工作流</h3><p>校验订单 → 等待渠道 → 查询结果 → 入账或对账</p><div class="terminal"><pre><code>go run ./examples/payment
+}</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — 递归任务树</summary><div class="api-body"><div class="terminal"><div class="terminal-head">RunTree · 调用片段</div><pre tabindex="0"><code>// Existing recursive plan builder; handle err.
+report, err := stepharbor.RunTree(ctx, cfg, plans, "root", question{Path: "q", Depth: 2})</code></pre></div><p>递归场景仍在测试中；深度研究 HTTP 入口已改用 DAG。 <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/research.go">递归计划源码 ↗</a></p></div></details><details class="api-detail" id="dag" open><summary><strong>DAG</strong> — 动态依赖图</summary><div class="api-body"><p>先 Open，绑定计划后 Start。以下片段导入 context、stepharbor、dag 与 workflow，省略部分错误处理。</p><div class="terminal"><div class="terminal-head">BindDAG · 多父节点示例</div><pre tabindex="0"><code>type Task = dag.Task[int, int]
+child, err := workflow.Flow("node", "1", func(t Task) int { return t.Input },
+    workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
+        for _, p := range t.Parents {
+            t.Input += p.Value
+        }
+        return t, nil
+    }))
+// Check err before binding.
+h, err := stepharbor.BindDAG(app, "diamond", "1",
+    dag.Limits{MaxNodes: 100, MaxParallel: 4}, child)
+// Check err; start app before submitting.
+result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
+    {ID: "a", Input: 1},
+    {ID: "b", Input: 2, DependsOn: []string{"a"}},
+    {ID: "c", Input: 3, DependsOn: []string{"a"}},
+    {ID: "d", Input: 4, DependsOn: []string{"b", "c"}},
+})
+// Check err and node statuses; result.Values["d"] == 11 on success.</code></pre></div><p><code>Create / Append / Seal</code> — 开放图、追加拓扑、封闭； <code>Snapshot / Await / Cancel</code> — 观察与取消。 <code>SubmitSQL</code> — SQL 领域记录原子准入，Redis 不支持此接口。</p><p class="note">Done 表示全部节点终态，不等于全部成功。最大 1000 节点，只追加拓扑；SQL Outbox、图级清理与任意边修改尚未支持。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/src/dag/README.zh-CN.md">完整 DAG 文档 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/dag.go">实际研究节点源码 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/dag_test.go">集成测试源码 ↗</a></div></details></div></section><section id="business-examples"><h2>业务实战：支付与群聊</h2><p>在克隆后的仓库根目录运行。两个示例都包含带注释的 Go 源码、SQLite 集成测试和双语指南。</p><div class="grid"><article class="card"><h3>支付工作流</h3><p>校验订单 → 等待渠道 → 查询结果 → 入账或对账</p><div class="terminal"><pre><code>go run ./examples/payment
 go test -v ./examples/payment</code></pre></div><p class="note">模拟支付渠道，真实 SQLite 事务，不涉及真实资金。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/payment/README.zh-CN.md">查看完整指南 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/payment/main.go">入口源码 ↗</a></article><article class="card"><h3>群聊消息分发</h3><p>接收消息 → 万人群拆为 20 片 → 批量记录推送意图 → 汇总</p><div class="terminal"><pre><code>go run ./examples/group-chat
-go test -v ./examples/group-chat</code></pre></div><p class="note">模拟群成员与持久化推送意图，不包含真实 WebSocket 或客户端送达保证。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.zh-CN.md">查看完整指南 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/main.go">入口源码 ↗</a></article></div></section><section><h2>文档索引</h2><div class="grid"><article class="card"><div class="num">01</div><h3>快速入门</h3><p>克隆仓库并运行最小示例。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/README.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">02</div><h3>应用 API</h3><p>初始化、绑定、启动、提交、等待与关闭。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">03</div><h3>开发指南</h3><p>工作流构建与运行时原语。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/GUIDE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">04</div><h3>架构设计</h3><p>分层、统一运行时与持久化契约。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/ARCHITECTURE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">05</div><h3>持久化机制</h3><p>围栏、批处理与持久化续跑。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/PERSISTENCE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">06</div><h3>任务树生命周期</h3><p>取消意图与恢复边界。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/TREE-LIFECYCLE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">07</div><h3>业务示例</h3><p>19 种可运行计算模式。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/README.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">08</div><h3>测试验证</h3><p>临时测试后端、Race 与场景验证。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/SCENARIOS.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">09</div><h3>性能报告</h3><p>历史性能分析与已验证记录。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/PERFORMANCE.zh-CN.md">阅读原始文档 ↗</a></article></div></section></main><footer><span>StepHarbor · Go workflow orchestration</span><a href="https://github.com/liangyt123/stepharbor">GitHub / liangyt123/stepharbor</a></footer></body></html>
+go test -v ./examples/group-chat</code></pre></div><p class="note">模拟群成员与持久化推送意图，不包含真实 WebSocket 或客户端送达保证。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.zh-CN.md">查看完整指南 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/main.go">入口源码 ↗</a></article></div></section><section><h2>文档索引</h2><div class="grid"><article class="card"><div class="num">01</div><h3>快速入门</h3><p>克隆仓库并运行最小示例。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/README.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">02</div><h3>应用 API</h3><p>初始化、绑定、启动、提交、等待与关闭。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">03</div><h3>开发指南</h3><p>工作流构建与运行时原语。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/GUIDE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">04</div><h3>架构设计</h3><p>分层、统一运行时与持久化契约。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/ARCHITECTURE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">05</div><h3>持久化机制</h3><p>围栏、批处理与持久化续跑。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/PERSISTENCE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">06</div><h3>任务树生命周期</h3><p>取消意图与恢复边界。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/TREE-LIFECYCLE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">07</div><h3>业务示例</h3><p>19 种可运行计算模式。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/README.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">08</div><h3>测试验证</h3><p>临时测试后端、Race 与场景验证。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/SCENARIOS.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">09</div><h3>性能报告</h3><p>历史性能分析与已验证记录。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/PERFORMANCE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">10</div><h3>动态 DAG</h3><p>多父依赖、原子准入、动态追加和四后端验证。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/src/dag/README.zh-CN.md">阅读原始文档 ↗</a></article></div></section></main><footer><span>StepHarbor · Go workflow orchestration</span><a href="https://github.com/liangyt123/stepharbor">GitHub / liangyt123/stepharbor</a></footer></body></html>
