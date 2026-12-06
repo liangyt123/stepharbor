@@ -6,9 +6,9 @@ import (
 )
 
 type Reference struct {
-	ID string
+	ID       string
 	Keywords string
-	Text string
+	Text     string
 }
 
 var references = []Reference{
@@ -21,27 +21,48 @@ var references = []Reference{
 
 // retrieve ranks the small curated corpus by distinct keyword overlap.
 func retrieve(query string, limit int) []Reference {
-	if limit <= 0 { return nil }
+	if limit <= 0 {
+		return nil
+	}
 	words := map[string]bool{}
-	for _, word := range strings.Fields(strings.ToLower(query)) { words[word] = true }
-	type hit struct { ref Reference; score int }
+	for _, word := range strings.Fields(strings.ToLower(query)) {
+		words[word] = true
+	}
+	type hit struct {
+		ref   Reference
+		score int
+	}
 	var hits []hit
 	for _, ref := range references {
 		score := 0
-		for _, word := range strings.Fields(ref.Keywords) { if words[word] { score++ } }
-		if score > 0 { hits = append(hits, hit{ref, score}) }
+		for _, word := range strings.Fields(ref.Keywords) {
+			if words[word] {
+				score++
+			}
+		}
+		if score > 0 {
+			hits = append(hits, hit{ref, score})
+		}
 	}
-	sort.SliceStable(hits, func(i,j int) bool { return hits[i].score > hits[j].score })
-	if limit > len(hits) { limit = len(hits) }
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	if limit > len(hits) {
+		limit = len(hits)
+	}
 	out := make([]Reference, 0, limit)
-	for _, h := range hits[:limit] { out = append(out, h.ref) }
+	for _, h := range hits[:limit] {
+		out = append(out, h.ref)
+	}
 	return out
 }
 
 func referenceContext(s State) string {
 	query := "polynomial equality coefficient"
-	if s.Duplicates > 0 { query += " duplicate normalization" }
-	if s.Invalid > 0 { query += " degree" }
+	if s.Duplicates > 0 {
+		query += " duplicate normalization"
+	}
+	if s.Invalid > 0 {
+		query += " degree"
+	}
 	var out strings.Builder
 	for _, ref := range retrieve(query, 3) {
 		out.WriteString("\nReference ")
