@@ -401,3 +401,17 @@ Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持�
 应用级扩展优先使用 Config.Middleware、ConfigureWorker、App.Manage 与 CustomStorage。详见 [扩展开发指南](docs/EXTENSIONS.zh-CN.md)，包含观察、准入、重试、组件注册和第三方存储契约。
 
 在服务端复用一个 App：先绑定全部计划，再 Start，使用 Handle.Submit、Await、Status、Signal、Cancel。取消调用方等待不取消持久任务；复杂任务树取消通过持久化恢复继续执行。只有 BindTask 的失败任务支持 Handle.Retry。外部副作用须有独立幂等保障。参见 [任务树生命周期](docs/TREE-LIFECYCLE.zh-CN.md)。
+
+## 编排期融合可重放计算
+
+仅当状态转换没有外部副作用、允许从前一个持久化检查点重新执行、且不要求独立检查点时，才用 `workflow.Compute` 替代 `Transform`。`Build` 在图校验后预计算线性融合组，最多包含 `MaxInlineSteps` 个阶段（默认 8，设置为 1 禁用）。分支、汇合、回到起点的边以及普通非 ReplaySafe 阶段保留检查点。显式 `Spec` 可通过 `Step.ReplaySafe` 声明相同语义。
+
+```go
+plan, err := workflow.Flow("calculation", "2", func(n int) int { return n },
+    workflow.Compute("double", func(_ context.Context, n int) (int, error) { return n * 2, nil }),
+    workflow.Compute("increment", func(_ context.Context, n int) (int, error) { return n + 1, nil }),
+)
+// 检查 err 后，可用 plan.FusionGroups() 查看静态融合组。
+```
+
+融合组不替换持久化步骤标识。运行时仍会在等待、事务副作用、Spawn、完成、取消或错误时停止。重试可能重放整个未提交融合组；需要独立重试或检查点的阶段不能使用 Compute。既有 ReplaySafe 分支与汇合现在保守保留检查点。已部署流程改变检查点语义时建议升级版本。`FusionGroups()` 返回确定顺序的独立副本；实际执行边界仍受动态结果和进入检查点影响。

@@ -147,3 +147,7 @@ See [persistence internals](docs/PERSISTENCE.md) for continuation, fencing, batc
 `plugins/cache` owns cache policies, SWR, Ristretto/Redis adapters and vector-cache assembly. It depends on core Batch, Operation, Scheduler and Lifecycle; core must not import plugins.
 
 Matching, retrieval, external execution and artifact storage are optional plugins under `plugins/matching`, `plugins/retrieval`, `plugins/executor`, and `plugins/artifact`. Generic ranking and similarity primitives belong to `src/rank` and `src/similarity`. Matching retains compatibility wrappers for its former mathematical helpers.
+
+## Static computation fusion
+
+`workflow.Build` compiles replay-safe linear edges into bounded fusion groups before workers start. `workflow.Compute` is the Flow-level opt-in; ordinary Transform and Do keep durable boundaries. The existing worker/handler executes the plan, retains logical step identities, and stops on dynamic effects, spawn, waits, terminal outcomes and errors. Branches, joins and returns to start are conservative boundaries. No second engine or static inference of arbitrary Go side effects is introduced. Inspect the eligible groups via `Plan.FusionGroups()`.

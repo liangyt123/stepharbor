@@ -38,6 +38,16 @@ func Transform[S any](name string, run func(context.Context, S) (S, error)) Stag
 	})
 }
 
+// Compute declares a replay-safe state transformation without an independent
+// checkpoint requirement. The handler must have no external side effects and
+// must tolerate rerunning from the preceding durable checkpoint. Build may
+// fuse consecutive Compute stages; ordinary Transform and Do remain durable.
+func Compute[S any](name string, run func(context.Context, S) (S, error)) Stage[S] {
+	stage := Transform(name, run)
+	stage.step.ReplaySafe = true
+	return stage
+}
+
 // Await declares an asynchronous stage using the existing callback contract.
 // Handlers retain access to the issued key and step metadata.
 func Await[S any](name string, async Async[S]) Stage[S] {
@@ -45,7 +55,8 @@ func Await[S any](name string, async Async[S]) Stage[S] {
 }
 
 // Flow builds an ordered durable graph. Each stage keeps its existing
-// checkpoint boundary. Branching to other targets requires an explicit Spec.
+// checkpoint boundary unless explicitly declared with Compute. Branching to
+// other targets requires an explicit Spec.
 func Flow[S, R any](name, version string, result func(S) R, stages ...Stage[S]) (*Plan[S, R], error) {
 	if len(stages) == 0 {
 		return nil, fmt.Errorf("workflow: flow requires stages")

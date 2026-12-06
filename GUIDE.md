@@ -333,3 +333,17 @@ It exercises 100/500/1000/2000/5000 jobs/s in separate three-second phases; ordi
 Prefer Config.Middleware, ConfigureWorker, App.Manage and CustomStorage for application-level extension. See the [extension guide](docs/EXTENSIONS.md) for observation, admission, retry, component registration and storage contracts.
 
 Reuse one App in a service: bind all plans before Start, then use Handle.Submit, Await, Status, Signal and Cancel. Cancelling a caller's wait does not cancel the durable job; complex tree cancellation resumes through durable recovery. Handle.Retry is limited to failed BindTask jobs. External effects require independent idempotency. See [tree lifecycle](docs/TREE-LIFECYCLE.md).
+
+## Compile-time fusion of replay-safe computations
+
+Use `workflow.Compute` instead of `Transform` only for state transformations that have no external side effects and can be replayed from the preceding durable checkpoint. `Build` analyzes the validated graph and precomputes linear groups of at most `MaxInlineSteps` (default 8; 1 disables fusion). Branches, converging edges, transitions back to the start, and ordinary non-replay-safe stages retain durable boundaries. For explicit graphs, `Step.ReplaySafe` declares the same contract.
+
+```go
+plan, err := workflow.Flow("calculation", "2", func(n int) int { return n },
+    workflow.Compute("double", func(_ context.Context, n int) (int, error) { return n * 2, nil }),
+    workflow.Compute("increment", func(_ context.Context, n int) (int, error) { return n + 1, nil }),
+)
+// plan.FusionGroups() reports the statically eligible groups after checking err.
+```
+
+Groups are advisory execution plans, not new durable step identities. Runtime guards still stop at waits, effects, spawn, completion, cancellation or errors. A retry may replay the entire uncommitted group. Do not use Compute for a handler requiring its own retry/checkpoint boundary, an external request, or a transactional effect. Existing ReplaySafe branches/joins now conservatively retain checkpoints rather than chaining across them. Change the workflow version if changing checkpoint semantics for already deployed workflows. `FusionGroups()` is deterministic and returns independent copies; actual claims depend on outcomes and the entry checkpoint.

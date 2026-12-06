@@ -147,3 +147,7 @@ Fence 不代表外部恰好一次；SQL 分组 Effect 共享回滚；Redis pipel
 `plugins/cache` 包含缓存策略、SWR、Ristretto/Redis 适配和向量缓存装配，依赖核心 Batch、Operation、Scheduler 与 Lifecycle；核心不得反向依赖插件。
 
 匹配、召回、外部执行和产物存储属于可选插件，分别位于 `plugins/matching`、`plugins/retrieval`、`plugins/executor`、`plugins/artifact`。通用排序与相似度原语位于核心层 `src/rank`、`src/similarity`；Matching 保留原数学接口的兼容转发。
+
+## 静态计算融合
+
+`workflow.Build` 在 Worker 启动前分析 ReplaySafe 线性边并预计算有界融合组。Flow 使用 `workflow.Compute` 显式声明可重放计算，普通 Transform 和 Do 保留检查点。原有 Worker/Handler 执行融合计划，保留逻辑步骤标识，并在动态副作用、Spawn、等待、完成或错误时停止。分支、汇合及回到起点的边为保守边界。不引入第二执行引擎，也不猜测 Go 函数的副作用。通过 `Plan.FusionGroups()` 查看候选融合组。
