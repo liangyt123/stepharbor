@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-17 个可执行示例，分别验证通用计算模式。各示例提供运行方式、架构图、预期结果与能力边界。
+18 个可执行示例，分别验证通用计算模式。各示例提供运行方式、架构图、预期结果与能力边界。
 
 | 示例 | 计算范式 | 运行入口 |
 |---|---|---|
@@ -23,6 +23,7 @@
 | [模型训练](model-training/README.zh-CN.md) | 异步资源准入 | `go run ./examples/model-training` |
 | [自动化测试](automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
 | [项目自验证](self-ci/README.zh-CN.md) | 真实工程检查编排 | `go run ./examples/self-ci` |
+| [支付工作流](payment/README.zh-CN.md) | 异步支付、对账与退款 | `go run ./examples/payment` |
 
 `internal/exampletest` 是示例专用测试辅助包，复用根目录 `internal/scenariotest`，不是业务示例或公开 API。仅使用专用测试数据库。`internal/demoruntime` 提供可运行示例共用的本地 SQLite 与 Worker 装配，不是另一套执行引擎或公开 API。
 
