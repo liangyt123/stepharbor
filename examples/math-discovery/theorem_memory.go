@@ -21,22 +21,8 @@ type ProofMemoryEntry struct {
 const proofCatalog = "math-proof-v1"
 const auxiliaryCatalog = "math-auxiliary-v1"
 
-func openProofMemory(ctx context.Context, path string) (*knowledge.Store, error) {
-	store, err := knowledge.OpenSQLite(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	if err := store.Migrate(ctx, "math-memory-v1", func(tx *sql.Tx) error {
-		return migrateMathMemory(ctx, tx)
-	}); err != nil {
-		store.Close()
-		return nil, err
-	}
-	return store, nil
-}
-
 func loadProofMemory(ctx context.Context, path, identity, statement string) ([]ProofMemoryEntry, error) {
-	db, err := openProofMemory(ctx, path)
+	db, err := knowledge.OpenSQLite(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +60,7 @@ func saveProofMemory(ctx context.Context, path, identity string, report TheoremR
 	if report.Offline {
 		return nil
 	}
-	db, err := openProofMemory(ctx, path)
+	db, err := knowledge.OpenSQLite(ctx, path)
 	if err != nil {
 		return err
 	}

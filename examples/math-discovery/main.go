@@ -162,7 +162,6 @@ func run() error {
 	timeout := flag.Duration("timeout", 10*time.Minute, "wall-clock deadline")
 	resume := flag.Bool("resume", false, "await an existing run with identical configuration")
 	adaptive := flag.Bool("adaptive", false, "run bounded durable DAG research")
-	legacySearch := flag.Bool("legacy-search", false, "resume pre-DAG BindSearch run (requires -resume)")
 	shared := flag.Bool("shared-memory", false, "retrieve and publish verified examples using local Qdrant and Ollama")
 	leanProject := flag.String("lean-project", "", "optional prepared Lean/Mathlib project for adaptive formal verification")
 	leanSearch := flag.Bool("lean-search", false, "try LeanCopilot/ReProver proof search before deterministic proof")
@@ -191,7 +190,7 @@ func run() error {
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
 	if *discoverTopic != "" {
-		if *formalizeTopic != "" || *theoremFile != "" || *topic != "" || *shared || *leanSearch || *jev || *legacySearch || *goals {
+		if *formalizeTopic != "" || *theoremFile != "" || *topic != "" || *shared || *leanSearch || *jev || *goals {
 			return fmt.Errorf("discover-topic is a separate research mode")
 		}
 		var prover *leanProver
@@ -212,7 +211,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(report)
 	}
 	if *formalizeTopic != "" {
-		if *theoremFile != "" || *topic != "" || *offline || *resume || *shared || *leanProject != "" || *leanSearch || *jev || *legacySearch || *goals {
+		if *theoremFile != "" || *topic != "" || *offline || *resume || *shared || *leanProject != "" || *leanSearch || *jev || *goals {
 			return fmt.Errorf("formalize-topic is an independent, nonexecuting proposal mode")
 		}
 		r, err := formalizeQuestion(ctx, *model, strings.TrimSpace(*formalizeTopic))
@@ -222,7 +221,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if *theoremFile != "" {
-		if *topic != "" || *shared || *leanSearch || *jev || *legacySearch || *goals {
+		if *topic != "" || *shared || *leanSearch || *jev || *goals {
 			return fmt.Errorf("theorem-file is a separate proof mode")
 		}
 		statement, err := readProposition(*theoremFile)
@@ -246,7 +245,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if strings.TrimSpace(*topic) != "" {
-		if *shared || *leanProject != "" || *leanSearch || *jev || *legacySearch || *goals {
+		if *shared || *leanProject != "" || *leanSearch || *jev || *goals {
 			return fmt.Errorf("topic mode uses its own exploratory DAG; benchmark-only memory, Lean and goal flags are unsupported")
 		}
 		r, err := executeTopic(ctx, *db, *id, *model, strings.TrimSpace(*topic), *rounds, *offline, *resume)
@@ -260,9 +259,6 @@ func run() error {
 	}
 	if *leanSearch && *leanProject == "" {
 		return fmt.Errorf("lean-search requires a prepared LeanCopilot project via lean-project")
-	}
-	if *legacySearch && (!*adaptive || !*resume) {
-		return fmt.Errorf("legacy-search requires adaptive mode and -resume")
 	}
 	if (*goals || *jev) && !*adaptive {
 		return fmt.Errorf("research-goals and jev require adaptive mode")
@@ -296,11 +292,7 @@ func run() error {
 				return fmt.Errorf("shared memory retrieval: %w", err)
 			}
 		}
-		execute := executeResearchDAG
-		if *legacySearch {
-			execute = resumeLegacySearch
-		}
-		result, err := execute(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, goalPolicy{enabled: *goals || *jev, jev: *jev}, seed...)
+		result, err := executeResearchDAG(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, goalPolicy{enabled: *goals || *jev, jev: *jev}, seed...)
 		if err != nil {
 			return err
 		}

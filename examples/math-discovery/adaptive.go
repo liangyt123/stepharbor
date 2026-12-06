@@ -3,12 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
-	"time"
 
-	"stepharbor"
 	searchpolicy "stepharbor/plugins/search"
 	"stepharbor/src/search"
-	"stepharbor/src/workflow"
 )
 
 // ResearchNode records a completed child and the prior branch that informed it.
@@ -22,8 +19,7 @@ type ResearchNode struct {
 }
 
 type branch struct {
-	Node   ResearchNode
-	Result comparison
+	Node ResearchNode
 }
 
 type comparison struct {
@@ -82,39 +78,12 @@ func selectBranches(s State, limit int) []branch {
 
 func compareCandidate(ctx context.Context, c Candidate, prover *leanProver) comparison {
 	equal, valid := verify(c)
-	return certifyComparison(ctx, c, comparison{Equal: equal, Valid: valid}, prover)
-}
-
-func certifyComparison(ctx context.Context, c Candidate, value comparison, prover *leanProver) comparison {
-	if value.Valid && prover != nil {
+	value := comparison{Equal: equal, Valid: valid}
+	if valid && prover != nil {
 		proof := prover.check(ctx, c)
 		value.Proof = &proof
 	}
 	return value
-}
-
-func branchChildWithProof(prover *leanProver) (*workflow.Plan[branch, comparison], error) {
-	stages := []workflow.Stage[branch]{
-		workflow.Transform("verify", func(ctx context.Context, b branch) (branch, error) {
-			b.Result = compareCandidate(ctx, b.Node.Candidate, nil)
-			return b, nil
-		}),
-	}
-	version := "1"
-	if prover != nil {
-		version = "2-lean"
-		if prover.search {
-			version = "3-copilot"
-		}
-		stages = append(stages, workflow.Transform("formal-proof", func(ctx context.Context, b branch) (branch, error) {
-			b.Result = certifyComparison(ctx, b.Node.Candidate, b.Result, prover)
-			if err := ctx.Err(); err != nil {
-				return b, err
-			}
-			return b, nil
-		}))
-	}
-	return workflow.Flow("math-comparison", version, func(b branch) comparison { return b.Result }, stages...)
 }
 
 func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch, comparison]) (State, error) {
@@ -215,51 +184,4 @@ func adaptiveStrategyWithGoals(model, decisionModel string, offline, feedback bo
 			return policy.enabled && len(missingGoals(s)) == 0
 		},
 	}
-}
-
-func resumeLegacySearch(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, policy goalPolicy, _ ...EvidenceRecord) (State, error) {
-	if !resume {
-		return State{}, fmt.Errorf("legacy search is resume-only")
-	}
-	if rounds < 1 || rounds > 32 || maxCandidates < 1 || maxCandidates > 256 {
-		return State{}, fmt.Errorf("adaptive rounds must be 1–32 and candidates 1–256")
-	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
-	if err != nil {
-		return State{}, err
-	}
-	defer app.Close()
-	child, err := branchChildWithProof(prover)
-	if err != nil {
-		return State{}, err
-	}
-	version := "1-" + sourceDigest(fmt.Sprintf("%d/%d/%t/%t/%q/%q", rounds, maxCandidates, offline, feedback, model, decisionModel))
-	roundTimeout := time.Minute
-	if prover != nil {
-		version = "2-lean-" + sourceDigest(version+"/"+prover.identity)
-		roundTimeout = 4 * time.Minute
-		if prover.search {
-			roundTimeout = 8 * time.Minute
-		}
-	}
-	if policy.enabled {
-		version = "3-goals-" + sourceDigest(fmt.Sprintf("%s/%t", version, policy.jev))
-	}
-	h, err := stepharbor.BindSearch(app, "math-adaptive", version, search.Limits{
-		MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: maxCandidates, RoundTimeout: roundTimeout,
-	}, adaptiveStrategyWithGoals(model, decisionModel, offline, feedback, policy), child)
-	if err != nil {
-		return State{}, err
-	}
-	if err := app.Start(ctx); err != nil {
-		return State{}, err
-	}
-	result, err := h.Await(ctx, id)
-	if err != nil {
-		return State{}, err
-	}
-	s := result.Data
-	s.SearchStatus = string(result.Status)
-	s.Issued = result.Issued
-	return s, nil
 }

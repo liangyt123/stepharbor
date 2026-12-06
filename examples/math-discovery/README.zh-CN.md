@@ -116,6 +116,6 @@ sh examples/math-discovery/scripts/run.sh discover-offline explore-demo --topic 
 ### 实验性持久 Lean 诊断会话
 形式化证明模式设置 `MATH_DISCOVERY_LEAN_SESSION=1`，通过 Lean 原生语言服务器复用同一版本化文档的失败诊断和定理检索。严格匹配文档及版本，只有明确的未解决目标可作为失败回执；超时、协议异常、其他错误/警告或候选成功时回退原独立进程。任何成功证明仍必须通过独立 Lean 内核及公理验证。会话仅在单次运行内存活，退出清理，不跨进程恢复；启用/关闭使用新 ID，恢复保持相同设置。当前默认关闭，真实 Mathlib 实测后再考虑默认启用。不下载新模型或引入额外服务。可用 `MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples/math-discovery -run '^TestLeanSessionRealLean$' -count=1 -v` 验证。仍非可序列化的内部证明状态 API。
 
-证明及辅助引理记忆迁移至通用 `plugins/knowledge`。旧数学专用表一次性事务复制且不删除，之后只写新目录；降级旧代码看不到新写入的目录记录，迁移时不要混用新旧版本。DAG 快照和独立复验不变。
+证明及辅助引理记忆迁移至通用 `plugins/knowledge`。仅使用新目录，不迁移或删除旧实验表。
 
-普通自适应 DAG 通过 `plugins/search.IterationPlan` 复用既有 `src/search.Strategy`；节点 ID、绑定版本、检查点字段保持不变。新自适应任务统一走 DAG，旧 BindSearch 仅允许 `-legacy-search -resume` 恢复旧 ID。非自适应固定基准与特殊定理 DAG 保留各自语义。
+普通自适应 DAG 通过 `plugins/search.IterationPlan` 复用既有 `src/search.Strategy`；新自适应任务统一走 DAG，不兼容旧实验检查点，请使用新的运行 ID。非自适应固定基准与特殊定理 DAG 保留各自语义。

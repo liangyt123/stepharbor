@@ -25,9 +25,7 @@ const schema = `CREATE TABLE IF NOT EXISTS knowledge_records (
 );
 CREATE INDEX IF NOT EXISTS knowledge_lookup ON knowledge_records
     (catalog, scope, group_key, priority DESC, record_id);
-CREATE TABLE IF NOT EXISTS knowledge_migrations (
-    name TEXT PRIMARY KEY
-);`
+`
 
 type Store struct{ db *sql.DB }
 
@@ -76,26 +74,6 @@ func (s *Store) Update(ctx context.Context, write func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
-}
-
-// Migrate records a caller-owned data conversion once, atomically with its
-// writes. Failed migrations roll back and can be retried. Names must be stable
-// and unique within the database.
-func (s *Store) Migrate(ctx context.Context, name string, migrate func(*sql.Tx) error) error {
-	if name == "" || migrate == nil {
-		return fmt.Errorf("knowledge: invalid migration")
-	}
-	return s.Update(ctx, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, "INSERT INTO knowledge_migrations(name) VALUES (?) ON CONFLICT DO NOTHING", name)
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil || n == 0 {
-			return err
-		}
-		return migrate(tx)
-	})
 }
 
 type Record[T any] struct {

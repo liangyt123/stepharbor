@@ -61,34 +61,3 @@ func TestCatalogIsolationAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-func TestMigrationAtomicAndIdempotent(t *testing.T) {
-	ctx := context.Background()
-	s, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "migration.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	attempts := 0
-	migrate := func(tx *sql.Tx) error {
-		attempts++
-		if err := Insert(ctx, tx, "c", "env", Record[string]{Group: "g", ID: "a", Value: "data"}); err != nil {
-			return err
-		}
-		if attempts == 1 {
-			return errors.New("interrupted")
-		}
-		return nil
-	}
-	if err := s.Migrate(ctx, "v1", migrate); err == nil {
-		t.Fatal("failed migration accepted")
-	}
-	for i := 0; i < 2; i++ {
-		if err := s.Migrate(ctx, "v1", migrate); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if attempts != 2 {
-		t.Fatalf("migration repeated %d times", attempts)
-	}
-}
