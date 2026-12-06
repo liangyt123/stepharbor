@@ -159,6 +159,9 @@ type Spec[S, R any] struct {
 	Propagator     tracing.Propagator
 	Encoding       codec.RecordOptions
 	MaxInlineSteps int // zero defaults to 8; one disables chaining
+	// InlinePolicy optionally narrows the compiled ReplaySafe permissions.
+	// Changing checkpoint policy for deployed work requires a new version.
+	InlinePolicy InlinePolicy
 	// ReuseLocalState opts into typed state reuse after an acknowledged Next.
 	// State must round-trip losslessly through the selected codec, and handlers
 	// must not retain/mutate state after returning. See the durability guide.
@@ -235,6 +238,9 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 		return nil, err
 	}
 	execution := analyzeExecution(steps, spec.MaxInlineSteps)
+	if err := execution.applyPolicy(spec.InlinePolicy); err != nil {
+		return nil, err
+	}
 	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
 }
 

@@ -8,3 +8,5 @@ Application code supplies domain data and policy. Plugins own reusable configura
 
 - `matching`, `retrieval`: typed candidate retrieval and matching composition. Generic ranking and similarity live in core `src/rank` and `src/similarity`.
 - [Executor](executor/README.md) and `artifact`: external execution contracts and immutable artifacts.
+
+- [Optimizer](optimizer/README.md): optional build-time inline policy; Core validates proposals and owns execution.

@@ -6,3 +6,5 @@
 
 - `matching`、`retrieval`：候选召回、精排与匹配组合。通用排序和相似度计算位于核心层 `src/rank`、`src/similarity`。
 - [Executor](executor/README.zh-CN.md) 与 `artifact`：外部执行协议和不可变产物。
+
+- [Optimizer](optimizer/README.md)：可选编排期连续执行策略，Core 校验提案并负责执行。

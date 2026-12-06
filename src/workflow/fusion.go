@@ -1,6 +1,9 @@
 package workflow
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+)
 
 // ExecutionEdge describes a declared control-flow edge. InlineEligible
 // describes permission under ReplaySafe, not a promise to skip a checkpoint.
@@ -65,4 +68,59 @@ func (p *Plan[S, R]) ExecutionPlan() ExecutionPlan {
 	plan := p.execution.plan
 	plan.Edges = append([]ExecutionEdge(nil), plan.Edges...)
 	return plan
+}
+
+// InlinePolicy proposes a lower per-claim limit and optional additional
+// checkpoint edges. It cannot grant permission, rewrite graph edges or
+// change business handlers. A nil policy preserves the default execution.
+// Policies must be deterministic, pure and configured consistently per version.
+type InlinePolicy func(ExecutionPlan) (InlineProposal, error)
+
+// InlineProposal only narrows permissions. Zero MaxInlineSteps retains the
+// existing limit; one disables chaining. Checkpoints must be declared edges.
+type InlineProposal struct {
+	MaxInlineSteps int
+	Checkpoints    []CheckpointEdge
+}
+
+type CheckpointEdge struct {
+	From, To string
+}
+
+func (c *compiledExecution) applyPolicy(policy InlinePolicy) error {
+	if policy == nil {
+		return nil
+	}
+	view := c.plan
+	view.Edges = append([]ExecutionEdge(nil), view.Edges...)
+	proposal, err := policy(view)
+	if err != nil {
+		return fmt.Errorf("workflow: inline policy: %w", err)
+	}
+	limit := proposal.MaxInlineSteps
+	if limit < 0 || limit > c.plan.MaxInlineSteps {
+		return fmt.Errorf("workflow: inline policy cannot raise the configured limit")
+	}
+	declared := make(map[edgeKey]struct{}, len(c.plan.Edges))
+	for _, edge := range c.plan.Edges {
+		declared[edgeKey{edge.From, edge.To}] = struct{}{}
+	}
+	for _, edge := range proposal.Checkpoints {
+		if _, ok := declared[edgeKey{edge.From, edge.To}]; !ok {
+			return fmt.Errorf("workflow: inline policy refers to undeclared edge %q -> %q", edge.From, edge.To)
+		}
+	}
+	if limit != 0 {
+		c.plan.MaxInlineSteps = limit
+	}
+	for _, edge := range proposal.Checkpoints {
+		delete(c.inline, edgeKey{edge.From, edge.To})
+	}
+	if c.plan.MaxInlineSteps == 1 {
+		c.inline = nil
+	}
+	for i, edge := range c.plan.Edges {
+		c.plan.Edges[i].InlineEligible = c.canInline(edge.From, edge.To)
+	}
+	return nil
 }
