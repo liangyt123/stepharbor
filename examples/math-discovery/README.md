@@ -349,3 +349,20 @@ With a prepared Mathlib project, run the optional real premise retrieval and nam
 ```sh
 MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples/math-discovery -run '^TestMathlibPremisesRealLean$' -count=1 -v
 ```
+
+### Model-proposed auxiliary arithmetic lemmas (v6)
+
+In online formal theorem mode, after a failed attempt with remaining goals,
+the planner may propose one independent auxiliary equality for an
+unsplit goal. A typed proposal contains a Nat/Int domain, arithmetic
+expressions using x/y, bounded literals, +, -, *, and pow(base,n), a
+fixed proof recipe and a fixed application strategy. The Go parser
+accepts only the small arithmetic AST and renders Lean itself.
+The DAG appends an independent lemma check and a dependent goal check.
+The latter is skipped if the lemma failed, otherwise the trusted
+source is reconstructed, replayed, and the original goal is checked
+again with the auxiliary in context. Both checks reserve the existing
+global attempt budget. No extra model download, arbitrary generated
+Lean code, or new axioms. This is an initial bounded synthesis mode,
+not general theorem invention or a guarantee of useful lemmas.
+Use a fresh ID for v6.

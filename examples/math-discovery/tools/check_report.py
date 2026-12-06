@@ -150,7 +150,7 @@ def check(report):
 def check_theorem(report):
     require(report["ProofStatus"] in ("proved", "unproved"), "invalid theorem status")
     attempts = report["Attempts"]
-    require(1 <= len(attempts) <= 15, "invalid attempt count")
+    require(1 <= len(attempts) + sum(bool(a.get("Auxiliary")) for a in attempts) <= 15, "invalid attempt budget")
     recipes = set()
     proved = False
     lemmas = report.get("Lemmas") or []
@@ -196,7 +196,21 @@ def check_theorem(report):
         require(p["Status"] in ("proved", "error"), "invalid proof receipt")
         require(hashlib.sha256(p["Source"].encode()).hexdigest() == p["SourceSHA256"], "source hash mismatch")
         goal = target_map[target]
-        require("theorem research_goal : (" + goal + ") := by" in p["Source"], "changed proposition")
+        auxiliary = a.get("Auxiliary")
+        if auxiliary:
+            require(not target and not predecessor and a["Recipe"].startswith("auxiliary:"), "invalid auxiliary attempt")
+            lemma = auxiliary["Proof"]
+            lemma_node = auxiliary["NodeID"]
+            require(lemma_node in graph_by_id and lemma_node in (graph_by_id[node_id].get("DependsOn") or []), "missing auxiliary dependency")
+            require(lemma["Status"] in ("proved", "error") and hashlib.sha256(lemma["Source"].encode()).hexdigest() == lemma["SourceSHA256"], "invalid auxiliary receipt")
+            if lemma["Status"] != "proved":
+                require(p["Status"] == "error" and p["Backend"] == "not-run" and not p["Source"], "unverified auxiliary used")
+            else:
+                require("theorem research_aux : (" in p["Source"] and "have h_research_aux := research_aux" in p["Source"], "missing replayed auxiliary")
+                require("theorem research_goal : (" + goal + ") := by" in p["Source"], "changed proposition")
+        else:
+            require(not a["Recipe"].startswith("auxiliary:"), "missing auxiliary receipt")
+            require("theorem research_goal : (" + goal + ") := by" in p["Source"], "changed proposition")
         if p["Status"] == "proved":
             if target:
                 verified[target] = a["NodeID"]

@@ -76,3 +76,7 @@ MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples
 ```sh
 MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples/math-discovery -run '^TestMathlibPremisesRealLean$' -count=1 -v
 ```
+
+### 自主辅助引理生成（v6）
+
+在线形式化研究中，未分解的目标失败并留下未解决目标时，模型可提出一条独立辅助等式。只接受 Nat/Int、x/y、有限整数、加减乘和 pow 的结构化表达式，Go 解析并生成 Lean，证明及使用动作仍为白名单。DAG 独立验证引理，再追加依赖引理的原命题验证；引理失败则跳过使用，成功后重放完整证明。两次检查都预留全局候选预算。无需下载额外模型，不运行模型生成的任意代码。当前仅是受限的算术辅助引理合成，不代表任意数学命题的自主发现。v6 请使用新 ID。
