@@ -1,3 +1,4 @@
+// Show explicit branches without a worker or persistent database.
 package main
 
 import (
@@ -14,10 +15,12 @@ type state struct {
 }
 
 func main() {
+	// Declare the state, legal transitions, and final result before execution.
 	plan, err := workflow.Build(workflow.Spec[state, string]{
 		Name: "greeting", Version: "1", Start: "normalize",
 		Steps: map[string]workflow.Step[state]{
 			"normalize": {Next: []string{"greet", "default"}, Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
+				// Normalize the input, then choose the next step based on business rules.
 				s.Text = strings.TrimSpace(s.Text)
 				if s.Text == "" {
 					return workflow.GoTo(s, "default"), nil
@@ -38,10 +41,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Exercise both branches using the low-level plan API directly.
 	for _, input := range []string{" StepHarbor ", " "} {
 		current := plan.Start()
 		s := state{Text: input}
 		for {
+			// Execute one step manually; this demo deliberately does not start durable workers.
 			out, err := plan.Execute(context.Background(), current, workflow.StepContext{}, s)
 			if err != nil {
 				log.Fatal(err)
