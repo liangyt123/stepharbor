@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 const treePageSize = 64
@@ -71,4 +72,82 @@ func cancelDescendants(ctx context.Context, store treeGroups, root, reason strin
 		stack = append(stack, frame{parent: id})
 	}
 	return nil
+}
+
+// TreeLifecycle is the shared root cancellation and recovery contract.
+type TreeLifecycle interface {
+	CancelTree(context.Context, string, string, string, string) error
+	RunTreeRecovery(context.Context, func(error))
+}
+
+type treeIntentStore interface {
+	treeGroups
+	beginTreeCancellation(context.Context, string, string, string, string) (treeCancellation, error)
+	finishTreeCancellation(context.Context, string) error
+	pendingTreeCancellations(context.Context, string) ([]treeCancellation, error)
+}
+
+func drainTree(ctx context.Context, store treeIntentStore, intent treeCancellation) error {
+	if intent.Finished {
+		return nil
+	}
+	if err := cancelDescendants(ctx, store, intent.ID, intent.Reason); err != nil {
+		return err
+	}
+	return store.finishTreeCancellation(ctx, intent.ID)
+}
+
+func cancelTree(ctx context.Context, store treeIntentStore, id, kind, version, reason string) error {
+	intent, err := store.beginTreeCancellation(ctx, id, kind, version, reason)
+	if err != nil {
+		return err
+	}
+	return drainTree(ctx, store, intent)
+}
+
+func recoverTrees(ctx context.Context, store treeIntentStore, report func(error)) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		after := ""
+		for ctx.Err() == nil {
+			rows, err := store.pendingTreeCancellations(ctx, after)
+			if err != nil {
+				if report != nil && ctx.Err() == nil {
+					report(err)
+				}
+				break
+			}
+			if len(rows) == 0 {
+				break
+			}
+			for _, intent := range rows {
+				if err := drainTree(ctx, store, intent); err != nil && report != nil && ctx.Err() == nil {
+					report(err)
+				}
+				after = intent.ID
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *SQL) CancelTree(ctx context.Context, id, kind, version, reason string) error {
+	return cancelTree(ctx, s, id, kind, version, reason)
+}
+
+func (s *SQL) RunTreeRecovery(ctx context.Context, report func(error)) {
+	recoverTrees(ctx, s, report)
+}
+
+func (s Redis) CancelTree(ctx context.Context, id, kind, version, reason string) error {
+	return cancelTree(ctx, s, id, kind, version, reason)
+}
+
+func (s Redis) RunTreeRecovery(ctx context.Context, report func(error)) {
+	recoverTrees(ctx, s, report)
 }
