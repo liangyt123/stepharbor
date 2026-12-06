@@ -22,12 +22,12 @@ func TestComputeFlowFusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"a", "b", "c"}}
-	if got := p.FusionGroups(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("groups=%v want=%v", got, want)
+	want := []ExecutionEdge{{"a", "b", true}, {"b", "c", true}, {"c", "save", false}, {"load", "a", false}}
+	if got := p.ExecutionPlan().Edges; !reflect.DeepEqual(got, want) {
+		t.Fatalf("edges=%v want=%v", got, want)
 	}
-	p.FusionGroups()[0][0] = "modified"
-	if !reflect.DeepEqual(p.FusionGroups(), want) {
+	p.ExecutionPlan().Edges[0].From = "modified"
+	if !reflect.DeepEqual(p.ExecutionPlan().Edges, want) {
 		t.Fatal("caller mutated the plan")
 	}
 	h, err := p.Handler(nil)
@@ -66,14 +66,15 @@ func TestFusionGraphBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Neither fork edge nor either incoming join edge can be elided.
-	want := [][]string{{"join", "x"}, {"start", "branch"}}
-	if got := p.FusionGroups(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("groups=%v want=%v", got, want)
+	// Preserve legacy permission on forks, joins and cycles; do not
+	// speculate about which outgoing edge will actually be selected.
+	plan := p.ExecutionPlan()
+	if plan.MaxInlineSteps != 2 || len(plan.Edges) != 8 {
+		t.Fatalf("plan=%+v", plan)
 	}
-	for _, name := range []string{"branch", "left", "right", "x", "y"} {
-		if p.inlineNext[name] != "" {
-			t.Fatalf("crossed boundary at %s", name)
+	for _, edge := range plan.Edges {
+		if !edge.InlineEligible {
+			t.Fatalf("legacy permission lost: %+v", edge)
 		}
 	}
 }
@@ -112,7 +113,12 @@ func TestComputeRetryAndDisable(t *testing.T) {
 		t.Fatalf("result=%d calls=%d err=%v", value, calls, err)
 	}
 	disabled, err := inlinePlan(1, true)
-	if err != nil || len(disabled.FusionGroups()) != 0 {
-		t.Fatalf("disabled fusion: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, edge := range disabled.ExecutionPlan().Edges {
+		if edge.InlineEligible {
+			t.Fatal("disabled fusion reported eligible edge")
+		}
 	}
 }

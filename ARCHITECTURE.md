@@ -148,6 +148,8 @@ See [persistence internals](docs/PERSISTENCE.md) for continuation, fencing, batc
 
 Matching, retrieval, external execution and artifact storage are optional plugins under `plugins/matching`, `plugins/retrieval`, `plugins/executor`, and `plugins/artifact`. Generic ranking and similarity primitives belong to `src/rank` and `src/similarity`. Matching retains compatibility wrappers for its former mathematical helpers.
 
-## Static computation fusion
+## Execution plan analysis
 
-`workflow.Build` compiles replay-safe linear edges into bounded fusion groups before workers start. `workflow.Compute` is the Flow-level opt-in; ordinary Transform and Do keep durable boundaries. The existing worker/handler executes the plan, retains logical step identities, and stops on dynamic effects, spawn, waits, terminal outcomes and errors. Branches, joins and returns to start are conservative boundaries. No second engine or static inference of arbitrary Go side effects is introduced. Inspect the eligible groups via `Plan.FusionGroups()`.
+Build validates the logical graph and records the existing ReplaySafe execution permissions in `plan.ExecutionPlan()`. Each edge reports whether inline chaining is permitted by its endpoints and the configured limit; actual execution still follows the chosen outcome, cancellation, waits, effects and spawn boundaries. Branches and cycles retain their existing runtime policy. Static analysis is descriptive and does not introduce or remove checkpoints.
+
+Use `workflow.Compute(name, transform)` in Flow only for deterministic, side-effect-free transformations that tolerate replay from the preceding checkpoint, share a claim's timeout and attempt, and preserve business meaning across codec round trips. Ordinary Transform and Do remain unchanged. Explicit Step.ReplaySafe retains its existing opt-in behavior. If those guarantees cannot be made, retain ordinary durable stages. The framework cannot prove arbitrary Go callbacks equivalent. Differential tests compare representative workflows with chaining enabled and disabled; they do not prove arbitrary application code safe.

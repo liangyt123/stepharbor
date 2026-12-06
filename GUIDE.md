@@ -334,16 +334,8 @@ Prefer Config.Middleware, ConfigureWorker, App.Manage and CustomStorage for appl
 
 Reuse one App in a service: bind all plans before Start, then use Handle.Submit, Await, Status, Signal and Cancel. Cancelling a caller's wait does not cancel the durable job; complex tree cancellation resumes through durable recovery. Handle.Retry is limited to failed BindTask jobs. External effects require independent idempotency. See [tree lifecycle](docs/TREE-LIFECYCLE.md).
 
-## Compile-time fusion of replay-safe computations
+## Execution plan analysis
 
-Use `workflow.Compute` instead of `Transform` only for state transformations that have no external side effects and can be replayed from the preceding durable checkpoint. `Build` analyzes the validated graph and precomputes linear groups of at most `MaxInlineSteps` (default 8; 1 disables fusion). Branches, converging edges, transitions back to the start, and ordinary non-replay-safe stages retain durable boundaries. For explicit graphs, `Step.ReplaySafe` declares the same contract.
+Build validates the logical graph and records the existing ReplaySafe execution permissions in `plan.ExecutionPlan()`. Each edge reports whether inline chaining is permitted by its endpoints and the configured limit; actual execution still follows the chosen outcome, cancellation, waits, effects and spawn boundaries. Branches and cycles retain their existing runtime policy. Static analysis is descriptive and does not introduce or remove checkpoints.
 
-```go
-plan, err := workflow.Flow("calculation", "2", func(n int) int { return n },
-    workflow.Compute("double", func(_ context.Context, n int) (int, error) { return n * 2, nil }),
-    workflow.Compute("increment", func(_ context.Context, n int) (int, error) { return n + 1, nil }),
-)
-// plan.FusionGroups() reports the statically eligible groups after checking err.
-```
-
-Groups are advisory execution plans, not new durable step identities. Runtime guards still stop at waits, effects, spawn, completion, cancellation or errors. A retry may replay the entire uncommitted group. Do not use Compute for a handler requiring its own retry/checkpoint boundary, an external request, or a transactional effect. Existing ReplaySafe branches/joins now conservatively retain checkpoints rather than chaining across them. Change the workflow version if changing checkpoint semantics for already deployed workflows. `FusionGroups()` is deterministic and returns independent copies; actual claims depend on outcomes and the entry checkpoint.
+Use `workflow.Compute(name, transform)` in Flow only for deterministic, side-effect-free transformations that tolerate replay from the preceding checkpoint, share a claim's timeout and attempt, and preserve business meaning across codec round trips. Ordinary Transform and Do remain unchanged. Explicit Step.ReplaySafe retains its existing opt-in behavior. If those guarantees cannot be made, retain ordinary durable stages. The framework cannot prove arbitrary Go callbacks equivalent. Differential tests compare representative workflows with chaining enabled and disabled; they do not prove arbitrary application code safe.

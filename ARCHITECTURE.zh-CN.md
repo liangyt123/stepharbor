@@ -148,6 +148,8 @@ Fence 不代表外部恰好一次；SQL 分组 Effect 共享回滚；Redis pipel
 
 匹配、召回、外部执行和产物存储属于可选插件，分别位于 `plugins/matching`、`plugins/retrieval`、`plugins/executor`、`plugins/artifact`。通用排序与相似度原语位于核心层 `src/rank`、`src/similarity`；Matching 保留原数学接口的兼容转发。
 
-## 静态计算融合
+## 执行计划静态分析
 
-`workflow.Build` 在 Worker 启动前分析 ReplaySafe 线性边并预计算有界融合组。Flow 使用 `workflow.Compute` 显式声明可重放计算，普通 Transform 和 Do 保留检查点。原有 Worker/Handler 执行融合计划，保留逻辑步骤标识，并在动态副作用、Spawn、等待、完成或错误时停止。分支、汇合及回到起点的边为保守边界。不引入第二执行引擎，也不猜测 Go 函数的副作用。通过 `Plan.FusionGroups()` 查看候选融合组。
+Build 校验逻辑图，并通过 `plan.ExecutionPlan()` 提供现有 ReplaySafe 执行权限。每条边记录端点声明及阶段上限是否允许连续执行；实际路径仍由运行结果、取消、等待、事务副作用及 Spawn 决定。分支、汇合和循环沿用现有运行时策略。静态分析仅描述合法执行空间，不新增或删除检查点。
+
+Flow 中的 `workflow.Compute(name, transform)` 仅适用于确定性、无外部副作用、允许从之前检查点重放、共享一次执行超时及重试预算、且状态经过 Codec 往返保持业务语义的转换。普通 Transform、Do 不变，显式 Step.ReplaySafe 保留原有行为。不能满足契约时使用普通持久化阶段。框架无法证明任意 Go 回调等价；差分测试仅验证代表性流程。

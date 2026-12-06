@@ -40,8 +40,10 @@ func Transform[S any](name string, run func(context.Context, S) (S, error)) Stag
 
 // Compute declares a replay-safe state transformation without an independent
 // checkpoint requirement. The handler must have no external side effects and
-// must tolerate rerunning from the preceding durable checkpoint. Build may
-// fuse consecutive Compute stages; ordinary Transform and Do remain durable.
+// must tolerate rerunning from the preceding durable checkpoint, sharing
+// one attempt and timeout, and passing state without a codec round trip.
+// Computation must be deterministic for the same state, including on retry.
+// Ordinary Transform and Do keep their durable boundaries.
 func Compute[S any](name string, run func(context.Context, S) (S, error)) Stage[S] {
 	stage := Transform(name, run)
 	stage.step.ReplaySafe = true

@@ -124,9 +124,9 @@ func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker
 				return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
 			}
 		}
-		// Build precomputes eligible linear edges and bounded fusion groups.
-		// Dynamic outcomes still stop chaining at durable boundaries. A retry
-		// starts from the original checkpoint.
+		// Build records eligible edges for inspection. Preserve the original
+		// runtime chaining policy, including branches and loops. Dynamic
+		// outcomes and the claim limit remain authoritative.
 		var outcome Outcome[S]
 		keepPayload := true
 		for n := 1; ; n++ {
@@ -145,7 +145,7 @@ func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker
 			if n >= p.maxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
 				outcome.Effect != nil || outcome.BatchEffect || outcome.GroupedEffect != nil ||
 				outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete ||
-				p.inlineNext[step] != outcome.Next {
+				!p.steps[step].ReplaySafe || !p.steps[outcome.Next].ReplaySafe {
 				break
 			}
 			step, state = outcome.Next, outcome.State

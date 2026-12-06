@@ -113,8 +113,9 @@ type Async[S any] struct {
 type Step[S any] struct {
 	// ReplaySafe opts a synchronous step into in-memory chaining. It must
 	// have no external side effects and tolerate replay from a prior checkpoint.
-	// Build fuses only unambiguous linear segments; branching, joins and
-	// returns to the start keep a durable boundary.
+	// State must round-trip losslessly through the codec. Handlers must
+	// tolerate shared attempt/timeout metadata and not depend on an
+	// intermediate checkpoint, wall clock, or changing external data.
 	ReplaySafe bool
 	Next       []string
 	Run        func(context.Context, StepContext, S) (Outcome[S], error)
@@ -172,8 +173,7 @@ type Plan[S, R any] struct {
 	encoding             codec.RecordOptions
 	maxInlineSteps       int
 	reuseLocalState      bool
-	inlineNext           map[string]string
-	fusionGroups         [][]string
+	execution            ExecutionPlan
 }
 
 var mermaidPage = template.Must(template.New("workflow").Parse(`<!doctype html>
@@ -235,8 +235,8 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if err := spec.Encoding.Validate(); err != nil {
 		return nil, err
 	}
-	inlineNext, groups := compileFusion(spec.Start, steps, spec.MaxInlineSteps)
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, maxInlineSteps: spec.MaxInlineSteps, reuseLocalState: spec.ReuseLocalState, inlineNext: inlineNext, fusionGroups: groups}, nil
+	execution := analyzeExecution(steps, spec.MaxInlineSteps)
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, maxInlineSteps: spec.MaxInlineSteps, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }
