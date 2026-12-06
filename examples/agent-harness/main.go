@@ -1,3 +1,4 @@
+// Run a durable mock agent with bounded turns, tool receipts, and human approval.
 package main
 
 import (
@@ -32,6 +33,7 @@ func main() {
 	}
 }
 func run() error {
+	// Separate worker serving, task submission, approval delivery, and result retrieval.
 	args := os.Args[1:]
 	if len(args) == 0 {
 		return errors.New("usage: serve | enqueue ID TASK | approve ID KEY yes/no | result ID")
@@ -59,6 +61,7 @@ func run() error {
 	if err := db.AutoMigrate(&toolReceipt{}); err != nil {
 		return err
 	}
+	// Provide the mock model, SQL-backed tool and approval notification callback.
 	plan, err := buildHarness(MockModel{}, SQLTool{db}, func(_ context.Context, id, key string, a Action) error {
 		log.Printf("approval requested: id=%s key=%s action=%s input=%q", id, key, a.Kind, a.Input)
 		return nil
@@ -67,6 +70,7 @@ func run() error {
 		return err
 	}
 	switch {
+	// Start workers; persisted jobs survive the serving process.
 	case args[0] == "serve" && len(args) == 1:
 		w, err := plan.NewWorker(store, store, worker.Config{Concurrency: 4, Performance: worker.Throughput, Poll: 20 * time.Millisecond, OnError: func(err error) { log.Print(err) }})
 		if err != nil {
@@ -74,13 +78,16 @@ func run() error {
 		}
 		w.Run(ctx)
 		return nil
+	// Persist the initial agent state and its turn budget.
 	case args[0] == "enqueue" && len(args) == 3:
 		return store.Transact(ctx, func(tx queue.Transaction) error {
 			return plan.Enqueue(ctx, store, tx, args[1], "local", AgentState{Task: args[2], MaxTurns: 8}, time.Now())
 		})
+	// Deliver a decision using the callback key issued for the waiting job.
 	case args[0] == "approve" && len(args) == 4 && (args[3] == "yes" || args[3] == "no"):
 		payload, _ := json.Marshal(map[string]bool{"approved": args[3] == "yes"})
 		return store.Transact(ctx, func(tx queue.Transaction) error { return store.EmitEvent(ctx, tx, args[1], args[2], payload) })
+	// Read the persisted final result without executing the agent again.
 	case args[0] == "result" && len(args) == 2:
 		result, err := plan.LoadResult(ctx, store, args[1])
 		if err != nil {
