@@ -186,6 +186,9 @@ func chooseTheoremChoicesRanked(ctx context.Context, model, statement string, at
 		if err != nil {
 			return nil, err
 		}
+		if stats != nil {
+			stats.SelectedOptions += len(recipes)
+		}
 		for _, recipe := range recipes {
 			out = append(out, theoremChoice{Recipe: recipe, Target: target.ID, ContinuationOf: continuationParent(recipe, history[target.ID])})
 		}

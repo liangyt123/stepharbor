@@ -243,7 +243,13 @@ def check_theorem(report):
         require(n["ID"] not in seen and n["Status"] == "succeeded", "invalid theorem node")
         require(all(p in seen for p in n.get("DependsOn") or []), "invalid theorem dependency")
         seen.add(n["ID"])
-    return {"kind": report["Kind"], "attempts": len(attempts), "proof_status": report["ProofStatus"]}
+    pruning = report.get("Pruning") or {}
+    if "PlanningCalls" in pruning:
+        require(all(type(v) is int and v >= 0 for v in pruning.values()), "invalid pruning metrics")
+        require(pruning["BeamWidthPeak"] <= 6 and pruning["SelectedOptions"] <= pruning["OfferedOptions"], "invalid frontier metrics")
+        require(pruning["SelectedParents"] + pruning["DeferredParents"] + pruning["ExhaustedParents"] == pruning["EligibleParents"], "inconsistent parent metrics")
+        require(pruning["SelectedOptions"] == sum(not a.get("Auxiliary") for a in attempts), "inconsistent selected proof count")
+    return {"kind": report["Kind"], "attempts": len(attempts), "proof_status": report["ProofStatus"], "pruning": pruning}
 
 
 def check_topic(report):

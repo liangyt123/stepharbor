@@ -116,13 +116,28 @@ func rankedAvailableRecipes(previous []theoremAttempt, offline bool) ([]string, 
 	}
 	if !offline {
 		parents := rankedContinuationParents(previous, &stats)
-		for _, a := range parents {
-			for _, step := range append(premiseActions(a), continuationActions...) {
+		tried := triedProofCode(previous)
+		actions := make([][]string, len(parents))
+		for i, a := range parents {
+			actions[i] = remainingContinuationActions(a, tried)
+		}
+		// Interleave candidates instead of allowing a single prefix with
+		// many library matches to consume the entire frontier.
+		for offset := 0; ; offset++ {
+			active := false
+			for i, a := range parents {
+				if offset >= len(actions[i]) {
+					continue
+				}
+				active = true
 				if len(out) >= maxContinuationOptions {
 					stats.DeferredOptions++
 					continue
 				}
-				add(a.Recipe + "/" + step)
+				add(a.Recipe + "/" + actions[i][offset])
+			}
+			if !active {
+				break
 			}
 		}
 	}

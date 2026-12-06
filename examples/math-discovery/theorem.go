@@ -171,6 +171,8 @@ func chooseRecipes(ctx context.Context, model, statement string, previous []theo
 
 func chooseRecipesRanked(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool, stats *ProofPruningStats, memory ...ProofMemoryEntry) ([]string, error) {
 	available, observations := rankedAvailableRecipes(previous, offline)
+	observations.PlanningCalls = 1
+	observations.OfferedOptions = len(available)
 	if stats != nil {
 		stats.add(observations)
 	}
@@ -271,7 +273,7 @@ func appendTheorem(ctx context.Context, graph *theoremGraph, id string, nodes []
 type theoremChecker func(context.Context, string, string) FormalProof
 
 func theoremPlan(statement, model string, rounds, budget int, offline, synthesize bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
-	return workflow.Flow("theorem-node", "9", func(t theoremTask) theoremOutput { return t.Input.Result },
+	return workflow.Flow("theorem-node", "10", func(t theoremTask) theoremOutput { return t.Input.Result },
 		workflow.Transform("investigate", func(ctx context.Context, t theoremTask) (theoremTask, error) {
 			out := theoremOutput{}
 			for _, parent := range t.Parents {
@@ -551,7 +553,7 @@ func executeTheoremWithMemory(ctx context.Context, db, id, model, statement stri
 	if err != nil {
 		return TheoremReport{}, err
 	}
-	version := fmt.Sprintf("9-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
+	version := fmt.Sprintf("10-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
 	graph, err = stepharbor.BindDAG(app, "math-theorem", version, dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1}, plan)
 	if err != nil {
 		return TheoremReport{}, err
