@@ -81,14 +81,27 @@ func selectBranches(s State, limit int) []branch {
 	return out
 }
 
+func compareCandidate(ctx context.Context, c Candidate, prover *leanProver) comparison {
+	equal, valid := verify(c)
+	return certifyComparison(ctx, c, comparison{Equal: equal, Valid: valid}, prover)
+}
+
+func certifyComparison(ctx context.Context, c Candidate, value comparison, prover *leanProver) comparison {
+	if value.Valid && prover != nil {
+		proof := prover.check(ctx, c)
+		value.Proof = &proof
+	}
+	return value
+}
+
 func branchChild() (*workflow.Plan[branch, comparison], error) {
 	return branchChildWithProof(nil)
 }
 
 func branchChildWithProof(prover *leanProver) (*workflow.Plan[branch, comparison], error) {
 	stages := []workflow.Stage[branch]{
-		workflow.Transform("verify", func(_ context.Context, b branch) (branch, error) {
-			b.Result.Equal, b.Result.Valid = verify(b.Node.Candidate)
+		workflow.Transform("verify", func(ctx context.Context, b branch) (branch, error) {
+			b.Result = compareCandidate(ctx, b.Node.Candidate, nil)
 			return b, nil
 		}),
 	}
@@ -99,10 +112,7 @@ func branchChildWithProof(prover *leanProver) (*workflow.Plan[branch, comparison
 			version = "3-copilot"
 		}
 		stages = append(stages, workflow.Transform("formal-proof", func(ctx context.Context, b branch) (branch, error) {
-			if b.Result.Valid {
-				proof := prover.check(ctx, b.Node.Candidate)
-				b.Result.Proof = &proof
-			}
+			b.Result = certifyComparison(ctx, b.Node.Candidate, b.Result, prover)
 			if err := ctx.Err(); err != nil {
 				return b, err
 			}

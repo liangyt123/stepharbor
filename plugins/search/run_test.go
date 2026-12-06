@@ -54,11 +54,11 @@ func TestRunExpandingGraphResume(t *testing.T) {
 				}
 				return t, nil
 			}),
-			workflow.Transform("expand", func(ctx context.Context, t task) (task, error) {
+			ExpansionStage("expand", graph, func(t task) ExpansionDecision[int] {
 				if t.ID == "a" {
-					return t, AppendOnce(ctx, *graph, t.GraphID, []dag.Node[int]{{ID: "b", Input: 22, DependsOn: []string{"a"}}})
+					return ExpansionDecision[int]{Nodes: []dag.Node[int]{{ID: "b", Input: 22, DependsOn: []string{"a"}}}}
 				}
-				return t, (*graph).Seal(ctx, t.GraphID)
+				return ExpansionDecision[int]{Seal: true}
 			}))
 	}
 	run := GraphRun[int]{Name: "expand", Version: "1", ID: "run", Limits: dag.Limits{MaxNodes: 2, MaxParallel: 1},

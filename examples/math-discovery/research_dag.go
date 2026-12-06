@@ -78,23 +78,15 @@ func researchStop(s State, strategy search.Strategy[State, branch, comparison], 
 func graphRoundNodes(t graphTask) []dag.Node[graphInput] {
 	branches := t.Input.Result.Branches
 	round := t.Input.Round
-	nodes := make([]dag.Node[graphInput], 0, len(branches)+1)
 	deps := []string{t.ID}
 	if round > 1 {
 		deps = append(deps, joinID(round-1))
 	}
-	for i, b := range branches {
-		nodes = append(nodes, dag.Node[graphInput]{
-			ID: b.Node.ID, Input: graphInput{Kind: "verify", Round: round, Index: i},
-			DependsOn: []string{t.ID},
-		})
-		deps = append(deps, b.Node.ID)
-	}
-	nodes = append(nodes, dag.Node[graphInput]{
-		ID: joinID(round), Input: graphInput{Kind: "join", Round: round, Seed: t.Input.Seed},
-		DependsOn: deps,
+	return searchpolicy.JoinBranches(dag.Node[graphInput]{
+		ID: joinID(round), Input: graphInput{Kind: "join", Round: round, Seed: t.Input.Seed}, DependsOn: deps,
+	}, branches, func(i int, b branch) []dag.Node[graphInput] {
+		return []dag.Node[graphInput]{{ID: b.Node.ID, Input: graphInput{Kind: "verify", Round: round, Index: i}, DependsOn: []string{t.ID}}}
 	})
-	return nodes
 }
 
 func researchGraphPlan(strategy search.Strategy[State, branch, comparison], rounds, budget int, prover *leanProver, graph **researchGraph) (*workflow.Plan[graphTask, graphOutput], error) {
@@ -137,12 +129,7 @@ func researchGraphPlan(strategy search.Strategy[State, branch, comparison], roun
 					return t, fmt.Errorf("research DAG: candidate identity mismatch")
 				}
 				c := branches[t.Input.Index].Node.Candidate
-				equal, valid := verify(c)
-				value := comparison{Equal: equal, Valid: valid}
-				if valid && prover != nil {
-					proof := prover.check(ctx, c)
-					value.Proof = &proof
-				}
+				value := compareCandidate(ctx, c, prover)
 				result.Comparison = &value
 			case "join":
 				s, err := previousState(t)
@@ -183,23 +170,18 @@ func researchGraphPlan(strategy search.Strategy[State, branch, comparison], roun
 			t.Input.Result = result
 			return t, nil
 		}),
-		workflow.Transform("expand", func(ctx context.Context, t graphTask) (graphTask, error) {
-			r := t.Input.Result
-			if r.State != nil && r.State.SearchStatus != "" {
-				return t, (*graph).Seal(ctx, t.GraphID)
+		searchpolicy.ExpansionStage("expand", graph, func(t graphTask) searchpolicy.ExpansionDecision[graphInput] {
+			if r := t.Input.Result; r.State != nil && r.State.SearchStatus != "" {
+				return searchpolicy.ExpansionDecision[graphInput]{Seal: true}
 			}
 			switch t.Input.Kind {
 			case "plan":
-				return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, graphRoundNodes(t))
+				return searchpolicy.ExpansionDecision[graphInput]{Nodes: graphRoundNodes(t)}
 			case "join":
 				next := t.Input.Round + 1
-				nodes := []dag.Node[graphInput]{{
-					ID: planID(next), Input: graphInput{Kind: "plan", Round: next},
-					DependsOn: []string{t.ID},
-				}}
-				return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, nodes)
+				return searchpolicy.ExpansionDecision[graphInput]{Nodes: []dag.Node[graphInput]{{ID: planID(next), Input: graphInput{Kind: "plan", Round: next}, DependsOn: []string{t.ID}}}}
 			default:
-				return t, nil
+				return searchpolicy.ExpansionDecision[graphInput]{}
 			}
 		}))
 }

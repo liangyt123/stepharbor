@@ -22,3 +22,5 @@ ranking primitives.
 `RoundNodes` constructs repeated fixed-phase DAGs with independent peers, ordered earlier-phase dependencies and prior-round final-phase feedback. It preserves stable node IDs and leaves input construction and graph execution to the caller.
 
 `Keys[K].Admit` provides local exact-key candidate deduplication, including multiple aliases, without partially registering a rejected candidate. Use it with existing bounded candidate selection; historical scope and semantic validity remain caller-owned.
+
+`JoinBranches` assembles ordered candidate subgraphs with a join depending on their designated tail nodes. The caller owns internal and external dependencies; each tail must cover the required branch outputs. `ExpansionStage` consumes a deterministic checkpoint projection and performs append/seal/no-op using the existing graph handle. No extra checkpoints are introduced beyond the explicit expansion stage.

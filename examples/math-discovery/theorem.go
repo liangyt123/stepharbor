@@ -370,47 +370,44 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 			t.Input.Result = out
 			return t, nil
 		}),
-		workflow.Transform("expand", func(ctx context.Context, t theoremTask) (theoremTask, error) {
+		searchpolicy.ExpansionStage("expand", graph, func(t theoremTask) searchpolicy.ExpansionDecision[theoremInput] {
 			out := t.Input.Result
 			if out.Status != "" {
-				return t, (*graph).Seal(ctx, t.GraphID)
+				return searchpolicy.ExpansionDecision[theoremInput]{Seal: true}
 			}
 			switch t.Input.Role {
 			case "plan":
-				deps := []string{t.ID}
-				var nodes []dag.Node[theoremInput]
-				for i, choice := range out.Choices {
-					id := fmt.Sprintf("r%02d-proof-%d", t.Input.Round, i+1)
+				round := t.Input.Round
+				nodes := searchpolicy.JoinBranches(dag.Node[theoremInput]{
+					ID: theoremJoinID(round), Input: theoremInput{Role: "join", Round: round}, DependsOn: []string{t.ID},
+				}, out.Choices, func(i int, choice theoremChoice) []dag.Node[theoremInput] {
+					id := fmt.Sprintf("r%02d-proof-%d", round, i+1)
 					parents := []string{t.ID}
 					if choice.Auxiliary != nil {
 						lemmaID := id + "-lemma"
-						nodes = append(nodes,
-							dag.Node[theoremInput]{ID: lemmaID, Input: theoremInput{Role: "auxiliary", Round: t.Input.Round, Auxiliary: choice.Auxiliary, MemoryID: choice.MemoryID}, DependsOn: parents},
-							dag.Node[theoremInput]{ID: id, Input: theoremInput{Role: "use-auxiliary", Round: t.Input.Round, Recipe: choice.Recipe, Auxiliary: choice.Auxiliary, MemoryID: choice.MemoryID}, DependsOn: []string{t.ID, lemmaID}},
-						)
-						deps = append(deps, id)
-						continue
+						return []dag.Node[theoremInput]{
+							{ID: lemmaID, Input: theoremInput{Role: "auxiliary", Round: round, Auxiliary: choice.Auxiliary, MemoryID: choice.MemoryID}, DependsOn: parents},
+							{ID: id, Input: theoremInput{Role: "use-auxiliary", Round: round, Recipe: choice.Recipe, Auxiliary: choice.Auxiliary, MemoryID: choice.MemoryID}, DependsOn: []string{t.ID, lemmaID}},
+						}
 					}
 					if choice.ContinuationOf != "" {
 						parents = append(parents, choice.ContinuationOf)
 					}
-					nodes = append(nodes, dag.Node[theoremInput]{ID: id, Input: theoremInput{Role: "attempt", Round: t.Input.Round, Recipe: choice.Recipe, Target: choice.Target, ContinuationOf: choice.ContinuationOf}, DependsOn: parents})
-					deps = append(deps, id)
-				}
-				nodes = append(nodes, dag.Node[theoremInput]{ID: theoremJoinID(t.Input.Round), Input: theoremInput{Role: "join", Round: t.Input.Round}, DependsOn: deps})
-				return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, nodes)
+					return []dag.Node[theoremInput]{{ID: id, Input: theoremInput{Role: "attempt", Round: round, Recipe: choice.Recipe, Target: choice.Target, ContinuationOf: choice.ContinuationOf}, DependsOn: parents}}
+				})
+				return searchpolicy.ExpansionDecision[theoremInput]{Nodes: nodes}
 			case "join":
 				if !offline && readyToCompose(statement, out.Attempts) {
 					deps := []string{t.ID}
 					for _, receipt := range verifiedTargets(statement, out.Attempts) {
 						deps = append(deps, receipt.NodeID)
 					}
-					return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, []dag.Node[theoremInput]{{ID: "compose", Input: theoremInput{Role: "compose", Round: t.Input.Round}, DependsOn: deps}})
+					return searchpolicy.ExpansionDecision[theoremInput]{Nodes: []dag.Node[theoremInput]{{ID: "compose", Input: theoremInput{Role: "compose", Round: t.Input.Round}, DependsOn: deps}}}
 				}
 				next := t.Input.Round + 1
-				return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, []dag.Node[theoremInput]{{ID: theoremPlanID(next), Input: theoremInput{Role: "plan", Round: next}, DependsOn: []string{t.ID}}})
+				return searchpolicy.ExpansionDecision[theoremInput]{Nodes: []dag.Node[theoremInput]{{ID: theoremPlanID(next), Input: theoremInput{Role: "plan", Round: next}, DependsOn: []string{t.ID}}}}
 			default:
-				return t, nil
+				return searchpolicy.ExpansionDecision[theoremInput]{}
 			}
 		}))
 }
