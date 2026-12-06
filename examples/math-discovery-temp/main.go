@@ -29,6 +29,8 @@ func cli() error {
 	flag.IntVar(&c.Rounds, "rounds", 3, "rounds")
 	flag.IntVar(&c.Budget, "budget", 9, "candidate budget")
 	flag.BoolVar(&c.Offline, "offline", false, "fixture; never certifies proof")
+	flag.BoolVar(&c.Session, "lean-session", false, "optional Lean diagnostic session")
+	draft := flag.String("formalize-topic", "", "draft a proposition for human review only")
 	flag.BoolVar(&c.Resume, "resume", false, "resume existing run")
 	file := flag.String("theorem-file", "", "human-reviewed single Lean proposition")
 	projectPath := flag.String("lean-project", "examples/math-discovery/lean", "prepared Mathlib project")
@@ -51,7 +53,18 @@ func cli() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	if *draft != "" {
+		if c.Offline || c.Resume || c.Topic != "" || c.Statement != "" || *file != "" {
+			return fmt.Errorf("formalization is a separate online draft mode")
+		}
+		r, err := formalize(ctx, c, *draft)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(r)
+	}
 	var project *lean.Project
+	var session *lean.Session
 	identity := "offline"
 	if !c.Offline {
 		var err error
@@ -60,14 +73,25 @@ func cli() error {
 			return err
 		}
 		identity = project.Identity
+		if c.Session {
+			session = lean.OpenSession(ctx, project.Dir, project.Lake)
+			if session != nil {
+				defer session.Close()
+			}
+		}
 	}
-	result, err := run(ctx, c, identity, ollamaProposer(c), verify(project, c.Offline))
+	result, err := run(ctx, c, identity, ollamaProposer(c), verify(project, c.Offline, session))
 	if err != nil {
 		return err
 	}
 	state, err := final(result)
 	if err != nil {
 		return err
+	}
+	if !c.Offline {
+		if err := saveHints(ctx, c.DB, identity, state); err != nil {
+			return err
+		}
 	}
 	// Search termination and proof status are deliberately separate. A finite
 	// search exhausted without a proof is not a disproof or novelty claim.

@@ -18,28 +18,37 @@ import (
 )
 
 type Candidate struct {
-	Statement string
-	Path      string
+	Statement      string
+	Path           string
+	Target, Parent string
+	Leaves         []Finding
 	// A model can propose only typed arithmetic, never a Lean statement.
-	Equality *Equality
+	Equality  *Equality
+	Auxiliary *Equality
 }
 type Receipt struct {
 	Status, Source, Diagnostic, SourceSHA256 string
 	Counterexample                           *Witness
+	NodeID, Display                          string
+	Premises                                 []string
+	Auxiliary                                *Receipt
 }
 type Finding struct {
 	Candidate Candidate
 	Receipt   Receipt
 }
 type State struct {
-	Round    int
-	Status   string
-	Findings []Finding
+	Round       int
+	Status      string
+	Findings    []Finding
+	Memory      []Hint
+	Composition *Receipt
 }
 type Config struct {
 	DB, ID, Model, Endpoint, Statement, Topic string
 	Rounds, Budget                            int
 	Offline, Resume                           bool
+	Session                                   bool
 }
 type input = policy.IterationInput[State, Candidate, Receipt]
 type output = policy.IterationOutput[State, Candidate, Receipt]
@@ -48,6 +57,7 @@ type graph = stepharbor.GraphHandle[input, output]
 type modelReply struct {
 	Paths      []string
 	Equalities []Equality
+	Auxiliary  *Equality
 }
 type proposer func(context.Context, string) (modelReply, error)
 type verifier func(context.Context, Candidate) (Receipt, error)
@@ -62,7 +72,7 @@ func tacticPath(path string) (string, error) {
 	if len(steps) > 4 {
 		return "", fmt.Errorf("path too long")
 	}
-	for _, step := range steps {
+	for i, step := range steps {
 		ok := false
 		for _, allowed := range actions {
 			if step == allowed {
@@ -71,7 +81,11 @@ func tacticPath(path string) (string, error) {
 			}
 		}
 		if !ok {
-			return "", fmt.Errorf("invalid tactic %q", step)
+			if rendered := premiseTactic(step); rendered != "" {
+				steps[i] = rendered
+			} else {
+				return "", fmt.Errorf("invalid tactic %q", step)
+			}
 		}
 	}
 	return strings.Join(steps, "\n  "), nil
@@ -103,6 +117,12 @@ func validateStatement(s string) error {
 }
 
 func source(c Candidate) (string, error) {
+	if len(c.Leaves) > 0 {
+		return composition(c)
+	}
+	if c.Auxiliary != nil {
+		return auxiliarySource(c)
+	}
 	if err := validateStatement(c.Statement); err != nil {
 		return "", err
 	}
@@ -110,7 +130,7 @@ func source(c Candidate) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "import Mathlib\nset_option autoImplicit false\nset_option maxHeartbeats 200000\n\ntheorem research_goal : (" + c.Statement + ") := by\n  " + tactics + "\n#print axioms research_goal\n", nil
+	return header + declaration("research_goal", c.Statement, tactics) + strings.TrimPrefix(footer, "\n"), nil
 }
 func allowedAxioms(output string) bool {
 	for _, line := range strings.Split(output, "\n") {
@@ -133,7 +153,7 @@ func allowedAxioms(output string) bool {
 	}
 	return false
 }
-func verify(project *lean.Project, offline bool) verifier {
+func verify(project *lean.Project, offline bool, sessions ...*lean.Session) verifier {
 	return func(ctx context.Context, c Candidate) (Receipt, error) {
 		s, err := source(c)
 		if err != nil {
@@ -154,6 +174,12 @@ func verify(project *lean.Project, offline bool) verifier {
 			r.Diagnostic = "offline fixture; Lean not executed"
 			return r, nil
 		}
+		if len(sessions) > 0 && len(c.Leaves) == 0 {
+			if msg, matches, ok := diagnostics(ctx, sessions[0], s); ok {
+				r.Diagnostic, r.Display, r.Premises = msg, unsolved(msg), matches
+				return r, nil
+			}
+		}
 		raw, err := project.Check(ctx, s, 60*time.Second)
 		if ctx.Err() != nil {
 			return r, ctx.Err()
@@ -163,6 +189,10 @@ func verify(project *lean.Project, offline bool) verifier {
 			r.Status = "proved"
 		} else if err != nil {
 			r.Diagnostic = err.Error() + ": " + r.Diagnostic
+			r.Display = unsolved(string(raw))
+			if r.Display != "" && len(c.Leaves) == 0 {
+				r.Premises = probePremises(ctx, project, s)
+			}
 		} else {
 			r.Diagnostic = "missing or unapproved axiom receipt"
 		}
@@ -177,7 +207,7 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 			if f.Candidate.Equality != nil {
 				seen[equalityKey(*f.Candidate.Equality)] = true
 			} else {
-				seen[f.Candidate.Path] = true
+				seen[f.Candidate.Target+":"+f.Candidate.Path] = true
 			}
 		}
 		if c.Topic != "" {
@@ -197,7 +227,7 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 				if err != nil {
 					continue
 				}
-				if _, err := tacticPath(e.Path); err != nil || !seen.Admit(equalityKey(e)) {
+				if !initialPath(e.Path) || !seen.Admit(equalityKey(e)) {
 					continue
 				}
 				copy := e
@@ -208,40 +238,70 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 			}
 			return out, nil
 		}
-		// The framework owns candidate admission and iteration; these scores are mathematical search policy only.
-		var groups [][]string
-		var parents []policy.Branch[Finding]
-		for _, f := range s.Findings {
-			if f.Receipt.Status == "unproved" && strings.Contains(f.Receipt.Diagnostic, "unsolved goals") && len(strings.Split(f.Candidate.Path, "/")) < 4 {
-				parents = append(parents, policy.Branch[Finding]{Value: f, Score: -len(strings.Split(f.Candidate.Path, "/"))})
+		// Distribute the existing bounded frontier across unresolved leaves.
+		var groups [][]Candidate
+		tree := goals(c.Statement, "g", 0)
+		leaves := tree.leaves()
+		for _, leaf := range leaves {
+			if leafProved(leaf, s) {
+				continue
 			}
-		}
-		for _, f := range policy.Beam(parents, policy.BeamConfig{Min: 2, Max: 6}) {
-			var paths []string
-			for _, action := range actions {
-				paths = append(paths, f.Candidate.Path+"/"+action)
+			var candidates []Candidate
+			var parents []policy.Branch[Finding]
+			history := policy.NewHistory(s.Findings, func(f Finding) policy.StateKey {
+				return policy.StateKey{ID: f.Receipt.NodeID, ParentID: f.Candidate.Parent, Fingerprint: f.Receipt.Display}
+			})
+			for _, f := range s.Findings {
+				if f.Candidate.Auxiliary != nil || f.Candidate.Target != leaf.ID || f.Receipt.Status != "unproved" || f.Receipt.Display == "" || len(strings.Split(f.Candidate.Path, "/")) >= 4 {
+					continue
+				}
+				obs := history.Observe(f, 4)
+				score := -len(strings.Split(f.Candidate.Path, "/")) - 2*obs.Visits + min(3, len(f.Receipt.Premises))
+				if obs.Repeated {
+					score -= 5
+				}
+				if obs.Stagnant {
+					score -= 8
+				}
+				if obs.AncestorCycle {
+					score -= 6
+				}
+				parents = append(parents, policy.Branch[Finding]{Value: f, Score: score, Visits: obs.Visits})
 			}
-			groups = append(groups, paths)
+			for _, f := range policy.Beam(parents, policy.BeamConfig{Min: 2, Max: 6}) {
+				next := append([]string(nil), actions...)
+				for _, name := range f.Receipt.Premises {
+					next = append(next, "apply:"+name, "exact:"+name)
+				}
+				for _, action := range next {
+					candidates = append(candidates, Candidate{Statement: leaf.Statement, Target: leaf.ID, Path: f.Candidate.Path + "/" + action, Parent: f.Receipt.NodeID})
+				}
+			}
+			for _, hint := range s.Memory {
+				if hint.Statement == leaf.Statement && hint.Proved && initialPath(hint.Path) {
+					candidates = append(candidates, Candidate{Statement: leaf.Statement, Target: leaf.ID, Path: hint.Path})
+				}
+			}
+			for _, path := range initialPaths {
+				candidates = append(candidates, Candidate{Statement: leaf.Statement, Target: leaf.ID, Path: path})
+			}
+			groups = append(groups, candidates)
 		}
-		groups = append(groups, initialPaths)
-		var available []string
-		policy.Interleave(groups, 36, func(path string) bool {
-			if !seen.Admit(path) {
+		var available []Candidate
+		policy.Interleave(groups, 36, func(candidate Candidate) bool {
+			if !seen.Admit(candidate.Target + ":" + candidate.Path) {
 				return false
 			}
-			available = append(available, path)
+			available = append(available, candidate)
 			return true
 		})
-		if len(available) == 0 {
-			return nil, nil
-		}
-		allowed := map[string]bool{}
-		for _, path := range available {
-			allowed[path] = true
-		}
 		var selected []string
-		if !c.Offline {
-			reply, err := ask(ctx, "Choose at most "+fmt.Sprint(limit)+" exact paths from "+strings.Join(available, ", ")+" for the trusted theorem "+c.Statement+". Return JSON {Paths:[...]}. Prior outcomes: "+feedback(s))
+		if !c.Offline && len(available) > 0 {
+			options := make([]string, len(available))
+			for i, v := range available {
+				options[i] = v.Target + ":" + v.Path
+			}
+			reply, err := ask(ctx, "Choose at most "+fmt.Sprint(limit)+" exact options from "+strings.Join(options, ", ")+" for the trusted theorem "+c.Statement+". Return JSON {Paths:[...]}. Prior outcomes: "+feedback(s))
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -249,15 +309,49 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 				selected = reply.Paths
 			}
 		}
+		allowed := map[string]Candidate{}
+		var keys []string
+		for _, candidate := range available {
+			key := candidate.Target + ":" + candidate.Path
+			allowed[key] = candidate
+			keys = append(keys, key)
+		}
 		var out []Candidate
-		for _, path := range append(selected, available...) {
-			if !allowed[path] {
-				continue
+		if !c.Offline && tree.Left == nil && limit >= 2 && canTryAuxiliary(s) {
+			var aux *Equality
+			for _, h := range s.Memory {
+				if h.Auxiliary != nil && h.Proved {
+					aux = h.Auxiliary
+					break
+				}
 			}
-			delete(allowed, path)
-			out = append(out, Candidate{Statement: c.Statement, Path: path})
-			if len(out) == limit {
-				break
+			if aux == nil {
+				reply, err := ask(ctx, "Suggest one auxiliary public arithmetic equality relevant to the trusted theorem "+c.Statement+". JSON {Auxiliary:{Domain,Left,Right,Path}}; Nat or Int, variables x,y, decimal 0..1000, +,-,*, pow(base,0..8), fixed Path intro/ring, intro/omega, intro/simp. No Lean source; null if none. Prior outcomes: "+feedback(s))
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if err == nil {
+					aux = reply.Auxiliary
+				}
+			}
+			if aux != nil {
+				candidate := Candidate{Statement: c.Statement, Target: tree.ID, Path: "auxiliary", Auxiliary: aux}
+				if _, err := auxiliarySource(candidate); err == nil {
+					out = append(out, candidate)
+					limit--
+					if len(out) == limit {
+						return out, nil
+					}
+				}
+			}
+		}
+		for _, key := range append(selected, keys...) {
+			if candidate, ok := allowed[key]; ok {
+				out = append(out, candidate)
+				delete(allowed, key)
+				if len(out) == limit {
+					break
+				}
 			}
 		}
 		return out, nil
@@ -286,41 +380,97 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 		return dag.Result[output]{}, fmt.Errorf("topic too long")
 	}
 	limits := search.Limits{MaxRounds: c.Rounds, MaxPerRound: 3, MaxCandidates: c.Budget}
-	version := "1-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity))
-	return policy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[input]{Name: "math-temp", Version: version, ID: c.ID, Resume: c.Resume, Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds, MaxParallel: 1}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: &State{}}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
-		return policy.IterationPlan("math-temp-node", "1", policy.Iteration[State, Candidate, Receipt]{
+	version := "2-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session)))
+	seed := &State{}
+	if !c.Offline && !c.Resume && c.Statement != "" {
+		var err error
+		seed.Memory, err = loadHints(ctx, c.DB, identity, goals(c.Statement, "g", 0))
+		if err != nil {
+			return dag.Result[output]{}, err
+		}
+	}
+	tree := goals(c.Statement, "g", 0)
+	return policy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[input]{Name: "math-temp", Version: version, ID: c.ID, Resume: c.Resume, Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: 1}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
+		return policy.IterationPlan("math-temp-node", "2", policy.Iteration[State, Candidate, Receipt]{
 			Strategy: search.Strategy[*State, Candidate, Receipt]{Generate: generate(c, ask), Update: func(_ context.Context, s *State, rows []search.Evaluation[Candidate, Receipt]) (*State, error) {
 				for _, row := range rows {
 					s.Findings = append(s.Findings, Finding{row.Candidate, row.Value})
-					if c.Statement != "" && !c.Offline && row.Value.Status == "proved" {
+					if c.Statement != "" && tree.Left == nil && !c.Offline && row.Value.Status == "proved" {
 						s.Status = "proved"
 					}
 				}
 				s.Round++
+				if c.Statement != "" && !c.Offline && completed(tree, s) != nil {
+					return s, nil
+				}
 				if s.Status == "" {
-					_, status := limits.Next(s.Round, len(s.Findings), false)
+					_, status := limits.Next(s.Round, used(s), false)
 					s.Status = string(status)
 				}
 				return s, nil
 			}, Stop: func(s *State) bool { return s.Status != "" }},
-			Width: func(s *State, _ int) int { n, _ := limits.Next(s.Round, len(s.Findings), false); return n }, Empty: func(s *State) { s.Status = "no_candidates" },
-			Verify: func(ctx context.Context, _ task, candidate Candidate) (Receipt, error) {
-				r, err := check(ctx, candidate)
+			Width: func(s *State, _ int) int { n, _ := limits.Next(s.Round, used(s), false); return n }, Empty: func(s *State) { s.Status = "no_candidates" },
+			Verify: func(ctx context.Context, t task, candidate Candidate) (Receipt, error) {
+				if candidate.Auxiliary != nil {
+					return verifyAuxiliary(ctx, t, candidate, check, c.Offline)
+				}
+				if err := checkContinuation(t, candidate); err != nil {
+					return Receipt{}, err
+				}
+				r, err := checked(ctx, candidate, check, c.Offline)
 				if err != nil {
 					return r, err
 				}
-				expected, err := source(candidate)
-				if err != nil || r.Source != expected || r.SourceSHA256 != digest(expected) {
-					return r, fmt.Errorf("invalid proof receipt")
-				}
-				if c.Offline && r.Status == "proved" {
-					return r, fmt.Errorf("offline verifier cannot certify")
-				}
+				r.NodeID = t.ID
 				return r, nil
 			},
-			Branch: func(round, i int, _ Candidate) []dag.Node[input] {
-				return []dag.Node[input]{{ID: fmt.Sprintf("r%02d-check-%d", round, i+1), Input: input{Role: "verify", Round: round, Index: i}, DependsOn: []string{fmt.Sprintf("r%02d-plan", round)}}}
-			}}, g)
+			Branch: func(round, i int, candidate Candidate) []dag.Node[input] {
+				parents := []string{fmt.Sprintf("r%02d-plan", round)}
+				if candidate.Auxiliary != nil {
+					id := fmt.Sprintf("r%02d-check-%d", round, i+1)
+					lemma := id + "-lemma"
+					return []dag.Node[input]{{ID: lemma, Input: input{Role: "lemma", Round: round, Index: i}, DependsOn: parents}, {ID: id, Input: input{Role: "verify", Round: round, Index: i}, DependsOn: []string{parents[0], lemma}}}
+				}
+				if candidate.Parent != "" {
+					parents = append(parents, candidate.Parent)
+				}
+				return []dag.Node[input]{{ID: fmt.Sprintf("r%02d-check-%d", round, i+1), Input: input{Role: "verify", Round: round, Index: i}, DependsOn: parents}}
+			},
+			Final: func(round int, s *State) *dag.Node[input] {
+				if c.Statement == "" || c.Offline {
+					return nil
+				}
+				leaves := completed(tree, s)
+				if leaves == nil {
+					return nil
+				}
+				deps := []string{fmt.Sprintf("r%02d-join", round)}
+				for _, f := range leaves {
+					deps = append(deps, f.Receipt.NodeID)
+				}
+				return &dag.Node[input]{ID: "compose", Input: input{Role: "final", Round: round}, DependsOn: deps}
+			},
+			Finish: func(ctx context.Context, t task, s *State) error {
+				leaves := completed(tree, s)
+				if len(t.Parents) != 1+len(leaves) || len(leaves) == 0 {
+					return fmt.Errorf("missing leaf dependencies")
+				}
+				for i, f := range leaves {
+					parent := t.Parents[i+1]
+					if parent.ID != f.Receipt.NodeID || parent.Value.Receipt == nil || parent.Value.Receipt.SourceSHA256 != f.Receipt.SourceSHA256 || parent.Value.Receipt.Status != "proved" {
+						return fmt.Errorf("invalid leaf dependency")
+					}
+				}
+				receipt, err := checked(ctx, Candidate{Statement: c.Statement, Leaves: leaves}, check, c.Offline)
+				if err != nil {
+					return err
+				}
+				receipt.NodeID = t.ID
+				s.Composition = &receipt
+				s.Status = receipt.Status
+				return nil
+			},
+		}, g)
 	})
 }
 
