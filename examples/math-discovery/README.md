@@ -43,7 +43,7 @@ The JSON report contains model settings, cumulative counts, round count, unique 
 
 ## Limitations
 
-Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Shared memory across independent runs and formal proof are not yet implemented. Adaptive mode uses durable fan-out/join with bounded research lineage; general DAG merging and arbitrary task dependencies are not implemented. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
+Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Optional shared memory is available in online adaptive mode; formal proof is not yet implemented. Adaptive mode uses durable fan-out/join with bounded research lineage; general DAG merging and arbitrary task dependencies are not implemented. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
 
 ## Optional lightweight decision model
 
@@ -67,3 +67,18 @@ go run ./examples/math-discovery -adaptive -decision-model qwen2.5:0.5b -rounds 
 ```
 
 Each round issues at most eight children. The budget caps all issued children, including failures; the engine stops on exhausted rounds, exhausted candidate budget or no remaining candidates. The offline fixture demonstrates branching and budget accounting only. Use the same mode, model, feedback, limits, ID and database when resuming. The adaptive workflow has its own identity. Model calls are read-only inference and may repeat on retry; this is not a strict token or wall-clock compute budget. A timed-out join does not guarantee child cancellation.
+
+## Shared verified knowledge (optional)
+
+The existing Qdrant service and Ollama embedding API provide semantic retrieval without a separate Python embedding service. Start Qdrant, then pull the embedding model:
+
+```sh
+docker compose -f examples/math-discovery/compose.yaml up -d
+ollama pull nomic-embed-text
+go run ./examples/math-discovery -adaptive -shared-memory -rounds 3 -id memory-001
+go run ./examples/math-discovery -adaptive -shared-memory -rounds 3 -id memory-002
+```
+
+Each new run retrieves up to eight prior coefficient comparisons from a dedicated collection. Only typed candidates with a matching deterministic verdict are accepted. The retrieved snapshot is persisted as part of the input, so resume never substitutes a new snapshot. The model receives bounded, reconstructed mathematical examples, not free-form database text. Shared examples do not count as evidence from the current run and are not silently treated as new discoveries.
+
+After the workflow returns, its valid accepted/rejected comparisons are embedded and upserted under stable IDs derived from normalized candidate keys. Identical examples overwrite their existing point; no duplicate records are created on retry. Publication is outside the workflow transaction: if it fails, the completed result remains in SQLite and repeating the original command with `-resume` retries publication. `MemoryPublished` counts successfully upserted unique points, not necessarily new points. `SharedEvidence` contains the retrieved snapshot. The collection is local to this benchmark; it is not a general mathematical corpus. Offline mode never calls either service and rejects `-shared-memory`. The default without this flag still requires no Qdrant.

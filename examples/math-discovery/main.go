@@ -41,6 +41,8 @@ type State struct {
 	ResearchParent  string
 	SearchStatus    string
 	Issued          int
+
+	SharedEvidence []EvidenceRecord
 }
 type RoundResult struct {
 	Accepted, Rejected, Duplicates, Invalid int
@@ -125,7 +127,7 @@ func evaluate(_ context.Context, s State) (State, error) {
 func generate(ctx context.Context, model string, previous State, feedback bool) (State, error) {
 	request := map[string]any{"model": model, "stream": false, "format": "json", "options": map[string]any{"num_ctx": 2048, "num_predict": 1024}, "prompt": "Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
 	if feedback {
-		request["prompt"] = request["prompt"].(string) + referenceContext(previous) + branchFeedback(previous)
+		request["prompt"] = request["prompt"].(string) + referenceContext(previous) + branchFeedback(previous) + sharedFeedback(previous.SharedEvidence)
 	}
 	if feedback && len(previous.History) > 0 {
 		last := previous.History[len(previous.History)-1]
@@ -209,6 +211,7 @@ func run() error {
 	timeout := flag.Duration("timeout", 10*time.Minute, "wall-clock deadline")
 	resume := flag.Bool("resume", false, "await an existing run with identical configuration")
 	adaptive := flag.Bool("adaptive", false, "run bounded durable branching search")
+	shared := flag.Bool("shared-memory", false, "retrieve and publish verified examples using local Qdrant and Ollama")
 	maxCandidates := flag.Int("max-candidates", 32, "adaptive search evaluation budget (1–256)")
 	flag.Parse()
 	if *timeout <= 0 {
@@ -218,12 +221,31 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
+	if *shared && (!*adaptive || *offline || !*feedback) {
+		return fmt.Errorf("shared-memory requires online adaptive mode with feedback")
+	}
 	if *adaptive {
-		result, err := executeAdaptive(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback)
+		memory := localResearchMemory()
+		var seed []EvidenceRecord
+		if *shared && !*resume {
+			var err error
+			seed, err = memory.retrieve(ctx)
+			if err != nil {
+				return fmt.Errorf("shared memory retrieval: %w", err)
+			}
+		}
+		result, err := executeAdaptive(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, seed...)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(os.Stdout).Encode(summarize(result, *model, *offline, *feedback))
+		report := summarize(result, *model, *offline, *feedback)
+		if *shared {
+			report.MemoryPublished, err = memory.publish(ctx, result.Evidence)
+			if err != nil {
+				return fmt.Errorf("research result retained; memory publication failed (retry with -resume): %w", err)
+			}
+		}
+		return json.NewEncoder(os.Stdout).Encode(report)
 	}
 	plan, err := buildPlanWithDecision(*rounds, *model, *offline, *feedback, *decisionModel)
 	if err != nil {

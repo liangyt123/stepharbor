@@ -5,16 +5,5 @@ services:
       - "127.0.0.1:6333:6333"
     volumes:
       - qdrant-data:/qdrant/storage
-  embedding:
-    build: ./services/embedding
-    environment:
-      QDRANT_URL: http://qdrant:6333
-    ports:
-      - "127.0.0.1:8001:8001"
-    depends_on:
-      - qdrant
-    volumes:
-      - embedding-cache:/root/.cache
 volumes:
   qdrant-data:
-  embedding-cache:

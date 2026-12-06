@@ -67,7 +67,7 @@ func selectBranches(s State, limit int) []branch {
 			}
 		}
 		out = append(out, branch{Node: ResearchNode{
-			ID: fmt.Sprintf("r%02d-b%02d", s.Round+1, len(out)+1),
+			ID:     fmt.Sprintf("r%02d-b%02d", s.Round+1, len(out)+1),
 			Parent: s.ResearchParent, Round: s.Round + 1, Index: i,
 			Priority: priority, Source: source, Candidate: c,
 		}})
@@ -183,7 +183,7 @@ func adaptiveStrategy(model, decisionModel string, offline, feedback bool) searc
 	}
 }
 
-func executeAdaptive(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool) (State, error) {
+func executeAdaptive(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, shared ...EvidenceRecord) (State, error) {
 	if rounds < 1 || rounds > 32 || maxCandidates < 1 || maxCandidates > 256 {
 		return State{}, fmt.Errorf("adaptive rounds must be 1–32 and candidates 1–256")
 	}
@@ -207,7 +207,7 @@ func executeAdaptive(ctx context.Context, db, id string, resume bool, rounds, ma
 		return State{}, err
 	}
 	if !resume {
-		if err := h.Submit(ctx, id, State{}); err != nil {
+		if err := h.Submit(ctx, id, State{SharedEvidence: shared}); err != nil {
 			return State{}, err
 		}
 	}
