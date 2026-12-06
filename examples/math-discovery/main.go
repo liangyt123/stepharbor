@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -181,7 +182,7 @@ func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan
 			workflow.Transform(fmt.Sprintf("verify-%02d", i), evaluate),
 		)
 	}
-	version := fmt.Sprintf("5-r%d-offline%t-feedback%t", rounds, offline, feedback)
+	version := fmt.Sprintf("6-r%d-offline%t-feedback%t-model%x", rounds, offline, feedback, sha256.Sum256([]byte(model)))
 	return workflow.Flow("math-discovery", version, func(s State) State { return s }, stages...)
 }
 
@@ -193,6 +194,7 @@ func run() error {
 	feedback := flag.Bool("feedback", true, "include previous round counts in model prompt")
 	rounds := flag.Int("rounds", 3, "number of research rounds (1–32)")
 	timeout := flag.Duration("timeout", 10*time.Minute, "wall-clock deadline")
+	resume := flag.Bool("resume", false, "await an existing run with identical configuration")
 	flag.Parse()
 	if *timeout <= 0 {
 		return fmt.Errorf("timeout must be positive")
@@ -205,12 +207,34 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(*db), Workers: 1}, plan, *id, State{})
+	result, err := execute(ctx, *db, plan, *id, *resume)
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(summarize(result, *model, *offline, *feedback))
 }
+// execute uses the existing durable handle rather than resubmitting on resume.
+func execute(ctx context.Context, db string, plan *workflow.Plan[State, State], id string, resume bool) (State, error) {
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
+	if err != nil {
+		return State{}, err
+	}
+	defer app.Close()
+	handle, err := stepharbor.Bind(app, plan)
+	if err != nil {
+		return State{}, err
+	}
+	if err := app.Start(ctx); err != nil {
+		return State{}, err
+	}
+	if !resume {
+		if err := handle.Submit(ctx, id, State{}); err != nil {
+			return State{}, err
+		}
+	}
+	return handle.Await(ctx, id)
+}
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
