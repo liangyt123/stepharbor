@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"stepharbor"
 	"stepharbor/src/queue"
+	"stepharbor/src/workflow"
 )
 
 func TestShutdownDrainsClaimedTask(t *testing.T) {
@@ -20,8 +22,10 @@ func TestShutdownDrainsClaimedTask(t *testing.T) {
 	defer app.Close()
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	var firstCalls atomic.Int32
 	h, err := stepharbor.BindTask(app, "drain", "1", func(ctx context.Context, n int) (int, error) {
 		if n == 21 {
+			firstCalls.Add(1)
 			close(entered)
 			select {
 			case <-release:
@@ -70,7 +74,12 @@ func TestShutdownDrainsClaimedTask(t *testing.T) {
 	reopened, err := stepharbor.Open(ctx, cfg)
 	must(t, err)
 	defer reopened.Close()
-	restored, err := stepharbor.BindTask(reopened, "drain", "1", double)
+	restored, err := stepharbor.BindTask(reopened, "drain", "1", func(ctx context.Context, n int) (int, error) {
+		if n == 21 {
+			firstCalls.Add(1)
+		}
+		return double(ctx, n)
+	})
 	must(t, err)
 	must(t, reopened.Start(ctx))
 	result, err := restored.Await(ctx, "first")
@@ -80,7 +89,7 @@ func TestShutdownDrainsClaimedTask(t *testing.T) {
 	}
 	status, err := restored.Status(ctx, "first")
 	must(t, err)
-	if status.State != queue.JobDone || status.Attempt != 1 {
+	if status.State != queue.JobDone || firstCalls.Load() != 1 {
 		t.Fatalf("claimed task was replayed: %+v", status)
 	}
 	result, err = restored.Await(ctx, "pending")
@@ -121,5 +130,99 @@ func TestShutdownDeadlineCancelsHandler(t *testing.T) {
 	case <-stopped:
 	default:
 		t.Fatal("shutdown returned before handler stopped")
+	}
+}
+
+// Test a committed parent wait, a claimed child and unclaimed siblings.
+// Shutdown is not a whole-tree drain: the next runtime must join all
+// retained receipts without repeating the child already committed.
+func TestShutdownResumesFanOut(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "tree.db")), Workers: 1}
+	type state struct {
+		Total int
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var firstCalls atomic.Int32
+	var collected atomic.Int32
+	child, err := workflow.Flow("drain-child", "1", func(n int) int { return n },
+		workflow.Transform("square", func(ctx context.Context, n int) (int, error) {
+			if n == 1 {
+				if firstCalls.Add(1) == 1 {
+					close(entered)
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return 0, ctx.Err()
+				}
+			}
+			return n * n, nil
+		}),
+	)
+	must(t, err)
+	bind := func(app *stepharbor.App) (*stepharbor.Handle[state, stepharbor.FanOutResult[state]], error) {
+		return stepharbor.FanOut(app, "drain-tree", "1", 3, time.Minute,
+			func(context.Context, state) ([]int, error) { return []int{1, 2, 3}, nil },
+			child,
+			func(_ context.Context, s state, rows []int) (state, error) {
+				collected.Add(1)
+				for _, n := range rows {
+					s.Total += n
+				}
+				return s, nil
+			},
+		)
+	}
+	app, err := stepharbor.Open(ctx, cfg)
+	must(t, err)
+	defer app.Close()
+	h, err := bind(app)
+	must(t, err)
+	must(t, app.Start(ctx))
+	must(t, h.Submit(ctx, "tree", state{}))
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	status, err := h.Status(ctx, "tree")
+	must(t, err)
+	if status.WaitKey == "" {
+		t.Fatalf("parent has no durable join wait: %+v", status)
+	}
+	done := make(chan error, 1)
+	go func() { done <- app.Shutdown(ctx) }()
+	for {
+		_, err := h.Status(ctx, "tree")
+		if errors.Is(err, stepharbor.ErrNotRunning) {
+			break
+		}
+		must(t, err)
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	close(release)
+	select {
+	case err := <-done:
+		must(t, err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	reopened, err := stepharbor.Open(ctx, cfg)
+	must(t, err)
+	defer reopened.Close()
+	restored, err := bind(reopened)
+	must(t, err)
+	must(t, reopened.Start(ctx))
+	report, err := restored.Await(ctx, "tree")
+	must(t, err)
+	if !report.Completed || report.Data.Total != 14 || report.Issued != 3 || firstCalls.Load() != 1 || collected.Load() != 1 {
+		t.Fatalf("report=%+v firstCalls=%d collected=%d", report, firstCalls.Load(), collected.Load())
 	}
 }

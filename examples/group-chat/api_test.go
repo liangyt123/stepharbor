@@ -64,6 +64,19 @@ func TestGroupChatEndToEnd(t *testing.T) {
 			if len(history) != 1 || history[0].Body != m.Body {
 				t.Fatal(history)
 			}
+			server.Close()
+			if err := s.app.Shutdown(ctx); err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+			s, err = openChat(ctx, path, n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			server = httptest.NewServer(s.routes())
+			defer server.Close()
+			request(t, server, http.MethodPost, "/groups/demo/messages", m, 202, nil)
 			var report stepharbor.FanOutResult[fanout]
 			for {
 				res, err := server.Client().Get(server.URL + "/messages/m1/status")
@@ -93,16 +106,6 @@ func TestGroupChatEndToEnd(t *testing.T) {
 			if !report.Completed || !report.Data.Done || report.Data.Online != n/2 || report.Data.Shards != shardCount(n) {
 				t.Fatal(report)
 			}
-			server.Close()
-			s.Close()
-			s, err = openChat(ctx, path, n)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.Close()
-			server = httptest.NewServer(s.routes())
-			defer server.Close()
-			request(t, server, http.MethodPost, "/groups/demo/messages", m, 202, nil)
 			var intents int64
 			if err := s.store.db.Model(&delivery{}).Count(&intents).Error; err != nil || intents != int64(n/2) {
 				t.Fatalf("intents=%d err=%v", intents, err)
