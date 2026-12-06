@@ -80,15 +80,20 @@ func (s *chatStore) accept(ctx context.Context, m message) error {
 
 // Batch writes share the fenced terminal transaction of a child task.
 // Duplicate fan-out attempts cannot create duplicate notification intents.
-var commitDeliveries = queue.NewEffectGroup(func(tx queue.Transaction, rows []delivery) error {
+var commitDeliveries = queue.NewEffectGroup(func(tx queue.Transaction, batches [][]delivery) error {
 	db, ok := tx.(*gorm.DB)
 	if !ok {
 		return errors.New("group delivery requires SQL")
 	}
-	if len(rows) == 0 {
-		return nil
+	for _, rows := range batches {
+		if len(rows) == 0 {
+			continue
+		}
+		if err := db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, 100).Error; err != nil {
+			return err
+		}
 	}
-	return db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, 100).Error
+	return nil
 })
 
 // Offline members read the shared history in sequence order with a bounded page.
