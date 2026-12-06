@@ -147,6 +147,9 @@ func New(cfg Config) (*Worker, error) {
 		}
 	}
 	wrap := func(handler Handler) Handler {
+		if handler == nil {
+			return nil
+		}
 		for i := len(cfg.Middleware) - 1; i >= 0; i-- {
 			handler = cfg.Middleware[i](handler)
 			if handler == nil {

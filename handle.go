@@ -72,20 +72,16 @@ func BindTask[Q, R any](a *App, name, version string, fn func(context.Context, Q
 	if fn == nil {
 		return nil, errors.New("stepharbor: task function is required")
 	}
-	p, err := workflow.Build(workflow.Spec[taskState[Q, R], R]{
-		Name: name, Version: version, Start: "run",
-		Result: func(s taskState[Q, R]) R { return s.Output },
-		Steps: map[string]workflow.Step[taskState[Q, R]]{
-			"run": {Run: func(ctx context.Context, _ workflow.StepContext, s taskState[Q, R]) (workflow.Outcome[taskState[Q, R]], error) {
-				result, err := fn(ctx, s.Input)
-				if err != nil {
-					return workflow.Outcome[taskState[Q, R]]{}, err
-				}
-				s.Output = result
-				return workflow.Complete(s), nil
-			}},
-		},
-	})
+	p, err := workflow.Flow(name, version, func(s taskState[Q, R]) R { return s.Output },
+		workflow.Do("run", func(ctx context.Context, s taskState[Q, R]) (workflow.Outcome[taskState[Q, R]], error) {
+			result, err := fn(ctx, s.Input)
+			if err != nil {
+				return workflow.Outcome[taskState[Q, R]]{}, err
+			}
+			s.Output = result
+			return workflow.Complete(s), nil
+		}),
+	)
 	if err != nil {
 		return nil, err
 	}

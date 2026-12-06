@@ -181,7 +181,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.mu.Lock()
 	if a.started || a.closed || len(a.registered) == 0 {
 		a.mu.Unlock()
-		return errors.New("stepharbor: Start requires a fresh application with registered workflows")
+		return errors.New("stepharbor: Start requires a fresh application with registered components")
 	}
 	if err := a.engine.Use(engine.WithService("tree-cancellation-recovery", func(ctx context.Context) { a.backend.tree.RunTreeRecovery(ctx, a.cfg.OnError) }, nil), engine.WithService("application-ready", func(ctx context.Context) { close(a.ready); <-ctx.Done() }, nil)); err != nil {
 		a.mu.Unlock()
