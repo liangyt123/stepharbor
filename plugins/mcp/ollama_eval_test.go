@@ -193,6 +193,9 @@ func scopedEvalRequest(name string, args map[string]json.RawMessage, scope map[s
 	if name != "describe_workflow" && name != "validate_graph" && req.RunID != run {
 		return req, errors.New("evaluation: missing fixture run ID")
 	}
+	if name == "create_graph" && (len(req.Nodes) != 1 || req.Nodes[0].ID != "a") {
+		return req, errors.New("evaluation: initial graph must contain only node a")
+	}
 	if len(req.Nodes) > 4 {
 		return req, errors.New("evaluation: node budget exceeded")
 	}

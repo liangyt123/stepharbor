@@ -1,5 +1,7 @@
 # AI integration (local operator preview)
 
+[简体中文](AI-INTEGRATION.zh-CN.md)
+
 Skill, CLI and MCP adapters share one local execution service. The service wraps registered typed Handles and GraphHandles; no second task store or scheduler is created. A long-running service owns the worker lifecycle; callers may disconnect without cancelling accepted jobs.
 
 ## Run

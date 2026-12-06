@@ -10,6 +10,10 @@
 
 [架构](ARCHITECTURE.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [扩展开发](docs/EXTENSIONS.zh-CN.md) · [示例](examples/README.zh-CN.md) · [场景验证](examples/SCENARIOS.zh-CN.md) · [性能](examples/PERFORMANCE.zh-CN.md)
 
+## AI 接入
+
+使用 [Agent Skill](skills/stepharbor/SKILL.md) 指导开发，或通过 CLI / MCP 调用常驻本地服务。已注册的类型化能力共享同一持久执行引擎；内置服务提供 Task 和 DAG 演示。详见[安装、工具及可选 Ollama 评测](docs/AI-INTEGRATION.zh-CN.md)。
+
 ## 核心能力
 
 - **类型化编排：** Go 泛型流程、显式分支、持久检查点与异步等待。
