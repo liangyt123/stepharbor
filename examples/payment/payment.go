@@ -42,45 +42,37 @@ func settle(ctx context.Context, p *provider, s payment) (workflow.Outcome[payme
 	return workflow.Complete(s), nil
 }
 
+// Declare the durable sequence; the engine infers the next stage.
 func paymentPlan(p *provider, timeout time.Duration) (*workflow.Plan[payment, payment], error) {
-	return workflow.Build(workflow.Spec[payment, payment]{
-		Name: "payment", Version: "1", Start: "validate",
-		Result: func(s payment) payment { return s },
-		Steps: map[string]workflow.Step[payment]{
-			"validate": {Next: []string{"charge"}, Run: func(_ context.Context, _ workflow.StepContext, s payment) (workflow.Outcome[payment], error) {
-				if !validPayment(s) {
-					s.Status = "invalid"
-					return workflow.Complete(s), nil
-				}
-				return workflow.GoTo(s, "charge"), nil
-			}},
-			"charge": {Async: &workflow.Async[payment]{
-				Timeout: timeout,
-				Start: func(ctx context.Context, _ workflow.StepContext, s payment, key string) error {
-					// The same order and callback key identify a replayed request.
-					return p.submit(ctx, s, key)
-				},
-				OnEvent: func(ctx context.Context, _ workflow.StepContext, s payment, _ []byte) (workflow.Outcome[payment], error) {
-					return settle(ctx, p, s)
-				},
-				OnTimeout: func(ctx context.Context, _ workflow.StepContext, s payment) (workflow.Outcome[payment], error) {
-					return settle(ctx, p, s)
-				},
-			}},
-		},
-	})
+	return workflow.Flow("payment", "1", func(s payment) payment { return s },
+		workflow.Do("validate", func(_ context.Context, s payment) (workflow.Outcome[payment], error) {
+			if !validPayment(s) {
+				s.Status = "invalid"
+				return workflow.Complete(s), nil
+			}
+			return workflow.Continue(s), nil
+		}),
+		workflow.Wait("charge", workflow.Async[payment]{
+			Timeout: timeout,
+			Start: func(ctx context.Context, _ workflow.StepContext, s payment, key string) error {
+				// Replays use the same order identity and callback key.
+				return p.submit(ctx, s, key)
+			},
+			OnEvent: func(ctx context.Context, _ workflow.StepContext, s payment, _ []byte) (workflow.Outcome[payment], error) {
+				return settle(ctx, p, s)
+			},
+			OnTimeout: func(ctx context.Context, _ workflow.StepContext, s payment) (workflow.Outcome[payment], error) {
+				return settle(ctx, p, s)
+			},
+		}),
+	)
 }
 
-// A separate reconciliation job can resolve an earlier unknown result without
-// changing that immutable result or calling the charge endpoint again.
+// Reconcile an earlier unknown result without calling the charge endpoint again.
 func reconcilePlan(p *provider) (*workflow.Plan[payment, payment], error) {
-	return workflow.Build(workflow.Spec[payment, payment]{
-		Name: "payment-reconcile", Version: "1", Start: "inspect",
-		Result: func(s payment) payment { return s },
-		Steps: map[string]workflow.Step[payment]{
-			"inspect": {Run: func(ctx context.Context, _ workflow.StepContext, s payment) (workflow.Outcome[payment], error) {
-				return settle(ctx, p, s)
-			}},
-		},
-	})
+	return workflow.Flow("payment-reconcile", "1", func(s payment) payment { return s },
+		workflow.Do("inspect", func(ctx context.Context, s payment) (workflow.Outcome[payment], error) {
+			return settle(ctx, p, s)
+		}),
+	)
 }
