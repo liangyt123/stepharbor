@@ -9,6 +9,8 @@ import (
  "io"
  "log"
  "net/http"
+ "os"
+ "os/signal"
  "strings"
  "time"
 
@@ -27,6 +29,12 @@ type State struct {
  Rejected int
  Duplicates int
  Invalid int
+ Round int
+ Seen map[string]bool
+ History []RoundResult
+}
+type RoundResult struct {
+ Accepted, Rejected, Duplicates, Invalid int
 }
 
 func verify(c Candidate) (bool, bool) {
@@ -56,7 +64,8 @@ func candidateKey(c Candidate) string {
 }
 
 func evaluate(_ context.Context, s State) (State,error) {
- seen:=map[string]bool{}
+ seen:=s.Seen
+ if seen==nil { seen=map[string]bool{} }
  s.Accepted,s.Rejected,s.Duplicates,s.Invalid=0,0,0,0
  for _, c:=range s.Candidates {
   equal,valid:=verify(c)
@@ -66,11 +75,18 @@ func evaluate(_ context.Context, s State) (State,error) {
   seen[key]=true
   if equal { s.Accepted++ } else { s.Rejected++ }
  }
+ s.Seen=seen
+ s.Round++
+ s.History=append(s.History,RoundResult{s.Accepted,s.Rejected,s.Duplicates,s.Invalid})
  return s,nil
 }
 
-func generate(ctx context.Context, model string) (State,error) {
+func generate(ctx context.Context, model string, previous State, feedback bool) (State,error) {
  request:=map[string]any{"model":model,"stream":false,"format":"json","options":map[string]any{"num_ctx":2048,"num_predict":1024},"prompt":"Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
+ if feedback && len(previous.History)>0 {
+  last:=previous.History[len(previous.History)-1]
+  request["prompt"]=request["prompt"].(string)+fmt.Sprintf(" Previous round: accepted=%d rejected=%d duplicate=%d invalid=%d. Vary coefficients and avoid malformed arrays.",last.Accepted,last.Rejected,last.Duplicates,last.Invalid)
+ }
  raw,err:=json.Marshal(request);if err!=nil{return State{},err}
  req,err:=http.NewRequestWithContext(ctx,http.MethodPost,"http://127.0.0.1:11434/api/generate",bytes.NewReader(raw));if err!=nil{return State{},err}
  req.Header.Set("Content-Type","application/json")
@@ -84,26 +100,46 @@ func generate(ctx context.Context, model string) (State,error) {
  if err=d.Decode(&payload);err!=nil{return State{},err}
  if err=d.Decode(new(any));err!=io.EOF{return State{},fmt.Errorf("unexpected trailing JSON")}
  if len(payload.Candidates)==0 || len(payload.Candidates)>8{return State{},fmt.Errorf("candidate count must be 1–8")}
- return State{Candidates:payload.Candidates},nil
+ previous.Candidates=payload.Candidates
+ return previous,nil
+}
+
+func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan[State,State],error) {
+ if rounds<1 || rounds>32 {return nil,fmt.Errorf("rounds must be 1–32")}
+ stages:=make([]workflow.Stage[State],0,2*rounds)
+ for i:=0;i<rounds;i++ {
+  stages=append(stages,
+   workflow.Transform(fmt.Sprintf("generate-%02d",i),func(ctx context.Context,s State)(State,error){
+    if offline {
+     n:=int64(s.Round+1)
+     s.Candidates=[]Candidate{{[]int64{1,2},[]int64{1,2,0}},{[]int64{n},[]int64{n+1}}}
+     return s,nil
+    }
+    return generate(ctx,model,s,feedback)
+   }),
+   workflow.Transform(fmt.Sprintf("verify-%02d",i),evaluate),
+  )
+ }
+ version:=fmt.Sprintf("2-r%d-offline%t-feedback%t",rounds,offline,feedback)
+ return workflow.Flow("math-discovery",version,func(s State)State{return s},stages...)
 }
 
 func run() error {
  model:=flag.String("model","phi4-mini-reasoning","local Ollama model")
  db:=flag.String("db","math-discovery.db","SQLite checkpoint database")
- id:=flag.String("id","math-demo-001","durable workflow ID; use a new ID for a new run")
+ id:=flag.String("id","math-demo-002","durable workflow ID; use a new ID for a new run")
  offline:=flag.Bool("offline",false,"use deterministic fixture without Ollama")
+ feedback:=flag.Bool("feedback",true,"include previous round counts in model prompt")
+ rounds:=flag.Int("rounds",3,"number of research rounds (1–32)")
+ timeout:=flag.Duration("timeout",10*time.Minute,"wall-clock deadline")
  flag.Parse()
- ctx,cancel:=context.WithTimeout(context.Background(),2*time.Minute);defer cancel()
- plan,err:=workflow.Flow("math-discovery","1",func(s State)State{return s},
-  workflow.Transform("generate",func(ctx context.Context,s State)(State,error){
-   if *offline{return State{Candidates:[]Candidate{{[]int64{1,2},[]int64{1,2,0}},{[]int64{1},[]int64{2}}}},nil}
-   return generate(ctx,*model)
-  }),
-  workflow.Transform("verify",evaluate),
- )
+ if *timeout<=0 {return fmt.Errorf("timeout must be positive")}
+ parent,stop:=signal.NotifyContext(context.Background(),os.Interrupt);defer stop()
+ ctx,cancel:=context.WithTimeout(parent,*timeout);defer cancel()
+ plan,err:=buildPlan(*rounds,*model,*offline,*feedback)
  if err!=nil{return err}
- result,err:=stepharbor.RunFlow(ctx,stepharbor.Config{Storage:stepharbor.SQLite(*db)},plan,*id,State{})
+ result,err:=stepharbor.RunFlow(ctx,stepharbor.Config{Storage:stepharbor.SQLite(*db),Workers:1},plan,*id,State{})
  if err!=nil{return err}
- return json.NewEncoder(log.Writer()).Encode(result)
+ return json.NewEncoder(os.Stdout).Encode(result)
 }
 func main(){if err:=run();err!=nil{log.Fatal(err)}}
