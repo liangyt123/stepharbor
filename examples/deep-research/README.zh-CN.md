@@ -54,3 +54,5 @@ go test -v ./examples/deep-research
 固定深度和模拟证据；未实现递归取消及层级预算传递。
 
 递归工作流复用 Search 所使用的 `orchestration.SpawnWait` 类型化派生辅助接口，仅提供子问题与证据谱系校验策略。
+
+入口使用 `stepharbor.RunTree` 统一管理绑定、启动、等待和关闭；递归策略仍定义在 `research.go`。

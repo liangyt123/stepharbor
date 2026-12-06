@@ -66,3 +66,5 @@ propagation are not claimed. No live model or web retrieval is used.
 Run `go test -v ./examples/deep-research`.
 
 The recursive workflow uses `orchestration.SpawnWait`, the same typed fan-out helper as Search. It supplies only domain questions and validates evidence lineage.
+
+The entry point uses `stepharbor.RunTree` for binding, startup, waiting and cleanup; recursive policy remains in `research.go`.

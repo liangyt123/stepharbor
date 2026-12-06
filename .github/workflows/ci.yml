@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        demo: [quickstarts, room-recommendation, voice-matching, activity-task, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training, payment, group-chat]
+        demo: [quickstarts, room-recommendation, voice-matching, activity-task, agent-harness, durable-review, postmatch, voice-room, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training, payment, group-chat]
     env:
       CGO_ENABLED: 1
     steps:
@@ -85,6 +85,9 @@ jobs:
               grep -Fx 'sam-first: goal not met' activity.txt
               test "$(grep -c 'earned' activity.txt)" = 1
               grep -Fx 'lin earned 100 points in launch-week' activity.txt
+              ;;
+            agent-harness|durable-review|postmatch|voice-room)
+              bash .github/scripts/example-service-smoke.sh "$DEMO"
               ;;
             automated-testing)
               go run ./examples/automated-testing > demo.txt
