@@ -93,6 +93,7 @@ result, err := task.Run(ctx, "job-001", 21) // 42
 | [模型训练](examples/model-training/README.zh-CN.md) | 异步资源准入 | `go run ./examples/model-training` |
 | [自动化测试](examples/automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
 | [项目自验证](examples/self-ci/README.zh-CN.md) | 真实工程检查编排 | `go run ./examples/self-ci` |
+| [支付工作流](examples/payment/README.zh-CN.md) | 异步支付、对账与退款 | `go run ./examples/payment` |
 
 ## 验证
 
