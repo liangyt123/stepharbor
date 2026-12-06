@@ -8,8 +8,6 @@ import (
 	"unicode/utf8"
 
 	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	redisqueue "stepharbor/src/queue/redis"
 )
 
 var ErrReplayUnsupported = errors.New("stepharbor: retry is supported only for BindTask")
@@ -61,11 +59,7 @@ func (h *Handle[Q, R]) Retry(ctx context.Context, id string) error {
 	if s.State != queue.JobFailed {
 		return queue.ErrJobNotFailed
 	}
-	err = h.app.backend.base.ReplayFailed(ctx, h.name+".run", h.version, physicalID, time.Now().UTC())
-	if errors.Is(err, gormqueue.ErrJobNotFailed) || errors.Is(err, redisqueue.ErrJobNotFailed) {
-		return errors.Join(queue.ErrJobNotFailed, err)
-	}
-	return err
+	return h.app.backend.base.ReplayFailed(ctx, h.name+".run", h.version, physicalID, time.Now().UTC())
 }
 
 var ErrCancelUnsupported = errors.New("stepharbor: cancellation is supported only for BindTask")
