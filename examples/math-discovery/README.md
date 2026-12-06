@@ -366,3 +366,6 @@ global attempt budget. No extra model download, arbitrary generated
 Lean code, or new axioms. This is an initial bounded synthesis mode,
 not general theorem invention or a guarantee of useful lemmas.
 Use a fresh ID for v6.
+
+### Local proof memory (v7)
+Online formal research indexes successful and failed ordinary Mathlib receipts in the existing SQLite database. Lookup matches exact leaf statement text and pinned Lean/Mathlib environment identity; matching successful recipes rank first among currently authorized candidates, and historical failures are demoted, not excluded. A new run snapshots hints in the root DAG input, so resume does not reread a changing index. All selected paths still undergo a fresh Lean check. Mock/offline and auxiliary receipts are excluded. Writes are idempotent and happen after the DAG closes. This is exact-match recipe memory, not semantic retrieval or a general library of generated lemmas. Use new IDs for v7.

@@ -130,6 +130,7 @@ type theoremOutput struct {
 	Parents     []string
 	Composition *FormalProof
 	Auxiliary   *AuxiliaryReceipt
+	Memory      []ProofMemoryEntry
 }
 
 type theoremInput struct {
@@ -140,6 +141,7 @@ type theoremInput struct {
 	ContinuationOf string
 	Result         theoremOutput
 	Auxiliary      *AuxiliaryProposal
+	Memory         []ProofMemoryEntry
 }
 
 type theoremTask = dag.Task[theoremInput, theoremOutput]
@@ -156,10 +158,11 @@ type TheoremReport struct {
 	Lemmas      []string
 	Targets     []TheoremTarget
 	Composition *FormalProof
+	Memory      []ProofMemoryEntry
 }
 
-func chooseRecipes(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool) ([]string, error) {
-	available := availableRecipes(previous, offline)
+func chooseRecipes(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool, memory ...ProofMemoryEntry) ([]string, error) {
+	available := prioritizeRemembered(availableRecipes(previous, offline), memory)
 	width = min(width, len(available))
 	if width == 0 {
 		return nil, nil
@@ -179,7 +182,7 @@ func chooseRecipes(ctx context.Context, model, statement string, previous []theo
 	payload := map[string]any{
 		"model": model, "stream": false, "format": "json", "keep_alive": 0,
 		"options": map[string]any{"num_ctx": 4096, "num_predict": 256},
-		"prompt":  fmt.Sprintf("Select up to %d different available Lean proof paths for the exact proposition. A slash separates successive fixed actions. Paths extending earlier failed paths replay the entire prefix before applying one additional action. Use remaining goals and diagnostics to choose an extension. Return only JSON with Recipes (array of exact available path names). Do not write code or change the proposition. Proposition: %s. Available: %v. Earlier failed diagnostics: %v.", width, statement, available, diagnostics),
+		"prompt":  fmt.Sprintf("Select up to %d different available Lean proof paths for the exact proposition. A slash separates successive fixed actions. Paths extending earlier failed paths replay the entire prefix before applying one additional action. Use remaining goals and diagnostics to choose an extension. Return only JSON with Recipes (array of exact available path names). Do not write code or change the proposition. Proposition: %s. Available: %v. Earlier failed diagnostics: %v. Historical proof hints (not current proofs): %v.", width, statement, available, diagnostics, memory),
 	}
 	applyThinkingOptions(payload, model, true)
 	raw, err := json.Marshal(payload)
@@ -256,7 +259,7 @@ func appendTheorem(ctx context.Context, graph *theoremGraph, id string, nodes []
 type theoremChecker func(context.Context, string, string) FormalProof
 
 func theoremPlan(statement, model string, rounds, budget int, offline, synthesize bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
-	return workflow.Flow("theorem-node", "6", func(t theoremTask) theoremOutput { return t.Input.Result },
+	return workflow.Flow("theorem-node", "7", func(t theoremTask) theoremOutput { return t.Input.Result },
 		workflow.Transform("investigate", func(ctx context.Context, t theoremTask) (theoremTask, error) {
 			out := theoremOutput{}
 			for _, parent := range t.Parents {
@@ -264,8 +267,10 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 			}
 			switch t.Input.Role {
 			case "plan":
+				out.Memory = t.Input.Memory
 				if len(t.Parents) > 0 {
 					out.Attempts = t.Parents[0].Value.Attempts
+					out.Memory = t.Parents[0].Value.Memory
 				}
 				width := min(3, budget-proofBudgetUsed(out.Attempts))
 				if synthesize && !offline && width >= 2 && len(theoremTargets(statement)) == 1 && shouldProposeAuxiliary(out.Attempts) {
@@ -279,12 +284,12 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 						width -= 2
 					}
 				}
-				choices, err := chooseTheoremChoices(ctx, model, statement, out.Attempts, width, offline)
+				choices, err := chooseTheoremChoices(ctx, model, statement, out.Attempts, width, offline, out.Memory...)
 				if err != nil {
 					return t, err
 				}
 				out.Choices = append(out.Choices, choices...)
-				if len(choices) == 0 {
+				if len(out.Choices) == 0 {
 					out.Status = "unproved"
 				}
 			case "attempt":
@@ -344,6 +349,7 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 					return t, fmt.Errorf("missing proof attempts")
 				}
 				out.Attempts = append(out.Attempts, t.Parents[0].Value.Attempts...)
+				out.Memory = t.Parents[0].Value.Memory
 				for _, parent := range t.Parents[1:] {
 					if parent.Value.Attempt == nil {
 						return t, fmt.Errorf("missing proof receipt")
@@ -368,6 +374,7 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 				for _, parent := range t.Parents {
 					if parent.Value.Attempt == nil {
 						out.Attempts = parent.Value.Attempts
+						out.Memory = parent.Value.Memory
 						continue
 					}
 					a := parent.Value.Attempt
@@ -488,13 +495,31 @@ func executeTheorem(ctx context.Context, db, id, model, statement string, rounds
 			return proof
 		}
 	}
-	return executeTheoremWithChecker(ctx, db, id, model, statement, rounds, budget, offline, resume, identity, check, !offline)
+	var memory []ProofMemoryEntry
+	if !offline && !resume {
+		var err error
+		memory, err = loadProofMemory(ctx, db, identity, statement)
+		if err != nil {
+			return TheoremReport{}, fmt.Errorf("load proof memory: %w", err)
+		}
+	}
+	report, err := executeTheoremWithMemory(ctx, db, id, model, statement, rounds, budget, offline, resume, identity, check, !offline, memory)
+	if err != nil || offline {
+		return report, err
+	}
+	if err := saveProofMemory(ctx, db, identity, report); err != nil {
+		return report, fmt.Errorf("proof retained; memory write failed (retry with -resume): %w", err)
+	}
+	return report, nil
 }
 
 // Tests can inject receipts to exercise composition orchestration without
 // claiming that Lean was run. The CLI always uses the concrete checker.
 func executeTheoremWithChecker(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, identity string, check theoremChecker, synthesis ...bool) (TheoremReport, error) {
-	synthesize := len(synthesis) > 0 && synthesis[0]
+	return executeTheoremWithMemory(ctx, db, id, model, statement, rounds, budget, offline, resume, identity, check, len(synthesis) > 0 && synthesis[0], nil)
+}
+
+func executeTheoremWithMemory(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, identity string, check theoremChecker, synthesize bool, memory []ProofMemoryEntry) (TheoremReport, error) {
 	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
 	if err != nil {
 		return TheoremReport{}, err
@@ -505,7 +530,7 @@ func executeTheoremWithChecker(ctx context.Context, db, id, model, statement str
 	if err != nil {
 		return TheoremReport{}, err
 	}
-	version := fmt.Sprintf("6-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
+	version := fmt.Sprintf("7-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
 	graph, err = stepharbor.BindDAG(app, "math-theorem", version, dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1}, plan)
 	if err != nil {
 		return TheoremReport{}, err
@@ -514,7 +539,7 @@ func executeTheoremWithChecker(ctx context.Context, db, id, model, statement str
 		return TheoremReport{}, err
 	}
 	if !resume {
-		if err := graph.Create(ctx, id, []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1}}}); err != nil {
+		if err := graph.Create(ctx, id, []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1, Memory: memory}}}); err != nil {
 			return TheoremReport{}, err
 		}
 	}
@@ -536,6 +561,7 @@ func executeTheoremWithChecker(ctx context.Context, db, id, model, statement str
 			report.ProofStatus = value.Status
 			report.Attempts = value.Attempts
 			report.Composition = value.Composition
+			report.Memory = value.Memory
 		}
 	}
 	if report.ProofStatus == "" {

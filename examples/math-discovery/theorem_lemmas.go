@@ -151,7 +151,7 @@ func readyToCompose(statement string, attempts []theoremAttempt) bool {
 
 // Allocate fairly across unresolved targets, prioritizing the least tried.
 // Separate recipe histories prevent duplicate attempts on each subgoal.
-func chooseTheoremChoices(ctx context.Context, model, statement string, attempts []theoremAttempt, width int, offline bool) ([]theoremChoice, error) {
+func chooseTheoremChoices(ctx context.Context, model, statement string, attempts []theoremAttempt, width int, offline bool, memory ...ProofMemoryEntry) ([]theoremChoice, error) {
 	if width <= 0 {
 		return nil, nil
 	}
@@ -178,7 +178,7 @@ func chooseTheoremChoices(ctx context.Context, model, statement string, attempts
 		if limit <= 0 {
 			break
 		}
-		recipes, err := chooseRecipes(ctx, model, target.Statement, history[target.ID], limit, offline)
+		recipes, err := chooseRecipes(ctx, model, target.Statement, history[target.ID], limit, offline, memoryForGoal(memory, target.Statement)...)
 		if err != nil {
 			return nil, err
 		}
