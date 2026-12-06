@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"stepharbor/plugins/knowledge"
 )
 
 // Only structured proposals are persisted, never executable source. The
@@ -18,17 +20,6 @@ type RememberedAuxiliary struct {
 	Proposal   AuxiliaryProposal
 	SourceHash string
 }
-
-const auxiliaryMemorySchema = `CREATE TABLE IF NOT EXISTS math_auxiliary_memory (
-    environment TEXT NOT NULL,
-    id TEXT NOT NULL,
-    domain TEXT NOT NULL,
-    statement TEXT NOT NULL,
-    origin TEXT NOT NULL,
-    proposal TEXT NOT NULL,
-    source_hash TEXT NOT NULL,
-    PRIMARY KEY (environment, id)
-)`
 
 func saveAuxiliaryMemory(ctx context.Context, tx *sql.Tx, identity, origin string, receipt AuxiliaryReceipt) error {
 	if receipt.Proof.Status != "proved" || receipt.Proof.Backend != "Mathlib" {
@@ -46,11 +37,8 @@ func saveAuxiliaryMemory(ctx context.Context, tx *sql.Tx, identity, origin strin
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO math_auxiliary_memory
-        (environment, id, domain, statement, origin, proposal, source_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-		identity, sourceDigest(string(raw)), receipt.Proposal.Domain, statement, origin, string(raw), receipt.Proof.SourceSHA256)
-	return err
+	item := RememberedAuxiliary{ID: sourceDigest(string(raw)), Origin: origin, Proposal: receipt.Proposal, SourceHash: receipt.Proof.SourceSHA256}
+	return putAuxiliaryMemory(ctx, tx, identity, statement, item)
 }
 
 // A bounded, deliberately simple lexical matcher. It does not establish
@@ -71,31 +59,35 @@ func auxiliaryRelevance(goal, lemma, domain string) int {
 	return score
 }
 
-func loadAuxiliaryMemory(ctx context.Context, db *sql.DB, identity, goal string) ([]ProofMemoryEntry, error) {
+func loadAuxiliaryMemory(ctx context.Context, tx *sql.Tx, identity, goal string) ([]ProofMemoryEntry, error) {
 	if len(theoremTargets(goal)) != 1 {
 		return nil, nil // auxiliary composition currently supports unsplit goals
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id, statement, origin, proposal, source_hash FROM math_auxiliary_memory
-        WHERE environment=? AND ((domain='Nat' AND ?) OR (domain='Int' AND ?))
-        ORDER BY id LIMIT 128`, identity, strings.Contains(goal, "ℕ") || strings.Contains(goal, "Nat"), strings.Contains(goal, "ℤ") || strings.Contains(goal, "Int"))
+	var groups []string
+	if strings.Contains(goal, "ℕ") || strings.Contains(goal, "Nat") {
+		groups = append(groups, "Nat")
+	}
+	if strings.Contains(goal, "ℤ") || strings.Contains(goal, "Int") {
+		groups = append(groups, "Int")
+	}
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	records, err := knowledge.List[ProofMemoryEntry](ctx, tx, auxiliaryCatalog, identity, groups, 128)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	type ranked struct {
 		entry ProofMemoryEntry
 		score int
 	}
 	var matches []ranked
-	for rows.Next() {
-		var item RememberedAuxiliary
-		var statement, raw string
-		if err := rows.Scan(&item.ID, &statement, &item.Origin, &raw, &item.SourceHash); err != nil {
-			return nil, err
-		}
-		if len(raw) > 2048 || json.Unmarshal([]byte(raw), &item.Proposal) != nil {
+	for _, record := range records {
+		entry := record.Value
+		if entry.Auxiliary == nil || !entry.Proved || record.ID != entry.Auxiliary.ID || record.Group != entry.Auxiliary.Proposal.Domain {
 			continue
 		}
+		item, statement := *entry.Auxiliary, entry.Statement
 		expected, err := auxiliaryStatement(item.Proposal)
 		if err != nil || expected != statement || statement == goal || item.Origin == goal {
 			continue
@@ -110,15 +102,19 @@ func loadAuxiliaryMemory(ctx context.Context, db *sql.DB, identity, goal string)
 			matches = append(matches, ranked{entry: ProofMemoryEntry{Statement: statement, Recipe: item.Proposal.Recipe, Proved: true, Auxiliary: &item}, score: score})
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	sort.SliceStable(matches, func(i, j int) bool { return matches[i].score > matches[j].score })
 	var out []ProofMemoryEntry
 	for _, match := range matches[:min(len(matches), 4)] {
 		out = append(out, match.entry)
 	}
 	return out, nil
+}
+
+func putAuxiliaryMemory(ctx context.Context, tx *sql.Tx, identity, statement string, item RememberedAuxiliary) error {
+	return knowledge.Insert(ctx, tx, auxiliaryCatalog, identity, knowledge.Record[ProofMemoryEntry]{
+		Group: item.Proposal.Domain, ID: item.ID,
+		Value: ProofMemoryEntry{Statement: statement, Recipe: item.Proposal.Recipe, Proved: true, Auxiliary: &item},
+	})
 }
 
 func rememberedAuxiliary(memory []ProofMemoryEntry) (*AuxiliaryProposal, string) {

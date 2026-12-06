@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"sort"
 
-	_ "github.com/mattn/go-sqlite3"
+	"stepharbor/plugins/knowledge"
 )
 
 // An advisory index, never a substitute for a fresh proof check.
@@ -18,34 +18,19 @@ type ProofMemoryEntry struct {
 	Auxiliary  *RememberedAuxiliary
 }
 
-const memorySchema = `CREATE TABLE IF NOT EXISTS math_proof_memory (
-    environment TEXT NOT NULL,
-    statement TEXT NOT NULL,
-    recipe TEXT NOT NULL,
-    proved INTEGER NOT NULL,
-    diagnostic TEXT NOT NULL,
-    PRIMARY KEY (environment, statement, recipe, proved)
-)`
+const proofCatalog = "math-proof-v1"
+const auxiliaryCatalog = "math-auxiliary-v1"
 
-func openProofMemory(ctx context.Context, path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite3", path)
+func openProofMemory(ctx context.Context, path string) (*knowledge.Store, error) {
+	store, err := knowledge.OpenSQLite(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
-		db.Close()
+	if err := store.Migrate(ctx, "math-memory-v1", migrateMathMemory); err != nil {
+		store.Close()
 		return nil, err
 	}
-	if _, err := db.ExecContext(ctx, memorySchema); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if _, err := db.ExecContext(ctx, auxiliaryMemorySchema); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return db, nil
+	return store, nil
 }
 
 func loadProofMemory(ctx context.Context, path, identity, statement string) ([]ProofMemoryEntry, error) {
@@ -55,38 +40,32 @@ func loadProofMemory(ctx context.Context, path, identity, statement string) ([]P
 	}
 	defer db.Close()
 	var out []ProofMemoryEntry
-	seen := map[string]bool{}
-	for _, target := range theoremTargets(statement) {
-		if seen[target.Statement] {
-			continue
-		}
-		seen[target.Statement] = true
-		rows, err := db.QueryContext(ctx, `SELECT recipe, proved, diagnostic FROM math_proof_memory
-            WHERE environment=? AND statement=? ORDER BY proved DESC, recipe LIMIT 8`, identity, target.Statement)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			entry := ProofMemoryEntry{Statement: target.Statement}
-			if err := rows.Scan(&entry.Recipe, &entry.Proved, &entry.Diagnostic); err != nil {
-				rows.Close()
-				return nil, err
+	err = db.View(ctx, func(tx *sql.Tx) error {
+		seen := map[string]bool{}
+		for _, target := range theoremTargets(statement) {
+			if seen[target.Statement] {
+				continue
 			}
-			if _, err := recipeTactics(entry.Recipe); err == nil {
-				out = append(out, entry)
+			seen[target.Statement] = true
+			records, err := knowledge.List[ProofMemoryEntry](ctx, tx, proofCatalog, identity, []string{target.Statement}, 8)
+			if err != nil {
+				return err
+			}
+			for _, record := range records {
+				entry := record.Value
+				if entry.Statement != target.Statement || entry.Auxiliary != nil {
+					continue
+				}
+				if _, err := recipeTactics(entry.Recipe); err == nil {
+					out = append(out, entry)
+				}
 			}
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
-		}
-	}
-	auxiliaries, err := loadAuxiliaryMemory(ctx, db, identity, statement)
-	if err != nil {
-		return nil, err
-	}
-	return append(out, auxiliaries...), nil
+		auxiliaries, err := loadAuxiliaryMemory(ctx, tx, identity, statement)
+		out = append(out, auxiliaries...)
+		return err
+	})
+	return out, err
 }
 
 func saveProofMemory(ctx context.Context, path, identity string, report TheoremReport) error {
@@ -98,36 +77,43 @@ func saveProofMemory(ctx context.Context, path, identity string, report TheoremR
 		return err
 	}
 	defer db.Close()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, a := range report.Attempts {
-		if a.Auxiliary != nil {
-			if err := saveAuxiliaryMemory(ctx, tx, identity, report.Statement, *a.Auxiliary); err != nil {
+	return db.Update(ctx, func(tx *sql.Tx) error {
+		for _, a := range report.Attempts {
+			if a.Auxiliary != nil {
+				if err := saveAuxiliaryMemory(ctx, tx, identity, report.Statement, *a.Auxiliary); err != nil {
+					return err
+				}
+				continue
+			}
+			if a.Proof.Backend != "Mathlib" || (a.Proof.Status != "proved" && a.Proof.Status != "error") {
+				continue
+			}
+			goal, err := theoremTarget(report.Statement, a.Target)
+			if err != nil {
 				return err
 			}
-			continue
+			source, err := proofSource(goal, a.Recipe)
+			if err != nil || source != a.Proof.Source || sourceDigest(source) != a.Proof.SourceSHA256 {
+				return fmt.Errorf("invalid memory receipt")
+			}
+			diagnostic := []rune(a.Proof.Diagnostic)
+			entry := ProofMemoryEntry{Statement: goal, Recipe: a.Recipe, Proved: a.Proof.Status == "proved", Diagnostic: string(diagnostic[:min(len(diagnostic), 500)])}
+			if err := putProofMemory(ctx, tx, identity, entry); err != nil {
+				return err
+			}
 		}
-		if a.Proof.Backend != "Mathlib" || (a.Proof.Status != "proved" && a.Proof.Status != "error") {
-			continue
-		}
-		goal, err := theoremTarget(report.Statement, a.Target)
-		if err != nil {
-			return err
-		}
-		source, err := proofSource(goal, a.Recipe)
-		if err != nil || source != a.Proof.Source || sourceDigest(source) != a.Proof.SourceSHA256 {
-			return fmt.Errorf("invalid memory receipt")
-		}
-		diagnostic := []rune(a.Proof.Diagnostic)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO math_proof_memory (environment, statement, recipe, proved, diagnostic)
-            VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, identity, goal, a.Recipe, a.Proof.Status == "proved", string(diagnostic[:min(len(diagnostic), 500)])); err != nil {
-			return err
-		}
+		return nil
+	})
+}
+
+func putProofMemory(ctx context.Context, tx *sql.Tx, identity string, entry ProofMemoryEntry) error {
+	priority := 0
+	if entry.Proved {
+		priority = 1
 	}
-	return tx.Commit()
+	return knowledge.Insert(ctx, tx, proofCatalog, identity, knowledge.Record[ProofMemoryEntry]{
+		Group: entry.Statement, ID: fmt.Sprintf("%s/%t", entry.Recipe, entry.Proved), Priority: priority, Value: entry,
+	})
 }
 
 func memoryForGoal(memory []ProofMemoryEntry, statement string) []ProofMemoryEntry {
