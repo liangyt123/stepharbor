@@ -72,6 +72,11 @@ func TestAutomaticPersistenceOnlyWithoutOverrides(t *testing.T) {
 		{Config{ApplyBatch: 4}, false},
 		{Config{ApplyDelay: time.Millisecond}, false},
 		{Config{AdaptiveApply: true}, false},
+		{Config{AdaptiveAdvance: true}, false},
+		{Config{DisableBatchAdvance: true}, false},
+		{Config{DisableBatchEffects: true}, false},
+		{Config{PersistenceShards: 2}, false},
+		{Config{PersistenceShards: 1}, true},
 	} {
 		cfg := tc.cfg
 		cfg.Store = &laneStore{}
