@@ -25,6 +25,7 @@ For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the O
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | -model | phi4-mini-reasoning | Local model |
+| -decision-model | empty | Optional local ranking model; offline mode always uses rules |
 | -db | math-discovery.db | SQLite workflow storage |
 | -id | math-demo-002 | Logical run ID |
 | -rounds | 3 | 1–32 generate/verify rounds |
@@ -32,14 +33,25 @@ For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the O
 | -offline | false | Deterministic fixtures |
 | -feedback | true | Include curated references and prior round counts in prompt |
 
-Use fresh IDs for independent runs. Do not assume reusing an ID resumes a run: the underlying submission API rejects duplicate IDs. Durable state is retained in SQLite; the CLI does not yet provide an explicit resume command. Cancellation of the CLI wait is not equivalent to durable cancellation.
+Use fresh IDs for independent runs. Do not assume reusing an ID resumes a run: the underlying submission API rejects duplicate IDs. Durable state is retained in SQLite. Use `-resume` with the same ID, database and workflow configuration to await an existing run. The v7 workflow plan is incompatible with older plan versions; use fresh IDs for new experiments. Cancellation of the CLI wait is not equivalent to durable cancellation.
 
 ## Workflow and output
 
-Each round has two declared durable stages: Generate → Verify. The model returns at most eight structured pairs of coefficient arrays. Exact comparison verifies equality over integers; symmetric pairs and trailing zeros are normalized for deduplication across rounds in the same workflow. No model-generated code is executed.
+Each round has three declared durable stages: Generate → Decide → Verify. Decide records the actual candidate evaluation order; every candidate is still checked by the deterministic verifier. The model returns at most eight structured pairs of coefficient arrays. Exact comparison verifies equality over integers; symmetric pairs and trailing zeros are normalized for deduplication across rounds in the same workflow. No model-generated code is executed.
 
 The JSON report contains model settings, cumulative counts, round count, unique candidate count, per-round History and Evidence. Evidence includes a normalized key for valid candidates and the first differing coefficient for rejected identities. In three-round offline mode the expected totals are 1 accepted, 3 rejected, 2 duplicates and 0 invalid. Offline fixtures are deterministic and do not demonstrate learning.
 
 ## Limitations
 
-Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Shared memory across independent runs, formal proof and model-based ranking are not yet implemented. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
+Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Shared memory across independent runs, dynamic DAG execution and formal proof are not yet implemented. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
+
+## Optional lightweight decision model
+
+Reuse Ollama's Qwen2.5 0.5B model for candidate ordering on this bounded polynomial benchmark. This is an ordinary small instruction model, not a trained Jev policy. It returns a permutation of candidate indices; invalid, duplicate or incomplete permutations and service errors fall back to deterministic rules. The report records one decision source per completed decision stage. Offline mode never contacts Ollama. All candidates remain subject to exact verification.
+
+```sh
+ollama pull qwen2.5:0.5b
+go run ./examples/math-discovery -decision-model qwen2.5:0.5b -rounds 3 -id ranked-001
+```
+
+The decision model requests a 2048-token context, at most 128 generated tokens, and `keep_alive: 0` to release its allocation after ranking. Actual model switching latency and memory usage depend on the Ollama server. The default empty decision model avoids downloading another model.

@@ -36,6 +36,7 @@ type State struct {
 	Evidence        []EvidenceRecord
 	Decisions       []Decision
 	DecisionHistory [][]Decision
+	DecisionSources []string
 }
 type RoundResult struct {
 	Accepted, Rejected, Duplicates, Invalid int
@@ -89,7 +90,8 @@ func evaluate(_ context.Context, s State) (State, error) {
 		seen = map[string]bool{}
 	}
 	s.Accepted, s.Rejected, s.Duplicates, s.Invalid = 0, 0, 0, 0
-	for _, c := range s.Candidates {
+	for _, i := range evaluationOrder(s) {
+		c := s.Candidates[i]
 		equal, valid := verify(c)
 		if !valid {
 			s.Invalid++
@@ -164,6 +166,10 @@ func generate(ctx context.Context, model string, previous State, feedback bool) 
 }
 
 func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan[State, State], error) {
+	return buildPlanWithDecision(rounds, model, offline, feedback, "")
+}
+
+func buildPlanWithDecision(rounds int, model string, offline, feedback bool, decisionModel string) (*workflow.Plan[State, State], error) {
 	if rounds < 1 || rounds > 32 {
 		return nil, fmt.Errorf("rounds must be 1–32")
 	}
@@ -178,16 +184,19 @@ func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan
 				}
 				return generate(ctx, model, s, feedback)
 			}),
-			workflow.Transform(fmt.Sprintf("decide-%02d", i), decide),
+			workflow.Transform(fmt.Sprintf("decide-%02d", i), func(ctx context.Context, s State) (State, error) {
+				return decideWithModel(ctx, s, decisionModel, offline, "http://127.0.0.1:11434/api/generate")
+			}),
 			workflow.Transform(fmt.Sprintf("verify-%02d", i), evaluate),
 		)
 	}
-	version := fmt.Sprintf("6-r%d-offline%t-feedback%t-model%x", rounds, offline, feedback, sha256.Sum256([]byte(model)))
+	version := fmt.Sprintf("7-r%d-offline%t-feedback%t-model%x-decision%x", rounds, offline, feedback, sha256.Sum256([]byte(model)), sha256.Sum256([]byte(decisionModel)))
 	return workflow.Flow("math-discovery", version, func(s State) State { return s }, stages...)
 }
 
 func run() error {
 	model := flag.String("model", "phi4-mini-reasoning", "local Ollama model")
+	decisionModel := flag.String("decision-model", "", "optional local Ollama candidate-ranking model; empty uses rules")
 	db := flag.String("db", "math-discovery.db", "SQLite checkpoint database")
 	id := flag.String("id", "math-demo-002", "durable workflow ID; use a new ID for a new run")
 	offline := flag.Bool("offline", false, "use deterministic fixture without Ollama")
@@ -203,7 +212,7 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
-	plan, err := buildPlan(*rounds, *model, *offline, *feedback)
+	plan, err := buildPlanWithDecision(*rounds, *model, *offline, *feedback, *decisionModel)
 	if err != nil {
 		return err
 	}
