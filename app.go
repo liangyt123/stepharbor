@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"stepharbor/src/engine"
 	"stepharbor/src/lifecycle"
@@ -24,6 +25,8 @@ type Config struct {
 	Performance worker.PerformanceProfile
 	Resources   scheduler.ResourceConfig
 	OnError     func(error)
+	// ShutdownTimeout bounds the default drain phase. Zero uses 30 seconds.
+	ShutdownTimeout time.Duration
 	// ConfigureWorker customizes execution policy per registered plan. It runs
 	// during binding, before workers start. The shared runtime owns the store,
 	// handler, identity and resource controller; the callback must not replace them.
@@ -53,11 +56,14 @@ type App struct {
 
 // Open initializes storage but does not start workers. ctx bounds setup only.
 func Open(ctx context.Context, cfg Config) (*App, error) {
-	if ctx == nil || cfg.Storage.open == nil || cfg.Workers < 0 || cfg.Workers > 1000 {
+	if ctx == nil || cfg.Storage.open == nil || cfg.Workers < 0 || cfg.Workers > 1000 || cfg.ShutdownTimeout < 0 {
 		return nil, errors.New("stepharbor: invalid application configuration")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if cfg.ShutdownTimeout == 0 {
+		cfg.ShutdownTimeout = 30 * time.Second
 	}
 	if cfg.Workers == 0 {
 		cfg.Workers = 4
@@ -181,7 +187,7 @@ func (a *App) workerConfig(info WorkerInfo, n int) (worker.Config, error) {
 
 // Start launches the registered workers through Engine. It returns after
 // lifecycle startup, not after any particular job is claimed. ctx controls
-// the entire running lifetime. Start may only succeed once.
+// the running lifetime; cancellation requests graceful shutdown. Start may only succeed once.
 func (a *App) Start(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("stepharbor: context is required")
@@ -198,7 +204,7 @@ func (a *App) Start(ctx context.Context) error {
 		a.mu.Unlock()
 		return err
 	}
-	a.ctx, a.cancel = context.WithCancel(ctx)
+	a.ctx, a.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	a.started = true
 	go func() {
 		defer close(a.done)
@@ -206,16 +212,27 @@ func (a *App) Start(ctx context.Context) error {
 		a.runErr = a.engine.Run(a.ctx)
 	}()
 	a.mu.Unlock()
+	go func() {
+		select {
+		case <-ctx.Done():
+			if err := a.Close(); err != nil && a.cfg.OnError != nil {
+				a.cfg.OnError(err)
+			}
+		case <-a.done:
+		}
+	}()
 	select {
 	case <-a.ready:
-		return a.ctx.Err()
+		return errors.Join(ctx.Err(), a.ctx.Err())
 	case <-a.done:
 		if a.runErr != nil {
 			return a.runErr
 		}
 		return ErrNotRunning
 	case <-ctx.Done():
-		return ctx.Err()
+		// Startup may be blocked inside a component opener. Cancel it
+		// immediately rather than waiting for workers that never started.
+		return errors.Join(ctx.Err(), a.Abort())
 	}
 }
 
@@ -244,14 +261,18 @@ func (a *App) begin(ctx context.Context) (context.Context, func(), error) {
 	return op, func() { stop(); cancel(); a.ops.Done() }, nil
 }
 
-// Shutdown rejects new handle calls and stops workers from claiming new
-// jobs. Already claimed work can finish its bounded local execution window
-// while leases, persistence and managed components remain alive. Durable
-// waits and unclaimed jobs remain for a future application. The Start
-// context must remain alive during draining; Close or cancellation aborts it.
-// If ctx expires, Shutdown switches to Close and returns ctx.Err joined
-// with cleanup errors. As with Close, handlers must cooperate with cancellation;
-// an uncooperative handler can delay final cleanup past the deadline.
+// Close is the default graceful shutdown path. The configured timeout
+// bounds draining, not the time an uncooperative handler takes to exit.
+func (a *App) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.ShutdownTimeout)
+	defer cancel()
+	return a.Shutdown(ctx)
+}
+
+// Shutdown rejects new handle calls and stops claiming work. Claimed
+// handlers, persistence, renewals and managed dependencies remain alive
+// until the workers have drained. Unclaimed jobs and durable waits survive.
+// Expiry escalates to Abort; all goroutines still join before storage closes.
 func (a *App) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("stepharbor: shutdown context is required")
@@ -259,7 +280,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.mu.Lock()
 	if !a.started || a.closed {
 		a.mu.Unlock()
-		return errors.Join(ctx.Err(), a.Close())
+		return a.Abort()
 	}
 	if !a.draining {
 		a.draining = true
@@ -271,17 +292,17 @@ func (a *App) Shutdown(ctx context.Context) error {
 		select {
 		case <-stopped:
 		case <-a.done:
-			return errors.Join(ctx.Err(), a.Close())
+			return a.Abort()
 		case <-ctx.Done():
-			return errors.Join(ctx.Err(), a.Close())
+			return errors.Join(ctx.Err(), a.Abort())
 		}
 	}
-	return errors.Join(ctx.Err(), a.Close())
+	return a.Abort()
 }
 
-// Close stops the Engine, joins active handle calls and closes owned storage.
-// It does not remove persisted jobs. Call Close even if Start fails.
-func (a *App) Close() error {
+// Abort cancels the execution context immediately, joins workers and handle
+// calls, then closes owned storage. It is the explicit force-stop path.
+func (a *App) Abort() error {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()

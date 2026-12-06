@@ -32,5 +32,8 @@ func Serve(ctx context.Context, address string, handler http.Handler) error {
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return server.Shutdown(shutdown)
+	if err := server.Shutdown(shutdown); err != nil {
+		return errors.Join(err, server.Close())
+	}
+	return nil
 }

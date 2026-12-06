@@ -226,3 +226,81 @@ func TestShutdownResumesFanOut(t *testing.T) {
 		t.Fatalf("report=%+v firstCalls=%d collected=%d", report, firstCalls.Load(), collected.Load())
 	}
 }
+
+func TestDefaultCloseAndContextCancellationDrain(t *testing.T) {
+	for _, mode := range []string{"close", "context"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			lifetime, stop := context.WithCancel(ctx)
+			defer stop()
+			cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "default.db")), Workers: 1, ShutdownTimeout: 2 * time.Second}
+			app, err := stepharbor.Open(ctx, cfg)
+			must(t, err)
+			defer app.Abort()
+			entered, release := make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			h, err := stepharbor.BindTask(app, "default-drain", "1", func(ctx context.Context, n int) (int, error) {
+				calls.Add(1)
+				close(entered)
+				select {
+				case <-release:
+					return n * 2, nil
+				case <-ctx.Done():
+					return 0, ctx.Err()
+				}
+			})
+			must(t, err)
+			must(t, app.Start(lifetime))
+			must(t, h.Submit(ctx, "job", 21))
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			done := make(chan error, 1)
+			if mode == "context" {
+				stop()
+			} else {
+				go func() { done <- app.Close() }()
+			}
+			for {
+				_, err := h.Status(ctx, "job")
+				if errors.Is(err, stepharbor.ErrNotRunning) {
+					break
+				}
+				must(t, err)
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(time.Millisecond):
+				}
+			}
+			close(release)
+			if mode == "context" {
+				must(t, app.Close())
+			} else {
+				select {
+				case err := <-done:
+					must(t, err)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
+			reopened, err := stepharbor.Open(ctx, cfg)
+			must(t, err)
+			defer reopened.Close()
+			restored, err := stepharbor.BindTask(reopened, "default-drain", "1", func(_ context.Context, n int) (int, error) {
+				calls.Add(1)
+				return n * 2, nil
+			})
+			must(t, err)
+			must(t, reopened.Start(ctx))
+			got, err := restored.Await(ctx, "job")
+			must(t, err)
+			if got != 42 || calls.Load() != 1 {
+				t.Fatal(got, calls.Load())
+			}
+		})
+	}
+}

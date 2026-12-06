@@ -124,3 +124,7 @@ go test -race ./...
 在 Start 的运行 Context 仍有效时调用 `app.Shutdown(shutdownCtx)`：拒绝新 Handle 调用、停止领取任务，同时保持已领取执行窗口的续租、持久化与托管组件。未领取任务和持久等待保留在存储中。超时回退 Close，Handler 必须配合取消；Close 保留立即停止语义。崩溃或未确认租约仍通过过期与 Fence 恢复，不保证关闭前完成整个工作流树。
 
 已确认领取但尚未执行的租约可通过可选 `queue.LeaseReleaser` 归还。内置 SQL、Redis 适配器保留检查点并使旧 Fence 失效；不支持或释放失败时仍依赖租约过期。已中断 Handler 或提交结果不明确的任务不走此路径。
+
+### 默认优雅关闭
+
+`Start(ctx)` 的 Context 取消及 `Close()` 默认触发优雅关闭（`Config.ShutdownTimeout` 默认 30 秒）。`Shutdown(ctx)` 指定期限，`Abort()` 显式立即取消。持久等待和未领取任务保留。工作流 Drain 期间托管依赖继续运行；独立外部服务仍需正确注册生命周期。不响应 Context 的 Handler 可能延迟最终清理。
