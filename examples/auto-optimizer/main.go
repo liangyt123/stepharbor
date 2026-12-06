@@ -29,13 +29,6 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// Run one measurement child at a time to avoid competing trials.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
-	if err != nil {
-		return err
-	}
-	// Stop the application before releasing its storage.
-	defer app.Close()
 	fmt.Println("Objective: maximize measured throughput of a fixed 48-job SQLite workload")
 	fmt.Println("Explore profiles -> refine worker concurrency -> select measured winner")
 	// Define candidate configurations and the child that measures actual workload throughput.
@@ -43,17 +36,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Let the framework coordinate bounded tuning rounds and collect measurements.
-	handle, err := stepharbor.BindSearch(app, "optimize", "1", tuningLimits(), strategy, child)
-	if err != nil {
-		return err
-	}
-	// Start registered workers; the context controls their lifetime.
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
 	// Run the tuning process and wait for all required trials.
-	report, err := handle.Run(ctx, "optimizer", tuning{})
+	report, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1}, "optimize", "1", tuningLimits(), strategy, child, "optimizer", tuning{})
 	if err != nil {
 		return err
 	}
