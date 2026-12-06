@@ -147,6 +147,30 @@ local function recordTerminal(child, failed, reason, payload)
     if notify then return wakeJoin(gid,g) end
 end
 
+local function cancelJob(job, reason)
+    local before = {kind=job.kind,version=job.version,state=job.state}
+    job.state, job.fence, job.last_error = 'cancelled',job.fence+1,reason
+    job.lease_until,job.wait_key,job.wait_until = nil,nil,nil
+    save(job,before)
+    stage(payloads,'hash','HDEL',job.id)
+end
+
+if op == 'cancel_task' then
+    local job = read(arg.id)
+    if not job or job.kind ~= arg.kind or job.version ~= arg.version then
+        return 0
+    end
+    if redis.call('HEXISTS',joinMembers,arg.id)==1 then
+        return 2
+    end
+    if job.state == 'cancelled' then return 1 end
+    if (job.state ~= 'ready' and job.state ~= 'running') or (job.wait_key and job.wait_key ~= '') then
+        return 2
+    end
+    cancelJob(job,arg.cause)
+    return flush() or 1
+end
+
 if op == 'cancel_group' then
     local g = readGroup(arg.group_id)
     if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
@@ -159,11 +183,7 @@ if op == 'cancel_group' then
         if redis.call('HEXISTS',joinReceipts,id)==0 then
             local child = read(id)
             if not child or (child.state ~= 'ready' and child.state ~= 'running') then return redis.error_reply('SH_JOIN_INCONSISTENT') end
-            local before = {kind=child.kind,version=child.version,state=child.state}
-            child.state, child.fence, child.last_error = 'cancelled',child.fence+1,arg.cause
-            child.lease_until,child.wait_key,child.wait_until = nil,nil,nil
-            save(child,before)
-            stage(payloads,'hash','HDEL',id)
+            cancelJob(child, arg.cause)
             count = count + 1
             stage(joinReceipts,'hash','HSET',id,cmsgpack.pack({failed=true,cancelled=true,reason=arg.cause,payload='',sequence=initialFinished+count}))
             g.finished = initialFinished+count

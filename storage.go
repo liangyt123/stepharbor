@@ -26,6 +26,7 @@ type store interface {
 	queue.ResultReader
 	queue.JobInspector
 	queue.RecoveryStore
+	queue.TaskCanceller
 }
 
 type backend struct {

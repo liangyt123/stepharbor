@@ -31,6 +31,8 @@ func TestApplicationBorrowedStorage(t *testing.T) {
 				storage := stepharbor.Redis(redisqueue.Store{Client: client, Prefix: fmt.Sprintf("app_test_%d", time.Now().UnixNano())})
 				testApplicationSearch(t, storage)
 				testApplicationStatusRetry(t, storage)
+				testApplicationBatchAndSignal(t, storage)
+				testApplicationCancel(t, storage)
 				must(t, client.Ping(context.Background()).Err())
 				return
 			}
@@ -40,6 +42,8 @@ func TestApplicationBorrowedStorage(t *testing.T) {
 			storage := stepharbor.SQL(gormqueue.Store{DB: db, Tables: names}, prefix)
 			testApplicationSearch(t, storage)
 			testApplicationStatusRetry(t, storage)
+			testApplicationBatchAndSignal(t, storage)
+			testApplicationCancel(t, storage)
 			conn, err := db.DB()
 			must(t, err)
 			must(t, conn.Ping())

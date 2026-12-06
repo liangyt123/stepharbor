@@ -40,3 +40,12 @@ type JobStatus struct {
 type JobInspector interface {
 	InspectJob(context.Context, string) (JobStatus, error)
 }
+
+// TaskCanceller revokes the lease of a standalone, non-spawning task. The
+// caller must establish that the task is not a member or parent of a join.
+// A repeated cancellation of the same task succeeds without changing its reason.
+type TaskCanceller interface {
+	CancelTask(context.Context, string, string, string, string) error
+}
+
+var ErrJobNotActive = errors.New("queue: job is not active")

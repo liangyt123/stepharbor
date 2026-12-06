@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
@@ -65,4 +66,23 @@ func (h *Handle[Q, R]) Retry(ctx context.Context, id string) error {
 		return errors.Join(queue.ErrJobNotFailed, err)
 	}
 	return err
+}
+
+var ErrCancelUnsupported = errors.New("stepharbor: cancellation is supported only for BindTask")
+
+// Cancel revokes a standalone task's durable lease. External effects that
+// have already happened cannot be undone. It does not cancel a join tree.
+func (h *Handle[Q, R]) Cancel(ctx context.Context, id, reason string) error {
+	if !h.retryable {
+		return ErrCancelUnsupported
+	}
+	if !validID(id) || reason == "" || len(reason) > 2048 || !utf8.ValidString(reason) {
+		return errors.New("stepharbor: invalid cancellation")
+	}
+	ctx, end, err := h.app.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer end()
+	return h.app.backend.base.CancelTask(ctx, h.name+".run", h.version, h.JobID(id), reason)
 }
