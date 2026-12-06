@@ -17,8 +17,8 @@ type StoreConfig = ristrettostore.Config[ristrettostore.ScopedKey[int, string], 
 
 type vectorConfig struct {
 	softTTL time.Duration
-	store StoreConfig
-	loader []ristrettostore.LoaderOption
+	store   StoreConfig
+	loader  []ristrettostore.LoaderOption
 }
 
 // Option customizes the preset before the underlying loader is built.
@@ -39,6 +39,7 @@ func WithStoreConfig(configure func(*StoreConfig)) Option {
 
 // WithLoaderOptions forwards loader options after the preset defaults.
 func WithLoaderOptions(options ...ristrettostore.LoaderOption) Option {
+	options = append([]ristrettostore.LoaderOption(nil), options...)
 	return func(c *vectorConfig) { c.loader = append(c.loader, options...) }
 }
 
@@ -46,7 +47,9 @@ func WithLoaderOptions(options ...ristrettostore.LoaderOption) Option {
 // Missing IDs are negative entries. Publish changed vectors under a new
 // version. maxBytes bounds estimated vector cost, not process RSS.
 func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(context.Context, int, []string) (map[string][][]float32, error), options ...Option) (*ristrettostore.ScopedLoader[int, string, [][]float32], error) {
-	cfg := vectorConfig{softTTL: time.Minute, store: StoreConfig{
+	cfg := vectorConfig{
+		softTTL: time.Minute,
+		store: StoreConfig{
 			Key: func(k ristrettostore.ScopedKey[int, string]) string {
 				return strconv.Itoa(k.Scope) + ":" + k.Key
 			},
@@ -58,8 +61,10 @@ func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(
 				return cost
 			},
 			HardTTL: 5 * time.Minute, MaxCost: maxBytes, NumCounters: 20000, BufferItems: 64,
-		}, loader: []ristrettostore.LoaderOption{ristrettostore.WithMissingZero(), ristrettostore.WithLoadResource(
-			func(ctx context.Context, run func(context.Context) error) error {
+		},
+		loader: []ristrettostore.LoaderOption{
+			ristrettostore.WithMissingZero(),
+			ristrettostore.WithLoadResource(func(ctx context.Context, run func(context.Context) error) error {
 				call := func() error { return run(ctx) }
 				if scope := scheduler.ScopeFrom(ctx); scope != nil {
 					return scope.Database(ctx, call)
@@ -68,8 +73,9 @@ func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(
 					return call()
 				}
 				return resources.Database(ctx, call)
-			},
-		)}}
+			}),
+		},
+	}
 	for _, option := range options {
 		if option == nil {
 			return nil, errors.New("vectors: nil option")

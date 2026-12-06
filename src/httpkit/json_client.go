@@ -44,18 +44,28 @@ type JSONClient struct{ config JSONConfig }
 
 // JSONOperation turns a fixed JSON endpoint into a lifecycle-managed typed
 // Operation, ready to register with Engine and reference from a Workflow step.
-func JSONOperation[Q, R any](client *JSONClient, name, path string, timeout time.Duration, observe func(operation.Observation)) (*operation.Operation[Q, R], error) {
+// Configure may customize execution policy, but not the endpoint handler or batching.
+// Resource policies must not reacquire the network permit owned by CallJSON.
+func JSONOperation[Q, R any](client *JSONClient, name, path string, timeout time.Duration, observe func(operation.Observation), configure ...func(*operation.Config[Q, R])) (*operation.Operation[Q, R], error) {
 	if client == nil || name == "" || path == "" {
 		return nil, errors.New("httpkit: client, operation name, and endpoint path are required")
 	}
-	return operation.New(operation.Config[Q, R]{
-		Name: name, Timeout: timeout, Observe: observe,
-		Handle: func(ctx context.Context, input Q) (R, error) {
-			var output R
-			err := client.CallJSON(ctx, path, input, &output)
-			return output, err
-		},
-	})
+	cfg := operation.Config[Q, R]{Name: name, Timeout: timeout, Observe: observe}
+	for _, apply := range configure {
+		if apply == nil {
+			return nil, errors.New("httpkit: nil operation configuration")
+		}
+		apply(&cfg)
+	}
+	if cfg.Name != name || cfg.Handle != nil || cfg.Batch != nil || cfg.HandleMany != nil {
+		return nil, errors.New("httpkit: JSON operation owns its name and single-request handler")
+	}
+	cfg.Handle = func(ctx context.Context, input Q) (R, error) {
+		var output R
+		err := client.CallJSON(ctx, path, input, &output)
+		return output, err
+	}
+	return operation.New(cfg)
 }
 
 func NewJSONClient(config JSONConfig) (*JSONClient, error) {

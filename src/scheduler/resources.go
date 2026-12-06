@@ -79,6 +79,17 @@ type Resources struct {
 	computeOnly                                   bool
 }
 
+// Validate checks explicit resource limits without silently clamping them.
+// Zero means use the existing defaults.
+func (cfg ResourceConfig) Validate() error {
+	if cfg.CPUSlots < 0 || cfg.NetworkSlots < 0 || cfg.NetworkSlots > MaxNetworkSlots ||
+		cfg.DatabaseSlots < 0 || cfg.DatabaseSlots > MaxDatabaseSlots ||
+		cfg.LiveSlots < 0 || cfg.LiveSlots > MaxLiveSlots {
+		return errors.New("scheduler: invalid resource limits")
+	}
+	return nil
+}
+
 // Normalized applies the coordinator's default and safety limits.
 func (cfg ResourceConfig) Normalized() ResourceConfig {
 	if cfg.CPUSlots < 1 {

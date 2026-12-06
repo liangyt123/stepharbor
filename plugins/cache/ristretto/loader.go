@@ -16,15 +16,15 @@ import (
 type ScopedKey[S, K comparable] = cache.ScopedKey[S, K]
 
 type loaderConfig struct {
-	buffer      int
-	timeout     time.Duration
-	workers     int
-	batchSize   int
-	batchWait   time.Duration
-	refreshRate float64
+	buffer         int
+	timeout        time.Duration
+	workers        int
+	batchSize      int
+	batchWait      time.Duration
+	refreshRate    float64
 	refreshRateSet bool
-	missingZero bool
-	resource    operation.ResourcePolicy
+	missingZero    bool
+	resource       operation.ResourcePolicy
 }
 
 type LoaderOption func(*loaderConfig)
