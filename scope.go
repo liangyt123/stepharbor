@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"stepharbor/src/orchestration"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
@@ -59,5 +60,13 @@ func RunFlow[S, R any](ctx context.Context, cfg Config, plan *workflow.Plan[S, R
 func RunSearch[S, C, R any](ctx context.Context, cfg Config, name, version string, limits search.Limits, strategy search.Strategy[S, C, R], child *workflow.Plan[C, R], id string, input S) (search.State[S, C], error) {
 	return runScoped(ctx, cfg, func(app *App) (*Handle[S, search.State[S, C]], error) {
 		return BindSearch(app, name, version, limits, strategy, child)
+	}, id, input)
+}
+
+// RunTree executes a recursive computation using the same scoped lifecycle as
+// RunFlow and RunSearch. The builder receives the application's join reader.
+func RunTree[S, R, C, V any](ctx context.Context, cfg Config, build func(orchestration.JoinReader) (*workflow.Plan[S, R], *workflow.Plan[C, V], error), id string, input S) (R, error) {
+	return runScoped(ctx, cfg, func(app *App) (*Handle[S, R], error) {
+		return BindTree(app, build)
 	}, id, input)
 }

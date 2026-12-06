@@ -51,13 +51,13 @@ func TestFanOut(t *testing.T) {
 	}
 	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "fanout.db")), Workers: 2}
 	must(t, stepharbor.WithApp(ctx, cfg, func(app *stepharbor.App) error {
-		child, err := workflow.Linear("square", "1", func(n int) int { return n },
-			workflow.LinearStep[int]{Name: "square", Run: func(_ context.Context, n int) (int, error) {
+		child, err := workflow.Flow("square", "1", func(n int) int { return n },
+			workflow.Transform("square", func(_ context.Context, n int) (int, error) {
 				if n < 0 {
 					return 0, recovery.Permanent(errors.New("negative item"))
 				}
 				return n * n, nil
-			}},
+			}),
 		)
 		if err != nil {
 			return err
