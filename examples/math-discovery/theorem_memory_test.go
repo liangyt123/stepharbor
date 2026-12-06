@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestProofMemoryPersistence(t *testing.T) {
@@ -43,5 +46,37 @@ func TestProofMemoryPersistence(t *testing.T) {
 	other, err = loadProofMemory(ctx, db, "env1", "∀ n : ℕ, n + 1 = n")
 	if err != nil || len(other) != 0 {
 		t.Fatalf("unexpected nonidentical goal match: %v %v", other, err)
+	}
+}
+
+func TestProofMemoryDAGSnapshot(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	t.Setenv("MATH_DISCOVERY_OLLAMA_URL", server.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	db := filepath.Join(t.TempDir(), "memory-dag.db")
+	goal := "∀ n : ℕ, n + 0 = n"
+	history := []ProofMemoryEntry{{Statement: goal, Recipe: "intro_simp", Proved: true}}
+	// Test-only checker deliberately fails the remembered proof. The
+	// historical success must not become a current proof result.
+	check := func(_ context.Context, source, _ string) FormalProof {
+		return FormalProof{Status: "error", Backend: "test-only", Source: source, SourceSHA256: sourceDigest(source)}
+	}
+	run := func(resume bool, hints []ProofMemoryEntry) (TheoremReport, error) {
+		return executeTheoremWithMemory(ctx, db, "remember", "fixture", goal, 1, 1, false, resume, "mock-memory", check, false, hints)
+	}
+	first, err := run(false, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ProofStatus != "unproved" || len(first.Attempts) != 1 || first.Attempts[0].Recipe != "intro_simp" || !reflect.DeepEqual(first.Memory, history) {
+		t.Fatalf("unexpected remembered attempt: %+v", first)
+	}
+	restored, err := run(true, []ProofMemoryEntry{{Statement: goal, Recipe: "omega", Proved: true}})
+	if err != nil || !reflect.DeepEqual(first, restored) {
+		t.Fatalf("memory snapshot changed on resume: %v", err)
 	}
 }
