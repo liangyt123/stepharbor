@@ -20,3 +20,5 @@ ranking primitives.
 `RunGraph` and `RunExpandingGraph` assemble one local application, bind the existing durable node plan, start, submit/create or resume, observe and close. The latter accepts a factory that captures the bound graph handle for checkpointed expansion. No new execution engine is created; callers retain binding versions, node identities, domain plans and report projection.
 
 `RoundNodes` constructs repeated fixed-phase DAGs with independent peers, ordered earlier-phase dependencies and prior-round final-phase feedback. It preserves stable node IDs and leaves input construction and graph execution to the caller.
+
+`Keys[K].Admit` provides local exact-key candidate deduplication, including multiple aliases, without partially registering a rejected candidate. Use it with existing bounded candidate selection; historical scope and semantic validity remain caller-owned.

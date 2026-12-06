@@ -91,17 +91,16 @@ func availableRecipes(previous []theoremAttempt, offline bool) []string {
 
 func rankedAvailableRecipes(previous []theoremAttempt, offline bool) ([]string, ProofPruningStats) {
 	var stats ProofPruningStats
-	seen := map[string]bool{}
-	rendered := map[string]bool{}
+	seen := searchpolicy.Keys[string]{}
 	for _, a := range previous {
-		seen[a.Recipe] = true
+		seen["recipe:"+a.Recipe] = true
 		if code, err := recipeTactics(a.Recipe); err == nil {
-			rendered[code] = true
+			seen["code:"+code] = true
 		}
 	}
 	var out []string
 	add := func(recipe string) bool {
-		if seen[recipe] {
+		if seen["recipe:"+recipe] {
 			stats.DuplicatePaths++
 			return false
 		}
@@ -109,12 +108,11 @@ func rankedAvailableRecipes(previous []theoremAttempt, offline bool) ([]string, 
 		if err != nil {
 			return false
 		}
-		if rendered[code] {
+		if !seen.Admit("recipe:"+recipe, "code:"+code) {
 			stats.DuplicatePaths++
 			return false
 		}
 		out = append(out, recipe)
-		seen[recipe], rendered[code] = true, true
 		return true
 	}
 	if !offline {

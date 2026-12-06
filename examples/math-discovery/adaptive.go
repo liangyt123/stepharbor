@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"stepharbor"
+	searchpolicy "stepharbor/plugins/search"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
@@ -48,15 +49,14 @@ func selectBranches(s State, limit int) []branch {
 		return nil
 	}
 	out := make([]branch, 0, min(limit, len(s.Candidates)))
-	local := map[string]bool{}
+	local := searchpolicy.Keys[string]{}
 	for _, i := range evaluationOrder(s) {
 		c := s.Candidates[i]
 		if _, valid := verify(c); valid {
 			key := candidateKey(c)
-			if s.Seen[key] || local[key] {
+			if s.Seen[key] || !local.Admit(key) {
 				continue
 			}
-			local[key] = true
 		}
 		source := "rules"
 		if len(s.DecisionSources) > 0 {
