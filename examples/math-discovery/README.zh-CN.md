@@ -70,3 +70,9 @@ MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples
 ### 本地 Mathlib 定理检索（v5）
 
 真实 Lean 尝试失败并留下目标时，重放可信前缀并调用本地 find tactic，检索限时 20 秒，最多保存八个解析出的定理名称。模型只能选择同一目标真实前驱回执中出现的名称，例如 intro/apply:Nat.add_zero。名称经过严格语法检查并以根命名空间的引用生成；最终完整证明重放与公理检查不变。检索失败回退原动作，不下载额外模型或向量索引。当前是有界本地前提检索，不是完整语义检索或新引理生成。v5 使用新 ID。
+
+准备 Mathlib 后，运行实际定理检索与命名定理重放测试（无需 Ollama）：
+
+```sh
+MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples/math-discovery -run '^TestMathlibPremisesRealLean$' -count=1 -v
+```

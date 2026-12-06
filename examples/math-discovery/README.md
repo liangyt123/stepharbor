@@ -343,3 +343,9 @@ search, embedding index or additional model is required. Search misses
 fall back to existing proof actions. A retrieval probe never counts as
 a proof. The current implementation is a bounded local premise selector,
 not full semantic library retrieval. Use new IDs for v5.
+
+With a prepared Mathlib project, run the optional real premise retrieval and named-theorem replay test:
+
+```sh
+MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples/math-discovery -run '^TestMathlibPremisesRealLean$' -count=1 -v
+```

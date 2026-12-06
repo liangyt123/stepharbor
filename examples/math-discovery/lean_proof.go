@@ -164,7 +164,7 @@ func (p *leanProver) runProof(ctx context.Context, source, verdict, backend stri
 	var capture boundedLeanOutput
 	cmd.Stdout, cmd.Stderr = &capture, &capture
 	err = cmd.Run()
-	output := capture.Bytes()
+	output := capture.buffer.Bytes()
 	if strings.Contains(source, "\n  find\n#print axioms research_goal") {
 		result.Premises = parseLeanPremises(string(output))
 	}
@@ -238,13 +238,13 @@ func remainingLeanGoals(output string) []string {
 
 // Bound diagnostic capture even when Mathlib returns many matches.
 type boundedLeanOutput struct {
-	bytes.Buffer
+	buffer bytes.Buffer
 }
 
 func (b *boundedLeanOutput) Write(p []byte) (int, error) {
 	const limit = 64 << 10
-	if remaining := limit - b.Len(); remaining > 0 {
-		_, _ = b.Buffer.Write(p[:min(remaining, len(p))])
+	if remaining := limit - b.buffer.Len(); remaining > 0 {
+		_, _ = b.buffer.Write(p[:min(remaining, len(p))])
 	}
 	return len(p), nil
 }
