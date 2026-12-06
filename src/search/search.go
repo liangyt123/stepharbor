@@ -63,16 +63,12 @@ type Strategy[S, C, R any] struct {
 	Stop     func(S) bool
 }
 
-// JoinBackend is the existing durable join reader. SQL additionally exposes
-// transactional Spawn; Redis uses the structured Spawn transition.
-type JoinBackend = orchestration.JoinReader
-
 // Build creates a parent workflow around an arbitrary child workflow.
 // The child may execute multiple durable steps or external async operations.
 // Child workers must use the backend's join-aware ChildStore. No worker is
 // occupied while the parent waits. The same backend transaction domain must
 // own the parent wait, children and join receipts.
-func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend JoinBackend) (*workflow.Plan[State[S, C], State[S, C]], error) {
+func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader) (*workflow.Plan[State[S, C], State[S, C]], error) {
 	if child == nil || backend == nil || strategy.Generate == nil || strategy.Update == nil || strategy.Stop == nil ||
 		limits.MaxRounds < 1 || limits.MaxPerRound < 1 || limits.MaxPerRound > orchestration.MaxChildren || limits.MaxCandidates < 1 || limits.RoundTimeout <= 0 {
 		return nil, errors.New("search: invalid strategy or limits")
