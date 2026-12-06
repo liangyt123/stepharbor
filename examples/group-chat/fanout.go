@@ -86,7 +86,7 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 		if count != int64(s.Members) {
 			return nil, errors.New("fixture membership count mismatch")
 		}
-		n := (s.Members + shardSize - 1) / shardSize
+		n := (s.Members+shardSize-1)/shardSize
 		out := make([]shard, 0, n)
 		for first := 1; first <= s.Members; first += shardSize {
 			end := first + shardSize - 1
@@ -96,7 +96,7 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 		return out, nil
 	}
 	collect := func(_ context.Context, s fanout, rows []receipt) (fanout, error) {
-		expected := (s.Members + shardSize - 1) / shardSize
+		expected := (s.Members+shardSize-1)/shardSize
 		if len(rows) != expected {
 			return s, errors.New("incomplete fan-out")
 		}
