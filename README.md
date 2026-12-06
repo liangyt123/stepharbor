@@ -54,23 +54,31 @@ go run ./examples/quickstart
 go run ./examples/quickstart/task
 ```
 
-Bind a typed task and submit its input. Error checks are omitted below; the [complete runnable program](examples/quickstart/task/main.go) includes them.
+Execute a typed durable task with a scoped runtime. Error checks are omitted below; the [complete runnable program](examples/quickstart/task/main.go) includes them.
 
 ```go
-app, err := stepharbor.Open(ctx, stepharbor.Config{
+result, err := stepharbor.RunTask(ctx, stepharbor.Config{
     Storage: stepharbor.SQLite("app.db"),
-    Workers: 4,
-})
-defer app.Close()
-task, err := stepharbor.BindTask(app, "double", "1",
+}, "double", "1", "job-001", 21,
     func(ctx context.Context, n int) (int, error) {
         return n * 2, nil
-    })
-err = app.Start(ctx)
-result, err := task.Run(ctx, "job-001", 21) // 42
+    }) // 42
 ```
 
 See the [application API guide](docs/APPLICATION.md). The application facade reuses Engine, Workflow and Search; use lower-level APIs for custom integrations.
+
+## Choose a business API
+
+| Need | Entry point | Example |
+|---|---|---|
+| One durable task | RunTask | [Task quickstart](examples/quickstart/task/main.go) |
+| Ordered workflow | Flow + RunFlow | [Pipeline quickstart](examples/quickstart/pipeline/main.go) |
+| Iterative search and decisions | RunSearch | [Automated testing](examples/automated-testing/README.md) |
+| Recursive spawn and join | RunTree | [Deep research](examples/deep-research/README.md) |
+| One-round parallel dispatch | FanOut | [Group chat](examples/group-chat/README.md) |
+| Long-running services, multiple plans and callbacks | Open / Bind / Start / Close | [Payment](examples/payment/README.md) |
+
+Use Transform for simple stages, Do for explicit outcomes and transactional effects, Await for callbacks, and Spec for arbitrary branches. All durable entry points reuse the same Plan, Worker and storage contracts; recommendation and matching can also run without a durable runtime.
 
 ## Examples
 

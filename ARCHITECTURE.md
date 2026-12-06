@@ -40,8 +40,12 @@ flowchart TB
     Q --> RED
   end
   A --> M
-  B --> S
-  C --> W
+  B --> FACADE["stepharbor Application API"]
+  C --> FACADE
+  FACADE --> S
+  FACADE --> W
+  FACADE -.-> L["engine + lifecycle"]
+  L -.-> WK
   M --> W
   S --> W
   O --> Q
@@ -54,6 +58,8 @@ flowchart TB
 
 | Package | Responsibility |
 |---|---|
+| stepharbor | Typed handles, scoped execution, lifecycle and extension assembly |
+| middleware | Attempt-level authorization, admission and observation |
 | workflow | Typed graph, encoding and waits |
 | worker, recovery | Lease, retry, continuation, persistence policy |
 | queue/gorm, queue/redis | Authoritative checkpoints, events, results |
@@ -105,7 +111,7 @@ sequenceDiagram
   P->>Q: Next checkpoint or Complete
 ```
 
-Group identity derives from parent ID, generation and replay count. WaitAll requires all terminal children; WaitAny, WaitFirstSuccess and WaitQuorum freeze an early decision. Results still requires all terminal receipts. Explicit ReleaseGroup requires a completed parent and fully terminal direct children. Cancellation is direct only; timeout does not automatically cancel.
+Group identity derives from parent ID, generation and replay count. WaitAll requires all terminal children; WaitAny, WaitFirstSuccess and WaitQuorum freeze an early decision. Results still requires all terminal receipts. Explicit ReleaseGroup requires a completed parent and fully terminal direct children. Scope.Cancel cancels direct children; Handle.Cancel uses a durable cascade over retained descendant groups and application recovery resumes interrupted cancellation. Timeout does not automatically cancel children. See [tree lifecycle](docs/TREE-LIFECYCLE.md).
 
 ## Iterative search
 
