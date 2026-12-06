@@ -1,0 +1,25 @@
+# Lean adapter
+
+Optional serial, single-document Lean language-server session for a prepared
+local Lean project. The client owns RPC framing, document version matching,
+bounded message sizes, process lifecycle, and cancellation. It does not
+install Lean, schedule proof work, interpret proof correctness, or certify
+theorems. Use the pinned Lean version supporting
+`textDocument/waitForDiagnostics` (verified against v4.24.0 source; real
+integration testing is still required).
+
+```go
+session := lean.OpenSession(ctx, project, lakeExecutable)
+if session != nil {
+    defer session.Close()
+    diagnostics, err := session.Diagnostics(ctx, trustedSource)
+    // Interpret diagnostics according to the application's verification policy.
+}
+```
+
+Calls must be serial. Only use trusted source in a trusted local project;
+this is not a sandbox for generated code. A failed request closes the
+session. The math-discovery example uses it as an opt-in advisory layer
+and independently rechecks all successful proofs.
+
+`OpenProject` fingerprints a prepared Lake project's toolchain, manifest and TOML configuration. `Project.Check` executes trusted Lean source in an independent process with a deadline, warning-as-error and bounded diagnostics. Neither method certifies a theorem or provides a sandbox; the application retains proof/axiom validation.

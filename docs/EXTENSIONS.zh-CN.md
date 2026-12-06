@@ -89,3 +89,21 @@ go test -race ./...
 ## 7. 可选资源及 Worker 策略插件
 
 `plugins/admission` 复用 scheduler 弹性通道与 operation.NetworkPolicy，按业务明确分类的过载错误暂停通道。多个 Operation 可共享控制器；错误分类和重试策略由业务负责，仅进程内协调。`plugins/tuning.ByRole` 通过 Config.ConfigureWorker 选择已有 Worker 性能模式，Auto 沿用自适应持久化控制器。两个插件均不创建 Worker、不替换存储、不自行重试调用。配置及限制见插件 README。
+
+## 可选搜索策略插件
+
+`plugins/search` 提供类型化自适应束搜索和公平交错候选分配，复用 `src/rank`；应用保留领域评分、去重、合法性判断与持久化编排。参见[插件说明](../plugins/search/README.md)。
+
+`plugins/lean` 提供可选的本地版本化 Lean 诊断会话，应用负责源代码可信性及证明认证。参见 [Lean 插件](../plugins/lean/README.md)。
+
+`plugins/llm/ollama.GenerateJSON[T]` 复用 `src/httpkit`，提供本地模型结构化 JSON 生成与严格类型解码；提示词、模型参数、业务校验仍由应用负责。参见 [Ollama 插件](../plugins/llm/ollama/README.md)。
+
+`plugins/lean.Project.Check` 复用独立 Lean 进程、超时与有界输出；数学命题和公理校验仍由应用负责。
+
+`plugins/knowledge` 提供类型化 SQLite 知识目录、作用域隔离、有界优先级查询；业务验证及相关度由调用方负责。参见[知识库插件](../plugins/knowledge/README.md)。
+
+`plugins/search.NewHistory` 提供泛型历史状态观察（访问次数、前驱、重复指纹、停滞、祖先循环），不维护持久化状态，也不擅自判定领域等价。
+
+`plugins/search.AppendOnce` 与 `AwaitTerminal` 复用现有 DAG Handle，收敛节点自身负责的确定性扩展对账和终态观察。必须使用稳定的检查点 ID；存在外部生产者的图不得自动封闭。
+
+`plugins/search.RunGraph` 与 `RunExpandingGraph` 收敛封闭图和节点自扩展图的单次应用装配与恢复，复用 `stepharbor.Open`、`BindDAG` 和既有图句柄。

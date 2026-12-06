@@ -1,22 +1,94 @@
 ---
 name: stepharbor
-description: Build, inspect or operate durable Go workflows, task trees, bounded search and dependency DAGs using StepHarbor. Use when choosing an orchestration model, implementing a Go application with retries or checkpoints, or calling a configured StepHarbor capability through the local operator service or configured MCP adapter.
+description: Framework-first development of Go business applications using StepHarbor. Use for every feature, refactor, example, architecture review, integration or optimization in a StepHarbor project, including workflows, DAGs, search, agents, research, matching, batching, persistence and resource control. Reuse existing core and plugins, reduce code and complexity, and enforce Go formatting before every commit. Also use for operating configured StepHarbor capabilities through CLI or MCP.
 ---
 
-# StepHarbor
+# StepHarbor — framework-first development
 
-Use the existing runtime. Do not introduce a second scheduler or duplicate durable execution state.
+StepHarbor is the foundation of business execution, not an optional dependency around a second application-owned engine. Introducing it must reduce the code and concepts needed to express business intent.
+
+**One execution foundation. Compose existing capabilities. Write only domain logic.**
+
+For development, read [development reference](references/development.md), inspect the actual repository/version and apply the following rules before editing. For service operations, read [operator reference](references/operator.md) instead.
+
+## Required development sequence
+
+1. Identify domain inputs, rules, decisions, effects, results and invariants. Separate these from generic execution mechanics.
+2. Inventory relevant root APIs, core packages, plugins, tests and working examples before writing code. Map each requirement to an existing capability or a concrete framework gap. Verify signatures rather than inventing APIs.
+3. Choose the smallest sufficient execution model. Prefer the application facade, then existing plugins and core primitives. Pure synchronous business computations can remain plain Go functions.
+4. Implement by reuse and deletion: replace duplication with existing contracts and remove superseded paths, state fields, flags, adapters and dependencies. Do not copy example infrastructure.
+5. When a genuine gap exists, extend the closest existing contract. Put execution invariants in core, reusable policy/integration in an existing plugin, and business meaning in the application. A new public API or plugin needs a concrete independent purpose and a simpler caller, not merely a renamed helper.
+6. After implementing the feature, perform the mandatory capability harvest below. Reuse or extract eligible capabilities and simplify the actual caller before declaring the feature complete.
+7. Format, test and review the actual diff before committing. Explain what became simpler and identify remaining limitations.
+
+## Non-negotiable design rules
+
+- Never duplicate framework-owned queues, workers, scheduling, retries, checkpoints, leases, callbacks, joins, DAG admission, cancellation, resource permits or durable execution state.
+- Do not build a manual role dispatcher, polling loop, dependency builder, budget ledger, HTTP client, cache or knowledge store when an existing framework contract satisfies the requirement.
+- Avoid pass-through wrappers, mirror DTOs, duplicate candidate/result data, multiple sources of truth and speculative interfaces. Prefer direct typed composition. Do not force an inappropriate abstraction just to use the framework.
+- Extend an existing plugin before adding another. A plugin must remove actual duplication or provide an independent integration boundary. Core must not depend on domain-specific plugins.
+- Unpublished experimental functionality has one evolving design. Delete superseded implementations, use new version/run IDs for incompatible experimental checkpoints, and do not retain compatibility or migration machinery unless explicitly required. Protect released contracts and real user data; never delete stored data simply to reduce code.
+- Preserve idempotency, transaction boundaries, cancellation, bounded work and actual verification. Do not trade correctness or safety for fewer lines.
+
+## Mandatory post-implementation capability harvest
+
+Every feature, example and substantial refactor must include a second framework
+inventory after the business implementation works, before declaring it complete.
+Inspect the entire changed business path, not only newly added files. Discover
+capabilities that were absent from the framework at the start or became reusable
+only after implementing the real business flow.
+
+For each candidate capability, record the existing closest contract, concrete
+reuse case, ownership boundary, and disposition:
+
+- Reuse: if the capability already exists, replace the local implementation.
+- Extend: if an existing plugin or core contract is nearly sufficient, close
+  the smallest demonstrated gap there and migrate the business caller.
+- Extract: if a genuinely missing, stable, domain-independent capability has
+  actual duplication or a concrete independent consumer/use case, put it in
+  the closest plugin (core only for execution invariants), replace its original
+  local implementation, and add focused tests and documentation.
+- Keep local or defer: if it is domain-specific, unstable, merely a speculative
+  abstraction, or extraction increases total complexity without demonstrated
+  reuse, document the reason. Do not hide an unaddressed framework gap behind
+  a local wrapper.
+
+Harvesting is a completion gate, not permission to create a plugin for every
+helper. An extracted capability must be used by the actual business path;
+delete its superseded local mechanism and avoid compatibility wrappers for
+unreleased experiments. Update the capability map and relevant plugin/example
+documentation so subsequent development can discover and reuse it. Verify the
+new boundary and report production Go LOC, public API and duplication changes
+across the repository. If a worthwhile extraction cannot safely be completed,
+state the blocker and mark the harvest incomplete rather than claim convergence.
 
 ## Choose the smallest model
 
-- Task / BindTask: one independently retryable operation.
-- Workflow / Bind: typed internal transitions, waits and branching.
-- FanOut: one bounded parallel batch with a collector.
-- Tree / BindTree: recursive ownership and join.
-- Search / BindSearch: bounded Generate / Update / Stop decisions, partial-failure evaluation.
-- DAG / BindDAG: dependencies across workflow instances, multiple parents, shared evidence and append-only expansion.
+- Plain typed Go functions: synchronous business rules and calculations.
+- BindTask / RunTask: one durable retryable operation.
+- Flow / Bind / RunFlow: typed steps, waits and branching.
+- FanOut: one bounded parallel batch and collector.
+- BindTree / RunTree: recursive ownership and join.
+- BindSearch / RunSearch: bounded Generate / Update / Stop with joined evaluation.
+- BindDAG: multiple parents, shared evidence and dynamic dependency topology.
+- For iterative DAG candidate subgraphs, inspect plugins/search.IterationPlan and reuse src/search.Strategy. Do not write another plan/verify/join engine.
 
-Read [development reference](references/development.md) before generating code and [operator reference](references/operator.md) before calling a service.
+## Mandatory Go formatting gate — before every commit
+
+For every added, modified or renamed Go file, including tests, run the actual Go formatter on the final file contents using the repository-supported toolchain:
+
+```sh
+gofmt -w path/to/changed.go path/to/changed_test.go
+gofmt -l path/to/changed.go path/to/changed_test.go
+```
+
+The second command must succeed with empty output. Check the exact staged contents as well; include all affected Go modules and repeat after any later edits. Never commit or push knowingly unformatted Go code. Do not hand-align fields or guess gofmt output as a substitute. CI formatting is a second line of defense, not the first formatter.
+
+If editing through a remote API without a real formatter, use an available execution environment that can format the exact files before publishing the commit. If none is available, disclose the blocker and do not claim formatting was run or verified; do not submit newly written unformatted Go code. A precise formatting-only repair based on an actual formatter-generated diff may be applied verbatim, with CI verification still required.
+
+## Definition of done
+
+The mandatory capability harvest is complete (or outstanding gaps and blockers are explicitly reported). The application expresses what to compute, validate, decide and publish. The framework owns how to execute, recover, coordinate and enforce generic limits. For refactors, report net production Go LOC for the application and entire repository separately from tests/docs, public API changes, removed duplicate state and execution paths. Moving code to plugins is not itself convergence. Explain any necessary increase. Run gofmt, focused tests, go test ./... and applicable integration/restart/failure/backend checks. Report actual results and pending checks honestly.
 
 ## Operating an existing service
 
@@ -25,7 +97,3 @@ Only use explicitly configured local endpoints and registered capabilities. List
 Use status and result after submission. A completed graph can contain failed, cancelled or blocked nodes; inspect individual statuses and successful values. Reconcile the same run ID after an ambiguous request; do not generate a fresh ID to bypass duplicates. Append only previously undeclared nodes with dependencies on earlier nodes. Seal an open graph once expansion is complete. Cancellation is a destructive action; obtain appropriate user authorization and explain that external effects cannot be undone.
 
 Do not claim an operation succeeded based on an HTTP status or tool call alone; inspect the structured error and persisted state.
-
-## Developing applications
-
-Bind plans before Start. Keep business policies typed, use the same queue/worker and preserve transaction boundaries. Use a stable workflow name/version; bump version for incompatible state semantics. Keep external effects idempotent. Use disposable test databases. Run focused tests, then go test ./... and relevant backend tests before claiming implementation is complete.

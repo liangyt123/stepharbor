@@ -56,15 +56,6 @@ class BootstrapTest(unittest.TestCase):
             bootstrap.prepare_ollama(env, None)
             pull.assert_called_once_with("http://127.0.0.1:11434", "ollama.exe", env, bootstrap.DEFAULT_MODEL)
         self.assertEqual(env[bootstrap.MEMORY_ENV], "off")
-        args = bootstrap.run_args("online", "abc", False, env)
-        self.assertNotIn("-shared-memory", args)
-        self.assertEqual(args[args.index("-model") + 1], args[args.index("-decision-model") + 1])
-
-    def test_resume_args(self):
-        args = bootstrap.run_args("copilot", "abc", True, {bootstrap.MEMORY_ENV: "required"})
-        self.assertIn("-resume", args)
-        self.assertIn("-lean-search", args)
-        self.assertIn("-shared-memory", args)
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ from pathlib import Path
 EXAMPLE = Path(__file__).resolve().parents[1]
 ROOT = EXAMPLE.parents[1]
 OUT = EXAMPLE / "results"
-PROFILES = ("online", "offline", "lean", "copilot", "jev")
+PROFILES = ("online", "offline", "lean", "copilot", "jev", "research", "discover", "discover-offline")
 DEFAULT_MODEL = json.loads((EXAMPLE / "models.json").read_text(encoding="utf-8"))["model"]
 MODEL_ENV = "MATH_DISCOVERY_MODEL"
 MEMORY_ENV = "MATH_DISCOVERY_SHARED_MEMORY"
@@ -286,13 +286,13 @@ def prepare_lean(env, mode):
 
 def prepare(mode, env):
     command("go")
-    if mode == "offline":
+    if mode in ("offline", "discover-offline"):
         return
     gateway = windows_gateway()
     prepare_ollama(env, gateway)
     if env[MEMORY_ENV] == "required":
         prepare_qdrant(env, gateway)
-    if mode in ("lean", "copilot"):
+    if mode in ("lean", "copilot", "research", "discover"):
         prepare_lean(env, mode)
     if mode == "jev":
         urls = service_candidates(env, JEV, 8008, gateway)
@@ -302,63 +302,18 @@ def prepare(mode, env):
         env[JEV] = url
 
 
-def run_args(mode, run_id, resume, env=None):
-    env = env if env is not None else {}
-    model = selected_model(env)
-    args = ["go", "run", "./examples/math-discovery", "-adaptive", "-research-goals",
-            "-rounds", "10", "-max-candidates", "32", "-timeout", "90m",
-            "-id", run_id, "-db", OUT / "research.db", "-model", model, "-decision-model", model]
-    if mode == "offline":
-        args += ["-offline"]
-    else:
-        if env.get(MEMORY_ENV) == "required":
-            args += ["-shared-memory"]
-        if mode == "lean":
-            args += ["-lean-project", EXAMPLE / "lean"]
-        elif mode == "copilot":
-            args += ["-lean-project", EXAMPLE / "lean-copilot", "-lean-search"]
-        elif mode == "jev":
-            args += ["-jev"]
-    if resume:
-        args += ["-resume"]
-    return args
-
-
-def run(mode, run_id, resume, env):
-    OUT.mkdir(exist_ok=True)
-    target = OUT / (run_id + ".json")
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=OUT, prefix=".report.", delete=False) as output:
-            temp = Path(output.name)
-            execute(run_args(mode, run_id, resume, env), env=env, stdout=output)
-        execute([sys.executable, EXAMPLE / "tools" / "check_report.py", temp], env=env)
-        temp.replace(target)
-        print("Report: " + str(target))
-    finally:
-        if temp and temp.exists():
-            temp.unlink()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("setup", "run"))
-    parser.add_argument("mode", choices=PROFILES, nargs="?", default="online")
-    parser.add_argument("run_id", nargs="?")
-    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("action", choices=("setup",))
+    parser.add_argument("mode", choices=("online", "offline", "lean", "copilot", "jev"), nargs="?", default="online")
     args = parser.parse_args()
-    if args.action == "run" and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run_id or ""):
-        parser.error("run requires an ID using letters, numbers, underscores or hyphens")
     env = dict(os.environ)
+    env[MEMORY_ENV] = "off"
     try:
         prepare(args.mode, env)
-        if args.action == "setup":
-            execute(["go", "test", "-count=1", "./examples/math-discovery"], env=env)
-            log("Setup complete. The run command also prepares dependencies automatically.")
-        else:
-            run(args.mode, args.run_id, args.resume, env)
+        execute(["go", "test", "-count=1", "./examples/math-discovery"], env=env)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        log("Deployment failed: " + str(error))
+        log("Setup failed: " + str(error))
         return 1
     return 0
 

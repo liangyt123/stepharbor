@@ -1,15 +1,11 @@
-param(
-    [ValidateSet('online','offline','lean','copilot','jev')][string]$Mode = 'online',
-    [Parameter(Mandatory=$true)][ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Id,
-    [switch]$Resume
-)
+# Forward direct Go flags to the same executable as run.sh.
 $ErrorActionPreference = 'Stop'
-$RunArgs = @((Join-Path $PSScriptRoot 'bootstrap.py'),'run',$Mode,$Id)
-if ($Resume) { $RunArgs += '--resume' }
-$Python = Get-Command python -ErrorAction SilentlyContinue
-if ($Python) {
-    & $Python.Source @RunArgs
-} else {
-    & py -3 @RunArgs
+$Root = Resolve-Path (Join-Path $PSScriptRoot '../../..')
+Push-Location $Root
+try {
+    & go run ./examples/math-discovery @args
+    $Code = $LASTEXITCODE
+} finally {
+    Pop-Location
 }
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+exit $Code

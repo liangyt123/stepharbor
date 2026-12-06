@@ -1,249 +1,40 @@
-# Mathematical discovery example
+# Math discovery
 
-A bounded public mathematical verification benchmark using StepHarbor durable workflows and local Ollama inference. It evaluates integer polynomial identities, not cryptographic security.
+The single StepHarbor mathematical research example uses the native DAG, IterationPlan, Strategy, Beam, History, Ollama and Lean plugins. It replaces the previous implementation with the v5 prototype. See [中文说明](README.zh-CN.md).
 
-## Requirements and launch
+## Run
 
-Go 1.24+, CGO and a C compiler for SQLite. Offline mode requires no Ollama. Install Ollama separately for online mode and start its local server.
-
-Windows: `powershell -File examples/math-discovery/scripts/setup.ps1`
-
-Linux: `sh examples/math-discovery/scripts/setup.sh`
-
-Run from repository root:
+From the repository root (Go 1.24+, CGO, Python 3):
 
 ```sh
 go test ./examples/math-discovery
-go run ./examples/math-discovery -offline -rounds 3 -id offline-001
-go run ./examples/math-discovery -model phi4-mini-reasoning -rounds 8 -timeout 20m -id local-001
+python3 examples/math-discovery/scripts/deploy.py coverage math-001 --offline
+python3 examples/math-discovery/scripts/deploy.py coverage math-001 --offline --resume
+python3 examples/math-discovery/scripts/deploy.py explore explore-001 --offline --topic "integer powers"
+python3 examples/math-discovery/scripts/deploy.py discover discover-001 --offline --topic "integer identities"
 ```
 
-For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the Ollama server environment before starting the server. The default MiniCPM5 model requests an 8192-token context and at most 4096 generated tokens for deep reasoning. Actual GPU usage depends on the installed model and server.
-
-## Flags
-
-| Flag | Default | Meaning |
-| --- | --- | --- |
-| -model | openbmb/minicpm5-2b | Shared local reasoning model |
-| -decision-model | same as -model | Candidate ranking; explicit empty uses rules; offline always uses rules |
-| -db | math-discovery.db | SQLite workflow storage |
-| -id | math-demo-002 | Logical run ID |
-| -rounds | 3 | 1–32 generate/verify rounds |
-| -timeout | 10m | Context deadline |
-| -offline | false | Deterministic fixtures |
-| -feedback | true | Include curated references and prior round counts in prompt |
-
-Use fresh IDs for independent runs. Do not assume reusing an ID resumes a run: the underlying submission API rejects duplicate IDs. Durable state is retained in SQLite. Use `-resume` with the same ID, database and workflow configuration to await an existing run. The v8 workflow plan is incompatible with older plan versions; use fresh IDs for new experiments. Cancellation of the CLI wait is not equivalent to durable cancellation.
-
-## Workflow and output
-
-Each round has three declared durable stages: Generate → Decide → Verify. Decide records the actual candidate evaluation order; every candidate is still checked by the deterministic verifier. The model returns at most eight structured pairs of coefficient arrays. Exact comparison verifies equality over integers; symmetric pairs and trailing zeros are normalized for deduplication across rounds in the same workflow. No model-generated code is executed.
-
-The JSON report contains model settings, cumulative counts, round count, unique candidate count, per-round History and Evidence. Evidence includes a normalized key for valid candidates and the first differing coefficient for rejected identities. In three-round offline mode the expected totals are 1 accepted, 3 rejected, 2 duplicates and 0 invalid. Offline fixtures are deterministic and do not demonstrate learning.
-
-## Limitations
-
-Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Optional shared memory and bounded Lean formal verification are available in adaptive mode. Adaptive mode uses StepHarbor's native durable DAG. Research plans dynamically append candidate verification nodes and a multi-parent evidence join; successive plans depend on the previous join. The application keeps the bounded benchmark policy, not a separate scheduler. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
-
-## Optional lightweight decision model
-
-Reuse Ollama's Qwen2.5 0.5B model for candidate ordering on this bounded polynomial benchmark. This is an ordinary small instruction model, not a trained Jev policy. It returns a permutation of candidate indices; invalid, duplicate or incomplete permutations and service errors fall back to deterministic rules. The report records one decision source per completed decision stage. Offline mode never contacts Ollama. All candidates remain subject to exact verification.
+Remove --offline for real inference using the selected installed Ollama model (default openbmb/minicpm5-2b). Setup can prepare the primary model and pinned Lean project; extra embedding and Copilot model downloads are not implicit.
 
 ```sh
-ollama pull qwen2.5:0.5b
-go run ./examples/math-discovery -decision-model qwen2.5:0.5b -rounds 3 -id ranked-001
+python3 examples/math-discovery/scripts/deploy.py draft draft-001 --topic "integer identities"
+# Review the draft and assumptions before using a trusted theorem file:
+python3 examples/math-discovery/scripts/deploy.py proof proof-001 --theorem-file examples/math-discovery/results/draft-001.theorem.txt
+python3 examples/math-discovery/scripts/deploy.py coverage rank-001 --rank
+python3 examples/math-discovery/scripts/deploy.py coverage lean-001 --polynomial-lean
+python3 examples/math-discovery/scripts/deploy.py coverage vector-001 --vector-memory
+python3 examples/math-discovery/scripts/deploy.py coverage copilot-001 --lean-copilot
 ```
 
-The decision model requests a 2048-token context, at most 128 generated tokens, and `keep_alive: 0` to release its allocation after ranking. Actual model switching latency and memory usage depend on the Ollama server. The default ranking model now reuses the selected generation model; an explicit empty decision model uses rules.
+The vector option requires installed nomic-embed-text and Qdrant; Copilot requires its separately prepared Lake project. Optional JevAny uses --jev for coverage. Use --lean-session for diagnostic acceleration on discover/proof. The direct entry point is scripts/run.sh (or run.ps1) with Go flags; run with -help for options. The deployment entry validates reports before atomic publication. Use new run IDs and the new research-v5.db: previous checkpoints and report schemas are not supported. Existing vector collection identity remains unchanged.
 
-## Adaptive research branches
+## Verification boundaries
 
-Adaptive mode now uses the native StepHarbor `BindDAG` API rather than a second graph scheduler. The earlier `BindSearch` implementation remains available with `-legacy-search` for existing run IDs. The parent proposes candidate comparisons, ranks them, skips already-seen valid pairs, and spawns one durable child verification per remaining candidate up to the evaluation budget. The join records results in ranking order. The first accepted result (or first rejected result when none is accepted) becomes the parent of the next batch; when feedback is enabled, its bounded evidence is included in the next model prompt. The report contains the explicit branch IDs and parent IDs, completion statuses, number of issued children and terminal search status. ResearchNodes is a rooted lineage projection for prompt feedback; GraphNodes records actual execution dependencies, including multi-parent joins. Ranking is not a mathematical proof.
+Offline fixtures never certify proofs. Exact bounded counterexamples and polynomial comparisons are separate from formal proof receipts. Trusted theorem files require human review; the proposition filter is not a sandbox. Standalone Lean and transitive axiom allowlists are required for certification, including Copilot. Failure to find a witness or proof does not establish truth, falsity or novelty. The report checker verifies exact evidence and structure, not Lean semantics.
 
 ```sh
-go run ./examples/math-discovery -adaptive -offline -rounds 3 -max-candidates 5 -id branches-001
-go run ./examples/math-discovery -adaptive -offline -rounds 3 -max-candidates 5 -id branches-001 -resume
-go run ./examples/math-discovery -adaptive -decision-model qwen2.5:0.5b -rounds 8 -max-candidates 32 -id branches-online-001
+python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
+python3 examples/math-discovery/scripts/verify_real.py --output examples/math-discovery/results/real-v5-001
 ```
 
-Each round issues at most eight children. The budget caps all issued children, including failures; the engine stops on exhausted rounds, exhausted candidate budget or no remaining candidates. The offline fixture demonstrates branching and budget accounting only. Use the same mode, model, feedback, limits, ID and database when resuming. The adaptive workflow has its own identity. Model calls are read-only inference and may repeat on retry; this is not a strict token or wall-clock compute budget. A timed-out join does not guarantee child cancellation.
-
-## Shared verified knowledge (optional)
-
-The existing Qdrant service and Ollama embedding API provide semantic retrieval without a separate Python embedding service. Start Qdrant, then pull the embedding model:
-
-```sh
-docker compose -f examples/math-discovery/compose.yaml up -d
-ollama pull nomic-embed-text
-go run ./examples/math-discovery -adaptive -shared-memory -rounds 3 -id memory-001
-go run ./examples/math-discovery -adaptive -shared-memory -rounds 3 -id memory-002
-```
-
-Each new run retrieves up to eight prior coefficient comparisons from a dedicated collection. Only typed candidates with a matching deterministic verdict are accepted. The retrieved snapshot is persisted as part of the input, so resume never substitutes a new snapshot. The model receives bounded, reconstructed mathematical examples, not free-form database text. Shared examples do not count as evidence from the current run and are not silently treated as new discoveries.
-
-After the workflow returns, its valid accepted/rejected comparisons are embedded and upserted under stable IDs derived from normalized candidate keys. Identical examples overwrite their existing point; no duplicate records are created on retry. Publication is outside the workflow transaction: if it fails, the completed result remains in SQLite and repeating the original command with `-resume` retries publication. `MemoryPublished` counts successfully upserted unique points, not necessarily new points. `SharedEvidence` contains the retrieved snapshot. The collection is local to this benchmark; it is not a general mathematical corpus. Offline mode never calls either service and rejects `-shared-memory`. The default without this flag still requires no Qdrant.
-
-## Optional Lean 4 / Mathlib4 formal verification
-
-Install [Elan](https://github.com/leanprover/elan) (provides `lean` and `lake`). The bundled Lean project pins Lean and Mathlib to v4.24.0. Prepare the project once:
-
-```sh
-cd examples/math-discovery/lean
-lake update
-lake exe cache get
-cd ../../..
-go run ./examples/math-discovery -adaptive -offline -lean-project examples/math-discovery/lean -rounds 2 -max-candidates 4 -id lean-001
-```
-
-The same flag works with online inference and optional shared memory. Offline here means no Ollama/Qdrant; explicitly enabling Lean invokes the installed local proof checker. The default without `-lean-project` remains dependency-free with respect to Lean. Keep the prepared project unchanged when resuming a proof-enabled run; its toolchain and dependency manifest are hashed into the parent workflow version. Use a fresh run ID when changing proof configuration.
-
-Every valid adaptive child first runs the existing exact verifier. A separate durable proof stage builds a Lean theorem from bounded integer arrays, with no model-generated source or tactics. For equal arrays it proves equality for every integer input using Mathlib's `ring`; for unequal arrays it finds a concrete integer counterexample and proves non-universal equality using `norm_num`. The degree bound ensures that a nonzero difference cannot vanish at all nine tested integers. Lean has a 20-second per-attempt limit. Proof checker errors and timeouts are reported separately and do not upgrade a candidate to formal proof or invalidate the independent exact comparison.
-
-Each research node reports an optional `Proof` object with status (proved, refuted, error), the exact Lean source and its SHA-256, and checker diagnostic on failure. Shared knowledge still stores independently validated comparisons, not claims that a remote proof was checked. This implementation is limited to the existing polynomial benchmark; arbitrary theorem formalization, proof search, and model-generated tactics are not implemented.
-
-Run the opt-in real checker integration test after preparing Mathlib (Linux/macOS syntax; on PowerShell set the equivalent environment variable):
-
-```sh
-MATH_DISCOVERY_LEAN_PROJECT="$PWD/examples/math-discovery/lean" go test ./examples/math-discovery -run '^TestLeanIntegration$' -count=1
-```
-
-## Optional AI proof search (LeanDojo / ReProver)
-
-Use [LeanCopilot v4.24.0](https://github.com/lean-dojo/LeanCopilot/tree/v4.24.0), the LeanDojo team's native integration of its pretrained ByT5 tactic generator and Aesop search. This avoids a separate Python LeanDojo tracing and proof-search runtime. The search backend uses the built-in models, not Ollama; the Python LeanDojo package and retrieval-augmented ReProver checkpoint are not separately installed. Upstream also provides premise selection from a fixed library snapshot; this adapter calls `search_proof`, not a separate `select_premises` stage.
-
-Install upstream prerequisites (Elan, Git LFS, CMake and C++ compiler as required by the platform). For Windows, WSL/Linux is recommended; native Windows may require adding the upstream native library directory to PATH. Prepare the separate project:
-
-```sh
-cd examples/math-discovery/lean-copilot
-lake update
-lake exe cache get
-lake exe LeanCopilot/download
-lake build LeanCopilot
-cd ../../..
-go run ./examples/math-discovery -adaptive -offline -lean-project examples/math-discovery/lean-copilot -lean-search -rounds 1 -id copilot-001
-```
-
-The proof stage first invokes `search_proof` (30-second attempt) on the same bounded polynomial proposition. If search fails, it uses the existing fixed Mathlib proof template (20-second attempt). The report distinguishes `Proof.Backend` and retains failed search source, hash and diagnostic in `Proof.Search`. Warnings, including admitted-proof warnings, are treated as errors. The existing exact Go verdict is independent of both paths. A successful search indicates Lean accepted the theorem, not that the theorem is new or that a neural tactic was necessarily used; Aesop may solve goals with symbolic rules.
-
-Search is opt-in and uses a distinct workflow configuration/version. Keep the prepared project and dependency manifest unchanged when resuming. Model downloads and native compilation are one-time setup costs; actual memory use, model selection and platform support require local validation. The upstream models may run on CPU or supported GPU. This is a bounded benchmark, not unrestricted theorem generation.
-
-To exercise the real backend, run:
-
-```sh
-MATH_DISCOVERY_COPILOT_PROJECT="$PWD/examples/math-discovery/lean-copilot" go test ./examples/math-discovery -run '^TestCopilotIntegration$' -count=1
-```
-
-## Bounded autonomous goal selection (optional)
-
-`-research-goals` tracks six coverage targets: equal and unequal constant, linear, and higher-degree integer polynomial comparisons. The next round targets an uncovered category; only a deterministically rechecked result from the current run satisfies a goal. Completion of all six targets seals the native DAG early (or stops the legacy search workflow). Candidate and round limits still apply. This is coverage of a public benchmark, not a test of mathematical novelty.
-
-`-jev` enables those goals and uses the local [JevAny](https://github.com/SimpleJev/JevAny) typed decision API at `http://127.0.0.1:8008/v1/systemone` to choose the next uncovered category and round width. The request uses choice questions and the loaded model alias. Choices outside the allowed set or selected probabilities below 0.5 trigger deterministic fallback. The model cannot expand the budget, mark a goal complete, or change a proof verdict. The report records each completed round's chosen goal, width, source and model preference probability, and any remaining goals. No external service is required for rule mode.
-
-```sh
-go run ./examples/math-discovery -adaptive -research-goals -offline -rounds 10 -max-candidates 16 -id coverage-001
-```
-
-For JevAny, follow its official deployment instructions in a separate environment. For example, from an upstream checkout use `python -m pip install -e '.[serve]'` and:
-
-```sh
-jevany serve --checkpoint SimpleJev/JevAny-Qwen3.5-4B-LoRA --device cpu --dtype bf16 --host 127.0.0.1 --port 8008
-```
-
-Once the service is ready:
-
-```sh
-go run ./examples/math-discovery -adaptive -jev -decision-model qwen2.5:0.5b -rounds 10 -max-candidates 32 -id jev-001
-```
-
-The 4B checkpoint requires about 8 GB of BF16 weights before runtime overhead; CPU deployment is optional and needs sufficient RAM (upstream suggests about 12 GB free). It does not fit a 6 GB GPU in the documented BF16 mode. Ollama remains the default inference backend; JevAny is a separate optional policy service, not trained specifically on this benchmark. The rule fixture demonstrates convergence, not autonomous mathematical discovery. No framework or general DAG changes are included.
-
-## Consolidated setup and execution
-
-Prerequisites: Go, CGO/C compiler, Python 3, and for online profiles Ollama and Docker Compose (Docker Desktop with WSL integration on Windows). The launcher starts an installed Ollama server when needed and sets OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 for new processes. Existing servers retain their own settings. The generator requests keep_alive=0. No privileged system packages or firewall changes are made; JevAny remains separately managed.
-
-| Profile | Components |
-| --- | --- |
-| offline | Go fixtures, SQLite, coverage check |
-| online (default) | Ollama generation/ranking/embedding, Qdrant |
-| lean | online + Lean/Mathlib |
-| copilot | online + LeanCopilot |
-| jev | online + separately started JevAny |
-
-Linux / WSL / macOS:
-
-```sh
-sh examples/math-discovery/scripts/run.sh online research-001
-# same profile and ID to retry or resume
-sh examples/math-discovery/scripts/run.sh online research-001 --resume
-```
-
-Windows PowerShell:
-
-```powershell
-powershell -File examples/math-discovery/scripts/run.ps1 -Mode online -Id research-001
-```
-
-The setup script checks dependencies, pulls required Ollama models, waits for Qdrant readiness, optionally prepares the selected Lean project and runs Go tests. The run script uses a durable SQLite file under `results/`, checks the JSON report independently, then moves it into its final filename. Use a new ID for each experiment. Keep the same profile when resuming. The script uses the coverage benchmark and a maximum of 32 issued children / 10 rounds, not an open-ended search. Native LeanCopilot prerequisites must already be installed; use WSL for easier Linux-native build support.
-
-The Python report checker uses only the standard library. It checks normalized keys, exact polynomial verdicts, coefficient mismatches, counts, branch lineage, goal coverage and proof source hashes. It does not replay Lean or certify novelty. `PriorKnown` and `NewToSnapshot` compare the run's unique verified examples against the retrieved snapshot (at most eight examples), not the entire database or mathematical literature. `ProofCounts` counts reported checker outcomes. Zero missing goals means benchmark coverage, not scientific discovery.
-
-### Automatic startup and WSL
-
-The shell and PowerShell wrappers share the same Python launcher. Run automatically checks dependencies, starts Ollama on loopback if no service is reachable, downloads only missing models, starts Qdrant if needed, and prepares the selected proof backend. Setup remains available as a separate preparation-and-test command. Lean profiles install user-local Elan when absent (official installer on Linux/WSL/macOS or winget on Windows); pinned Lean/Mathlib dependencies are then prepared with Lake. LeanCopilot still requires native build prerequisites, and JevAny must already be running. The launcher does not install Go, Python, Docker, Ollama or OS-level compiler packages.
-
-In WSL, the launcher prefers `ollama.exe` over a Linux Ollama CLI. It checks localhost and the Windows host gateway, and forwards the chosen OLLAMA_HOST to Windows commands via WSLENV. It verifies the model list against the exact HTTP server that Go will use. If Windows Ollama is bound only to localhost under WSL NAT, use [mirrored networking](https://learn.microsoft.com/windows/wsl/networking) or configure a restricted listener manually. The script does not change Windows networking or expose Ollama to the LAN automatically.
-
-Optional explicit service base URLs (also used by direct Go commands):
-
-```sh
-export MATH_DISCOVERY_OLLAMA_URL=http://127.0.0.1:11434
-export MATH_DISCOVERY_QDRANT_URL=http://127.0.0.1:6333
-export MATH_DISCOVERY_JEV_URL=http://127.0.0.1:8008
-```
-
-Explicit endpoints take priority and must be reachable; the launcher will not start a competing local service for an explicit endpoint. Keep endpoint configuration consistent on resume. All defaults remain localhost. Ollama logs for automatically started processes are in `results/ollama.log`. A running service is retained after the experiment for future runs.
-
-## Native dynamic DAG (default adaptive backend)
-
-This example now targets the DAG-capable main branch. Each graph starts with one planning node. A durable planning checkpoint appends only selected candidate verification nodes and a join node in one atomic batch. The join depends on the plan, all selected candidate results and (after the first round) the previous join's evidence state. The next planning node depends on the completed join. On convergence or budget exhaustion the final node seals the graph.
-
-The framework controls dependency admission, persistence, retries and result hydration. Application code only builds the next bounded batch, reconciles an ambiguous Append response by stable node IDs and evaluates mathematical coverage. The completed report includes GraphNodes (actual hydrated dependency IDs and terminal status) alongside the original ResearchNodes evidence projection. The node budget is at most max-candidates + 2 * rounds. Online execution retains one worker for small GPUs; the offline no-proof profile can use two.
-
-```sh
-sh examples/math-discovery/scripts/run.sh offline dag-001
-sh examples/math-discovery/scripts/run.sh online dag-002
-sh examples/math-discovery/scripts/run.sh online dag-002 --resume
-```
-
-DAG run identity differs from the previous adaptive Search identity. Use fresh IDs for new experiments. To resume a pre-DAG run, call the original Go command with the original parameters and add `-legacy-search` (or `-resume` as appropriate). A failed graph node blocks dependent nodes; the CLI reports graph failure instead of claiming convergence. The caller's deadline limits observation; it does not promise cancellation of external inference. The present graph expands through evidence joins, not arbitrary multi-directional mathematical hypothesis merging. No framework-core changes are made by this example.
-
-## Single-model deployment (default)
-
-The shared default is defined in `models.json`: `openbmb/minicpm5-2b`.
-The online launcher downloads only this one model if absent. It reuses that
-same model for deep generation (thinking enabled) and candidate ranking
-(thinking disabled); these are two modes of one general-purpose model,
-not a dedicated one-pass System One network. A short keep-alive between
-generation and ranking reduces model reloads; ranking requests release it.
-For MiniCPM5-2B both modes use an 8192-token context, with up to 4096 generated tokens for deep reasoning and 256 for ranking. The [official Ollama model](https://ollama.com/openbmb/minicpm5-2b) defaults to Q4_K_M (1.6 GB) and supports the think switch. The actual memory use must be verified
-locally.
-
-```sh
-sh examples/math-discovery/scripts/run.sh online minicpm-001
-```
-
-If nomic-embed-text is already installed, the launcher reuses it and
-starts Qdrant. If it is absent, the launcher skips vector memory and
-Qdrant without pulling another model. SQLite durable checkpoints and
-within-run evidence feedback remain available. Set
-`MATH_DISCOVERY_SHARED_MEMORY=off` to disable vector memory explicitly,
-or `required` to require the existing embedding model (fails without
-downloading it). Keep the same memory setting and model on resume.
-The default online profile does not download a separate small ranking
-model or dedicated System One model. Explicit copilot and jev profiles
-still require their own optional dependencies; use online for the
-one-download constraint. No comparison run is started automatically.
-
-To override the single model, set `MATH_DISCOVERY_MODEL` before launch
-or edit models.json. Earlier examples showing explicit old model names
-are optional compatibility examples, not setup requirements.
+Real Ollama/Lean acceptance, optional vector/Copilot service verification, relevance ranking parity and original scenario parity are still outstanding at replacement. Replacement is explicitly approved before those gates; do not describe it as validated feature parity. The acceptance command requires a new output directory and may use --prepare for the primary model and Mathlib only.

@@ -1,149 +1,117 @@
-"""Independently validate the public polynomial benchmark report.
-
-Uses only Python's standard library. Does not replay Lean proofs and does not
-certify novelty, model quality, or the correctness of the orchestration engine.
-"""
+"""Validate math discovery report integrity and exact evidence; never replay/certify Lean."""
 import hashlib
 import json
 import sys
-from collections import Counter
+from pathlib import Path
 
-GOALS = {
-    prefix + "-" + suffix
-    for prefix in ("constant", "linear", "higher")
-    for suffix in ("identity", "counterexample")
-}
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
+from math_report_checks import require, polynomial, check_arithmetic_counterexample, check_formalization
 
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
+GOALS = {p + "-" + s for p in ("constant", "linear", "higher") for s in ("identity", "counterexample")}
 
 
-def polynomial(values):
-    require(isinstance(values, list) and 1 <= len(values) <= 9,
-            "invalid coefficient array")
-    require(all(type(v) is int and abs(v) <= 1000 for v in values),
-            "invalid coefficient")
-    values = list(values)
-    while len(values) > 1 and values[-1] == 0:
-        values.pop()
-    return values
+def proof(receipt, offline):
+    source = receipt["Source"]
+    require(hashlib.sha256(source.encode()).hexdigest() == receipt["SourceSHA256"], "source hash mismatch")
+    require(not offline or (receipt["Status"] != "proved" and receipt.get("FormalStatus") != "proved"), "offline proof claim")
+    search = receipt.get("Search")
+    if search:
+        require(not offline and search["Status"] in ("proved", "unproved"), "invalid Copilot status")
+        require(hashlib.sha256(search["Source"].encode()).hexdigest() == search["SourceSHA256"], "Copilot source hash mismatch")
+        require(search["Source"].startswith("import LeanCopilot\n") and "  search_proof\n#print axioms research_goal" in search["Source"], "invalid Copilot source")
+        if search["Status"] == "proved":
+            require(receipt.get("FormalStatus") == "proved" and source == search["Source"], "missing Copilot proof")
+        else:
+            require(source != search["Source"], "missing independent fallback")
+            require(search["Source"].split(" := by\n", 1)[0] == "import LeanCopilot\n" + source.split(" := by\n", 1)[0], "Copilot changed target")
+    if receipt["Status"] == "proved" or receipt.get("FormalStatus") == "proved":
+        require("#print axioms research_goal" in source, "missing proof target receipt")
 
 
-def checked(entry):
-    c = entry["Candidate"]
-    a, b = polynomial(c["Left"]), polynomial(c["Right"])
-    equal = a == b
-    require(equal == (entry["Status"] == "accepted"), "verdict disagreement")
-    key = "=".join(sorted(json.dumps(v, separators=(",", ":")) for v in (a, b)))
-    require(entry["Key"] == key, "candidate key disagreement")
+def check_polynomial(candidate, receipt):
+    a, b = (polynomial(candidate[k]) for k in ("Left", "Right"))
+    r = receipt["Polynomial"]
+    equal, degree = a == b, max(len(a), len(b)) - 1
+    goal = ("constant" if degree == 0 else "linear" if degree == 1 else "higher") + ("-identity" if equal else "-counterexample")
+    require(r["Equal"] == equal and r["Degree"] == degree and r["Goal"] == goal and receipt["Status"] == ("equal" if equal else "unequal"), "wrong polynomial result")
     if not equal:
-        for i in range(max(len(a), len(b))):
-            x = a[i] if i < len(a) else 0
-            y = b[i] if i < len(b) else 0
-            if x != y:
-                require(entry["Mismatch"] == {"Degree": i, "Left": x, "Right": y},
-                        "incorrect coefficient mismatch")
-                break
-    degree = max(len(a), len(b)) - 1
-    prefix = "constant" if degree == 0 else "linear" if degree == 1 else "higher"
-    return key, prefix + ("-identity" if equal else "-counterexample")
+        i = next(i for i in range(degree + 1) if (a[i] if i < len(a) else 0) != (b[i] if i < len(b) else 0))
+        x = r["X"]
+        require(type(x) is int and 0 <= x <= 8 and r["MismatchDegree"] == i, "bad polynomial witness")
+        left, right = (sum(v * x**i for i, v in enumerate(side)) for side in (a, b))
+        require(left != right and (left, right) == (r["Left"], r["Right"]), "wrong polynomial witness values")
+    else:
+        require(r["MismatchDegree"] == -1, "equal polynomial has mismatch")
+    return goal
 
 
 def check(report):
-    evidence = report.get("Evidence") or []
-    seen, covered = set(), set()
-    counts = Counter()
-    rounds = {}
-    for entry in evidence:
-        status = entry["Status"]
-        require(status in ("accepted", "rejected", "duplicate", "invalid"),
-                "unknown evidence status")
-        n = entry["Round"]
-        require(type(n) is int and 1 <= n <= report["Rounds"], "invalid evidence round")
-        counts[status] += 1
-        rounds.setdefault(n, Counter())[status] += 1
-        if status in ("accepted", "rejected"):
-            key, goal = checked(entry)
-            require(key not in seen, "repeated verified key")
-            seen.add(key)
-            covered.add(goal)
-        elif status == "duplicate":
-            require(entry["Key"] in seen, "duplicate without earlier evidence")
-    history = report.get("History") or []
-    require(len(history) == report["Rounds"], "round count mismatch")
-    for name in ("Accepted", "Rejected", "Duplicates", "Invalid"):
-        status = "duplicate" if name == "Duplicates" else name.lower()
-        require(counts[status] == report["Total"][name], "total mismatch: " + name)
-        for i, row in enumerate(history, 1):
-            require(row[name] == rounds.get(i, {}).get(status, 0),
-                    "history mismatch: " + name)
-    require(len(seen) == report["UniqueCandidates"], "unique count mismatch")
-    nodes = report.get("ResearchNodes") or []
-    prior_nodes = {}
-    proof_counts = Counter()
-    for node in nodes:
-        node_id, parent = node["ID"], node["Parent"]
-        require(node_id not in prior_nodes, "duplicate branch ID")
-        if parent:
-            require(parent in prior_nodes and prior_nodes[parent] < node["Round"],
-                    "invalid branch lineage")
-        prior_nodes[node_id] = node["Round"]
-        proof = node.get("Proof")
-        if proof:
-            require(proof["Status"] in ("proved", "refuted", "error"), "invalid proof status")
-            proof_counts[proof["Status"]] += 1
-            if proof["Source"]:
-                digest = hashlib.sha256(proof["Source"].encode()).hexdigest()
-                require(digest == proof["SourceSHA256"], "proof source hash mismatch")
-            if proof["Status"] != "error":
-                require(proof["Status"] == ("proved" if node["Status"] == "accepted" else "refuted")
-                        and node["Status"] in ("accepted", "rejected"), "proof verdict disagreement")
-    require(len(nodes) <= report.get("Issued", 0), "more completed branches than issued")
-    if "ProofCounts" in report:
-        require(dict(proof_counts) == report["ProofCounts"], "proof count mismatch")
-    plans = report.get("ResearchPlans") or []
-    if plans:
-        require(len(plans) == report["Rounds"], "missing completed-round plans")
-        require(all(p["Goal"] in GOALS and 1 <= p["Width"] <= 8 for p in plans),
-                "invalid plan")
-        require(set(report.get("MissingGoals") or []) == GOALS - covered, "coverage mismatch")
-        if report["SearchStatus"] == "converged":
-            require(covered == GOALS, "false convergence")
-    graph = report.get("GraphNodes") or []
-    if graph:
-        graph_ids = set()
-        expected = {}
-        for i in range(1, report["Rounds"] + 1):
-            plan_id, join_id = f"r{i:02d}-plan", f"r{i:02d}-join"
-            previous = [f"r{i-1:02d}-join"] if i > 1 else []
-            expected[plan_id] = previous
-            branches = [n["ID"] for n in nodes if n["Round"] == i]
-            for branch_id in branches:
-                expected[branch_id] = [plan_id]
-            expected[join_id] = [plan_id] + previous + branches
-        if report["SearchStatus"] == "no_candidates":
-            i = report["Rounds"] + 1
-            expected[f"r{i:02d}-plan"] = [f"r{i-1:02d}-join"] if i > 1 else []
-        require(len(graph) == len(expected), "DAG node count mismatch")
-        require(len(nodes) == report["Issued"], "DAG candidate count mismatch")
-        for n in graph:
-            node_id = n["ID"]
-            deps = n.get("DependsOn") or []
-            require(node_id not in graph_ids and node_id in expected, "unexpected DAG node")
-            require(n["Status"] == "succeeded", "unsuccessful DAG node in completed report")
-            require(deps == expected[node_id], "DAG dependency mismatch")
-            require(all(p in graph_ids for p in deps), "DAG parent not declared earlier")
-            graph_ids.add(node_id)
-    prior = {checked(e)[0] for e in report.get("SharedEvidence") or []}
-    if "PriorKnown" in report:
-        require(report["PriorKnown"] == len(prior & seen), "known count mismatch")
-        require(report["NewToSnapshot"] == len(seen - prior), "snapshot count mismatch")
-    return {"checked": len(seen), "rounds": report["Rounds"],
-            "issued": report.get("Issued", 0), "dag_nodes": len(graph), "coverage_categories": len(covered),
-            "proof_receipts": dict(proof_counts), "known_in_snapshot": len(prior & seen),
-            "new_to_snapshot": len(seen - prior), "search_status": report.get("SearchStatus", "")}
+    kind = report["Kind"]
+    if kind == "formalization-draft":
+        return check_formalization(report)
+    require(report["Novelty"] == "not-assessed", "unsupported novelty claim")
+    graph, deps = report["Graph"], report["Dependencies"]
+    nodes = graph["Nodes"]
+    ids = {n["ID"] for n in nodes}
+    require(graph["Sealed"] and graph["Terminal"] == len(nodes) == len(ids) and set(deps) == ids, "incomplete graph")
+    require(all(n["Status"] == "succeeded" for n in nodes), "unsuccessful graph node")
+    # Acyclic dependency closure, independent of reporting order.
+    visited = set()
+    while len(visited) < len(ids):
+        ready = {i for i in ids - visited if set(deps[i] or []) <= visited}
+        require(ready, "invalid/cyclic dependencies")
+        visited |= ready
+    if kind == "topic-research":
+        require(report["ProofStatus"] == "unverified" and set(report["Values"]) == ids, "invalid exploration report")
+        for v in report["Values"].values():
+            require(0 < len(v["Text"]) <= 1500 and len(v["Checks"] or []) <= 4, "invalid exploration output")
+            for r in v["Checks"] or []:
+                e = r["Input"]
+                require(all(type(e[k]) is int and 1 <= e[k] <= 10000 for k in ("X", "Y", "Z")) and type(e["N"]) is int and 1 <= e["N"] <= 32, "experiment bounds")
+                require(r["Equal"] == (e["X"]**e["N"] + e["Y"]**e["N"] == e["Z"]**e["N"]), "incorrect experiment")
+        return {"kind": kind, "nodes": len(ids)}
+    state, offline = report["State"], report["Offline"]
+    stats = state["Pruning"]
+    fields = ("DuplicatePaths", "EligibleParents", "RepeatedDisplays", "StagnantDisplays", "DeferredParents", "DeferredOptions", "ExhaustedParents", "CycleDisplays", "SelectedParents", "BeamWidthPeak", "OfferedOptions", "SelectedOptions", "PlanningCalls")
+    require(all(type(stats[k]) is int and stats[k] >= 0 for k in fields), "invalid pruning counters")
+    require(stats["EligibleParents"] == stats["ExhaustedParents"] + stats["SelectedParents"] + stats["DeferredParents"], "invalid frontier accounting")
+    require(stats["SelectedOptions"] <= stats["OfferedOptions"] and stats["BeamWidthPeak"] <= 6, "invalid search bounds")
+    shared = state.get("SharedEvidence") or []
+    require(len(shared) <= 8 and (not shared or (kind == "polynomial-benchmark" and not offline)), "invalid shared memory")
+    keys = set()
+    for e in shared:
+        a, b = (polynomial(e["Polynomial"][k]) for k in ("Left", "Right"))
+        key = "=".join(sorted(json.dumps(list(side), separators=(",", ":")) for side in (a, b)))
+        require(e["Key"] == key and e["Equal"] == (a == b) and key not in keys, "invalid remembered comparison")
+        keys.add(key)
+    covered, receipts = set(), set()
+    for f in state["Findings"] or []:
+        c, r = f["Candidate"], f["Receipt"]
+        proof(r, offline)
+        require(r["NodeID"] in ids and r["NodeID"] not in receipts, "invalid receipt node")
+        receipts.add(r["NodeID"])
+        if c.get("Parent"):
+            require(c["Parent"] in (deps[r["NodeID"]] or []), "missing continuation edge")
+        if c.get("Polynomial"):
+            covered.add(check_polynomial(c["Polynomial"], r))
+        if r.get("Counterexample"):
+            require(r["Status"] == "refuted" and c.get("Equality"), "unexpected witness")
+            check_arithmetic_counterexample(c["Equality"], r["Counterexample"])
+        if r.get("Auxiliary"):
+            aux = r["Auxiliary"]
+            proof(aux, offline)
+            require(aux["NodeID"] in (deps[r["NodeID"]] or []), "missing auxiliary edge")
+            if aux.get("Counterexample"):
+                check_arithmetic_counterexample(c["Auxiliary"], aux["Counterexample"])
+            require(r["Status"] != "proved" or aux["Status"] == "proved", "unverified auxiliary proof")
+    if state.get("Composition"):
+        proof(state["Composition"], offline)
+        require(state["Composition"]["NodeID"] == "compose" and "compose" in ids, "missing composition node")
+    if report.get("Benchmark") == "coverage":
+        require(set(report["MissingCoverage"] or []) == GOALS - covered, "incorrect coverage")
+        require((state["Status"] == "converged") == (covered == GOALS), "false coverage convergence")
+    require((report["ProofStatus"] == "proved") == (kind == "theorem-research" and state["Status"] == "proved" and not offline), "invalid proof summary")
+    return {"kind": kind, "nodes": len(ids), "covered": sorted(covered), "status": state["Status"]}
 
 
 if __name__ == "__main__":

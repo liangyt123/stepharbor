@@ -89,3 +89,21 @@ Check success and error propagation, permanent errors, duplicate callbacks, reso
 ## 7. Optional resource and worker policy plugins
 
 `plugins/admission` composes existing scheduler lanes and operation.NetworkPolicy, with caller-classified overload cooldown. Share one controller across operations; callers still own error classification and retry policy. It is process-local, not a distributed limiter. `plugins/tuning.ByRole` selects existing worker performance profiles through Config.ConfigureWorker; Auto retains the existing adaptive persistence controller. Neither plugin creates a worker, replaces storage, or retries calls. See the plugin READMEs for configuration and limitations.
+
+## Optional search policies
+
+`plugins/search` supplies typed adaptive beam selection and fair round-robin candidate allocation. It builds on `src/rank`; the application retains scoring, deduplication, domain validity and durable orchestration. See [search policies](../plugins/search/README.md).
+
+`plugins/lean` provides an optional local, versioned Lean diagnostic session. The application owns source trust and proof certification. See [Lean adapter](../plugins/lean/README.md).
+
+`plugins/llm/ollama.GenerateJSON[T]` adapts local model generation to strictly decoded typed JSON using `src/httpkit`. Prompts, model options and domain validation remain in the application. See [Ollama adapter](../plugins/llm/ollama/README.md).
+
+`plugins/lean.Project.Check` also exposes standalone trusted-source verification with bounded process output; application-specific theorem and axiom checks stay outside the plugin.
+
+`plugins/knowledge` provides a scoped typed SQLite catalog, bounded priority lookup. Domain validation and relevance remain caller-owned. See [knowledge catalog](../plugins/knowledge/README.md).
+
+`plugins/search.NewHistory` supplies reusable typed history observations (visits, predecessor, repeated fingerprint, stagnation, ancestor recurrence) without owning persistence or interpreting domain equivalence.
+
+`plugins/search.AppendOnce` and `AwaitTerminal` consolidate node-owned DAG expansion reconciliation and terminal observation, using the existing graph handle. Stable checkpointed IDs are required; external producers must not use automatic sealing.
+
+`plugins/search.RunGraph` and `RunExpandingGraph` consolidate single-run DAG application assembly and resume for sealed and node-owned expanding graphs, reusing `stepharbor.Open`, `BindDAG` and the existing graph handle.

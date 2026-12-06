@@ -1,348 +1,177 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
-	"os/signal"
 	"strings"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/workflow"
+	"stepharbor/plugins/lean"
 )
 
-// Candidate represents two integer polynomials, coefficients in ascending degree.
-type Candidate struct {
-	Left  []int64
-	Right []int64
+func main() {
+	if err := cli(); err != nil {
+		log.Fatal(err)
+	}
 }
-type State struct {
-	Candidates      []Candidate
-	Accepted        int
-	Rejected        int
-	Duplicates      int
-	Invalid         int
-	Round           int
-	Seen            map[string]bool
-	History         []RoundResult
-	Evidence        []EvidenceRecord
-	Decisions       []Decision
-	DecisionHistory [][]Decision
-	DecisionSources []string
-	ResearchNodes   []ResearchNode
-	ResearchParent  string
-	SearchStatus    string
-	Issued          int
-
-	SharedEvidence []EvidenceRecord
-	ResearchPlans  []ResearchPlan
-	ActiveGoal     string
-	GraphNodes     []DAGNodeReport
-}
-type RoundResult struct {
-	Accepted, Rejected, Duplicates, Invalid int
-}
-
-func verify(c Candidate) (bool, bool) {
-	if len(c.Left) == 0 || len(c.Right) == 0 || len(c.Left) > 9 || len(c.Right) > 9 {
-		return false, false
-	}
-	for _, side := range [][]int64{c.Left, c.Right} {
-		for _, v := range side {
-			if v < -1000 || v > 1000 {
-				return false, false
-			}
-		}
-	}
-	for i := 0; i < 9; i++ {
-		var a, b int64
-		if i < len(c.Left) {
-			a = c.Left[i]
-		}
-		if i < len(c.Right) {
-			b = c.Right[i]
-		}
-		if a != b {
-			return false, true
-		}
-	}
-	return true, true
-}
-
-// candidateKey normalizes trailing zero coefficients and symmetric equality.
-func candidateKey(c Candidate) string {
-	normalize := func(a []int64) string {
-		for len(a) > 1 && a[len(a)-1] == 0 {
-			a = a[:len(a)-1]
-		}
-		raw, _ := json.Marshal(a)
-		return string(raw)
-	}
-	a, b := normalize(c.Left), normalize(c.Right)
-	if a > b {
-		a, b = b, a
-	}
-	return a + "=" + b
-}
-
-func evaluate(_ context.Context, s State) (State, error) {
-	seen := s.Seen
-	if seen == nil {
-		seen = map[string]bool{}
-	}
-	s.Accepted, s.Rejected, s.Duplicates, s.Invalid = 0, 0, 0, 0
-	for _, i := range evaluationOrder(s) {
-		c := s.Candidates[i]
-		equal, valid := verify(c)
-		if !valid {
-			s.Invalid++
-			s.Evidence = append(s.Evidence, EvidenceRecord{Round: s.Round + 1, Status: "invalid"})
-			continue
-		}
-		key := candidateKey(c)
-		if seen[key] {
-			s.Duplicates++
-			s.Evidence = append(s.Evidence, EvidenceRecord{Round: s.Round + 1, Key: key, Status: "duplicate"})
-			continue
-		}
-		seen[key] = true
-		if equal {
-			s.Accepted++
-		} else {
-			s.Rejected++
-		}
-		s.Evidence = append(s.Evidence, recordEvidence(s.Round+1, key, c, equal))
-	}
-	s.Seen = seen
-	s.Round++
-	s.History = append(s.History, RoundResult{s.Accepted, s.Rejected, s.Duplicates, s.Invalid})
-	return s, nil
-}
-
-func generate(ctx context.Context, model string, previous State, feedback bool) (State, error) {
-	request := map[string]any{"model": model, "stream": false, "format": "json", "keep_alive": 0, "options": map[string]any{"num_ctx": 2048, "num_predict": 1024}, "prompt": "Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
-	requestTimeout := 90 * time.Second
-	applyThinkingOptions(request, model, true)
-	if isQwen35(model) || isMiniCPM5(model) {
-		request["keep_alive"] = "2m"
-		requestTimeout = 180 * time.Second
-	}
-	if isMiniCPM5(model) {
-		requestTimeout = 300 * time.Second
-	}
-	if previous.ActiveGoal != "" {
-		request["prompt"] = request["prompt"].(string) + "\nResearch target: " + goalDescription(previous.ActiveGoal) + ". Generate comparisons that exercise this target. Do not assert a proof or novelty."
-	}
-	if feedback {
-		request["prompt"] = request["prompt"].(string) + referenceContext(previous) + branchFeedback(previous) + sharedFeedback(previous.SharedEvidence)
-	}
-	if feedback && len(previous.History) > 0 {
-		last := previous.History[len(previous.History)-1]
-		request["prompt"] = request["prompt"].(string) + fmt.Sprintf(" Previous round: accepted=%d rejected=%d duplicate=%d invalid=%d. Vary coefficients and avoid malformed arrays.", last.Accepted, last.Rejected, last.Duplicates, last.Invalid)
-	}
-	raw, err := json.Marshal(request)
-	if err != nil {
-		return State{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ollamaURL()+"/api/generate", bytes.NewReader(raw))
-	if err != nil {
-		return State{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
-	if err != nil {
-		return State{}, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return State{}, fmt.Errorf("ollama status %d", res.StatusCode)
-	}
-	var response struct{ Response string }
-	if err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&response); err != nil {
-		return State{}, err
-	}
-	var payload struct{ Candidates []Candidate }
-	d := json.NewDecoder(strings.NewReader(response.Response))
-	d.DisallowUnknownFields()
-	if err = d.Decode(&payload); err != nil {
-		return State{}, err
-	}
-	if err = d.Decode(new(any)); err != io.EOF {
-		return State{}, fmt.Errorf("unexpected trailing JSON")
-	}
-	if len(payload.Candidates) == 0 || len(payload.Candidates) > 8 {
-		return State{}, fmt.Errorf("candidate count must be 1–8")
-	}
-	previous.Candidates = payload.Candidates
-	return previous, nil
-}
-
-func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan[State, State], error) {
-	return buildPlanWithDecision(rounds, model, offline, feedback, "")
-}
-
-func buildPlanWithDecision(rounds int, model string, offline, feedback bool, decisionModel string) (*workflow.Plan[State, State], error) {
-	if rounds < 1 || rounds > 32 {
-		return nil, fmt.Errorf("rounds must be 1–32")
-	}
-	stages := make([]workflow.Stage[State], 0, 3*rounds)
-	for i := 0; i < rounds; i++ {
-		stages = append(stages,
-			workflow.Transform(fmt.Sprintf("generate-%02d", i), func(ctx context.Context, s State) (State, error) {
-				if offline {
-					n := int64(s.Round + 1)
-					s.Candidates = []Candidate{{[]int64{1, 2}, []int64{1, 2, 0}}, {[]int64{n}, []int64{n + 1}}}
-					return s, nil
-				}
-				return generate(ctx, model, s, feedback)
-			}),
-			workflow.Transform(fmt.Sprintf("decide-%02d", i), func(ctx context.Context, s State) (State, error) {
-				return decideWithModel(ctx, s, decisionModel, offline, ollamaURL()+"/api/generate")
-			}),
-			workflow.Transform(fmt.Sprintf("verify-%02d", i), evaluate),
-		)
-	}
-	version := fmt.Sprintf("8-%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%t/%t/%q/%q", rounds, offline, feedback, model, decisionModel))))
-	return workflow.Flow("math-discovery", version, func(s State) State { return s }, stages...)
-}
-
-func run() error {
-	model := flag.String("model", configuredModel(), "local Ollama model")
-	decisionModel := flag.String("decision-model", "", "candidate-ranking model; omitted reuses model, explicit empty uses rules")
-	db := flag.String("db", "math-discovery.db", "SQLite checkpoint database")
-	id := flag.String("id", "math-demo-002", "durable workflow ID; use a new ID for a new run")
-	offline := flag.Bool("offline", false, "use deterministic fixture without Ollama")
-	feedback := flag.Bool("feedback", true, "include previous round counts in model prompt")
-	rounds := flag.Int("rounds", 3, "number of research rounds (1–32)")
-	timeout := flag.Duration("timeout", 10*time.Minute, "wall-clock deadline")
-	resume := flag.Bool("resume", false, "await an existing run with identical configuration")
-	adaptive := flag.Bool("adaptive", false, "run bounded durable DAG research")
-	legacySearch := flag.Bool("legacy-search", false, "use previous BindSearch implementation for old run IDs")
-	shared := flag.Bool("shared-memory", false, "retrieve and publish verified examples using local Qdrant and Ollama")
-	leanProject := flag.String("lean-project", "", "optional prepared Lean/Mathlib project for adaptive formal verification")
-	leanSearch := flag.Bool("lean-search", false, "try LeanCopilot/ReProver proof search before deterministic proof")
-	maxCandidates := flag.Int("max-candidates", 32, "adaptive search evaluation budget (1–256)")
-	goals := flag.Bool("research-goals", false, "enable bounded polynomial coverage goals and early convergence")
-	jev := flag.Bool("jev", false, "use local JevAny typed decisions for adaptive research goals")
+func cli() error {
+	var c Config
+	flag.StringVar(&c.DB, "db", "math-discovery-v5.db", "SQLite database")
+	flag.StringVar(&c.ID, "id", "math-001", "run ID")
+	flag.StringVar(&c.Model, "model", "openbmb/minicpm5-2b", "installed local model")
+	flag.StringVar(&c.Endpoint, "endpoint", "http://127.0.0.1:11434/api/generate", "local Ollama generate endpoint")
+	flag.StringVar(&c.Topic, "topic", "", "public arithmetic discovery topic")
+	flag.StringVar(&c.Benchmark, "benchmark", "", "fixed or coverage polynomial benchmark")
+	flag.BoolVar(&c.Rank, "rank", false, "rank candidates using the same installed model")
+	flag.StringVar(&c.JevURL, "jev-url", "", "optional local JevAny base URL for coverage decisions")
+	flag.StringVar(&c.VectorURL, "vector-url", "", "optional prepared Qdrant URL; existing nomic-embed-text required")
+	flag.BoolVar(&c.Copilot, "lean-copilot", false, "optional prepared LeanCopilot proof search")
+	flag.BoolVar(&c.PolynomialLean, "polynomial-lean", false, "optionally certify exact polynomial comparisons with Lean")
+	exploreTopic := flag.String("explore-topic", "", "exploratory research; no proof claims")
+	flag.IntVar(&c.Rounds, "rounds", 3, "rounds")
+	flag.IntVar(&c.Budget, "budget", 9, "candidate budget")
+	flag.BoolVar(&c.Offline, "offline", false, "fixture; never certifies proof")
+	flag.BoolVar(&c.Session, "lean-session", false, "optional Lean diagnostic session")
+	draft := flag.String("formalize-topic", "", "draft a proposition for human review only")
+	flag.BoolVar(&c.Resume, "resume", false, "resume existing run")
+	file := flag.String("theorem-file", "", "human-reviewed single Lean proposition")
+	projectPath := flag.String("lean-project", "examples/math-discovery/lean", "prepared Mathlib project")
+	timeout := flag.Duration("timeout", 60*time.Minute, "run deadline")
 	flag.Parse()
-	decisionExplicit := false
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "decision-model" {
-			decisionExplicit = true
-		}
-	})
-	if !decisionExplicit {
-		*decisionModel = *model
-	}
-	if *timeout <= 0 {
-		return fmt.Errorf("timeout must be positive")
-	}
-	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	ctx, cancel := context.WithTimeout(parent, *timeout)
-	defer cancel()
-	if *shared && (!*adaptive || *offline || !*feedback) {
-		return fmt.Errorf("shared-memory requires online adaptive mode with feedback")
-	}
-	if *leanSearch && *leanProject == "" {
-		return fmt.Errorf("lean-search requires a prepared LeanCopilot project via lean-project")
-	}
-	if *legacySearch && !*adaptive {
-		return fmt.Errorf("legacy-search requires adaptive mode")
-	}
-	if (*goals || *jev) && !*adaptive {
-		return fmt.Errorf("research-goals and jev require adaptive mode")
-	}
-	if *jev && *offline {
-		return fmt.Errorf("jev requires online mode")
-	}
-	var prover *leanProver
-	if *leanProject != "" {
-		if !*adaptive {
-			return fmt.Errorf("lean-project requires adaptive mode")
-		}
-		var err error
-		prover, err = openLeanProver(*leanProject)
+	if *file != "" {
+		f, err := os.Open(*file)
 		if err != nil {
 			return err
 		}
-		if *leanSearch {
-			if err := prover.enableSearch(); err != nil {
+		defer f.Close()
+		raw, err := io.ReadAll(io.LimitReader(f, 4097))
+		if err != nil {
+			return err
+		}
+		if len(raw) > 4096 {
+			return fmt.Errorf("theorem too long")
+		}
+		c.Statement = strings.TrimSpace(string(raw))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	if *draft != "" || *exploreTopic != "" {
+		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session || c.Rank || c.JevURL != "" || c.VectorURL != "" || c.Copilot {
+			return fmt.Errorf("choose exactly one research mode")
+		}
+		if *exploreTopic != "" {
+			r, err := explore(ctx, c, *exploreTopic, func(ctx context.Context, prompt string) (explorationReply, error) {
+				return modelJSON[explorationReply](ctx, c, prompt)
+			})
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(r)
+		}
+
+		if c.Offline || c.Resume || c.Topic != "" || c.Statement != "" || *file != "" {
+			return fmt.Errorf("formalization is a separate online draft mode")
+		}
+		r, err := formalize(ctx, c, *draft)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(r)
+	}
+	if c.Copilot {
+		if c.Offline || c.Benchmark == "" {
+			return fmt.Errorf("LeanCopilot requires online benchmark")
+		}
+		c.PolynomialLean = true
+	}
+	if c.PolynomialLean && c.Benchmark == "" {
+		return fmt.Errorf("polynomial-lean requires benchmark mode")
+	}
+	var project *lean.Project
+	var session *lean.Session
+	identity := "offline"
+	if c.Benchmark != "" && !c.Offline {
+		identity = "exact-polynomial"
+	}
+	if !c.Offline && (c.Benchmark == "" || c.PolynomialLean) {
+		var err error
+		project, err = lean.OpenProject(*projectPath)
+		if err != nil {
+			return err
+		}
+		identity = project.Identity
+		if c.Copilot {
+			if err := validateCopilotProject(project); err != nil {
 				return err
 			}
 		}
-	}
-	if *adaptive {
-		memory := localResearchMemory()
-		var seed []EvidenceRecord
-		if *shared && !*resume {
-			var err error
-			seed, err = memory.retrieve(ctx)
-			if err != nil {
-				return fmt.Errorf("shared memory retrieval: %w", err)
+		if c.Session {
+			session = lean.OpenSession(ctx, project.Dir, project.Lake)
+			if session != nil {
+				defer session.Close()
 			}
 		}
-		execute := executeResearchDAG
-		if *legacySearch {
-			execute = executeAdaptiveConfigured
+	}
+	check := verify(project, c.Offline, session)
+	if c.Copilot {
+		check = func(ctx context.Context, candidate Candidate) (Receipt, error) {
+			if candidate.Polynomial == nil {
+				return Receipt{}, fmt.Errorf("Copilot requires polynomial candidate")
+			}
+			return verifyPolynomial(ctx, *candidate.Polynomial, project, false, true)
 		}
-		result, err := execute(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, goalPolicy{enabled: *goals || *jev, jev: *jev}, seed...)
-		if err != nil {
+	}
+	result, err := run(ctx, c, identity, ollamaProposer(c), check)
+	if err != nil {
+		return err
+	}
+	state, err := final(result)
+	if err != nil {
+		return err
+	}
+	if c.VectorURL != "" {
+		if _, err := vectorMemory(ctx, c, state.Findings, true); err != nil {
 			return err
 		}
-		report := summarize(result, *model, *offline, *feedback)
-		if *shared {
-			report.MemoryPublished, err = memory.publish(ctx, result.Evidence)
-			if err != nil {
-				return fmt.Errorf("research result retained; memory publication failed (retry with -resume): %w", err)
-			}
-		}
-		return json.NewEncoder(os.Stdout).Encode(report)
 	}
-	plan, err := buildPlanWithDecision(*rounds, *model, *offline, *feedback, *decisionModel)
-	if err != nil {
-		return err
-	}
-	result, err := execute(ctx, *db, plan, *id, *resume)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(summarize(result, *model, *offline, *feedback))
-}
-
-// execute uses the existing durable handle rather than resubmitting on resume.
-func execute(ctx context.Context, db string, plan *workflow.Plan[State, State], id string, resume bool) (State, error) {
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
-	if err != nil {
-		return State{}, err
-	}
-	defer app.Close()
-	handle, err := stepharbor.Bind(app, plan)
-	if err != nil {
-		return State{}, err
-	}
-	if err := app.Start(ctx); err != nil {
-		return State{}, err
-	}
-	if !resume {
-		if err := handle.Submit(ctx, id, State{}); err != nil {
-			return State{}, err
+	if !c.Offline && c.Benchmark == "" {
+		if err := saveHints(ctx, c.DB, identity, state); err != nil {
+			return err
 		}
 	}
-	return handle.Await(ctx, id)
-}
-
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
+	// Search termination and proof status are deliberately separate. A finite
+	// search exhausted without a proof is not a disproof or novelty claim.
+	proofStatus := "unverified"
+	if c.Statement != "" && state.Status == "proved" {
+		proofStatus = "proved"
 	}
+	kind := "theorem-research"
+	if c.Topic != "" {
+		kind = "autonomous-discovery"
+	} else if c.Benchmark != "" {
+		kind = "polynomial-benchmark"
+	}
+	dependencies := make(map[string][]string, len(result.Values))
+	for id, v := range result.Values {
+		dependencies[id] = v.Parents
+	}
+	var missing []string
+	if c.Benchmark == "coverage" {
+		missing = missingCoverage(&state)
+	}
+	return json.NewEncoder(os.Stdout).Encode(struct {
+		State                  State
+		Kind, Topic, Statement string
+		Dependencies           map[string][]string
+		Benchmark              string
+		MissingCoverage        []string
+		ProofStatus, Novelty   string
+		Offline                bool
+		Graph                  any
+	}{state, kind, c.Topic, c.Statement, dependencies, c.Benchmark, missing, proofStatus, "not-assessed", c.Offline, result.GraphSnapshot})
 }

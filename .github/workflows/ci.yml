@@ -57,23 +57,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s examples/math-discovery/scripts -p test_bootstrap.py
-          sh examples/math-discovery/scripts/run.sh offline ci-math-001
-          cp examples/math-discovery/results/ci-math-001.json /tmp/math-first.json
-          sh examples/math-discovery/scripts/run.sh offline ci-math-001 --resume
-          python3 - <<'PY'
-          import json
-          with open('/tmp/math-first.json') as f:
-              first = json.load(f)
-          with open('examples/math-discovery/results/ci-math-001.json') as f:
-              restored = json.load(f)
-          assert first == restored, 'resume changed completed report'
-          assert first['SearchStatus'] == 'converged'
-          assert first['Issued'] == 6 and first['Rounds'] == 6
-          assert not first['MissingGoals']
-          assert len(first['GraphNodes']) == 18
-          assert first['GraphNodes'][5]['DependsOn'] == ['r02-plan', 'r01-join', 'r02-b01']
-          PY
+          python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
+          d=$(mktemp -d)
+          printf '%s\n' '∀ x : ℤ, x + 0 = x' > "$d/theorem.txt"
+          for mode in coverage fixed explore discover proof; do
+            case "$mode" in
+              coverage|fixed) args=( -benchmark "$mode" -rounds 3 -budget 9 );;
+              explore) args=( -explore-topic 'integer powers' -rounds 2 );;
+              discover) args=( -topic 'integer identities' -rounds 2 );;
+              proof) args=( -theorem-file "$d/theorem.txt" -rounds 2 -budget 4 );;
+            esac
+            sh examples/math-discovery/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" > "$d/$mode.json"
+            python3 examples/math-discovery/tools/check_report.py "$d/$mode.json"
+            sh examples/math-discovery/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" -resume > "$d/$mode-resume.json"
+            python3 examples/math-discovery/tools/check_report.py "$d/$mode-resume.json"
+            cmp "$d/$mode.json" "$d/$mode-resume.json"
+          done
 
   cache-check:
     runs-on: ubuntu-latest

@@ -1,7 +1,70 @@
-# Development reference
+# Development reference — reuse before writing
 
-See the repository root README, GUIDE, ARCHITECTURE, docs/APPLICATION and src/dag/README. Inspect actual code and version instead of inventing API names.
+Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant package READMEs and tests for the actual version. The following are search locations, not mandatory dependencies.
+
+| Requirement | Reuse first | Domain supplies |
+|---|---|---|
+| Durable operation | BindTask / RunTask | typed handler |
+| Ordered workflow | src/workflow Flow, Transform, Do, Await; Bind / RunFlow | business steps |
+| Bounded parallel work | FanOut, src/batch | items and collector |
+| Recursive work | BindTree / RunTree, src/orchestration | decomposition, termination |
+| Iterative search | BindSearch / RunSearch, src/search.Strategy, Limits, Evaluation | Generate / Update / Stop |
+| Dynamic dependencies | BindDAG, src/dag, plugins/search (IterationPlan, RunGraph, RunExpandingGraph, RoundNodes) | business dependencies and verification |
+| Ranking/pruning | src/rank, src/similarity, plugins/search | scores, exact keys, relevance |
+| Retry, checkpoints, cancellation | root handles, src/queue, src/workflow, src/recovery | domain effects and idempotency |
+| Resource admission | src/scheduler, src/resource, src/operation, src/middleware, plugins/admission, plugins/tuning | resource and failure policy |
+| Cost limits | src/budget, existing search/DAG limits | costs and constraints |
+| HTTP and models | src/httpkit, plugins/llm/ollama.GenerateJSON | endpoint, prompts, schema, semantic validation |
+| Knowledge, retrieval, matching, cache | plugins/knowledge, retrieval (VectorStore, EmbedOllama for prepared vector services), matching, cache; src/rank, src/similarity | records, scopes, relevance, semantic revalidation |
+| External execution and evidence | plugins/executor, plugins/artifact | trusted operation and validation |
+| Lean | plugins/lean.OpenProject, Project.Check, OpenSession | trusted source, proof and axiom policy |
+| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, src/diagnostics, src/metrics, src/tracing | configuration and domain metrics |
+| Operator interface | src/service, plugins/mcp, cmd/stepharbor | registered typed capabilities |
+
+## Boundaries
+
+Application owns domain types and rules; plugins own optional reusable algorithms and integration adapters; core owns generic execution and consistency. Prefer existing callback shapes. Do not mirror state or add a wrapper for a single existing call. Use one worker/storage consistency domain. Preserve atomic domain writes where supported and independent external-effect idempotency.
+
+For a long-lived app: Open, bind, Start, submit/observe, Close. Use existing Run helpers for one-shot execution. Do not create another lifecycle owner.
+
+## DAG and search
 
 A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. BindDAG(app,name,version,limits,child) returns GraphHandle. Submit/Run seal the graph; Create/Append/Seal support bounded expansion. Snapshot observes metadata; Await observes terminal results without driving scheduling. Cancel fences admitted nodes. SQL-only SubmitSQL enlists domain writes in the graph admission transaction. Redis rejects SQL callbacks. SQL outbox, arbitrary edge changes and graph retention are not supported.
 
-Use examples/automated-testing, examples/deep-research and examples/scientific-discovery as starting points. The last combines Search with explicitly submitted DAG verification. Do not infer production performance from synthetic examples.
+For candidate subgraphs inspect plugins/search.IterationPlan before creating a new orchestration abstraction. It owns the generic iteration using src/search.Strategy. Candidate data belongs in the planning result; branch nodes read their inputs from authoritative parents. Domain-specific validation and final composition remain explicit. Use native DAG directly when a template is unsuitable. Deterministic expansion reconciliation assumes stable node identities and payloads. Automatic terminal sealing is only valid for node-owned expansion, not external producers. Runtime failure is different from a valid negative result. A display fingerprint is not proof of semantic equivalence.
+
+## Mandatory capability harvest after implementation
+
+Reinspect the implemented business flow against the current capability map.
+The pre-development inventory is not sufficient: real implementation may
+reveal new reusable policies, adapters and execution gaps.
+
+| Decision | Evidence required | Completion action |
+|---|---|---|
+| Reuse | Equivalent existing API | Replace local logic and remove duplicate path |
+| Extend | Existing contract with a demonstrated gap | Minimal extension, migrate caller, test |
+| Extract | Stable independent contract, duplication or concrete independent use case | Closest plugin or core invariant, actual caller adoption, delete local implementation, test and document |
+| Keep/defer | Domain-specific, unstable, no concrete reuse, or unacceptable complexity/correctness cost | Record reason and any unresolved blocker |
+
+For each opportunity, name the business code, existing closest capability,
+another concrete use case or duplication site, intended boundary, and final
+decision. Do not invent a second consumer just to justify a plugin. A concrete
+integration boundary can be useful with one current caller; a pass-through
+wrapper generally is not. Compare total production code, public APIs, state
+and concepts, not merely lines moved out of the application. Update this
+capability map or the relevant plugin documentation when a new reusable
+capability is introduced.
+
+Do not mark a feature complete merely because its tests pass: perform this
+review and complete justified extractions, or explicitly report unfinished
+harvest work.
+
+## Mandatory pre-commit review
+
+1. Identify all changed/new/renamed Go files, including tests and nested modules. Run gofmt -w on their final contents with the actual Go toolchain. Run gofmt -l and require zero output and a successful exit before committing. Format again after subsequent edits and verify staged bytes. Never rely on visual alignment or CI to format code.
+2. Run focused tests, go test ./... and relevant backend/race/restart/failure tests. Check the module's supported Go version. Do not claim an unavailable test passed.
+3. Complete the post-implementation capability harvest. Inspect actual diff for duplicate execution paths, state, public wrappers, compatibility branches and dependencies. Count production Go additions/deletions (excluding _test.go) at application and repository levels; count public API changes separately. Prefer deletion for convergence work.
+4. Check business invariants, boundedness, context cancellation, durable recovery and external effect idempotency. Measure performance rather than asserting speedups.
+5. If no real formatter is available, report that blocker before publishing new Go code. Do not fabricate a formatter result.
+
+Inspect working examples in quickstart, automated-testing, deep-research, scientific-discovery and math-discovery. Reuse the verified framework patterns, not incidental setup or domain-specific data. Synthetic tests are not production performance or scientific evidence.

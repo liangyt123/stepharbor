@@ -106,6 +106,7 @@ BindDAG 复用已有 Workflow、Worker 与结果存储。节点依赖全部成�
 | [帖子匹配](examples/postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [语音房](examples/voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |
 | [科学发现](examples/scientific-discovery/README.zh-CN.md) | 自适应 Search + 证据 DAG | `go run ./examples/scientific-discovery` |
+| [数学研究](examples/math-discovery/README.zh-CN.md) | 自定义题目 DAG + 有界算术验证 | `python3 examples/math-discovery/scripts/deploy.py explore math-001 --topic "费马大定理"` |
 | [新闻舆论](examples/market-intelligence/README.zh-CN.md) | 时点证据 | `go run ./examples/market-intelligence` |
 | [自动优化](examples/auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go run ./examples/auto-optimizer` |
 | [深度研究](examples/deep-research/README.zh-CN.md) | 共享证据 DAG；递归树场景 | `go run ./examples/deep-research` |
