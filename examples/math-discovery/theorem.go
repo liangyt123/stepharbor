@@ -164,10 +164,6 @@ type TheoremReport struct {
 	Pruning     ProofPruningStats
 }
 
-func chooseRecipes(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool, memory ...ProofMemoryEntry) ([]string, error) {
-	return chooseRecipesRanked(ctx, model, statement, previous, width, offline, nil, memory...)
-}
-
 func chooseRecipesRanked(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool, stats *ProofPruningStats, memory ...ProofMemoryEntry) ([]string, error) {
 	available, observations := rankedAvailableRecipes(previous, offline)
 	observations.PlanningCalls = 1

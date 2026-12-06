@@ -37,3 +37,40 @@ func recordEvidence(round int, key string, c Candidate, equal bool) EvidenceReco
 	}
 	return r
 }
+
+func beginRound(s *State) {
+	if s.Seen == nil {
+		s.Seen = map[string]bool{}
+	}
+	s.Accepted, s.Rejected, s.Duplicates, s.Invalid = 0, 0, 0, 0
+}
+
+// collectEvidence is shared by fixed and adaptive research. Both use the
+// same exact comparison, duplicate accounting and evidence record format.
+func collectEvidence(s *State, c Candidate, equal, valid bool) string {
+	r := EvidenceRecord{Round: s.Round + 1, Status: "invalid"}
+	if !valid {
+		s.Invalid++
+	} else {
+		r.Key = candidateKey(c)
+		if s.Seen[r.Key] {
+			r.Status = "duplicate"
+			s.Duplicates++
+		} else {
+			s.Seen[r.Key] = true
+			r = recordEvidence(r.Round, r.Key, c, equal)
+			if equal {
+				s.Accepted++
+			} else {
+				s.Rejected++
+			}
+		}
+	}
+	s.Evidence = append(s.Evidence, r)
+	return r.Status
+}
+
+func finishRound(s *State) {
+	s.Round++
+	s.History = append(s.History, RoundResult{s.Accepted, s.Rejected, s.Duplicates, s.Invalid})
+}

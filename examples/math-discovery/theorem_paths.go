@@ -84,11 +84,6 @@ func continuationParent(recipe string, previous []theoremAttempt) string {
 	return ""
 }
 
-func availableRecipes(previous []theoremAttempt, offline bool) []string {
-	out, _ := rankedAvailableRecipes(previous, offline)
-	return out
-}
-
 func rankedAvailableRecipes(previous []theoremAttempt, offline bool) ([]string, ProofPruningStats) {
 	var stats ProofPruningStats
 	seen := searchpolicy.Keys[string]{}

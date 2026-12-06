@@ -119,10 +119,7 @@ func branchChildWithProof(prover *leanProver) (*workflow.Plan[branch, comparison
 }
 
 func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch, comparison]) (State, error) {
-	if s.Seen == nil {
-		s.Seen = map[string]bool{}
-	}
-	s.Accepted, s.Rejected, s.Duplicates, s.Invalid = 0, 0, 0, 0
+	beginRound(&s)
 	s.Candidates = nil
 	s.Decisions = nil
 	acceptedParent, rejectedParent := "", ""
@@ -138,33 +135,15 @@ func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch
 			n.Status = "cancelled"
 		case row.Failed:
 			n.Status = "failed"
-		case !row.Value.Valid:
-			n.Status = "invalid"
-			s.Invalid++
-			s.Evidence = append(s.Evidence, EvidenceRecord{Round: n.Round, Status: n.Status})
 		default:
-			n.Proof = row.Value.Proof
-			key := candidateKey(n.Candidate)
-			if s.Seen[key] {
-				n.Status = "duplicate"
-				s.Duplicates++
-				s.Evidence = append(s.Evidence, EvidenceRecord{Round: n.Round, Key: key, Status: n.Status})
-				break
+			if row.Value.Valid {
+				n.Proof = row.Value.Proof
 			}
-			s.Seen[key] = true
-			record := recordEvidence(n.Round, key, n.Candidate, row.Value.Equal)
-			n.Status = record.Status
-			s.Evidence = append(s.Evidence, record)
-			if row.Value.Equal {
-				s.Accepted++
-				if acceptedParent == "" {
-					acceptedParent = n.ID
-				}
-			} else {
-				s.Rejected++
-				if rejectedParent == "" {
-					rejectedParent = n.ID
-				}
+			n.Status = collectEvidence(&s, n.Candidate, row.Value.Equal, row.Value.Valid)
+			if n.Status == "accepted" && acceptedParent == "" {
+				acceptedParent = n.ID
+			} else if n.Status == "rejected" && rejectedParent == "" {
+				rejectedParent = n.ID
 			}
 		}
 		s.ResearchNodes = append(s.ResearchNodes, n)
@@ -181,8 +160,7 @@ func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch
 	} else if rejectedParent != "" {
 		s.ResearchParent = rejectedParent
 	}
-	s.Round++
-	s.History = append(s.History, RoundResult{s.Accepted, s.Rejected, s.Duplicates, s.Invalid})
+	finishRound(&s)
 	return s, nil
 }
 
@@ -240,7 +218,10 @@ func adaptiveStrategyWithGoals(model, decisionModel string, offline, feedback bo
 	}
 }
 
-func resumeLegacySearch(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, policy goalPolicy, shared ...EvidenceRecord) (State, error) {
+func resumeLegacySearch(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, policy goalPolicy, _ ...EvidenceRecord) (State, error) {
+	if !resume {
+		return State{}, fmt.Errorf("legacy search is resume-only")
+	}
 	if rounds < 1 || rounds > 32 || maxCandidates < 1 || maxCandidates > 256 {
 		return State{}, fmt.Errorf("adaptive rounds must be 1–32 and candidates 1–256")
 	}
@@ -273,9 +254,6 @@ func resumeLegacySearch(ctx context.Context, db, id string, resume bool, rounds,
 	}
 	if err := app.Start(ctx); err != nil {
 		return State{}, err
-	}
-	if !resume {
-		return State{}, fmt.Errorf("legacy search is resume-only")
 	}
 	result, err := h.Await(ctx, id)
 	if err != nil {
