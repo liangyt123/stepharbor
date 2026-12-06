@@ -15,8 +15,8 @@ import (
 	"stepharbor/examples/internal/demoruntime"
 	"stepharbor/plugins/artifact"
 	"stepharbor/plugins/executor"
+	"stepharbor/src/dag"
 	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/search"
 )
 
 type suiteRow struct {
@@ -25,9 +25,10 @@ type suiteRow struct {
 }
 
 type runRequest struct {
-	ID       string `gorm:"primaryKey"`
-	Suite    string
-	Revision string
+	ID         string `gorm:"primaryKey"`
+	Suite      string
+	Revision   string
+	GraphInput string `json:"-"`
 }
 
 var (
@@ -39,7 +40,7 @@ var (
 type testingService struct {
 	db          *gorm.DB
 	app         *stepharbor.App
-	handle      *stepharbor.Handle[Pipeline, search.State[Pipeline, MatrixCase]]
+	handle      *stepharbor.GraphHandle[matrixNode, matrixNodeResult]
 	closeDB     func()
 	closeRunner func()
 }
@@ -102,9 +103,12 @@ func openTesting(ctx context.Context, dir string) (*testingService, error) {
 	if err != nil {
 		return failRunner(err)
 	}
-	// One stable version accepts all validated suites (up to eight stages).
-	limits := search.Limits{MaxRounds: 16, MaxPerRound: 64, MaxCandidates: 1024, RoundTimeout: 15 * time.Second}
-	handle, err := stepharbor.BindSearch(app, "test-pipeline", "1", limits, MatrixStrategy(), child)
+	graph, err := matrixGraphPlan(child)
+	if err != nil {
+		_ = app.Close()
+		return failRunner(err)
+	}
+	handle, err := stepharbor.BindDAG(app, "test-graph", "1", dag.Limits{MaxNodes: 1000, MaxParallel: 64}, graph)
 	if err == nil {
 		err = app.Start(ctx)
 	}
@@ -136,11 +140,20 @@ func (s *testingService) submit(ctx context.Context, req runRequest) error {
 	if err := validatePipeline(p); err != nil {
 		return err
 	}
-	err := s.handle.SubmitSQL(ctx, req.ID, p, func(tx *gorm.DB) error {
+	nodes := matrixGraph(p)
+	if len(nodes) > 1000 {
+		return errInvalidRun
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	req.GraphInput = string(raw)
+	err = s.handle.SubmitSQL(ctx, req.ID, nodes, func(tx *gorm.DB) error {
 		var old runRequest
 		err := tx.First(&old, "id = ?", req.ID).Error
 		if err == nil {
-			if old != req {
+			if old.ID != req.ID || old.Suite != req.Suite || old.Revision != req.Revision {
 				return errRunConflict
 			}
 			return errRunExists
@@ -151,7 +164,7 @@ func (s *testingService) submit(ctx context.Context, req runRequest) error {
 		return tx.Create(&req).Error
 	})
 	if errors.Is(err, errRunExists) {
-		_, err = s.handle.Status(ctx, req.ID)
+		_, err = s.handle.Snapshot(ctx, req.ID)
 	}
 	return err
 }

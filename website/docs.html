@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Developer documentation | StepHarbor"><title>Developer documentation · StepHarbor</title><link rel="stylesheet" href="style.css?v=20261206-2"></head><body><header><nav aria-label="Navigation"><a class="brand" href="index.html"><span>Step</span>Harbor</a><div class="links"><a href="index.html">Home</a><a href="docs.html">Documentation</a><a href="performance.html">Performance</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs-zh.html">中文</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>Build with StepHarbor</h1><p>Choose a computation pattern, inspect real Go code, and follow the source documentation.</p></div><section id="quickstart"><h2>Quickstart</h2><p>Go 1.24+; SQLite examples require CGO and a C compiler. Run from the cloned module root.</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
 cd stepharbor
-go run ./examples/quickstart/task</code></pre></div><p class="note">The example below registers a normal Go function and runs it through StepHarbor. Expand Task to see each step explained in code.</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>Four application entry points</h2><p>Switch between complete source files from runnable examples. Search and Tree also rely on their sibling Go files; use the full repository to run them.</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — Durable task</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>// Run a normal Go function as a durable task; doubling 21 produces 42.
+go run ./examples/quickstart/task</code></pre></div><p class="note">The example below registers a normal Go function and runs it through StepHarbor. Expand Task to see each step explained in code.</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>Five application entry points</h2><p>Explore API fragments and repository source. Search and Tree remain distinct orchestration models; DAG uses the real GraphHandle interface.</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — Durable task</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>// Run a normal Go function as a durable task; doubling 21 produces 42.
 package main
 
 import (
@@ -144,53 +144,25 @@ func run() error {
 		return fmt.Errorf("review did not reach consensus: %s", report.Status)
 	}
 	return nil
-}</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — Recursive tree</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/deep-research/main.go</div><pre tabindex="0"><code>// Recursively split a synthetic question and collect its leaf topics.
-package main
-
-import (
-	"context"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
-	"time"
-
-	"stepharbor"
-)
-
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func run() error {
-	// Set a deadline for the demo's lifetime and its work.
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	// Create an isolated directory for this run's local state.
-	dir, err := os.MkdirTemp("", "stepharbor-research-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
-	fmt.Println("  Availability -&gt; failure modes / recovery")
-	fmt.Println("  Operations   -&gt; monitoring / capacity")
-	// Even a single recursive worker can finish the tree: durable waits
-	// release execution capacity instead of blocking the worker.
-	report, err := stepharbor.RunTree(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1}, plans, "root", question{Path: "q", Depth: 2})
-	if err != nil {
-		return err
-	}
-	// Translate the synthetic leaf identities into human-readable research topics.
-	topics := map[string]string{"qaa": "failure modes", "qab": "recovery", "qba": "monitoring", "qbb": "capacity"}
-	fmt.Println("Research report (illustrative leaf topics, not retrieved evidence):")
-	for _, leaf := range report.Leaves {
-		fmt.Printf("  %s: %s\n", leaf, topics[leaf])
-	}
-	fmt.Printf("Research complete: %d leaves\n", len(report.Leaves))
-	return nil
-}</code></pre></div><p><code>go run ./examples/deep-research</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/main.go">Source on GitHub ↗</a></p></div></details></div></section><section id="business-examples"><h2>Business examples: payment and group chat</h2><p>Run from the cloned repository root. Both examples include annotated Go source, SQLite integration tests and bilingual guides.</p><div class="grid"><article class="card"><h3>Payment workflow</h3><p>Validate → wait for channel → inspect → record receipt or reconcile</p><div class="terminal"><pre><code>go run ./examples/payment
+}</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — Recursive tree</summary><div class="api-body"><div class="terminal"><div class="terminal-head">RunTree · API fragment</div><pre tabindex="0"><code>// Existing recursive plan builder; handle err.
+report, err := stepharbor.RunTree(ctx, cfg, plans, "root", question{Path: "q", Depth: 2})</code></pre></div><p>Recursive scenarios remain in tests; the deep-research HTTP entry point now uses DAG. <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/research.go">Recursive plan source ↗</a></p></div></details><details class="api-detail" id="dag" open><summary><strong>DAG</strong> — Dynamic dependency graph</summary><div class="api-body"><p>Open the application, bind plans, then Start. This fragment uses context, stepharbor, dag and workflow; check errors before proceeding.</p><div class="terminal"><div class="terminal-head">BindDAG · Multi-parent example</div><pre tabindex="0"><code>type Task = dag.Task[int, int]
+child, err := workflow.Flow("node", "1", func(t Task) int { return t.Input },
+    workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
+        for _, p := range t.Parents {
+            t.Input += p.Value
+        }
+        return t, nil
+    }))
+// Check err before binding.
+h, err := stepharbor.BindDAG(app, "diamond", "1",
+    dag.Limits{MaxNodes: 100, MaxParallel: 4}, child)
+// Check err; start app before submitting.
+result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
+    {ID: "a", Input: 1},
+    {ID: "b", Input: 2, DependsOn: []string{"a"}},
+    {ID: "c", Input: 3, DependsOn: []string{"a"}},
+    {ID: "d", Input: 4, DependsOn: []string{"b", "c"}},
+})
+// Check err and node statuses; result.Values["d"] == 11 on success.</code></pre></div><p><code>Create / Append / Seal</code> — Open graph, append topology, seal; <code>Snapshot / Await / Cancel</code> — Observe and cancel. <code>SubmitSQL</code> — SQL domain admission; unsupported on Redis.</p><p class="note">Done means every node is terminal, not every node succeeded. Append-only, up to 1,000 nodes; SQL outbox, graph retention and arbitrary edge mutation are not implemented.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/src/dag/README.md">DAG contract ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/dag.go">Research node source ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/dag_test.go">Integration test source ↗</a></div></details></div></section><section id="business-examples"><h2>Business examples: payment and group chat</h2><p>Run from the cloned repository root. Both examples include annotated Go source, SQLite integration tests and bilingual guides.</p><div class="grid"><article class="card"><h3>Payment workflow</h3><p>Validate → wait for channel → inspect → record receipt or reconcile</p><div class="terminal"><pre><code>go run ./examples/payment
 go test -v ./examples/payment</code></pre></div><p class="note">Simulated channel, real SQLite transactions; no real money.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/payment/README.md">Read the guide ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/payment/main.go">Source ↗</a></article><article class="card"><h3>Group chat</h3><p>Accept message → 20 shards for 10,000 members → batch intents → join</p><div class="terminal"><pre><code>go run ./examples/group-chat
-go test -v ./examples/group-chat</code></pre></div><p class="note">Synthetic membership and durable intents; no real WebSocket or device delivery guarantee.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.md">Read the guide ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/main.go">Source ↗</a></article></div></section><section><h2>Documentation library</h2><div class="grid"><article class="card"><div class="num">01</div><h3>Getting started</h3><p>Clone and run the minimal example.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/README.md">Read source documentation ↗</a></article><article class="card"><div class="num">02</div><h3>Application API</h3><p>Open, bind, start, submit, await and close.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.md">Read source documentation ↗</a></article><article class="card"><div class="num">03</div><h3>Developer guide</h3><p>Workflow construction and runtime primitives.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/GUIDE.md">Read source documentation ↗</a></article><article class="card"><div class="num">04</div><h3>Architecture</h3><p>Layers, shared runtime and persistence contracts.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/ARCHITECTURE.md">Read source documentation ↗</a></article><article class="card"><div class="num">05</div><h3>Persistence</h3><p>Fencing, batching and continuation.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/PERSISTENCE.md">Read source documentation ↗</a></article><article class="card"><div class="num">06</div><h3>Tree lifecycle</h3><p>Cancellation intents and recovery boundaries.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/TREE-LIFECYCLE.md">Read source documentation ↗</a></article><article class="card"><div class="num">07</div><h3>Examples</h3><p>Nineteen runnable computation patterns.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/README.md">Read source documentation ↗</a></article><article class="card"><div class="num">08</div><h3>Validation</h3><p>Disposable backends, race and scenario tests.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/SCENARIOS.md">Read source documentation ↗</a></article><article class="card"><div class="num">09</div><h3>Performance</h3><p>Historical profiling and verified snapshots.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/PERFORMANCE.md">Read source documentation ↗</a></article></div></section></main><footer><span>StepHarbor · Go workflow orchestration</span><a href="https://github.com/liangyt123/stepharbor">GitHub / liangyt123/stepharbor</a></footer></body></html>
+go test -v ./examples/group-chat</code></pre></div><p class="note">Synthetic membership and durable intents; no real WebSocket or device delivery guarantee.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.md">Read the guide ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/main.go">Source ↗</a></article></div></section><section><h2>Documentation library</h2><div class="grid"><article class="card"><div class="num">01</div><h3>Getting started</h3><p>Clone and run the minimal example.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/README.md">Read source documentation ↗</a></article><article class="card"><div class="num">02</div><h3>Application API</h3><p>Open, bind, start, submit, await and close.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.md">Read source documentation ↗</a></article><article class="card"><div class="num">03</div><h3>Developer guide</h3><p>Workflow construction and runtime primitives.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/GUIDE.md">Read source documentation ↗</a></article><article class="card"><div class="num">04</div><h3>Architecture</h3><p>Layers, shared runtime and persistence contracts.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/ARCHITECTURE.md">Read source documentation ↗</a></article><article class="card"><div class="num">05</div><h3>Persistence</h3><p>Fencing, batching and continuation.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/PERSISTENCE.md">Read source documentation ↗</a></article><article class="card"><div class="num">06</div><h3>Tree lifecycle</h3><p>Cancellation intents and recovery boundaries.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/TREE-LIFECYCLE.md">Read source documentation ↗</a></article><article class="card"><div class="num">07</div><h3>Examples</h3><p>Nineteen runnable computation patterns.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/README.md">Read source documentation ↗</a></article><article class="card"><div class="num">08</div><h3>Validation</h3><p>Disposable backends, race and scenario tests.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/SCENARIOS.md">Read source documentation ↗</a></article><article class="card"><div class="num">09</div><h3>Performance</h3><p>Historical profiling and verified snapshots.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/PERFORMANCE.md">Read source documentation ↗</a></article><article class="card"><div class="num">10</div><h3>Dynamic DAG</h3><p>Multi-parent dependencies, atomic admission, dynamic append and four-backend validation.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/src/dag/README.md">Read source documentation ↗</a></article></div></section></main><footer><span>StepHarbor · Go workflow orchestration</span><a href="https://github.com/liangyt123/stepharbor">GitHub / liangyt123/stepharbor</a></footer></body></html>

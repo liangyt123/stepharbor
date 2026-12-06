@@ -173,6 +173,9 @@ func (s *SQL) recordTerminals(tx *gorm.DB, group groupRow, receipts []terminalRe
 	if err := tx.Table(s.groups).Where("id = ?", group.ID).Updates(updates).Error; err != nil {
 		return err
 	}
+	if group.Policy == int(WaitProgress) {
+		return s.wakeProgress(tx, group, finished)
+	}
 	if newDecision {
 		return s.wake(tx, group)
 	}

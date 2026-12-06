@@ -6,7 +6,7 @@
 
 **面向 Go 的类型化持久工作流与通用计算编排框架。**
 
-使用同一运行时执行静态流程、异步回调、动态任务派生、多轮搜索与并行汇聚。业务只提供类型化状态和领域策略；框架负责调度、持久化、租约、恢复与资源准入。
+使用同一运行时执行静态流程、异步回调、动态依赖图（DAG）、任务派生、多轮搜索与并行汇聚。业务只提供类型化状态和领域策略；框架负责调度、持久化、租约、恢复与资源准入。
 
 [架构](ARCHITECTURE.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [扩展开发](docs/EXTENSIONS.zh-CN.md) · [示例](examples/README.zh-CN.md) · [场景验证](examples/SCENARIOS.zh-CN.md) · [性能](examples/PERFORMANCE.zh-CN.md)
 
@@ -14,6 +14,7 @@
 
 - **类型化编排：** Go 泛型流程、显式分支、持久检查点与异步等待。
 - **动态执行：** Spawn/Join、提前决策、直接取消及有界多轮搜索。
+- **持久化 DAG：** 多父依赖、运行时追加、按序传递父节点结果、依赖驱动准入与图级取消，支持 SQL 和单实例 Redis。
 - **统一调度：** 同一 Worker 支持 SQL 与单实例 Redis；Auto、Latency、Throughput 三种提交偏好。
 - **组合计算：** 候选召回与精排、批处理、缓存、资源和累计预算。
 - **外部执行：** 稳定执行标识、不可变产物引用及显式对账边界。
@@ -26,6 +27,9 @@ flowchart TD
   A --> C["workflow"]
   B --> C --> D["worker · recovery"]
   B --> H["orchestration"]
+  A --> DAG["dag.Store"]
+  DAG --> C
+  DAG --> E
   H --> E["queue.Store"]
   D --> E
   E --> F["SQLite · PostgreSQL · MySQL"]
@@ -73,12 +77,17 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 |---|---|---|
 | 单次持久任务 | RunTask | [任务入门](examples/quickstart/task/main.go) |
 | 顺序工作流 | Flow + RunFlow | [流程入门](examples/quickstart/pipeline/main.go) |
-| 多轮搜索与决策 | RunSearch | [自动化测试](examples/automated-testing/README.zh-CN.md) |
-| 递归派生与汇聚 | RunTree | [深度研究](examples/deep-research/README.zh-CN.md) |
+| 多轮搜索与决策 | RunSearch | [自动优化](examples/auto-optimizer/README.zh-CN.md) |
+| 递归派生与汇聚 | RunTree | [递归研究场景](examples/deep-research/README.zh-CN.md) |
+| 动态依赖、多父汇合 | BindDAG | [深度研究 DAG](examples/deep-research/README.zh-CN.md) |
 | 单轮并行分发 | FanOut | [群聊](examples/group-chat/README.zh-CN.md) |
 | 长期服务、多计划及异步回调 | Open / Bind / Start / Close | [支付](examples/payment/README.zh-CN.md) |
 
 简单阶段使用 Transform，显式结果及事务效果使用 Do，回调使用 Await，任意分支使用 Spec。所有持久执行入口复用同一个 Plan、Worker 与存储契约；推荐和匹配也可以不使用持久化运行时。
+
+## 持久化依赖图
+
+BindDAG 复用已有 Workflow、Worker 与结果存储。节点依赖全部成功且存在图内并发额度时即可入队，不必等待无关节点。动态拓扑使用 Create / Append / Seal，固定图使用 Run。参见 [DAG 中文说明](src/dag/README.zh-CN.md) 与 [应用 API](docs/APPLICATION.zh-CN.md)。
 
 ## 示例
 
@@ -92,14 +101,14 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 | [持久化审批](examples/durable-review/README.zh-CN.md) | 回调与重启 | `go run ./examples/durable-review serve` |
 | [帖子匹配](examples/postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [语音房](examples/voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |
-| [科学发现](examples/scientific-discovery/README.zh-CN.md) | 迭代实验 | `go run ./examples/scientific-discovery` |
+| [科学发现](examples/scientific-discovery/README.zh-CN.md) | 自适应 Search + 证据 DAG | `go run ./examples/scientific-discovery` |
 | [新闻舆论](examples/market-intelligence/README.zh-CN.md) | 时点证据 | `go run ./examples/market-intelligence` |
 | [自动优化](examples/auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go run ./examples/auto-optimizer` |
-| [深度研究](examples/deep-research/README.zh-CN.md) | 递归派生汇聚 | `go run ./examples/deep-research` |
+| [深度研究](examples/deep-research/README.zh-CN.md) | 共享证据 DAG；递归树场景 | `go run ./examples/deep-research` |
 | [流式处理](examples/streaming-etl/README.zh-CN.md) | 批处理与背压 | `go run ./examples/streaming-etl` |
 | [多智能体](examples/multi-agent/README.zh-CN.md) | 审核与修订 | `go run ./examples/multi-agent` |
 | [模型训练](examples/model-training/README.zh-CN.md) | 异步资源准入 | `go run ./examples/model-training` |
-| [自动化测试](examples/automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
+| [自动化测试](examples/automated-testing/README.zh-CN.md) | DAG 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
 | [项目自验证](examples/self-ci/README.zh-CN.md) | 真实工程检查编排 | `go run ./examples/self-ci` |
 | [支付工作流](examples/payment/README.zh-CN.md) | 异步支付、对账与退款 | `go run ./examples/payment` |
 | [群聊消息分发](examples/group-chat/README.zh-CN.md) | 分片广播与离线历史 | `go run ./examples/group-chat` |

@@ -52,6 +52,9 @@ const (
 	WaitAny
 	WaitFirstSuccess
 	WaitQuorum
+	// WaitProgress behaves like WaitAny for the first decision, and
+	// additionally emits a durable notification for each later receipt.
+	WaitProgress
 )
 
 // JoinThreshold validates the policy and returns the required success
@@ -61,7 +64,7 @@ func JoinThreshold(policy JoinPolicy, quorum, count int) (int, error) {
 		return 0, errors.New("queue: invalid child count")
 	}
 	switch policy {
-	case WaitAll, WaitAny:
+	case WaitAll, WaitAny, WaitProgress:
 		if quorum == 0 {
 			return 0, nil
 		}

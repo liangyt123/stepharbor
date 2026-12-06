@@ -70,3 +70,7 @@ Persistence Sustained 执行真实 Agent Harness 流程，模拟立即审批并�
 [CI 47532775133](https://github.com/liangyt123/stepharbor/actions/runs/47532775133)，提交 5042933：八项 CI 全通过，含六个新增示例及四后端科研搜索。
 
 [CI 47534958843](https://github.com/liangyt123/stepharbor/actions/runs/47534958843)，提交 e1f4b80：八项 CI 全通过。自动化测试平台在四后端均执行全绿矩阵七次、阻断矩阵四次，每个后端十一条唯一远端执行记录。基础版自动化测试四后端亦通过。
+
+## DAG 集成验证
+
+配置已有专用测试数据库环境变量后执行 `go test -v ./... -run 'Test(IndependentDAG|DAGBindingAllBackends|DAGSubmitSQLAtomic)'`。缺少服务地址的子测试会跳过。四后端共享无波次依赖释放、追加封闭、并发额度、失败、取消围栏和重新打开等契约测试。SQL 准入测试覆盖回滚，Redis 拒绝 SQL 回调。三个迁移后的 HTTP 示例保留原 Search/Tree 回归测试。DAG 核心四后端验证：[CI 47646436953](https://github.com/liangyt123/stepharbor/actions/runs/47646436953)，不代表新吞吐基准。

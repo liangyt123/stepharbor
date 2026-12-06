@@ -53,3 +53,7 @@ Auto 默认对符合条件的 Worker 从直提启动，独立探测无 Effect �
 Auto 收集容量从 min(4, maximum) 启动，限制在 min(2, maximum) 至 min(16, Concurrency)，八次实际收集评估一轮。持续同质满批增加一；稀疏、错误、成本或确认延迟恶化减半，下降后冷却两窗口。收集延迟从至多 100 微秒开始，满批、空闲、稀疏或恶化缩短；适度填充且成本延迟未恶化时才增长，不超过 ApplyDelay。混合 Apply/Advance 不算同质满批。适用的 AdaptiveApply 收集窗口在 min(25 微秒, ApplyDelay) 与 ApplyDelay 间调节。
 
 最新持续负载策略：连续 16 次无竞争完成或长期空闲恢复直提；拒绝探测退避 15/30/60 秒，真实稀疏阶段清除旧证据。批量探测先使用稳定的满容量候选，接受后恢复自适应容量。没有自动 dispatcher 扩容，也不保证全局最优或达到固定吞吐比例。需同 Runner 成对重复测量，参见[性能](../examples/PERFORMANCE.zh-CN.md)。
+
+## DAG 持久化
+
+SQL 使用 `<prefix>_dag_runs`、`<prefix>_dag_nodes`、`<prefix>_dag_edges` 三表，节点组合索引替代 ready 表。Redis 复用现有 Queue Lua 脚本，使用原生 Hash、有序邻接和图级 ZSet。围栏终态、依赖释放、额度补充和下游入队共享事务，结果复用现有存储。普通 Worker 不得领取图专属路由。SQL Outbox 与独立图清理接口尚未提供，Redis 图结果暂不进入普通清理流程。不宣称新增 DAG 专项吞吐数据。详见 [DAG 中文说明](../src/dag/README.zh-CN.md)。

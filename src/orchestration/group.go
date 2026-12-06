@@ -74,6 +74,7 @@ const (
 	WaitAny          = queue.WaitAny
 	WaitFirstSuccess = queue.WaitFirstSuccess
 	WaitQuorum       = queue.WaitQuorum
+	WaitProgress     = queue.WaitProgress
 )
 
 // Decision is the immutable prefix of terminal receipts at the moment a
@@ -86,13 +87,49 @@ type DecisionReader interface {
 	Decision(context.Context, Group) (Decision, error)
 }
 
+// ProgressWait returns the immutable event key for progress beyond cursor.
+// Cursor zero uses the original spawn wait. The group must use WaitProgress.
+// The original deadline bounds every subsequent wait. Callers must persist
+// their consumed cursor together with the checkpoint, and not wait when the
+// latest page says Finished. The group remains in the same transaction domain.
+func (g Group) ProgressWait(cursor int) (*queue.Wait, error) {
+	if g.Policy != WaitProgress || !groupIDPattern.MatchString(g.ID) || g.ParentID == "" || g.Deadline.IsZero() || cursor < 0 || cursor >= MaxChildren {
+		return nil, errors.New("orchestration: invalid progress wait")
+	}
+	return &queue.Wait{Key: progressKey(g.ID, cursor), Deadline: g.Deadline}, nil
+}
+
+func progressKey(groupID string, cursor int) string {
+	if cursor == 0 {
+		return "join:" + groupID
+	}
+	return fmt.Sprintf("join-progress:%s:%d", groupID, cursor)
+}
+
+// ReceiptPage is a consistent snapshot of newly committed terminal receipts
+// in completion order. Cursor is the last consumed one-based sequence;
+// Finished indicates the group has no more receipts. A cursor is scoped
+// to a single group and is replayable until its history is released.
+type ReceiptPage struct {
+	Receipts []ChildResult
+	Cursor   int
+	Finished bool
+}
+
+// ReceiptReader supports incremental observation without changing the
+// one-shot join event or the immutable Decision snapshot. Readers must
+// checkpoint the returned cursor together with their consumed state.
+type ReceiptReader interface {
+	ReceiptsAfter(context.Context, Group, int) (ReceiptPage, error)
+}
+
 // decide returns ready and satisfied. WaitAll/WaitAny accept any terminal
 // state, while the success-based policies require successful receipts.
 func decide(policy JoinPolicy, quorum, expected, finished, successes int) (bool, bool) {
 	switch policy {
 	case WaitAll:
 		return finished == expected, finished == expected
-	case WaitAny:
+	case WaitAny, WaitProgress:
 		return finished > 0, finished > 0
 	case WaitFirstSuccess, WaitQuorum:
 		if successes >= quorum {

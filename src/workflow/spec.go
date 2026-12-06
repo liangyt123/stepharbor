@@ -392,3 +392,25 @@ func (p *Plan[S, R]) Mermaid() string {
 	}
 	return diagram.String()
 }
+
+// WithEntry returns a separately named durable plan with one new entry
+// step. The original plan and its compiled inline policy remain unchanged.
+// The added step is always a checkpoint boundary and runs before the
+// original entry. Use a distinct name/version for incompatible state.
+func (p *Plan[S, R]) WithEntry(name, version, entry string, run func(context.Context, StepContext, S) (Outcome[S], error)) (*Plan[S, R], error) {
+	if p == nil || !validName(name) || len(name) > 64 || version == "" || len(version) > 128 || !validName(entry) || run == nil {
+		return nil, errors.New("workflow: invalid entry binding")
+	}
+	if _, exists := p.steps[entry]; exists {
+		return nil, errors.New("workflow: entry step already exists")
+	}
+	copy := *p
+	copy.name, copy.version, copy.start = name, version, entry
+	copy.steps = make(map[string]Step[S], len(p.steps)+1)
+	for key, step := range p.steps {
+		copy.steps[key] = step
+	}
+	copy.steps[entry] = Step[S]{Run: run, Next: []string{p.start}}
+	copy.execution.plan.Edges = append(p.ExecutionPlan().Edges, ExecutionEdge{From: entry, To: p.start})
+	return &copy, nil
+}

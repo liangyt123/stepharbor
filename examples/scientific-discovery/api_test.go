@@ -76,4 +76,50 @@ func TestServiceHTTP(t *testing.T) {
 	if result.Result.Status != search.Converged || !result.Result.Data.Verified || result.Result.Issued != 10 || result.Result.Data.Best.Candidate != 7 {
 		t.Fatal(result)
 	}
+	path := server.URL + "/investigations/first/verification"
+	for range 2 {
+		req, err := http.NewRequestWithContext(ctx, "POST", path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 202 {
+			t.Fatal(res.StatusCode)
+		}
+	}
+	for {
+		req, err := http.NewRequestWithContext(ctx, "GET", path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := res.StatusCode
+		if code == 200 {
+			var verified struct {
+				Result verificationResult
+			}
+			err = json.NewDecoder(res.Body).Decode(&verified)
+			res.Body.Close()
+			if err != nil || !verified.Result.Verified || verified.Result.Checked != 10 || verified.Result.Evidence.Candidate != 7 {
+				t.Fatalf("verification=%+v err=%v", verified, err)
+			}
+			break
+		}
+		res.Body.Close()
+		if code != 202 {
+			t.Fatal(code)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }

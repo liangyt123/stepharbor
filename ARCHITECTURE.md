@@ -17,6 +17,7 @@ flowchart TB
     M["matching"]
     R["retrieval"]
     S["search"]
+    DG["dag"]
     O["orchestration"]
     M --> R
     S --> O
@@ -37,6 +38,9 @@ flowchart TB
   end
   subgraph DATA["Durable state"]
     Q["queue.Store"]
+    GS["dag.Store"]
+    GS --> SQL
+    GS --> RED
     SQL["queue/gorm"]
     RED["queue/redis"]
     Q --> SQL
@@ -45,6 +49,9 @@ flowchart TB
   A --> M
   B --> FACADE["stepharbor Application API"]
   C --> FACADE
+  FACADE --> DG
+  DG --> W
+  DG --> GS
   FACADE --> S
   FACADE --> W
   FACADE -.-> L["engine + lifecycle"]
@@ -153,3 +160,21 @@ Matching, retrieval, external execution and artifact storage are optional plugin
 Build validates the logical graph and records the existing ReplaySafe execution permissions in `plan.ExecutionPlan()`. Each edge reports whether inline chaining is permitted by its endpoints and the configured limit; actual execution still follows the chosen outcome, cancellation, waits, effects and spawn boundaries. Branches and cycles retain their existing runtime policy. The runtime consumes the same compiled edge permissions automatically; compilation preserves existing ReplaySafe chaining and does not introduce or remove checkpoints relative to that policy.
 
 Use `workflow.Compute(name, transform)` in Flow only for deterministic, side-effect-free transformations that tolerate replay from the preceding checkpoint, share a claim's timeout and attempt, and preserve business meaning across codec round trips. Ordinary Transform and Do remain unchanged. Explicit Step.ReplaySafe retains its existing opt-in behavior. If those guarantees cannot be made, retain ordinary durable stages. The framework cannot prove arbitrary Go callbacks equivalent. Differential tests compare representative workflows with chaining enabled and disabled; they do not prove arbitrary application code safe.
+
+## Independent dependency graphs
+
+```mermaid
+flowchart TD
+  A[BindDAG / GraphHandle] --> G[dag.Store]
+  G --> S[SQL graph tables]
+  G --> R[Redis native graph keys]
+  S --> Q[Existing fenced queue]
+  R --> Q
+  Q --> W[Existing Worker]
+  W --> T[Terminal transition and result]
+  T --> G
+  G --> N[Release ready children within permits]
+  N --> Q
+```
+
+DAG connects workflow instances, rather than the control flow inside a Workflow. Search owns iterative decisions; Tree owns recursive spawn/join. Nodes depend on earlier declarations, excluding cycles by construction. Fenced completion, dependency release, permit refill and downstream enqueue commit atomically. Failure blocks reachable pending descendants; cancellation seals the graph and revokes admitted leases. No additional coordinator job or per-node wakeup event is needed for graph scheduling. See [DAG](src/dag/README.md).
