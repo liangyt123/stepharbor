@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -17,7 +16,6 @@ import (
 	"gorm.io/gorm/logger"
 
 	"stepharbor"
-	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/workflow"
 )
@@ -38,11 +36,7 @@ func (award) TableName() string { return "activity_awards" }
 
 func buildPlan() (*workflow.Plan[task, string], error) {
 	// Group business writes in the same SQL transaction as the durable transition.
-	awards := queue.NewEffectGroup(func(tx queue.Transaction, rows []award) error {
-		db, ok := tx.(*gorm.DB)
-		if !ok {
-			return errors.New("award requires a GORM transaction")
-		}
+	awards := stepharbor.SQLEffect(func(db *gorm.DB, rows []award) error {
 		// Use the activity/participant primary key to make duplicate awards harmless.
 		return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 	})
