@@ -46,7 +46,7 @@ Each batch accepts 1 to 128 items. Validate IDs and encode inputs before committ
 
 `handle.Signal(ctx, logicalID, callbackKey, payload)` delivers to the existing durable inbox. Use the key issued by the workflow. Repeated identical deliveries, conflicts and expiry follow the adapter contract. External callers cannot send internal join: notifications. Authentication and provider identity verification remain the application's responsibility.
 
-`handle.Cancel(ctx, logicalID, reason)` supports standalone single-step BindTask handles only. It atomically revokes the lease fence and writes a cancelled terminal state; repeating cancellation preserves the original reason. Completed and failed tasks cannot be cancelled. Cancellation does not undo prior external effects or guarantee immediate interruption of a running function. A cancelled task cannot be replayed with Retry. Use existing group cancellation for dynamic plans; cascading tree cancellation and recovery are not implemented; see the [tree lifecycle design](TREE-LIFECYCLE.md).
+`Handle.Cancel(ctx, logicalID, reason)` fences standalone tasks and cascades cancellation through retained descendant groups for complex workflows. The durable cancellation intent is resumed by the application's recovery service after interruption. Repeated cancellation preserves the original reason. Completed roots cannot be cancelled; failed complex roots retain their failure while descendants are cancelled. Cancellation cannot undo external effects or guarantee immediate interruption of a running function. Cancelled tasks cannot be replayed; use a new logical ID for a new execution.
 
 ## Recursive workflows
 
@@ -99,4 +99,4 @@ Workers defaults to four per normal or child plan, plus one coordinator per sear
 
 Independent measurement trials, native transactions and advanced control can still use lower-level APIs.
 
-All existing low-level interfaces remain available.
+Use the root application API for ordinary business code; lower-level interfaces are for custom adapters, native transactions and controlled performance experiments.
