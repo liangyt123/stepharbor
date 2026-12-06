@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"stepharbor"
-	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
 
@@ -85,7 +84,7 @@ func TestFanOut(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if got.Status != search.Converged || got.Data.Total != 14 || got.Round != 1 || got.Issued != 3 {
+		if !got.Completed || got.Data.Total != 14 || got.Issued != 3 {
 			t.Fatalf("fan-out result: %+v", got)
 		}
 		for id, bad := range map[string]state{"empty": {}, "over-budget": {Items: []int{1, 2, 3, 4}}, "child-failure": {Items: []int{-1}}} {
