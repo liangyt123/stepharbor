@@ -1,0 +1,59 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestBenchmarkCoverageResume(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := Config{DB: filepath.Join(t.TempDir(), "coverage.db"), ID: "coverage", Benchmark: "coverage", Rounds: 3, Budget: 9, Offline: true}
+	first, err := run(ctx, c, "offline", nil, verify(nil, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := final(first)
+	if err != nil || state.Status != "converged" || len(state.Findings) != 6 || len(missingCoverage(&state)) != 0 {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+	for _, f := range state.Findings {
+		if f.Receipt.Polynomial == nil || f.Receipt.FormalStatus != "unverified" {
+			t.Fatalf("receipt=%+v", f.Receipt)
+		}
+	}
+	c.Resume = true
+	next, err := run(ctx, c, "offline", nil, verify(nil, true))
+	if err != nil || !reflect.DeepEqual(first, next) {
+		t.Fatalf("resume mismatch %v", err)
+	}
+}
+func TestExplorationResumeAndPowerCheck(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := Config{DB: filepath.Join(t.TempDir(), "explore.db"), ID: "explore", Rounds: 2, Offline: true}
+	first, err := explore(ctx, c, "integer powers", nil)
+	if err != nil || len(first.Values) != 10 || first.ProofStatus != "unverified" {
+		t.Fatalf("%+v %v", first, err)
+	}
+	c.Resume = true
+	next, err := explore(ctx, c, "integer powers", nil)
+	if err != nil || !reflect.DeepEqual(first, next) {
+		t.Fatalf("resume mismatch %v", err)
+	}
+	for _, tc := range []struct {
+		e     PowerExample
+		equal bool
+	}{{PowerExample{3, 4, 5, 2}, true}, {PowerExample{3, 4, 5, 3}, false}, {PowerExample{10000, 10000, 10000, 32}, false}} {
+		r, err := checkPower(tc.e)
+		if err != nil || r.Equal != tc.equal {
+			t.Fatalf("%+v %v", r, err)
+		}
+	}
+	if _, err := checkPower(PowerExample{1, 1, 2, 33}); err == nil {
+		t.Fatal("unbounded experiment accepted")
+	}
+}

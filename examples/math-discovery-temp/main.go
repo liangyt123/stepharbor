@@ -26,6 +26,9 @@ func cli() error {
 	flag.StringVar(&c.Model, "model", "openbmb/minicpm5-2b", "installed local model")
 	flag.StringVar(&c.Endpoint, "endpoint", "http://127.0.0.1:11434/api/generate", "local Ollama generate endpoint")
 	flag.StringVar(&c.Topic, "topic", "", "public arithmetic discovery topic")
+	flag.StringVar(&c.Benchmark, "benchmark", "", "fixed or coverage polynomial benchmark")
+	flag.BoolVar(&c.PolynomialLean, "polynomial-lean", false, "optionally certify exact polynomial comparisons with Lean")
+	exploreTopic := flag.String("explore-topic", "", "exploratory research; no proof claims")
 	flag.IntVar(&c.Rounds, "rounds", 3, "rounds")
 	flag.IntVar(&c.Budget, "budget", 9, "candidate budget")
 	flag.BoolVar(&c.Offline, "offline", false, "fixture; never certifies proof")
@@ -53,7 +56,20 @@ func cli() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	if *draft != "" {
+	if *draft != "" || *exploreTopic != "" {
+		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session {
+			return fmt.Errorf("choose exactly one research mode")
+		}
+		if *exploreTopic != "" {
+			r, err := explore(ctx, c, *exploreTopic, func(ctx context.Context, prompt string) (explorationReply, error) {
+				return modelJSON[explorationReply](ctx, c, prompt)
+			})
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(r)
+		}
+
 		if c.Offline || c.Resume || c.Topic != "" || c.Statement != "" || *file != "" {
 			return fmt.Errorf("formalization is a separate online draft mode")
 		}
@@ -63,10 +79,16 @@ func cli() error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
+	if c.PolynomialLean && c.Benchmark == "" {
+		return fmt.Errorf("polynomial-lean requires benchmark mode")
+	}
 	var project *lean.Project
 	var session *lean.Session
 	identity := "offline"
-	if !c.Offline {
+	if c.Benchmark != "" && !c.Offline {
+		identity = "exact-polynomial"
+	}
+	if !c.Offline && (c.Benchmark == "" || c.PolynomialLean) {
 		var err error
 		project, err = lean.OpenProject(*projectPath)
 		if err != nil {
@@ -88,7 +110,7 @@ func cli() error {
 	if err != nil {
 		return err
 	}
-	if !c.Offline {
+	if !c.Offline && c.Benchmark == "" {
 		if err := saveHints(ctx, c.DB, identity, state); err != nil {
 			return err
 		}
@@ -99,10 +121,28 @@ func cli() error {
 	if c.Statement != "" && state.Status == "proved" {
 		proofStatus = "proved"
 	}
+	kind := "theorem-research"
+	if c.Topic != "" {
+		kind = "autonomous-discovery"
+	} else if c.Benchmark != "" {
+		kind = "polynomial-benchmark"
+	}
+	dependencies := make(map[string][]string, len(result.Values))
+	for id, v := range result.Values {
+		dependencies[id] = v.Parents
+	}
+	var missing []string
+	if c.Benchmark == "coverage" {
+		missing = missingCoverage(&state)
+	}
 	return json.NewEncoder(os.Stdout).Encode(struct {
-		State                State
-		ProofStatus, Novelty string
-		Offline              bool
-		Graph                any
-	}{state, proofStatus, "not-assessed", c.Offline, result.GraphSnapshot})
+		State                  State
+		Kind, Topic, Statement string
+		Dependencies           map[string][]string
+		Benchmark              string
+		MissingCoverage        []string
+		ProofStatus, Novelty   string
+		Offline                bool
+		Graph                  any
+	}{state, kind, c.Topic, c.Statement, dependencies, c.Benchmark, missing, proofStatus, "not-assessed", c.Offline, result.GraphSnapshot})
 }

@@ -240,14 +240,20 @@ func checked(ctx context.Context, c Candidate, check verifier, offline bool) (Re
 	if err != nil || r.Source != expected || r.SourceSHA256 != digest(expected) {
 		return r, fmt.Errorf("invalid proof receipt")
 	}
-	if offline && r.Status == "proved" {
+	if c.Polynomial != nil {
+		expected, err := inspectPolynomial(*c.Polynomial)
+		if err != nil || r.Polynomial == nil || *r.Polynomial != expected || (r.Status == "equal") != expected.Equal || (r.Status != "equal" && r.Status != "unequal") {
+			return r, fmt.Errorf("invalid polynomial receipt")
+		}
+	}
+	if offline && (r.Status == "proved" || r.FormalStatus == "proved") {
 		return r, fmt.Errorf("offline verifier cannot certify")
 	}
 	return r, ctx.Err()
 }
 func checkContinuation(t task, c Candidate) error {
 	if c.Parent == "" {
-		if !initialPath(c.Path) && c.Equality == nil {
+		if !initialPath(c.Path) && c.Equality == nil && c.Polynomial == nil {
 			return fmt.Errorf("unapproved initial path")
 		}
 		return nil

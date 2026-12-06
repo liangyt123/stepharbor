@@ -51,6 +51,39 @@ stored in the existing knowledge catalog, scoped by Lean environment.
 They are advisory: every reused lemma or recipe is verified again.
 Offline never certifies proofs.
 
+## Version 3 — exploration and polynomial coverage
+
+All dynamic mathematical research modes use the same IterationPlan, State,
+candidate admission and receipts. For a fixed polynomial benchmark or six
+coverage goals (constant/linear/higher, equal/unequal):
+
+    sh examples/math-discovery-temp/scripts/run.sh -offline -benchmark coverage -id coverage-v3 -db /tmp/math-v3.db -rounds 3 -budget 9 > /tmp/coverage.json
+    python3 examples/math-discovery-temp/tools/check_report.py /tmp/coverage.json
+
+Use -benchmark fixed for bounded exploration without early coverage convergence.
+Coefficients are normalized and independently compared exactly. Unequal
+polynomials include an integer witness; optional -polynomial-lean uses an
+existing prepared Mathlib project for standalone certification. No Lean
+project is needed for the exact-only benchmark.
+
+For natural language exploration:
+
+    sh examples/math-discovery-temp/scripts/run.sh -offline -explore-topic "Fermat's last theorem" -id explore-v3 -db /tmp/math-v3.db -rounds 2 > /tmp/explore.json
+    python3 examples/math-discovery-temp/tools/check_report.py /tmp/explore.json
+
+This uses RoundNodes with plan, background/approach/experiment, and review
+phases and cross-round feedback. Power equation experiments are evaluated
+exactly; all prose remains unverified. Remove -offline for the installed
+Ollama model. Use the existing original bootstrap setup for dependencies;
+the temp run script deliberately never downloads a model or starts services.
+Resume with identical flags and -resume; use new IDs for version 3.
+
+The independent checker checks report hashes, graph dependencies, typed
+arithmetic witnesses, polynomial comparisons and coverage. It shares pure
+Python math checks with the original report checker. It does not replay Lean
+or certify proof semantics. CI runs both offline modes, checks reports and
+compares resumed outputs.
+
 ## Parity gate (before replacement)
 
 Baseline at f61d986: original 26 production Go files, 4,020 physical
@@ -68,10 +101,9 @@ Implemented in the prototype:
 - offline test fixtures and proof-boundary tests.
 
 Still required before replacement:
-- exploratory topic workflow and polynomial benchmark coverage/goal policy;
 - richer pruning metrics and relevance ranking for reusable lemmas;
 - optional embedding and ranking integrations;
-- deployment scripts, external report checker, real Lean and model tests;
+- standalone preparation/deployment integration (the run wrapper uses prepared services), real Lean and model tests;
 - parity against the original scenarios, including failure and restart,
   production LOC and API comparison. Do not delete the original until
   these requirements are met and replacement is approved.
@@ -79,3 +111,7 @@ Still required before replacement:
 ## Capability harvest (v2)
 
 Reuse: IterationPlan candidate subgraphs and Final/Finish, search History/Beam/Interleave/Keys, knowledge Store, Lean Project/Session and typed Ollama generation. No new public APIs or plugins. Keep arithmetic grammar, goal decomposition, tactic rules, weighted proof costs and proof receipt semantics local because they express this application's domain. Lean premise and axiom parsing overlap with the old example; defer consolidation until the side-by-side comparison passes rather than introduce an extra abstraction or change the baseline. Generic transport, persistence and scheduling remain framework-owned. Full repository and real Lean tests are still required.
+
+## Capability harvest (v3)
+
+Reuse: the existing IterationPlan serves polynomial coverage/fixed search; RoundNodes and RunGraph serve exploration. A single typed model request configuration is shared by theorem, polynomial, exploration and formalization calls. The old and temp report checkers share the independent math checks in tools/math_report_checks.py rather than duplicate their arithmetic evaluator. Keep polynomial representation, exact comparison, coverage goals and power equations local: they are mathematical benchmark domain rules. No new framework public APIs, plugins, storage or scheduler. Pending: optional external JevAny and embedding/retrieval adapters, ranking parity and richer proof statistics; no replacement until parity tests pass. Version 3 production Go LOC: 1,672 (9 files); tests: 264 lines. Scope remains less than the complete original.

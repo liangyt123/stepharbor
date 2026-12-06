@@ -4,11 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"stepharbor/plugins/llm/ollama"
 )
 
 type Draft struct {
@@ -54,7 +51,7 @@ func formalize(ctx context.Context, c Config, topic string) (DraftReport, error)
 	if !validText(topic, 1000) {
 		return DraftReport{}, fmt.Errorf("question must contain 1–1000 characters without controls")
 	}
-	d, err := ollama.GenerateJSON[Draft](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, map[string]any{"model": c.Model, "keep_alive": "2m", "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}, "prompt": "Translate the public mathematics question into one single-line Lean 4 proposition using arithmetic and logic, NOT executable code or a proof. Preserve domains, quantifiers, hypotheses and conclusion. Return JSON Statement, Explanation, Assumptions, Limitations. Explicitly note proof-method constraints that the proposition cannot express. If unsupported, return empty Statement and explain. Human review is mandatory. Question: " + topic})
+	d, err := modelJSON[Draft](ctx, c, "Translate the public mathematics question into one single-line Lean 4 proposition using arithmetic and logic, NOT executable code or a proof. Preserve domains, quantifiers, hypotheses and conclusion. Return JSON Statement, Explanation, Assumptions, Limitations. Explicitly note proof-method constraints that the proposition cannot express. If unsupported, return empty Statement and explain. Human review is mandatory. Question: "+topic)
 	if err != nil {
 		return DraftReport{}, err
 	}

@@ -23,8 +23,9 @@ type Candidate struct {
 	Target, Parent string
 	Leaves         []Finding
 	// A model can propose only typed arithmetic, never a Lean statement.
-	Equality  *Equality
-	Auxiliary *Equality
+	Equality   *Equality
+	Auxiliary  *Equality
+	Polynomial *Polynomial
 }
 type Receipt struct {
 	Status, Source, Diagnostic, SourceSHA256 string
@@ -32,6 +33,8 @@ type Receipt struct {
 	NodeID, Display                          string
 	Premises                                 []string
 	Auxiliary                                *Receipt
+	Polynomial                               *PolynomialResult
+	FormalStatus                             string
 }
 type Finding struct {
 	Candidate Candidate
@@ -49,15 +52,18 @@ type Config struct {
 	Rounds, Budget                            int
 	Offline, Resume                           bool
 	Session                                   bool
+	Benchmark                                 string
+	PolynomialLean                            bool
 }
 type input = policy.IterationInput[State, Candidate, Receipt]
 type output = policy.IterationOutput[State, Candidate, Receipt]
 type task = dag.Task[input, output]
 type graph = stepharbor.GraphHandle[input, output]
 type modelReply struct {
-	Paths      []string
-	Equalities []Equality
-	Auxiliary  *Equality
+	Paths       []string
+	Equalities  []Equality
+	Auxiliary   *Equality
+	Polynomials []Polynomial
 }
 type proposer func(context.Context, string) (modelReply, error)
 type verifier func(context.Context, Candidate) (Receipt, error)
@@ -117,6 +123,9 @@ func validateStatement(s string) error {
 }
 
 func source(c Candidate) (string, error) {
+	if c.Polynomial != nil {
+		return polynomialSource(*c.Polynomial)
+	}
 	if len(c.Leaves) > 0 {
 		return composition(c)
 	}
@@ -155,6 +164,9 @@ func allowedAxioms(output string) bool {
 }
 func verify(project *lean.Project, offline bool, sessions ...*lean.Session) verifier {
 	return func(ctx context.Context, c Candidate) (Receipt, error) {
+		if c.Polynomial != nil {
+			return verifyPolynomial(ctx, *c.Polynomial, project, offline)
+		}
 		s, err := source(c)
 		if err != nil {
 			return Receipt{}, err
@@ -202,6 +214,9 @@ func verify(project *lean.Project, offline bool, sessions ...*lean.Session) veri
 
 func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Candidate, error) {
 	return func(ctx context.Context, s *State, limit int) ([]Candidate, error) {
+		if c.Benchmark != "" {
+			return polynomialCandidates(ctx, c, s, limit, ask)
+		}
 		seen := policy.Keys[string]{}
 		for _, f := range s.Findings {
 			if f.Candidate.Equality != nil {
@@ -369,8 +384,14 @@ func feedback(s *State) string {
 }
 
 func run(ctx context.Context, c Config, identity string, ask proposer, check verifier) (dag.Result[output], error) {
-	if c.Rounds < 1 || c.Rounds > 8 || c.Budget < 1 || c.Budget > 24 || c.ID == "" || (c.Statement == "") == (c.Topic == "") {
-		return dag.Result[output]{}, fmt.Errorf("choose one theorem or topic; rounds 1–8, budget 1–24")
+	modes := 0
+	for _, v := range []string{c.Statement, c.Topic, c.Benchmark} {
+		if v != "" {
+			modes++
+		}
+	}
+	if c.Rounds < 1 || c.Rounds > 8 || c.Budget < 1 || c.Budget > 24 || c.ID == "" || modes != 1 || (c.Benchmark != "" && c.Benchmark != "fixed" && c.Benchmark != "coverage") {
+		return dag.Result[output]{}, fmt.Errorf("choose one theorem, topic or benchmark (fixed/coverage); rounds 1–8, budget 1–24")
 	}
 	if c.Statement != "" {
 		if err := validateStatement(c.Statement); err != nil {
@@ -380,7 +401,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 		return dag.Result[output]{}, fmt.Errorf("topic too long")
 	}
 	limits := search.Limits{MaxRounds: c.Rounds, MaxPerRound: 3, MaxCandidates: c.Budget}
-	version := "2-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session)))
+	version := "3-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q/%q/%t", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session), c.Benchmark, c.PolynomialLean))
 	seed := &State{}
 	if !c.Offline && !c.Resume && c.Statement != "" {
 		var err error
@@ -391,7 +412,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	}
 	tree := goals(c.Statement, "g", 0)
 	return policy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[input]{Name: "math-temp", Version: version, ID: c.ID, Resume: c.Resume, Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: 1}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
-		return policy.IterationPlan("math-temp-node", "2", policy.Iteration[State, Candidate, Receipt]{
+		return policy.IterationPlan("math-temp-node", "3", policy.Iteration[State, Candidate, Receipt]{
 			Strategy: search.Strategy[*State, Candidate, Receipt]{Generate: generate(c, ask), Update: func(_ context.Context, s *State, rows []search.Evaluation[Candidate, Receipt]) (*State, error) {
 				for _, row := range rows {
 					s.Findings = append(s.Findings, Finding{row.Candidate, row.Value})
@@ -404,7 +425,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 					return s, nil
 				}
 				if s.Status == "" {
-					_, status := limits.Next(s.Round, used(s), false)
+					_, status := limits.Next(s.Round, used(s), c.Benchmark == "coverage" && len(missingCoverage(s)) == 0)
 					s.Status = string(status)
 				}
 				return s, nil
@@ -496,6 +517,10 @@ func final(result dag.Result[output]) (State, error) {
 
 func ollamaProposer(c Config) proposer {
 	return func(ctx context.Context, prompt string) (modelReply, error) {
-		return ollama.GenerateJSON[modelReply](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": "2m", "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}})
+		return modelJSON[modelReply](ctx, c, prompt)
 	}
+}
+
+func modelJSON[T any](ctx context.Context, c Config, prompt string) (T, error) {
+	return ollama.GenerateJSON[T](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": "2m", "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}})
 }

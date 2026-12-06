@@ -82,6 +82,24 @@ jobs:
           sh examples/math-discovery/scripts/run.sh discover-offline ci-discover-001 --topic 'integer identities' --rounds 2
           sh examples/math-discovery/scripts/run.sh discover-offline ci-discover-001 --topic 'integer identities' --rounds 2 --resume
 
+      - name: Math temp offline parity reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          for mode in coverage explore; do
+            if [ "$mode" = coverage ]; then
+              args=( -benchmark coverage -rounds 3 -budget 9 )
+            else
+              args=( -explore-topic 'integer powers' -rounds 2 )
+            fi
+            sh examples/math-discovery-temp/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" > "$d/$mode.json"
+            python3 examples/math-discovery-temp/tools/check_report.py "$d/$mode.json"
+            sh examples/math-discovery-temp/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" -resume > "$d/$mode-resume.json"
+            python3 examples/math-discovery-temp/tools/check_report.py "$d/$mode-resume.json"
+            cmp "$d/$mode.json" "$d/$mode-resume.json"
+          done
+
   cache-check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
