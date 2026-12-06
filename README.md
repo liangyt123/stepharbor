@@ -1,5 +1,7 @@
 # StepHarbor
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
 [简体中文](README.zh-CN.md)
 
 **Typed, durable workflow and computation orchestration for Go.**
@@ -99,3 +101,7 @@ go test -race ./...
 ```
 
 The [validation guide](examples/SCENARIOS.md) describes disposable databases, scenario matrices, and performance experiments. News, agent, and training fixtures are synthetic; measurements are not production SLAs. Arbitrary transactional application effects require SQL. Fencing does not guarantee exactly-once external effects.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for project attribution. Third-party components remain subject to their respective licenses.
