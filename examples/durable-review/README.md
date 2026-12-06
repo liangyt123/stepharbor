@@ -86,3 +86,5 @@ The worker stores checkpoints, callback events, and results in Redis. The named 
 ## Runtime and shutdown contract
 
 Lifecycle Group supervises the durable worker and callback HTTP service. Enqueue and result remain independent processes with unchanged task IDs.
+
+For a new database, complete schema initialization in one process before starting additional CLI commands or workers. Do not run automatic migrations concurrently. Production deployments should perform DDL in a separate migration step.

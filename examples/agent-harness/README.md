@@ -74,3 +74,5 @@ STEPHARBOR_SCENARIO_LOAD=1 go test -v -run TestAgentHarnessScenario ./examples/a
 ## Runtime and shutdown contract
 
 The serve command registers the durable workflow with Engine and shares its resource coordinator. Enqueue, approve and result remain independent storage clients with unchanged task IDs and cross-process protocol.
+
+For a new database, complete schema initialization in one process before starting additional CLI commands or workers. Do not run automatic migrations concurrently. Production deployments should perform DDL in a separate migration step.
