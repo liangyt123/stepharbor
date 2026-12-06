@@ -40,11 +40,7 @@ func run(ctx context.Context, path string, count int) error {
 		return err
 	}
 	defer app.Close()
-	strategy, child, err := setup(store)
-	if err != nil {
-		return err
-	}
-	handle, err := stepharbor.BindSearch(app, "group-chat", "1", limits(), strategy, child)
+	handle, err := bindChat(app, store)
 	if err != nil {
 		return err
 	}
