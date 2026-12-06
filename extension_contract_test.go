@@ -10,10 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+
 	"stepharbor"
 	"stepharbor/src/lifecycle"
+	"stepharbor/src/orchestration"
 	"stepharbor/src/middleware"
 	"stepharbor/src/queue"
+	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/worker"
 )
 
@@ -129,5 +134,65 @@ func TestExtensionIncompleteStorage(t *testing.T) {
 	app, err := stepharbor.Open(context.Background(), stepharbor.Config{Storage: storage})
 	if app != nil || !errors.Is(err, sentinel) || closed.Load() != 1 {
 		t.Fatalf("app=%v error=%v closed=%d", app, err, closed.Load())
+	}
+}
+
+func TestExtensionStorageRoundTrip(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "custom.db")
+	var closed atomic.Int32
+	storage := stepharbor.CustomStorage(func(ctx context.Context) (stepharbor.StorageAdapter, error) {
+		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+		if err != nil {
+			return stepharbor.StorageAdapter{}, err
+		}
+		conn, err := db.DB()
+		if err != nil {
+			return stepharbor.StorageAdapter{}, err
+		}
+		conn.SetMaxOpenConns(1)
+		base := gormqueue.Store{DB: db, Wakeup: &queue.Wakeup{}}
+		join, err := orchestration.NewSQL(base, "custom")
+		if err != nil {
+			_ = conn.Close()
+			return stepharbor.StorageAdapter{}, err
+		}
+		if err := join.EnsureTables(ctx); err != nil {
+			_ = conn.Close()
+			return stepharbor.StorageAdapter{}, err
+		}
+		return stepharbor.StorageAdapter{
+			Base:  base,
+			Child: join.ChildStore(),
+			Join:  join,
+			Tree:  join,
+			Close: func() error {
+				closed.Add(1)
+				return conn.Close()
+			},
+		}, nil
+	})
+	cfg := stepharbor.Config{Storage: storage}
+	got, err := stepharbor.RunTask(ctx, cfg, "double", "1", "persisted", 21, double)
+	must(t, err)
+	if got != 42 || closed.Load() != 1 {
+		t.Fatalf("result=%d closed=%d", got, closed.Load())
+	}
+	app, err := stepharbor.Open(ctx, cfg)
+	must(t, err)
+	defer app.Close()
+	handle, err := stepharbor.BindTask(app, "double", "1", double)
+	must(t, err)
+	must(t, app.Start(ctx))
+	got, err = handle.Await(ctx, "persisted")
+	must(t, err)
+	if got != 42 {
+		t.Fatal(got)
+	}
+	must(t, app.Close())
+	must(t, app.Close())
+	if closed.Load() != 2 {
+		t.Fatal(closed.Load())
 	}
 }
