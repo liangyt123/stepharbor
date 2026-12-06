@@ -97,3 +97,12 @@ sh examples/math-discovery/scripts/run.sh research fermat-proof --theorem-file e
 
 ### 跨命题辅助引理知识库（v8）
 真实 Mathlib 已验证的辅助引理按环境、结构化提案哈希、命题与来源写入 SQLite。新未分解命题按数域及运算符重合检索（最多扫描 128 条，返回四条）；普通证明失败后优先尝试排名最高的历史引理。独立复验与新命题应用均消耗现有预算；复验失败禁止使用。根 DAG 固化检索快照，报告记录知识库来源 ID。仅重建受控证明，不执行存储代码。当前是轻量词法检索，不保证数学相关性。v8 使用新 ID。
+
+### 有界自主猜想研究
+
+```sh
+sh examples/math-discovery/scripts/run.sh discover explore-001 --topic "探索整数多项式恒等式" --rounds 5
+sh examples/math-discovery/scripts/run.sh discover-offline explore-demo --topic "整数恒等式" --rounds 2
+```
+
+每轮提出一个受控 Nat/Int 等式，独立 Lean 验证后将实际结果传给下一轮。原生 DAG 每轮两个节点，候选内容自适应，最多八轮；非法或结构重复猜想跳过，未证明不等于证伪。真实验证成功的猜想写入现有 SQLite 引理知识库。新颖性始终标记未评估，不能声明原创发现，也不能以辅助等式证明用户输入的自然语言主题。相同配置加 --resume 恢复。

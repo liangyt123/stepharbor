@@ -393,3 +393,24 @@ checking or a proof of Fermat's Last Theorem.
 
 ### Cross-theorem auxiliary knowledge (v8)
 Verified real Mathlib auxiliary proposals are indexed in SQLite by environment, canonical proposal hash, statement and originating goal. A new unsplit goal retrieves up to four candidates using a bounded domain/operator overlap scan (at most 128 records). After an ordinary failed attempt, the highest-ranked remembered proposal is preferred over generating a new one. Both its independent recheck and application to the new goal consume the normal budget; a failed recheck prevents use. The root DAG snapshots the memory, and the report records the selected memory ID. No stored executable code is run. This is lexical retrieval, not semantic similarity or guaranteed usefulness. Use a fresh ID for v8.
+
+### Autonomous bounded conjecture discovery
+
+```sh
+sh examples/math-discovery/scripts/run.sh discover explore-001 --topic "Explore integer polynomial identities" --rounds 5
+# no Ollama or Lean; topology/receipt fixture only
+sh examples/math-discovery/scripts/run.sh discover-offline explore-demo --topic "integer identities" --rounds 2
+```
+
+Each round proposes one typed Nat/Int equality, validates it with the
+existing Lean adapter, then feeds that actual outcome to the next
+proposal. The native durable DAG has two nodes per round (proposal and
+verification), with adaptive candidate content, not unrestricted dynamic
+expansion. Maximum eight rounds. Invalid or structurally duplicate
+conjectures are skipped; failure to prove is not disproof. Verified
+real Mathlib conjectures are published to the existing SQLite auxiliary
+knowledge index after the run. All findings record their actual proof
+receipt, and novelty is always not-assessed. This mode explores a
+restricted arithmetic grammar, not arbitrary mathematical conjectures,
+and does not certify the user's natural-language topic. Use identical
+configuration and --resume for the same run.

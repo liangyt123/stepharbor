@@ -202,10 +202,22 @@ func proposeAuxiliary(ctx context.Context, model, statement string, history []th
 	for _, a := range history[max(0, len(history)-3):] {
 		goals = append(goals, a.Proof.RemainingGoals...)
 	}
+	proposal, err := requestAuxiliary(ctx, model, fmt.Sprintf("Propose one useful independent arithmetic auxiliary equality for the exact goal, not a proof or a restatement. Return JSON object with Domain (Nat or Int), Left and Right (expressions using x,y, nonnegative integers <=1000, +,-,*, parentheses, pow(base, exponent 0..8)), Recipe (ring,norm_num,omega,intro_ring,intro_omega,intro_simp,intro_nlinarith,intro_linarith), Use (exact_search,aesop,simp_all,omega,linarith,nlinarith). At least one variable. Return {} if not useful. Never output Lean code. Original goal: %s. Remaining goals: %v.", statement, goals))
+	if err != nil || proposal == nil {
+		return proposal, err
+	}
+	lemma, err := auxiliaryStatement(*proposal)
+	if err != nil || lemma == statement {
+		return nil, nil
+	}
+	return proposal, nil
+}
+
+func requestAuxiliary(ctx context.Context, model, prompt string) (*AuxiliaryProposal, error) {
 	payload := map[string]any{
 		"model": model, "stream": false, "format": "json", "keep_alive": 0,
 		"options": map[string]any{"num_ctx": 4096, "num_predict": 512},
-		"prompt":  fmt.Sprintf("Propose one useful independent arithmetic auxiliary equality for the exact goal, not a proof or a restatement. Return JSON object with Domain (Nat or Int), Left and Right (expressions using x,y, nonnegative integers <=1000, +,-,*, parentheses, pow(base, exponent 0..8)), Recipe (ring,norm_num,omega,intro_ring,intro_omega,intro_simp,intro_nlinarith,intro_linarith), Use (exact_search,aesop,simp_all,omega,linarith,nlinarith). At least one variable. Return {} if not useful. Never output Lean code. Original goal: %s. Remaining goals: %v.", statement, goals),
+		"prompt":  prompt,
 	}
 	applyThinkingOptions(payload, model, true)
 	raw, err := json.Marshal(payload)
@@ -236,8 +248,7 @@ func proposeAuxiliary(ctx context.Context, model, statement string, history []th
 	if decoder.Decode(&proposal) != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, nil
 	}
-	lemma, err := auxiliaryStatement(proposal)
-	if err != nil || lemma == statement {
+	if _, err := auxiliaryStatement(proposal); err != nil {
 		return nil, nil
 	}
 	return &proposal, nil

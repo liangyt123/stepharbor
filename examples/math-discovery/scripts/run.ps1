@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('online','offline','lean','copilot','jev','research')][string]$Mode = 'online',
+    [ValidateSet('online','offline','lean','copilot','jev','research','discover','discover-offline')][string]$Mode = 'online',
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Id,
     [switch]$Resume,
     [string]$Topic,

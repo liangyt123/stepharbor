@@ -17,7 +17,7 @@ from pathlib import Path
 EXAMPLE = Path(__file__).resolve().parents[1]
 ROOT = EXAMPLE.parents[1]
 OUT = EXAMPLE / "results"
-PROFILES = ("online", "offline", "lean", "copilot", "jev", "research")
+PROFILES = ("online", "offline", "lean", "copilot", "jev", "research", "discover", "discover-offline")
 DEFAULT_MODEL = json.loads((EXAMPLE / "models.json").read_text(encoding="utf-8"))["model"]
 MODEL_ENV = "MATH_DISCOVERY_MODEL"
 MEMORY_ENV = "MATH_DISCOVERY_SHARED_MEMORY"
@@ -286,13 +286,13 @@ def prepare_lean(env, mode):
 
 def prepare(mode, env):
     command("go")
-    if mode == "offline":
+    if mode in ("offline", "discover-offline"):
         return
     gateway = windows_gateway()
     prepare_ollama(env, gateway)
     if env[MEMORY_ENV] == "required":
         prepare_qdrant(env, gateway)
-    if mode in ("lean", "copilot", "research"):
+    if mode in ("lean", "copilot", "research", "discover"):
         prepare_lean(env, mode)
     if mode == "jev":
         urls = service_candidates(env, JEV, 8008, gateway)
@@ -308,6 +308,17 @@ def run_args(mode, run_id, resume, env=None, topic=None, rounds=None, theorem_fi
     args = ["go", "run", "./examples/math-discovery", "-adaptive", "-research-goals",
             "-rounds", "10", "-max-candidates", "32", "-timeout", "90m",
             "-id", run_id, "-db", OUT / "research.db", "-model", model, "-decision-model", model]
+    if mode in ("discover", "discover-offline"):
+        args = ["go", "run", "./examples/math-discovery", "-discover-topic", topic,
+                "-rounds", str(rounds or 3), "-timeout", "90m",
+                "-id", run_id, "-db", OUT / "research.db", "-model", model]
+        if mode == "discover-offline":
+            args += ["-offline"]
+        else:
+            args += ["-lean-project", EXAMPLE / "lean"]
+        if resume:
+            args += ["-resume"]
+        return args
     if mode == "research" and topic:
         return ["go", "run", "./examples/math-discovery", "-formalize-topic", topic, "-model", model, "-timeout", "10m"]
     if theorem_file:
@@ -391,7 +402,10 @@ def main():
     args = parser.parse_args()
     if args.action == "run" and not re.fullmatch(r"[a-zA-Z0-9_-]+", args.run_id or ""):
         parser.error("run requires an ID using letters, numbers, underscores or hyphens")
-    if args.theorem_file is not None:
+    if args.mode in ("discover", "discover-offline") and args.action == "run":
+        if not args.topic or not args.topic.strip() or len(args.topic.strip()) > 1000 or args.theorem_file is not None or args.max_attempts is not None:
+            parser.error("discover requires --topic, with optional --rounds and --resume")
+    elif args.theorem_file is not None:
         if args.action != "run" or args.mode not in ("research", "offline") or args.topic is not None:
             parser.error("--theorem-file requires research/offline run and no --topic")
         args.theorem_file = args.theorem_file.resolve()
@@ -410,7 +424,7 @@ def main():
     elif args.rounds is not None:
         parser.error("--rounds requires --topic")
     env = dict(os.environ)
-    if args.topic or args.theorem_file or args.mode == "research":
+    if args.topic or args.theorem_file or args.mode in ("research", "discover", "discover-offline"):
         env[MEMORY_ENV] = "off"
     try:
         prepare("online" if args.mode == "research" and args.topic else args.mode, env)

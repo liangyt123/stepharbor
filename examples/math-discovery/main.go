@@ -236,6 +236,7 @@ func run() error {
 	topic := flag.String("topic", "", "user-supplied public mathematical question; exploratory DAG mode")
 	theoremFile := flag.String("theorem-file", "", "trusted single-line Lean proposition, not a Lean program")
 	formalizeTopic := flag.String("formalize-topic", "", "propose a Lean proposition for human review; never execute it")
+	discoverTopic := flag.String("discover-topic", "", "bounded autonomous arithmetic conjecture research")
 	flag.Parse()
 	decisionExplicit := false
 	flag.Visit(func(f *flag.Flag) {
@@ -253,6 +254,27 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(parent, *timeout)
 	defer cancel()
+	if *discoverTopic != "" {
+		if *formalizeTopic != "" || *theoremFile != "" || *topic != "" || *shared || *leanSearch || *jev || *legacySearch || *goals {
+			return fmt.Errorf("discover-topic is a separate research mode")
+		}
+		var prover *leanProver
+		if !*offline {
+			if *leanProject == "" {
+				return fmt.Errorf("discover-topic requires a prepared Lean project")
+			}
+			var err error
+			prover, err = openLeanProver(*leanProject)
+			if err != nil {
+				return err
+			}
+		}
+		report, err := executeDiscovery(ctx, *db, *id, *model, strings.TrimSpace(*discoverTopic), *rounds, *offline, *resume, prover)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(report)
+	}
 	if *formalizeTopic != "" {
 		if *theoremFile != "" || *topic != "" || *offline || *resume || *shared || *leanProject != "" || *leanSearch || *jev || *legacySearch || *goals {
 			return fmt.Errorf("formalize-topic is an independent, nonexecuting proposal mode")

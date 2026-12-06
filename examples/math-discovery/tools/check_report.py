@@ -301,9 +301,39 @@ def check_formalization(report):
     return {"kind": report["Kind"], "status": report["Status"], "proof_status": report["ProofStatus"]}
 
 
+def check_discovery(report):
+    require(report["Novelty"] == "not-assessed", "novelty not established")
+    rounds = report["Rounds"]
+    require(type(rounds) is int and 1 <= rounds <= 8, "invalid discovery rounds")
+    require(isinstance(report["Topic"], str) and 1 <= len(report["Topic"]) <= 1000, "invalid topic")
+    require(len(report["Findings"]) == rounds and len(report["GraphNodes"]) == 2 * rounds, "incomplete discovery")
+    previous = []
+    statements = set()
+    proved = 0
+    for i, finding in enumerate(report["Findings"], 1):
+        plan, verify = f"r{i:02d}-propose", f"r{i:02d}-verify"
+        for node, node_id, deps in zip(report["GraphNodes"][2*i-2:2*i], (plan, verify), (previous, [plan])):
+            require(node["ID"] == node_id and (node.get("DependsOn") or []) == deps and node["Status"] == "succeeded", "invalid discovery topology")
+        previous = [verify]
+        require(finding["Round"] == i and finding["NodeID"] == verify, "invalid finding identity")
+        status = finding["Status"]
+        require(status in ("skipped", "unproved", "proved"), "invalid finding status")
+        if status == "skipped":
+            require(not finding["Statement"] and finding["Proposal"] is None and finding["Proof"] is None, "skipped finding has evidence")
+            continue
+        statement, proof = finding["Statement"], finding["Proof"]
+        require(statement not in statements and finding["Proposal"] is not None, "duplicate or missing conjecture")
+        statements.add(statement)
+        require(hashlib.sha256(proof["Source"].encode()).hexdigest() == proof["SourceSHA256"], "invalid proof hash")
+        require("theorem research_goal : (" + statement + ") := by" in proof["Source"], "changed conjecture")
+        require((status == "proved") == (proof["Status"] == "proved") and (not report["Offline"] or status != "proved"), "invalid proof claim")
+        proved += status == "proved"
+    return {"kind": report["Kind"], "rounds": rounds, "proved": proved, "novelty": report["Novelty"]}
+
+
 if __name__ == "__main__":
     with open(sys.argv[1], encoding="utf-8-sig") as source:
         report = json.load(source)
         kind = report.get("Kind")
-        result = check_formalization(report) if kind == "formalization-draft" else check_theorem(report) if kind == "theorem-research" else check_topic(report) if kind == "topic-research" else check(report)
+        result = check_discovery(report) if kind == "autonomous-discovery" else check_formalization(report) if kind == "formalization-draft" else check_theorem(report) if kind == "theorem-research" else check_topic(report) if kind == "topic-research" else check(report)
         print(json.dumps(result, sort_keys=True))
