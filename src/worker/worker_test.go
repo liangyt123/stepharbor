@@ -83,3 +83,49 @@ func TestRollingClaims(t *testing.T) {
 		})
 	}
 }
+
+func TestRunDoesNotInheritCallerScope(t *testing.T) {
+	resources := scheduler.NewResources(scheduler.ResourceConfig{CPUSlots: 1})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	scope, ok := resources.Enter(ctx)
+	if !ok {
+		t.Fatal("enter failed")
+	}
+	defer scope.Leave()
+	parent := scheduler.WithScope(ctx, scope)
+	err := scope.Park(scheduler.PhaseOther, func() error {
+		handled := make(chan bool, 3)
+		w, err := New(Config{
+			Store: &rollingStore{}, Kind: "demo.*", Version: "v1", Concurrency: 2,
+			Handler: func(ctx context.Context, _ queue.Job) (queue.Transition, error) {
+				handled <- scheduler.ScopeFrom(ctx) == nil
+				return queue.Transition{Complete: true}, nil
+			},
+		})
+		if err != nil {
+			return err
+		}
+		runCtx, stop := context.WithCancel(parent)
+		done := make(chan struct{})
+		go func() { defer close(done); w.Run(runCtx) }()
+		defer func() { stop(); <-done }()
+		for range 3 {
+			select {
+			case independent := <-handled:
+				if !independent {
+					t.Error("nested worker inherited caller's CPU scope")
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resources.Stats().CPUUsed != 1 {
+		t.Fatal("caller CPU permit not restored")
+	}
+}
