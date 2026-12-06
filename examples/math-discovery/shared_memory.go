@@ -22,7 +22,7 @@ type researchMemory struct {
 }
 
 func localResearchMemory() researchMemory {
-	return researchMemory{ollama: "http://127.0.0.1:11434", qdrant: "http://127.0.0.1:6333"}
+	return researchMemory{ollama: ollamaURL(), qdrant: serviceURL("MATH_DISCOVERY_QDRANT_URL", "http://127.0.0.1:6333")}
 }
 
 // checkedMemoryEvidence reconstructs evidence rather than trusting stored

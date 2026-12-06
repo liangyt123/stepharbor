@@ -159,7 +159,7 @@ The 4B checkpoint requires about 8 GB of BF16 weights before runtime overhead; C
 
 ## Consolidated setup and execution
 
-Prerequisites: Go, CGO/C compiler, Python 3, and for online profiles a running local Ollama server and Docker Compose. Configure the Ollama **server** with OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 before launching it on a small GPU. The generator now also requests keep_alive=0 after inference. The scripts never install system packages or silently start a JevAny server.
+Prerequisites: Go, CGO/C compiler, Python 3, and for online profiles Ollama and Docker Compose (Docker Desktop with WSL integration on Windows). The launcher starts an installed Ollama server when needed and sets OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 for new processes. Existing servers retain their own settings. The generator requests keep_alive=0. No privileged system packages or firewall changes are made; JevAny remains separately managed.
 
 | Profile | Components |
 | --- | --- |
@@ -172,7 +172,6 @@ Prerequisites: Go, CGO/C compiler, Python 3, and for online profiles a running l
 Linux / WSL / macOS:
 
 ```sh
-sh examples/math-discovery/scripts/setup.sh online
 sh examples/math-discovery/scripts/run.sh online research-001
 # same profile and ID to retry or resume
 sh examples/math-discovery/scripts/run.sh online research-001 --resume
@@ -181,10 +180,25 @@ sh examples/math-discovery/scripts/run.sh online research-001 --resume
 Windows PowerShell:
 
 ```powershell
-powershell -File examples/math-discovery/scripts/setup.ps1 -Mode online
 powershell -File examples/math-discovery/scripts/run.ps1 -Mode online -Id research-001
 ```
 
 The setup script checks dependencies, pulls required Ollama models, waits for Qdrant readiness, optionally prepares the selected Lean project and runs Go tests. The run script uses a durable SQLite file under `results/`, checks the JSON report independently, then moves it into its final filename. Use a new ID for each experiment. Keep the same profile when resuming. The script uses the coverage benchmark and a maximum of 32 issued children / 10 rounds, not an open-ended search. Native LeanCopilot prerequisites must already be installed; use WSL for easier Linux-native build support.
 
 The Python report checker uses only the standard library. It checks normalized keys, exact polynomial verdicts, coefficient mismatches, counts, branch lineage, goal coverage and proof source hashes. It does not replay Lean or certify novelty. `PriorKnown` and `NewToSnapshot` compare the run's unique verified examples against the retrieved snapshot (at most eight examples), not the entire database or mathematical literature. `ProofCounts` counts reported checker outcomes. Zero missing goals means benchmark coverage, not scientific discovery.
+
+### Automatic startup and WSL
+
+The shell and PowerShell wrappers share the same Python launcher. Run automatically checks dependencies, starts Ollama on loopback if no service is reachable, downloads only missing models, starts Qdrant if needed, and prepares the selected proof backend. Setup remains available as a separate preparation-and-test command. Lean profiles install user-local Elan when absent (official installer on Linux/WSL/macOS or winget on Windows); pinned Lean/Mathlib dependencies are then prepared with Lake. LeanCopilot still requires native build prerequisites, and JevAny must already be running. The launcher does not install Go, Python, Docker, Ollama or OS-level compiler packages.
+
+In WSL, the launcher prefers `ollama.exe` over a Linux Ollama CLI. It checks localhost and the Windows host gateway, and forwards the chosen OLLAMA_HOST to Windows commands via WSLENV. It verifies the model list against the exact HTTP server that Go will use. If Windows Ollama is bound only to localhost under WSL NAT, use [mirrored networking](https://learn.microsoft.com/windows/wsl/networking) or configure a restricted listener manually. The script does not change Windows networking or expose Ollama to the LAN automatically.
+
+Optional explicit service base URLs (also used by direct Go commands):
+
+```sh
+export MATH_DISCOVERY_OLLAMA_URL=http://127.0.0.1:11434
+export MATH_DISCOVERY_QDRANT_URL=http://127.0.0.1:6333
+export MATH_DISCOVERY_JEV_URL=http://127.0.0.1:8008
+```
+
+Explicit endpoints take priority and must be reachable; the launcher will not start a competing local service for an explicit endpoint. Keep endpoint configuration consistent on resume. All defaults remain localhost. Ollama logs for automatically started processes are in `results/ollama.log`. A running service is retained after the experiment for future runs.

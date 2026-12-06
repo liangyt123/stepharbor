@@ -142,7 +142,7 @@ func generate(ctx context.Context, model string, previous State, feedback bool) 
 	if err != nil {
 		return State{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:11434/api/generate", bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ollamaURL()+"/api/generate", bytes.NewReader(raw))
 	if err != nil {
 		return State{}, err
 	}
@@ -196,7 +196,7 @@ func buildPlanWithDecision(rounds int, model string, offline, feedback bool, dec
 				return generate(ctx, model, s, feedback)
 			}),
 			workflow.Transform(fmt.Sprintf("decide-%02d", i), func(ctx context.Context, s State) (State, error) {
-				return decideWithModel(ctx, s, decisionModel, offline, "http://127.0.0.1:11434/api/generate")
+				return decideWithModel(ctx, s, decisionModel, offline, ollamaURL()+"/api/generate")
 			}),
 			workflow.Transform(fmt.Sprintf("verify-%02d", i), evaluate),
 		)

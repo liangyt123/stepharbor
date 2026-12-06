@@ -221,7 +221,7 @@ func adaptiveStrategyWithGoals(model, decisionModel string, offline, feedback bo
 					return nil, err
 				}
 			}
-			s, err := decideWithModel(ctx, s, decisionModel, offline, "http://127.0.0.1:11434/api/generate")
+			s, err := decideWithModel(ctx, s, decisionModel, offline, ollamaURL()+"/api/generate")
 			if err != nil {
 				return nil, err
 			}

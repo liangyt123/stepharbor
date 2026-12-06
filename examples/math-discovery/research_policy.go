@@ -102,7 +102,7 @@ func (p goalPolicy) choose(ctx context.Context, s State, limit int) (ResearchPla
 	if !p.jev {
 		return fallback, nil
 	}
-	plan, err := jevPlan(ctx, "http://127.0.0.1:8008/v1/systemone", missing, limit)
+	plan, err := jevPlan(ctx, serviceURL("MATH_DISCOVERY_JEV_URL", "http://127.0.0.1:8008")+"/v1/systemone", missing, limit)
 	if ctx.Err() != nil {
 		return ResearchPlan{}, ctx.Err()
 	}
