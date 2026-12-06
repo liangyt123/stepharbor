@@ -1,48 +1,29 @@
-// Recursively split a synthetic question and collect its leaf topics.
 package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"os"
-	"path/filepath"
-	"time"
+	"os/signal"
+	"syscall"
 
-	"stepharbor"
+	"stepharbor/src/httpkit"
 )
 
 func main() {
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	dir := os.Getenv("RESEARCH_DIR")
+	if dir == "" {
+		dir = "research-data"
+	}
+	handler, closeService, err := openService(ctx, dir)
+	if err != nil {
 		log.Fatal(err)
 	}
-}
-
-func run() error {
-	// Set a deadline for the demo's lifetime and its work.
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	// Create an isolated directory for this run's local state.
-	dir, err := os.MkdirTemp("", "stepharbor-research-")
-	if err != nil {
-		return err
+	defer closeService()
+	log.Print("listening on http://127.0.0.1:8097")
+	if err := httpkit.Serve(ctx, "127.0.0.1:8097", handler); err != nil && ctx.Err() == nil {
+		log.Print(err)
 	}
-	defer os.RemoveAll(dir)
-	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
-	fmt.Println("  Availability -> failure modes / recovery")
-	fmt.Println("  Operations   -> monitoring / capacity")
-	// Even a single recursive worker can finish the tree: durable waits
-	// release execution capacity instead of blocking the worker.
-	report, err := stepharbor.RunTree(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1}, plans, "root", question{Path: "q", Depth: 2})
-	if err != nil {
-		return err
-	}
-	// Translate the synthetic leaf identities into human-readable research topics.
-	topics := map[string]string{"qaa": "failure modes", "qab": "recovery", "qba": "monitoring", "qbb": "capacity"}
-	fmt.Println("Research report (illustrative leaf topics, not retrieved evidence):")
-	for _, leaf := range report.Leaves {
-		fmt.Printf("  %s: %s\n", leaf, topics[leaf])
-	}
-	fmt.Printf("Research complete: %d leaves\n", len(report.Leaves))
-	return nil
 }

@@ -73,3 +73,14 @@ go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery
 命令行入口使用 `stepharbor.RunSearch` 执行有界搜索，集成测试独立验证多后端与故障场景。
 
 `main.go` 展示科研预算与 RunSearch；`research.go` 定义业务决策；`demo_provider.go` 装配模拟 HTTP 执行器与产物存储，`runner.go` 实现模拟服务。
+
+## HTTP 服务
+
+启动只初始化存储和注册工作流，不主动提交任务。原命令行自动运行场景改为 HTTP 请求触发，保留底层场景测试。环境变量 SCIENCE_DIR 指定持久目录。
+
+```sh
+go run ./examples/scientific-discovery
+curl -fsS http://127.0.0.1:8099/investigations -H 'Content-Type: application/json' -d '{"id":"first"}'
+curl -fsS http://127.0.0.1:8099/investigations/first
+go test ./examples/scientific-discovery
+```

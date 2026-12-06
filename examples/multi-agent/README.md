@@ -57,3 +57,16 @@ ordered durable receipts preserve reviewer identity and feedback.
 This demonstrates collaboration and a consensus gate, not an LLM quality
 benchmark or a human approval substitute. Run
 `go test -v ./examples/multi-agent`.
+
+## HTTP service
+
+Startup initializes storage and registers workflows without submitting jobs. Rule-based correctness and risk reviewers revise a submitted proposal; no real LLM calls.
+
+```sh
+go run ./examples/multi-agent
+curl -fsS http://127.0.0.1:8098/reviews -H 'Content-Type: application/json' -d '{"id":"first","draft":"release plan"}'
+curl -fsS http://127.0.0.1:8098/reviews/first
+go test ./examples/multi-agent
+```
+
+Set AGENT_REVIEW_DIR to change the persistent data directory. The previous command-line automatic scenario is now triggered through HTTP; underlying scenario tests remain.

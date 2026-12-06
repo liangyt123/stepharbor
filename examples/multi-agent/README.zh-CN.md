@@ -53,3 +53,14 @@ go test -v ./examples/multi-agent
 ## 能力边界
 
 规则模拟角色，不是真实 LLM 协作或人工授权。
+
+## HTTP 服务
+
+启动只初始化存储和注册工作流，不主动提交任务。原命令行自动运行场景改为 HTTP 请求触发，保留底层场景测试。环境变量 AGENT_REVIEW_DIR 指定持久目录。
+
+```sh
+go run ./examples/multi-agent
+curl -fsS http://127.0.0.1:8098/reviews -H 'Content-Type: application/json' -d '{"id":"first","draft":"release plan"}'
+curl -fsS http://127.0.0.1:8098/reviews/first
+go test ./examples/multi-agent
+```

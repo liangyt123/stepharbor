@@ -119,14 +119,10 @@ jobs:
               go test -count=1 -run '^TestTestingHTTP$' ./examples/automated-testing
               ;;
             deep-research)
-              go run ./examples/deep-research > deep-research.txt
-              cat deep-research.txt
-              grep -F 'Research complete: 4 leaves' deep-research.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/deep-research
               ;;
             multi-agent)
-              go run ./examples/multi-agent > multi-agent.txt
-              cat multi-agent.txt
-              grep -F 'Consensus: true' multi-agent.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/multi-agent
               ;;
             market-intelligence)
               go run ./examples/market-intelligence > market-intelligence.txt
@@ -134,9 +130,7 @@ jobs:
               grep -F 'Rounds: 3; evaluations: 9' market-intelligence.txt
               ;;
             scientific-discovery)
-              go run ./examples/scientific-discovery > scientific-discovery.txt
-              cat scientific-discovery.txt
-              grep -F 'Verified: true' scientific-discovery.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/scientific-discovery
               ;;
             auto-optimizer)
               go run ./examples/auto-optimizer > auto-optimizer.txt
