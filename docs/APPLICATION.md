@@ -104,3 +104,9 @@ Workers defaults to four per normal or child plan, plus one coordinator per sear
 Independent measurement trials, native transactions and advanced control can still use lower-level APIs.
 
 Use the root application API for ordinary business code; lower-level interfaces are for custom adapters, native transactions and controlled performance experiments.
+
+## Scoped tasks and one-round fan-out
+
+Standalone programs can execute one durable function with `RunTask(ctx, cfg, name, version, id, input, fn)`, closing the application on exit. Long-running services should explicitly Open, Bind, Start and Close; do not open one app per request. WithApp owns scoped cleanup and preserves close errors; its body still binds before starting.
+
+`FanOut(app, name, version, maxItems, timeout, split, child, collect)` expresses a bounded parallel round. Split produces child inputs; collect receives successful results in original order. Empty or oversized splits and failed or cancelled children prevent collection. It reuses Search's durable spawn/join mechanism and completes directly on success without another round checkpoint. Timeout remains search.TimedOut and does not imply external effects stopped. See [group chat](../examples/group-chat/README.md).
