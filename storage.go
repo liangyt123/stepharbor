@@ -1,0 +1,99 @@
+package stepharbor
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"stepharbor/src/orchestration"
+	"stepharbor/src/queue"
+	gormqueue "stepharbor/src/queue/gorm"
+	redisqueue "stepharbor/src/queue/redis"
+)
+
+// Storage describes one transaction domain. Its zero value is invalid.
+type Storage struct {
+	open func(context.Context) (backend, error)
+}
+
+type store interface {
+	queue.Store
+	queue.Events
+	queue.ResultReader
+}
+
+type backend struct {
+	base  store
+	child queue.Store
+	join  orchestration.JoinReader
+	close func() error
+}
+
+// SQLite opens and owns a local file database. Use a dedicated database file.
+// The application closes the connection after workers and callers have stopped.
+func SQLite(path string) Storage {
+	return Storage{open: func(ctx context.Context) (backend, error) {
+		if strings.TrimSpace(path) == "" || strings.Contains(path, "?") || path == ":memory:" {
+			return backend{}, errors.New("stepharbor: SQLite requires a file path without DSN options")
+		}
+		db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000&_journal_mode=WAL"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		if err != nil {
+			return backend{}, err
+		}
+		conn, err := db.DB()
+		if err != nil {
+			return backend{}, err
+		}
+		conn.SetMaxOpenConns(1)
+		b, err := SQL(gormqueue.Store{DB: db}, "application").open(ctx)
+		if err != nil {
+			_ = conn.Close()
+			return backend{}, err
+		}
+		b.close = conn.Close
+		return b, nil
+	}}
+}
+
+// SQL borrows an existing GORM adapter (SQLite, PostgreSQL or MySQL).
+// The caller owns its database connection and must keep it open until Close.
+// The join prefix must be stable across restarts and unique to this queue.
+func SQL(adapter gormqueue.Store, prefix string) Storage {
+	return Storage{open: func(ctx context.Context) (backend, error) {
+		base := adapter
+		if base.Wakeup == nil {
+			base.Wakeup = &queue.Wakeup{}
+		}
+		join, err := orchestration.NewSQL(base, prefix)
+		if err != nil {
+			return backend{}, err
+		}
+		if err := join.EnsureTables(ctx); err != nil {
+			return backend{}, err
+		}
+		return backend{base: base, child: join.ChildStore(), join: join}, nil
+	}}
+}
+
+// Redis borrows a standalone Redis adapter. Use a stable, dedicated prefix,
+// persistence and noeviction. The caller owns the client connection.
+func Redis(adapter redisqueue.Store) Storage {
+	return Storage{open: func(ctx context.Context) (backend, error) {
+		base := adapter
+		if base.Client == nil || strings.TrimSpace(base.Prefix) == "" {
+			return backend{}, errors.New("stepharbor: Redis client and prefix are required")
+		}
+		if err := base.Client.Ping(ctx).Err(); err != nil {
+			return backend{}, err
+		}
+		if base.Wakeup == nil {
+			base.Wakeup = &queue.Wakeup{}
+		}
+		join := orchestration.Redis{Base: base}
+		return backend{base: base, child: join.ChildStore(), join: join}, nil
+	}}
+}
