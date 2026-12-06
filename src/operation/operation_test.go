@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"stepharbor/src/batch"
 	"stepharbor/src/resource"
 )
 
@@ -56,5 +57,52 @@ func TestExecuteReleasesMemoryAfterTimeout(t *testing.T) {
 	op.Close()
 	if _, err := op.TryExecute(ctx, 7); !errors.Is(err, ErrClosed) {
 		t.Fatalf("execute after close: %v", err)
+	}
+}
+
+func TestAdmissionFailureObserved(t *testing.T) {
+	for _, batched := range []bool{false, true} {
+		t.Run(map[bool]string{false: "direct", true: "batch"}[batched], func(t *testing.T) {
+			budget, err := resource.NewBudget(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			observed := make(chan Observation, 1)
+			cfg := Config[int, int]{
+				Name: "admission", Memory: budget,
+				MemorySize: func(int) int64 { return 2 },
+				Observe:    func(o Observation) { observed <- o },
+				Handle:     func(context.Context, int) (int, error) { panic("unexpected handler") },
+			}
+			if batched {
+				options := batch.DefaultProcessorConfig()
+				cfg.Batch = &options
+				cfg.HandleMany = func(context.Context, []int) []batch.Result[int] { panic("unexpected batch handler") }
+			}
+			op, err := New(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			if err := op.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			defer op.Close()
+			if _, err := op.Execute(ctx, 1); !errors.Is(err, resource.ErrBudgetExceeded) {
+				t.Fatalf("err=%v", err)
+			}
+			select {
+			case o := <-observed:
+				if !errors.Is(o.Err, resource.ErrBudgetExceeded) {
+					t.Fatalf("observation=%+v", o)
+				}
+			case <-ctx.Done():
+				t.Fatal("missing observation")
+			}
+			if used, _ := budget.Stats(); used != 0 {
+				t.Fatalf("leaked budget: %d", used)
+			}
+		})
 	}
 }
