@@ -93,3 +93,5 @@ Check success and error propagation, permanent errors, duplicate callbacks, reso
 ## Optional search policies
 
 `plugins/search` supplies typed adaptive beam selection and fair round-robin candidate allocation. It builds on `src/rank`; the application retains scoring, deduplication, domain validity and durable orchestration. See [search policies](../plugins/search/README.md).
+
+`plugins/lean` provides an optional local, versioned Lean diagnostic session. The application owns source trust and proof certification. See [Lean adapter](../plugins/lean/README.md).
