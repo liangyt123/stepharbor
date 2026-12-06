@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        demo: [quickstarts, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training]
+        demo: [quickstarts, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training, payment, group-chat]
     env:
       CGO_ENABLED: 1
     steps:
@@ -105,6 +105,19 @@ jobs:
               go run ./examples/streaming-etl > streaming-etl.txt
               cat streaming-etl.txt
               grep -F 'ETL complete' streaming-etl.txt
+              ;;
+            group-chat)
+              go run ./examples/group-chat > group-chat.txt
+              cat group-chat.txt
+              grep -Fx 'Message 1: 20 shards; 5000 online intents' group-chat.txt
+              grep -Fx 'History: 2 messages; delivery intents: 10000' group-chat.txt
+              grep -Fx 'Group chat demo complete' group-chat.txt
+              ;;
+            payment)
+              go run ./examples/payment > payment.txt
+              cat payment.txt
+              grep -Fx 'Payment demo complete' payment.txt
+              grep -Fx 'Journal: 4 entries; net=5000 minor units' payment.txt
               ;;
             model-training)
               go run ./examples/model-training > model-training.txt

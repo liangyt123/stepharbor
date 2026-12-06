@@ -86,6 +86,10 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 
 ## 示例
 
+- [群聊](../examples/group-chat/README.zh-CN.md)：有界分片派生、SQL 批量事务与共享历史。
+
+- [支付工作流](../examples/payment/README.zh-CN.md)：持久回调、SQL 收据事务与对账。
+
 - [自动化测试](../examples/automated-testing/README.zh-CN.md)：通过应用接口绑定测试矩阵。
 - [新闻分析](../examples/market-intelligence/README.zh-CN.md)：通过应用接口绑定迭代搜索。
 
