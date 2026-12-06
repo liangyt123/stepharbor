@@ -48,15 +48,7 @@ func (h *Handle[Q, R]) SubmitBatch(ctx context.Context, items []Submission[Q]) e
 	}
 	base := h.app.backend.base
 	return base.Transact(ctx, func(tx queue.Transaction) error {
-		if batch, ok := base.(queue.BatchEnqueuer); ok {
-			return batch.EnqueueBatch(ctx, tx, jobs)
-		}
-		for _, job := range jobs {
-			if err := base.Enqueue(ctx, tx, job); err != nil {
-				return err
-			}
-		}
-		return nil
+		return queue.EnqueueJobs(ctx, base, tx, jobs)
 	})
 }
 
