@@ -10,3 +10,6 @@ Application code supplies domain data and policy. Plugins own reusable configura
 - [Executor](executor/README.md) and `artifact`: external execution contracts and immutable artifacts.
 
 - [Optimizer](optimizer/README.md): optional build-time inline policy; Core validates proposals and owns execution.
+
+- [Admission](admission/README.md): shared elastic network lanes and bounded overload feedback for typed operations.
+- [Tuning](tuning/README.md): per-role worker persistence profiles using existing ConfigureWorker hooks.

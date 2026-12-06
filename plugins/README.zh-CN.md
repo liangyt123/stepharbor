@@ -8,3 +8,6 @@
 - [Executor](executor/README.zh-CN.md) 与 `artifact`：外部执行协议和不可变产物。
 
 - [Optimizer](optimizer/README.md)：可选编排期连续执行策略，Core 校验提案并负责执行。
+
+- [Admission](admission/README.md)：共享弹性网络通道与有界过载反馈。
+- [Tuning](tuning/README.md)：复用 ConfigureWorker 的按角色持久化策略。

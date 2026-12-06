@@ -1,0 +1,3 @@
+# Tuning
+
+Use tuning.ByRole(map[stepharbor.WorkerRole]worker.PerformanceProfile{stepharbor.CoordinatorWorker: worker.Latency, stepharbor.ChildWorker: worker.Auto}) and assign the returned callback to stepharbor.Config.ConfigureWorker after checking the error. Unspecified roles retain the application profile. Auto uses the existing adaptive persistence controller where supported; Latency favors direct persistence, Throughput favors batching. Existing worker validation still rejects incompatible advanced settings. This is static role selection, not dynamic concurrency control. No throughput guarantee; benchmark with the real backend and workload.

@@ -85,3 +85,7 @@ go test -race ./...
 ## 6. 可选执行策略插件
 
 `workflow.Spec.InlinePolicy` 接收执行计划副本，只允许降低连续执行上限或在已声明边上保留检查点。Core 在构建期拒绝非法提案，不允许插件扩大 ReplaySafe 权限或修改业务处理器。默认行为不变。`plugins/optimizer.Linear` 提供保守的分支、汇合检查点策略，可选限制单次执行长度。该策略可能增加持久化并改变重试粒度，仅在业务允许时启用；已部署流程更改检查点策略时使用新版本。中间件仍负责运行时调用链。策略失败时 Build 返回错误，不静默回退。
+
+## 7. 可选资源及 Worker 策略插件
+
+`plugins/admission` 复用 scheduler 弹性通道与 operation.NetworkPolicy，按业务明确分类的过载错误暂停通道。多个 Operation 可共享控制器；错误分类和重试策略由业务负责，仅进程内协调。`plugins/tuning.ByRole` 通过 Config.ConfigureWorker 选择已有 Worker 性能模式，Auto 沿用自适应持久化控制器。两个插件均不创建 Worker、不替换存储、不自行重试调用。配置及限制见插件 README。
