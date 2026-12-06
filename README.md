@@ -93,6 +93,7 @@ See the [application API guide](docs/APPLICATION.md). The application facade reu
 | [Model training](examples/model-training/README.md) | Async resource admission | `go run ./examples/model-training` |
 | [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
 | [Self-CI](examples/self-ci/README.md) | Real engineering check orchestration | `go run ./examples/self-ci` |
+| [Payment workflow](examples/payment/README.md) | Async settlement, reconciliation and refunds | `go run ./examples/payment` |
 
 ## Validation
 
