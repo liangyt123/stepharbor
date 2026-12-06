@@ -3,6 +3,9 @@ package cacheplugin
 import (
 	"context"
 	"testing"
+	"time"
+
+	ristrettostore "stepharbor/plugins/cache/ristretto"
 
 	"stepharbor/src/scheduler"
 )
@@ -45,5 +48,55 @@ func TestVersionedVectorsSharesDatabaseLane(t *testing.T) {
 	stats := resources.Stats()
 	if calls != 3 || stats.DatabaseCalls != 3 || stats.DatabaseUsed != 0 || stats.CPUUsed != 1 {
 		t.Fatalf("resource leak or bypass: calls=%d stats=%+v", calls, stats)
+	}
+}
+
+func TestVersionedVectorsConfiguration(t *testing.T) {
+	calls := 0
+	loader, err := VersionedVectors(nil, 1<<20,
+		func(context.Context, int, []string) (map[string][][]float32, error) {
+			return map[string][][]float32{"present": {{1}}}, nil
+		},
+		WithTTL(time.Minute, 2*time.Minute),
+		WithStoreConfig(func(cfg *StoreConfig) { cfg.MaxCost = 2 << 20 }),
+		WithLoaderOptions(
+			ristrettostore.WithMissingZeroEnabled(false),
+			ristrettostore.WithLoadResource(func(ctx context.Context, run func(context.Context) error) error {
+				calls++
+				return run(ctx)
+			}),
+		),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loader.Close()
+	if loader.MaxCost() != 2<<20 {
+		t.Fatalf("store override lost: %d", loader.MaxCost())
+	}
+	if _, err := loader.Get(context.Background(), 1, "present"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loader.Get(context.Background(), 1, "missing"); err == nil {
+		t.Fatal("missing-zero override lost")
+	}
+	if calls != 2 {
+		t.Fatalf("resource override calls = %d", calls)
+	}
+}
+
+func TestVersionedVectorsInvalidOptions(t *testing.T) {
+	load := func(context.Context, int, []string) (map[string][][]float32, error) { return nil, nil }
+	for _, option := range []Option{
+		nil,
+		WithTTL(time.Minute, time.Second),
+		WithLoaderOptions(nil),
+		WithLoaderOptions(ristrettostore.WithRefreshScheduling(1, 1, -time.Second, 1)),
+		WithLoaderOptions(ristrettostore.WithRefreshScheduling(1, 1, time.Second, 2)),
+	} {
+		if loader, err := VersionedVectors(nil, 1<<20, load, option); err == nil {
+			loader.Close()
+			t.Fatal("expected invalid option error")
+		}
 	}
 }
