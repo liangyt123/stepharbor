@@ -23,6 +23,10 @@ type Config struct {
 	Performance worker.PerformanceProfile
 	Resources   scheduler.ResourceConfig
 	OnError     func(error)
+	// ConfigureWorker customizes execution policy per registered plan. It runs
+	// during binding, before workers start. The shared runtime owns the store,
+	// handler, identity and resource controller; the callback must not replace them.
+	ConfigureWorker func(WorkerInfo, *worker.Config) error
 }
 
 // App owns one Engine lifecycle. Bind plans before Start; Close is idempotent
@@ -96,8 +100,32 @@ func (a *App) register(items ...registration) error {
 	return nil
 }
 
-func (a *App) workerConfig(n int) worker.Config {
-	return worker.Config{Concurrency: n, Performance: a.cfg.Performance, Resources: a.engine.Resources(), OnError: a.cfg.OnError}
+// WorkerInfo identifies the plan and its role when choosing execution policy.
+type WorkerInfo struct {
+	Name, Version string
+	Role          WorkerRole
+}
+
+type WorkerRole string
+
+const (
+	StandaloneWorker  WorkerRole = "standalone"
+	CoordinatorWorker WorkerRole = "coordinator"
+	ChildWorker       WorkerRole = "child"
+)
+
+func (a *App) workerConfig(info WorkerInfo, n int) (worker.Config, error) {
+	cfg := worker.Config{Concurrency: n, Performance: a.cfg.Performance, OnError: a.cfg.OnError}
+	if a.cfg.ConfigureWorker != nil {
+		if err := a.cfg.ConfigureWorker(info, &cfg); err != nil {
+			return worker.Config{}, fmt.Errorf("stepharbor: configure %s: %w", info.Name, err)
+		}
+	}
+	if cfg.Store != nil || cfg.Handler != nil || cfg.LocalHandler != nil || cfg.Resources != nil || cfg.Kind != "" || cfg.Version != "" {
+		return worker.Config{}, errors.New("stepharbor: worker identity, storage, handlers and resources are runtime-owned")
+	}
+	cfg.Resources = a.engine.Resources()
+	return cfg, nil
 }
 
 // Start launches the registered workers through Engine. It returns after

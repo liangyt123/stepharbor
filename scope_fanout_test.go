@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"stepharbor"
+	"stepharbor/src/recovery"
 	"stepharbor/src/workflow"
 )
 
@@ -53,7 +54,7 @@ func TestFanOut(t *testing.T) {
 		child, err := workflow.Linear("square", "1", func(n int) int { return n },
 			workflow.LinearStep[int]{Name: "square", Run: func(_ context.Context, n int) (int, error) {
 				if n < 0 {
-					return 0, errors.New("negative item")
+					return 0, recovery.Permanent(errors.New("negative item"))
 				}
 				return n * n, nil
 			}},
@@ -88,8 +89,8 @@ func TestFanOut(t *testing.T) {
 			t.Fatalf("fan-out result: %+v", got)
 		}
 		for id, bad := range map[string]state{"empty": {}, "over-budget": {Items: []int{1, 2, 3, 4}}, "child-failure": {Items: []int{-1}}} {
-			if _, err := h.Run(ctx, id, bad); err == nil {
-				t.Fatal("invalid split accepted")
+			if _, err := h.Run(ctx, id, bad); err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				t.Fatalf("expected terminal job failure for %s, got %v", id, err)
 			}
 		}
 		return nil

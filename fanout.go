@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"stepharbor/src/recovery"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
@@ -36,7 +37,7 @@ func FanOut[S, C, R any](a *App, name, version string, maxItems int, timeout tim
 				return nil, err
 			}
 			if len(items) == 0 || len(items) > limit {
-				return nil, errors.New("stepharbor: fan-out size outside configured bound")
+				return nil, recovery.Permanent(errors.New("stepharbor: fan-out size outside configured bound"))
 			}
 			return items, nil
 		},
@@ -44,7 +45,7 @@ func FanOut[S, C, R any](a *App, name, version string, maxItems int, timeout tim
 			results := make([]R, len(rows))
 			for i, row := range rows {
 				if row.Failed || row.Cancelled {
-					return s, fmt.Errorf("stepharbor: fan-out child %d failed or cancelled: %s", i, row.Error)
+					return s, recovery.Permanent(fmt.Errorf("stepharbor: fan-out child %d failed or cancelled: %s", i, row.Error))
 				}
 				results[i] = row.Value
 			}

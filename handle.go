@@ -41,7 +41,11 @@ func bindPlan[Q, S, R any](a *App, p *workflow.Plan[S, R], input func(Q) S) (*Ha
 	if a == nil || p == nil {
 		return nil, errors.New("stepharbor: application and plan are required")
 	}
-	w, err := p.NewWorker(a.backend.base, a.backend.base, a.workerConfig(a.cfg.Workers))
+	cfg, err := a.workerConfig(WorkerInfo{Name: p.Name(), Version: p.Version(), Role: StandaloneWorker}, a.cfg.Workers)
+	if err != nil {
+		return nil, err
+	}
+	w, err := p.NewWorker(a.backend.base, a.backend.base, cfg)
 	if err != nil {
 		return nil, err
 	}
