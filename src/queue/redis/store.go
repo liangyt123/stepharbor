@@ -181,6 +181,8 @@ func storeError(op string, err error) error {
 		return ErrJobMissing
 	case "SH_JOB_NOT_FAILED":
 		return queue.ErrJobNotFailed
+	case "SH_TREE_NOT_ACTIVE":
+		return queue.ErrJobNotActive
 	case "SH_RESULT_MISSING":
 		return ErrResultMissing
 	}
