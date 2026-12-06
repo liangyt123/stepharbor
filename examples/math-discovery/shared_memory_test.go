@@ -7,13 +7,17 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
 func TestResearchMemoryRoundTrip(t *testing.T) {
+	var mu sync.Mutex
 	var stored []EvidenceRecord
 	var ids []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		switch r.URL.Path {
 		case "/api/embed":
 			var input struct{ Input []string }
@@ -51,27 +55,34 @@ func TestResearchMemoryRoundTrip(t *testing.T) {
 			for _, row := range stored {
 				result = append(result, map[string]any{"payload": row})
 			}
-			tampered := stored[0]
-			tampered.Status = "rejected"
-			result = append(result, map[string]any{"payload": tampered})
+			if len(stored) > 0 {
+				tampered := stored[0]
+				tampered.Status = "rejected"
+				result = append(result, map[string]any{"payload": tampered})
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": result})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
+	snapshotIDs := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), ids...)
+	}
 	m := researchMemory{ollama: server.URL, qdrant: server.URL}
 	c := Candidate{[]int64{1, 2}, []int64{1, 2, 0}}
 	e := recordEvidence(1, candidateKey(c), c, true)
 	rows := []EvidenceRecord{e, e, {Status: "invalid"}}
 	n, err := m.publish(context.Background(), rows)
-	if err != nil || n != 1 || len(ids) != 1 {
+	if err != nil || n != 1 || len(snapshotIDs()) != 1 {
 		t.Fatalf("published=%d err=%v", n, err)
 	}
-	first := append([]string(nil), ids...)
+	first := snapshotIDs()
 	n, err = m.publish(context.Background(), rows)
-	if err != nil || n != 1 || !reflect.DeepEqual(first, ids) {
-		t.Fatalf("unstable point identity: %v err=%v", ids, err)
+	if err != nil || n != 1 || !reflect.DeepEqual(first, snapshotIDs()) {
+		t.Fatalf("unstable point identity: %v err=%v", snapshotIDs(), err)
 	}
 	got, err := m.retrieve(context.Background())
 	if err != nil || len(got) != 1 || got[0].Key != e.Key || got[0].Round != 0 {
