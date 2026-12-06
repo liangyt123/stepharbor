@@ -46,7 +46,7 @@ func TestEngineRunsManagedHTTPOperation(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := app.Use(WithOperation("double", op), WithService("verify", func(runCtx context.Context) {
+	if err := app.Use(WithManaged("double", op), WithService("verify", func(runCtx context.Context) {
 		defer cancel()
 		if _, err := op.Execute(runCtx, 0); err == nil {
 			t.Error("rate limited request reported success")

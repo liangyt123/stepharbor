@@ -68,7 +68,7 @@ err = app.Start(ctx)
 result, err := task.Run(ctx, "job-001", 21) // 42
 ```
 
-See the [application API guide](docs/APPLICATION.md). Existing lower-level APIs are unchanged; the application facade reuses Engine, Workflow and Search.
+See the [application API guide](docs/APPLICATION.md). The application facade reuses Engine, Workflow and Search; use lower-level APIs for custom integrations.
 
 ## Examples
 

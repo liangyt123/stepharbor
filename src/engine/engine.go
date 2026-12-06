@@ -10,7 +10,6 @@ import (
 
 	"stepharbor/src/httpkit"
 	"stepharbor/src/lifecycle"
-	"stepharbor/src/operation"
 	"stepharbor/src/queue"
 	"stepharbor/src/scheduler"
 	"stepharbor/src/worker"
@@ -111,13 +110,6 @@ func WithComponent(name string, component lifecycle.Component) Option {
 
 func WithManaged(name string, component lifecycle.Managed) Option {
 	return WithComponent(name, lifecycle.Manage(component))
-}
-
-func WithOperation[Q, R any](name string, op *operation.Operation[Q, R]) Option {
-	if op == nil {
-		return func(*Engine) error { return errors.New("engine: operation is required") }
-	}
-	return WithManaged(name, op)
 }
 
 func WithService(name string, run func(context.Context), close func()) Option {

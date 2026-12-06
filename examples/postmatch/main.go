@@ -110,8 +110,8 @@ func run() error {
 	}
 	router := newRouter(db, store, plan, engineApp, stageMetrics)
 	if err := engineApp.Use(
-		engine.WithOperation("understanding", understandOp),
-		engine.WithOperation("persona-decision", decideOp),
+		engine.WithManaged("understanding", understandOp),
+		engine.WithManaged("persona-decision", decideOp),
 		engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{
 			Concurrency: workers, ClaimBatch: claimBatch, Lease: 30 * time.Second,
 			Timeout: 25 * time.Second, Poll: 100 * time.Millisecond,
