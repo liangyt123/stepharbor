@@ -104,3 +104,9 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 独立性能测量、原生事务和高级控制仍可直接使用底层接口。
 
 普通业务优先使用根包应用 API；底层接口用于自定义适配器、原生事务和受控性能实验。
+
+## 单次执行与单轮分发
+
+独立程序可通过 `RunTask(ctx, cfg, name, version, id, input, fn)` 执行单个持久化任务，自动关闭应用。长期运行的服务继续显式 Open、Bind、Start、Close；不要为每个请求重新创建应用。WithApp 管理作用域内的关闭并保留关闭错误，回调内仍需先绑定再启动。
+
+`FanOut(app, name, version, maxItems, timeout, split, child, collect)` 表达一次有界并行分发。split 产生子任务输入，collect 按原顺序接收成功结果；空分片、超限、失败或取消的子任务阻止汇聚。复用原有 Search 的持久化派生与汇聚实现，成功时直接完成，不额外推进轮次检查点。超时结果仍为 search.TimedOut，并不意味着外部副作用已停止。见 [群聊](../examples/group-chat/README.zh-CN.md)。
