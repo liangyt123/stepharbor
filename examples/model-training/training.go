@@ -53,6 +53,10 @@ func plan(remote executor.Executor, blobs artifact.Store) (*workflow.Plan[traini
 				if err != nil {
 					return zero, err
 				}
+				if status.State == executor.Failed || status.State == executor.Cancelled {
+					s.Status = string(status.State)
+					return workflow.Complete(s), nil
+				}
 				if status.State != executor.Succeeded || len(status.Output) != 1 {
 					return zero, errors.New("training execution not confirmed")
 				}

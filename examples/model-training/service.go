@@ -15,6 +15,7 @@ import (
 	"stepharbor/examples/internal/demoruntime"
 	"stepharbor/plugins/artifact"
 	"stepharbor/plugins/executor"
+	"stepharbor/plugins/executor/sqlledger"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/resource"
 )
@@ -75,7 +76,11 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 	if err != nil {
 		return fail(err)
 	}
-	remote := &provider{executions: map[string]execution{}, submitted: make(chan execution, 64)}
+	ledger, err := sqlledger.Open(ctx, db)
+	if err != nil {
+		return fail(err)
+	}
+	remote := &durableProvider{ledger: ledger}
 	p, err := plan(remote, blobs)
 	if err != nil {
 		return fail(err)
@@ -102,7 +107,7 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 		}
 		return handle.Signal(ctx, run.ID, req.Key, []byte("ready"))
 	}
-	stop := startSimulator(ctx, remote, blobs, capacity, deliver, func(err error) { log.Print(err) })
+	stop := startDurableSimulator(ctx, remote, blobs, capacity, deliver, func(err error) { log.Print(err) })
 	return &trainingService{db: db, app: app, handle: handle, capacity: capacity, stop: stop, closeDB: closeDB}, nil
 }
 
