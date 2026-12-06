@@ -33,6 +33,7 @@ type backend struct {
 	base  store
 	child queue.Store
 	join  orchestration.JoinReader
+	tree  orchestration.TreeLifecycle
 	close func() error
 }
 
@@ -78,7 +79,7 @@ func SQL(adapter gormqueue.Store, prefix string) Storage {
 		if err := join.EnsureTables(ctx); err != nil {
 			return backend{}, err
 		}
-		return backend{base: base, child: join.ChildStore(), join: join}, nil
+		return backend{base: base, child: join.ChildStore(), join: join, tree: join}, nil
 	}}
 }
 
@@ -97,6 +98,6 @@ func Redis(adapter redisqueue.Store) Storage {
 			base.Wakeup = &queue.Wakeup{}
 		}
 		join := orchestration.Redis{Base: base}
-		return backend{base: base, child: join.ChildStore(), join: join}, nil
+		return backend{base: base, child: join.ChildStore(), join: join, tree: join}, nil
 	}}
 }
