@@ -83,6 +83,9 @@ func evaluate(_ context.Context, s State) (State,error) {
 
 func generate(ctx context.Context, model string, previous State, feedback bool) (State,error) {
  request:=map[string]any{"model":model,"stream":false,"format":"json","options":map[string]any{"num_ctx":2048,"num_predict":1024},"prompt":"Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
+ if feedback {
+  request["prompt"]=request["prompt"].(string)+referenceContext(previous)
+ }
  if feedback && len(previous.History)>0 {
   last:=previous.History[len(previous.History)-1]
   request["prompt"]=request["prompt"].(string)+fmt.Sprintf(" Previous round: accepted=%d rejected=%d duplicate=%d invalid=%d. Vary coefficients and avoid malformed arrays.",last.Accepted,last.Rejected,last.Duplicates,last.Invalid)
@@ -120,7 +123,7 @@ func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan
    workflow.Transform(fmt.Sprintf("verify-%02d",i),evaluate),
   )
  }
- version:=fmt.Sprintf("2-r%d-offline%t-feedback%t",rounds,offline,feedback)
+ version:=fmt.Sprintf("3-r%d-offline%t-feedback%t",rounds,offline,feedback)
  return workflow.Flow("math-discovery",version,func(s State)State{return s},stages...)
 }
 
