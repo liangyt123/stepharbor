@@ -101,6 +101,13 @@ func (s *Store) EnsureTables(ctx context.Context) error {
 }
 
 func (s *Store) Create(ctx context.Context, spec dag.GraphSpec, nodes []dag.NodeSpec) error {
+	return s.CreateWithEffect(ctx, spec, nodes, nil)
+}
+
+// CreateWithEffect enlists database-only domain writes in the same graph
+// admission transaction. Neither duplicate IDs nor failed graph validation
+// may leave a committed domain record.
+func (s *Store) CreateWithEffect(ctx context.Context, spec dag.GraphSpec, nodes []dag.NodeSpec, write func(queue.Transaction) error) error {
 	if err := spec.Validate(); err != nil {
 		return err
 	}
@@ -109,6 +116,11 @@ func (s *Store) Create(ctx context.Context, spec dag.GraphSpec, nodes []dag.Node
 	}
 	return s.base.Transact(ctx, func(transaction queue.Transaction) error {
 		tx := transaction.(*gorm.DB)
+		if write != nil {
+			if err := write(tx); err != nil {
+				return err
+			}
+		}
 		run := runRow{ID: spec.ID, MaxNodes: spec.MaxNodes, MaxParallel: spec.MaxParallel, Sealed: spec.Sealed}
 		result := tx.Table(s.runs).Clauses(clause.OnConflict{DoNothing: true}).Create(&run)
 		if result.Error != nil {

@@ -81,3 +81,7 @@ go test ./examples/deep-research
 ```
 
 Set RESEARCH_DIR to change the persistent data directory. The previous command-line automatic scenario is now triggered through HTTP; underlying scenario tests remain.
+
+### DAG service
+
+The HTTP service now binds an independent DAG. One shared context node feeds all leaf questions; subquestion nodes merge ordered evidence and the root preserves the original result shape. Submission identity and graph admission commit in one SQL transaction. The original recursive-tree scenarios remain as regression tests. Use a fresh RESEARCH_DIR for this example version: old tree-backed HTTP run records are not migrated automatically.

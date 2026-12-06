@@ -67,3 +67,7 @@ curl -fsS http://127.0.0.1:8097/researches -H 'Content-Type: application/json' -
 curl -fsS http://127.0.0.1:8097/researches/first
 go test ./examples/deep-research
 ```
+
+### DAG 服务
+
+HTTP 入口现使用独立 DAG：共享上下文节点供所有叶子问题复用，子问题按依赖顺序汇总证据，根节点保持原有结果结构。请求身份和图准入在同一 SQL 事务提交。保留原递归任务树场景测试。旧版 HTTP 树任务记录不会自动迁移，请使用新的 RESEARCH_DIR。
