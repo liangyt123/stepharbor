@@ -24,7 +24,7 @@ type treeTestQueue interface {
 func TestTreeCancellationIntegration(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres", "mysql", "redis"} {
 		t.Run(backend, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			prefix := fmt.Sprintf("tree_%d", time.Now().UnixNano())
 			if backend == "redis" {
@@ -50,7 +50,7 @@ func TestTreeCancellationIntegration(t *testing.T) {
 			if err := s.EnsureTables(ctx); err != nil {
 				t.Fatal(err)
 			}
-			testTreeCancellation(t, ctx, base, s.ChildStore(), s, func(g Group, jobs []queue.Job) queue.Transition {
+			runTreeCases(t, ctx, base, s.ChildStore(), s, func(g Group, jobs []queue.Job) queue.Transition {
 				return queue.Transition{Wait: g.Wait(), Payload: []byte("0"), Effect: SpawnEffect(s, g, jobs)}
 			})
 		})
@@ -76,6 +76,15 @@ func runTreeCases(t *testing.T, ctx context.Context, base treeTestQueue, child q
 	})
 	t.Run("identity", func(t *testing.T) {
 		testTreeIdentity(t, ctx, base, store)
+	})
+	t.Run("concurrent-spawn", func(t *testing.T) {
+		testConcurrentSpawn(t, ctx, base, child, store, spawn)
+	})
+	t.Run("concurrent-completion", func(t *testing.T) {
+		testConcurrentCompletion(t, ctx, base, child, store, spawn)
+	})
+	t.Run("concurrent-cancellation", func(t *testing.T) {
+		testConcurrentCancellation(t, ctx, base, child, store, spawn)
 	})
 }
 
@@ -283,5 +292,150 @@ func testTreeIdentity(t *testing.T, ctx context.Context, base treeTestQueue, sto
 	treeMust(t, base.Apply(ctx, root, queue.Transition{Complete: true, Result: []byte("done")}))
 	if err := cancelTree(ctx, store, root.ID, root.Kind, root.Version, "stop"); !errors.Is(err, queue.ErrJobNotActive) {
 		t.Fatalf("completed root: %v", err)
+	}
+}
+
+// Run both operations behind the same barrier. The winner is deliberately
+// unspecified; either serial order must leave a consistent durable state.
+func raceTreeOperations(first, second func() error) (error, error) {
+	start := make(chan struct{})
+	a, b := make(chan error, 1), make(chan error, 1)
+	go func() {
+		<-start
+		a <- first()
+	}()
+	go func() {
+		<-start
+		b <- second()
+	}()
+	close(start)
+	return <-a, <-b
+}
+
+func testConcurrentSpawn(t *testing.T, ctx context.Context, base treeTestQueue, child queue.Store, store treeTestStore, spawn func(Group, []queue.Job) queue.Transition) {
+	t.Helper()
+	for i := range 8 {
+		id := fmt.Sprintf("race-spawn-%d", i)
+		treeEnqueue(t, ctx, base, treeJob(id, id))
+		root := treeClaim(t, ctx, base, id)
+		g := NewGroup(root.ID, 0, 0, time.Now().Add(time.Minute))
+		treeMust(t, base.Apply(ctx, root, spawn(g, []queue.Job{treeJob(g.ChildID(0), id+"-branch")})))
+		branch := treeClaim(t, ctx, base, id+"-branch")
+		nested := NewGroup(branch.ID, 0, 0, time.Now().Add(time.Minute))
+		leaf := treeJob(nested.ChildID(0), id+"-leaf")
+		spawnErr, cancelErr := raceTreeOperations(
+			func() error { return child.Apply(ctx, branch, spawn(nested, []queue.Job{leaf})) },
+			func() error { return cancelTree(ctx, store, root.ID, root.Kind, root.Version, "stop") },
+		)
+		treeMust(t, cancelErr)
+		status, err := base.InspectJob(ctx, branch.ID)
+		treeMust(t, err)
+		if status.State != queue.JobCancelled {
+			t.Fatal(status)
+		}
+		status, err = base.InspectJob(ctx, leaf.ID)
+		if spawnErr == nil {
+			treeMust(t, err)
+			if status.State != queue.JobCancelled {
+				t.Fatalf("spawned descendant escaped cancellation: %+v", status)
+			}
+			rows, err := store.Results(ctx, nested)
+			treeMust(t, err)
+			if len(rows) != 1 || !rows[0].Cancelled {
+				t.Fatal(rows)
+			}
+		} else {
+			if !errors.Is(spawnErr, queue.ErrLeaseLost) || !errors.Is(err, queue.ErrJobNotFound) {
+				t.Fatalf("spawn=%v inspect=%v", spawnErr, err)
+			}
+			groups, err := store.listTreeGroups(ctx, branch.ID, "")
+			treeMust(t, err)
+			if len(groups) != 0 {
+				t.Fatal(groups)
+			}
+		}
+	}
+}
+
+func testConcurrentCompletion(t *testing.T, ctx context.Context, base treeTestQueue, child queue.Store, store treeTestStore, spawn func(Group, []queue.Job) queue.Transition) {
+	t.Helper()
+	for i := range 8 {
+		id := fmt.Sprintf("race-complete-%d", i)
+		treeEnqueue(t, ctx, base, treeJob(id, id))
+		root := treeClaim(t, ctx, base, id)
+		g := NewGroup(root.ID, 0, 0, time.Now().Add(time.Minute))
+		treeMust(t, base.Apply(ctx, root, spawn(g, []queue.Job{treeJob(g.ChildID(0), id+"-leaf")})))
+		leaf := treeClaim(t, ctx, base, id+"-leaf")
+		completeErr, cancelErr := raceTreeOperations(
+			func() error {
+				return child.Apply(ctx, leaf, queue.Transition{Complete: true, Result: []byte("winner")})
+			},
+			func() error { return cancelTree(ctx, store, root.ID, root.Kind, root.Version, "stop") },
+		)
+		treeMust(t, cancelErr)
+		rows, err := store.Results(ctx, g)
+		treeMust(t, err)
+		if len(rows) != 1 {
+			t.Fatal(rows)
+		}
+		status, err := base.InspectJob(ctx, leaf.ID)
+		treeMust(t, err)
+		if completeErr == nil {
+			if status.State != queue.JobDone || rows[0].Failed || rows[0].Cancelled || string(rows[0].Payload) != "winner" {
+				t.Fatalf("committed success changed: status=%+v receipts=%+v", status, rows)
+			}
+		} else if !errors.Is(completeErr, queue.ErrLeaseLost) || status.State != queue.JobCancelled || !rows[0].Cancelled {
+			t.Fatalf("completion=%v status=%+v receipts=%+v", completeErr, status, rows)
+		}
+		treeMust(t, cancelTree(ctx, store, root.ID, root.Kind, root.Version, "again"))
+		after, err := store.Results(ctx, g)
+		treeMust(t, err)
+		if !reflect.DeepEqual(rows, after) {
+			t.Fatalf("receipt changed after retry: %v -> %v", rows, after)
+		}
+	}
+}
+
+func testConcurrentCancellation(t *testing.T, ctx context.Context, base treeTestQueue, child queue.Store, store treeTestStore, spawn func(Group, []queue.Job) queue.Transition) {
+	t.Helper()
+	id := "race-cancel"
+	treeEnqueue(t, ctx, base, treeJob(id, id))
+	root := treeClaim(t, ctx, base, id)
+	g := NewGroup(root.ID, 0, 0, time.Now().Add(time.Minute))
+	treeMust(t, base.Apply(ctx, root, spawn(g, []queue.Job{treeJob(g.ChildID(0), id+"-branch")})))
+	branch := treeClaim(t, ctx, base, id+"-branch")
+	nested := NewGroup(branch.ID, 0, 0, time.Now().Add(time.Minute))
+	treeMust(t, child.Apply(ctx, branch, spawn(nested, []queue.Job{treeJob(nested.ChildID(0), id+"-leaf")})))
+	start := make(chan struct{})
+	const requests = 8
+	results := make(chan error, requests)
+	for i := range requests {
+		go func(i int) {
+			<-start
+			results <- cancelTree(ctx, store, root.ID, root.Kind, root.Version, fmt.Sprintf("request-%d", i))
+		}(i)
+	}
+	close(start)
+	for range requests {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	status, err := base.InspectJob(ctx, root.ID)
+	treeMust(t, err)
+	if status.State != queue.JobCancelled || status.LastError == "" {
+		t.Fatal(status)
+	}
+	for _, id := range []string{branch.ID, nested.ChildID(0)} {
+		got, err := base.InspectJob(ctx, id)
+		treeMust(t, err)
+		if got.State != queue.JobCancelled || got.LastError != status.LastError {
+			t.Fatalf("inconsistent cancellation: root=%+v descendant=%+v", status, got)
+		}
+	}
+	intent, err := store.beginTreeCancellation(ctx, root.ID, root.Kind, root.Version, "late")
+	treeMust(t, err)
+	if !intent.Finished || intent.Reason != status.LastError {
+		t.Fatal(intent)
 	}
 }
