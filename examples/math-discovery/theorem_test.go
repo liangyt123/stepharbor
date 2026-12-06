@@ -162,7 +162,7 @@ func TestRecursiveConjunctionDAG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ProofStatus != "proved" || len(r.Targets) != 4 || len(r.Attempts) != 4 || r.Composition == nil {
+	if r.ProofStatus != "proved" || len(r.Targets) != 4 || len(r.Attempts) != 6 || r.Composition == nil {
 		t.Fatalf("unexpected recursive result: %+v", r)
 	}
 	node := r.GraphNodes[len(r.GraphNodes)-1]

@@ -305,3 +305,11 @@ Failed Lean receipts also record up to four bounded goal-display lines
 from diagnostics; these are planning hints, not executable subgoals.
 This is still structural decomposition, not a general Lean proof-state
 API. Use new run IDs for v3.
+
+To exercise real Lean leaf checks, nested composition and rejection of a false statement after Mathlib setup (no Ollama needed):
+
+```sh
+MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples/math-discovery -run '^TestRecursiveCompositionRealLean$' -count=1 -v
+```
+
+The standard fast CI uses deterministic mocks and skips this optional integration test unless the prepared project is supplied.

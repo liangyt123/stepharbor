@@ -54,3 +54,11 @@ sh examples/math-discovery/scripts/run.sh research pair-001 --theorem-file pair.
 ### 递归合取搜索（v3）
 
 支持最多三层、八个叶子目标。每个目标有稳定路径 ID、独立搜索历史和公平预算；最终组合节点依赖全部成功叶子，重新构造嵌套 And.intro 并由 Lean 验证原命题。失败回执提取最多四条 Lean 未解决目标显示文本，供下一轮策略选择参考，不把缺少上下文的目标直接执行。仍非任意命题的通用证明状态接口。v3 请使用新 ID。
+
+准备好 Mathlib 后，可单独运行真实 Lean 集成测试（无需启动 Ollama）：
+
+```sh
+MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples/math-discovery -run '^TestRecursiveCompositionRealLean$' -count=1 -v
+```
+
+常规 CI 使用模拟验证器；此集成测试未配置项目路径时跳过。
