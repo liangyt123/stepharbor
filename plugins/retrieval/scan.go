@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 
 	"stepharbor/plugins/rank"
+	"stepharbor/src/scheduler"
 	"stepharbor/src/workflow"
 )
 
@@ -111,57 +111,52 @@ func ScanTopK[Q, C any](ctx context.Context, source ShardedSource[Q, C], query Q
 	defer cancel()
 	shardJobs := make(chan string)
 	results := make(chan scanResult[C], workers)
-	var group sync.WaitGroup
-	group.Add(workers)
-	for i := 0; i < workers; i++ {
-		go func() {
-			defer group.Done()
-			for shard := range shardJobs {
-				cursor := ""
-				for scanCtx.Err() == nil {
-					items, next, err := source.Page(scanCtx, query, shard, cursor, pageSize)
-					if err != nil {
-						sendScanResult(scanCtx, results, scanResult[C]{err: fmt.Errorf("retrieval: read shard %q: %w", shard, err)})
-						return
-					}
-					if len(items) > pageSize {
-						sendScanResult(scanCtx, results, scanResult[C]{err: fmt.Errorf("retrieval: shard %q returned %d items for limit %d", shard, len(items), pageSize)})
-						return
-					}
-					for _, item := range items {
-						if cfg.Eligible != nil {
-							ok, err := cfg.Eligible(scanCtx, query, item)
-							if err != nil {
-								sendScanResult(scanCtx, results, scanResult[C]{err: err})
-								return
-							}
-							if !ok {
-								continue
-							}
-						}
-						score, err := cfg.Score(scanCtx, query, item)
+	runShard := func(scanCtx context.Context) {
+		for shard := range shardJobs {
+			cursor := ""
+			for scanCtx.Err() == nil {
+				items, next, err := source.Page(scanCtx, query, shard, cursor, pageSize)
+				if err != nil {
+					sendScanResult(scanCtx, results, scanResult[C]{err: fmt.Errorf("retrieval: read shard %q: %w", shard, err)})
+					return
+				}
+				if len(items) > pageSize {
+					sendScanResult(scanCtx, results, scanResult[C]{err: fmt.Errorf("retrieval: shard %q returned %d items for limit %d", shard, len(items), pageSize)})
+					return
+				}
+				for _, item := range items {
+					if cfg.Eligible != nil {
+						ok, err := cfg.Eligible(scanCtx, query, item)
 						if err != nil {
 							sendScanResult(scanCtx, results, scanResult[C]{err: err})
 							return
 						}
-						if !sendScanResult(scanCtx, results, scanResult[C]{item: Scored[C]{Value: item, Score: score}}) {
-							return
+						if !ok {
+							continue
 						}
 					}
-					if next == "" {
-						break
-					}
-					if next == cursor {
-						sendScanResult(scanCtx, results, scanResult[C]{err: fmt.Errorf("retrieval: shard %q cursor did not advance", shard)})
+					score, err := cfg.Score(scanCtx, query, item)
+					if err != nil {
+						sendScanResult(scanCtx, results, scanResult[C]{err: err})
 						return
 					}
-					cursor = next
+					if !sendScanResult(scanCtx, results, scanResult[C]{item: Scored[C]{Value: item, Score: score}}) {
+						return
+					}
 				}
-				if scanCtx.Err() != nil {
+				if next == "" {
+					break
+				}
+				if next == cursor {
+					sendScanResult(scanCtx, results, scanResult[C]{err: fmt.Errorf("retrieval: shard %q cursor did not advance", shard)})
 					return
 				}
+				cursor = next
 			}
-		}()
+			if scanCtx.Err() != nil {
+				return
+			}
+		}
 	}
 	go func() {
 		defer close(shardJobs)
@@ -173,7 +168,10 @@ func ScanTopK[Q, C any](ctx context.Context, source ShardedSource[Q, C], query Q
 			}
 		}
 	}()
-	go func() { group.Wait(); close(results) }()
+	go func() {
+		defer close(results)
+		scheduler.RunTasks(scanCtx, scheduler.Task{Copies: workers, Run: runShard})
+	}()
 	best := make([]Scored[C], 0, k)
 	var scanErr error
 	for result := range results {
