@@ -22,7 +22,7 @@ var (
 	ErrInvalidKeyType    = errors.New("queue redis: unexpected key type")
 	ErrJobExists         = errors.New("queue redis: job already exists")
 	ErrJobMissing        = errors.New("queue redis: job does not exist")
-	ErrJobNotFailed      = errors.New("queue redis: job is not failed")
+	ErrJobNotFailed      = queue.ErrJobNotFailed
 	ErrResultMissing     = errors.New("queue redis: result does not exist")
 	ErrEventConflict     = errors.New("queue redis: callback payload conflicts with the stored event")
 	ErrEventClosed       = errors.New("queue redis: job no longer accepts callbacks")
