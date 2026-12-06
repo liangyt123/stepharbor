@@ -62,14 +62,10 @@ func (h *Handle[Q, R]) Retry(ctx context.Context, id string) error {
 	return h.app.backend.base.ReplayFailed(ctx, h.name+".run", h.version, physicalID, time.Now().UTC())
 }
 
-var ErrCancelUnsupported = errors.New("stepharbor: cancellation is supported only for BindTask")
-
-// Cancel revokes a standalone task's durable lease. External effects that
-// have already happened cannot be undone. It does not cancel a join tree.
+// Cancel fences a root and cancels its retained descendants. An interrupted
+// tree cancellation is resumed by the application recovery service.
+// External effects that have already happened cannot be undone.
 func (h *Handle[Q, R]) Cancel(ctx context.Context, id, reason string) error {
-	if !h.retryable {
-		return ErrCancelUnsupported
-	}
 	if !validID(id) || reason == "" || len(reason) > 2048 || !utf8.ValidString(reason) {
 		return errors.New("stepharbor: invalid cancellation")
 	}
@@ -78,5 +74,12 @@ func (h *Handle[Q, R]) Cancel(ctx context.Context, id, reason string) error {
 		return err
 	}
 	defer end()
-	return h.app.backend.base.CancelTask(ctx, h.name+".run", h.version, h.JobID(id), reason)
+	if h.retryable {
+		return h.app.backend.base.CancelTask(ctx, h.name+".run", h.version, h.JobID(id), reason)
+	}
+	s, err := h.inspect(ctx, h.JobID(id))
+	if err != nil {
+		return err
+	}
+	return h.app.backend.tree.CancelTree(ctx, s.ID, s.Kind, s.Version, reason)
 }
