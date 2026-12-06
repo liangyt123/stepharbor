@@ -109,3 +109,18 @@ A distinct two-dimensional tuning scenario in src/search tests reuse.
 ## Shared search path
 
 The single-round 10/100/1,000-candidate load and the adaptive external-executor example both use `search.Build`. The load uses one shared backend-parametric test implementation and reconstructs the plan after spawn. It is still a pure objective, not an HTTP executor benchmark. Search adds its own checkpoint and candidate bookkeeping; compare performance only against an equivalent revised workload.
+
+`main.go` shows the investigation budget and RunSearch; `research.go` owns domain decisions; `demo_provider.go` assembles the simulated HTTP executor and artifact store, while `runner.go` implements the fixture service.
+
+## HTTP service
+
+Startup initializes storage and registers workflows without submitting jobs. Per-investigation budget of ten synthetic experiments, coarse/refine/fine/reproduction stages and immutable evidence. Budget creation is idempotent but separate from admission; a failed admission may leave an unused budget.
+
+```sh
+go run ./examples/scientific-discovery
+curl -fsS http://127.0.0.1:8099/investigations -H 'Content-Type: application/json' -d '{"id":"first"}'
+curl -fsS http://127.0.0.1:8099/investigations/first
+go test ./examples/scientific-discovery
+```
+
+Set SCIENCE_DIR to change the persistent data directory. The previous command-line automatic scenario is now triggered through HTTP; underlying scenario tests remain.

@@ -1,44 +1,19 @@
-# Group chat fan-out
+# Group chat service
 
 [简体中文](README.zh-CN.md)
 
-Simulate a 10,000-member group. Store each message body once, split delivery into ranges of at most 500 members, write durable online notification intents and let offline members page through shared history.
+Run a local HTTP service with a static 10,000-member demo group. SQLite stores shared message bodies, membership, jobs and unique notification intents. Startup creates tables and seeds membership only when empty; it does not send messages. An existing database must retain its original membership size.
 
 ```sh
 go run ./examples/group-chat
+curl -fsS http://127.0.0.1:8092/groups/demo/messages -H 'Content-Type: application/json' -d '{"id":"m1","seq":1,"from":1,"body":"Hello"}'
+curl -fsS http://127.0.0.1:8092/messages/m1/status
+curl -fsS 'http://127.0.0.1:8092/groups/demo/messages?user=1'
 go test -v ./examples/group-chat
 ```
 
-Requires Go 1.24+, CGO and a C compiler.
+Use a fresh message ID and next sequence for subsequent messages. Set CHAT_DB to choose another database. The POST returns 202 after atomic message and job commit; status returns 202 while pending and 200 with the joined result when done. Identical retries return 202; conflicting identity or sequence returns 409. The default service is loopback-only and trusts the caller's demo member identity.
 
-```mermaid
-flowchart TD
-  A[Validate membership and sequence] --> B[Store shared message]
-  B --> C[Generate at most 20 shards]
-  C --> D[Workers select online members]
-  D --> E[Batch unique intents and terminal checkpoint]
-  E --> F[Join receipts]
-  B --> G[Offline paginated history]
-```
+Read main.go (service startup), service.go (initialization and atomic admission), api.go (HTTP requests), store.go (domain rules), fanout.go (bounded shard execution), api_test.go (requests and reopen), and chat_test.go (low-level replay and history checks).
 
-## Read the code
-
-- `main.go`: initialize SQLite and workers, submit two messages and verify results.
-- `store.go`: membership, message identity, sequence constraints, batched intents and paginated history.
-- `fanout.go`: parent shard policy, child execution and receipt aggregation.
-- `chat_test.go`: shard boundaries, conflicting sends, repeated fan-out, application reopen, history pagination and nonmember rejection.
-
-Expected result:
-
-```text
-Message 1: 20 shards; 5000 online intents
-Message 2: 20 shards; 5000 online intents
-History: 2 messages; delivery intents: 10000
-Group chat demo complete
-```
-
-The demo also prints local elapsed time, not network delivery throughput. Twenty range tasks replace 10,000 individual member tasks in this fixture; this is a task-count comparison, not a measured speedup.
-
-## Responsibilities and boundaries
-
-StepHarbor provides bounded fan-out, parallel scheduling, durable joins and atomic SQL terminal effects. Domain code owns identity, membership, sequence, content and history visibility. An intent is not a client ACK or a delivery/read guarantee. Parallel completion order is not message order; clients should catch up by group sequence. Membership is static and contiguous, admission serialized within one process. Production needs database sequence allocation, membership snapshots, transactional outbox or atomic enqueue, gateway ACK/retry and history authorization policies. The demo explicitly submits fan-out after storing the message, leaving a crash gap; restart coverage reopens the app between runs, not abrupt process failure. No real WebSocket, AI members, moderation, recall or client acknowledgements.
+StepHarbor provides durable fan-out, joins, SQL submission and terminal effects. Domain code owns identity, sequence and membership. Each shard has at most 500 members; 10,000 members produce at most 20 shards. Online intents are not device ACKs. No real WebSocket, authentication, dynamic membership or distributed sequence allocation. Admission is serialized in one process. Reopen tests are graceful, not process-kill tests. Existing orphan messages from the former non-atomic demo are not silently repaired.

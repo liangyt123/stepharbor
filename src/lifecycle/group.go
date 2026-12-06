@@ -11,6 +11,10 @@ import (
 type Runner func(context.Context) error
 type Component func(context.Context) (Runner, func(), error)
 
+// DrainingComponent uses the same lifecycle runner, with a separate signal
+// to stop admission without canceling in-flight work.
+type DrainingComponent func(context.Context, <-chan struct{}) (Runner, func(), error)
+
 type Group struct {
 	mu      sync.Mutex
 	items   []namedComponent

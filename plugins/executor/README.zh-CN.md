@@ -7,3 +7,7 @@ Executor 提交、检查及请求取消服务定义的操作。HTTP 适配器调
 Artifact 引用含 SHA-256、长度与媒体类型。Filesystem.Put 流式写入有界临时文件，fsync 后原子链接摘要并 fsync 目录。Open 先校验尺寸与摘要，再返回 reader。目录须可信私有，默认本地文件不跨节点共享。无自动回收、云适配器、任意代码执行、容器/GPU/Slurm 后端或外部取消保证。工作流提交失败前创建的文件可能成为孤儿，保留策略需考虑持久引用。若 Reader.Read 本身阻塞，context 无法强制中断。
 
 科研示例使用实际 HTTP 客户端及 SQLite 执行账本，执行固定纯目标函数并保存内容寻址报告。仅为本地回环测试，无生产鉴权或沙箱；同步提交是测试简化，不代表长时执行服务。参见[科研示例](../../examples/scientific-discovery/README.zh-CN.md)与[测试编排](../../examples/automated-testing/README.zh-CN.md)。
+
+## 状态核对原语
+
+SubmitConfirmed、InspectConfirmed、CancelConfirmed 各执行一次明确的远程操作，校验请求身份与返回状态。不自动重试、轮询、结算预算、不信任回调提供的业务结果，也不将记录缺失自动转换成重新提交。回调、响应丢失或重启后可根据持久身份执行 InspectConfirmed；若业务明确选择重放提交，必须使用原始持久 Spec，并由远端保证幂等。非终态或缺失不代表完成或取消。截止时间、等待恢复、重试、产物验证和结算仍由业务编排决定。三个示例复用此原语，不引入独立编排引擎或后台核对循环。

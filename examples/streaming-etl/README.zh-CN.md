@@ -57,3 +57,17 @@ STEPHARBOR_SCENARIO_LOAD=1 go test -v ./examples/streaming-etl
 ## 应用契约
 
 通过 App.Manage 注册批处理 Operation，统一启动与关闭；业务窗口负责背压，Operation 负责批量执行及内存预算。
+
+## HTTP
+
+单条原始记录通过 HTTP 提交，共享有界批处理操作。结果持久化，指标仅当前进程；原有窗口化负载测试保留。
+
+```sh
+go run ./examples/streaming-etl
+curl -fsS http://127.0.0.1:8102/records -H 'Content-Type: application/json' -d '{"id":"first","raw":" 21 "}'
+curl -fsS http://127.0.0.1:8102/records/first
+curl -fsS http://127.0.0.1:8102/metrics
+go test ./examples/streaming-etl
+```
+
+Data directory: `ETL_DIR`.

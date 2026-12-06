@@ -112,18 +112,15 @@ func researchChild(ledger budget.Store, exec executor.Executor, blobs artifact.S
 			var status executor.Status
 			switch reservation.State {
 			case budget.Reserved:
-				status, err = exec.Submit(ctx, executor.Spec{ID: id, Kind: "quadratic", Parameter: strconv.Itoa(s.Candidate), Deadline: s.Deadline})
+				status, err = executor.SubmitConfirmed(ctx, exec, executor.Spec{ID: id, Kind: "quadratic", Parameter: strconv.Itoa(s.Candidate), Deadline: s.Deadline})
 			case budget.Settled:
-				status, err = exec.Inspect(ctx, id)
+				status, err = executor.InspectConfirmed(ctx, exec, id)
 			default:
 				return zero, budget.ErrClosed
 			}
 			if err != nil {
 				return zero, err
 			} // Unknown execution: retain held units.
-			if err := status.Validate(id); err != nil {
-				return zero, err
-			}
 			if !status.State.Terminal() {
 				return zero, errors.New("fixture execution is not terminal")
 			}

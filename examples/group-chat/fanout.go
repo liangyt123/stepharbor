@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"stepharbor"
 	"stepharbor/src/workflow"
@@ -142,5 +143,5 @@ func seed(ctx context.Context, db *gorm.DB, group string, n int) error {
 	for i := 1; i <= n; i++ {
 		rows = append(rows, member{Group: group, User: i, Online: i%2 == 0})
 	}
-	return db.WithContext(ctx).CreateInBatches(&rows, 100).Error
+	return db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, 100).Error
 }

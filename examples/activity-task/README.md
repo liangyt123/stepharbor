@@ -1,38 +1,15 @@
-# Activity task
+# Activity points service
 
 [简体中文](README.zh-CN.md)
 
-[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
-
-## Overview
-
-A durable workflow checks a goal and grants 100 points using a grouped transactional effect with a unique activity/participant key.
-
-## Architecture
-
-```mermaid
-flowchart TD
-  A[Durable task] --> B[Check progress]
-  B -->|Not met| C[Complete]
-  B -->|Met| D[Grouped award effect]
-  D --> E[Fenced commit]
-```
-
-**Reusable packages:** workflow, worker, queue/gorm, grouped effects.
-
-## Run
-
-From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+Start a persistent local HTTP service. Startup initializes SQLite, the launch-week activity and Lin/Sam demo participants without submitting jobs. Progress and job admission are atomic; a qualifying participant earns 100 points once using the existing grouped SQL effect. Client-supplied progress is trusted demo input, not production activity tracking.
 
 ```sh
 go run ./examples/activity-task
+curl -fsS http://127.0.0.1:8093/activities/launch-week/progress -H 'Content-Type: application/json' -d '{"id":"p1","participant":"lin","completedActions":3}'
+curl -fsS http://127.0.0.1:8093/progress/p1
+curl -fsS http://127.0.0.1:8093/activities/launch-week/participants/lin/points
 go test -v ./examples/activity-task
 ```
 
-## Expected behavior
-
-Lin receives one award even with two requests; Sam does not meet the goal.
-
-## Boundaries
-
-SQLite CLI; integration tests cover SQL backends; real activity tracking is application-owned.
+Set ACTIVITY_DB to choose a database. Identical progress retries reuse the original job; conflicting IDs return 409. Status is 202 until terminal. New progress IDs for the same participant do not grant duplicate awards. The API test drives real HTTP requests; original SQL load and backend tests remain unchanged. Loopback only; no real authentication or authoritative action tracking.

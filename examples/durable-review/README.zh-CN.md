@@ -77,3 +77,5 @@ export REVIEW_REDIS_PREFIX=durable-review
 Lifecycle Group 统一监督持久化 Worker 和回调 HTTP 服务；enqueue 与 result 仍可在独立进程执行，任务 ID 不变。
 
 首次使用空数据库时，应先完成单进程建表，再运行其他 CLI 或 Worker；不要让多个进程并发执行自动迁移。生产部署应由独立迁移步骤完成 DDL。
+
+serve 通过 Engine 统一注册工作流与 HTTP 服务，共享资源及生命周期；底层提交与回调接口有意保留原始任务 ID 和跨进程存储兼容性。

@@ -1,71 +1,20 @@
-# Model training
+# Model training service
 
 [简体中文](README.zh-CN.md)
 
-[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
-
-## Run the demo
-
-From the repository root (Go 1.24+, CGO and a C compiler):
+Start a local persistent service with four seeded model configurations and an estimated 8 GiB resource budget. No training runs are submitted at startup. TRAINING_DIR selects the database and artifact directory.
 
 ```sh
 go run ./examples/model-training
-```
-
-Submits four simulated training configurations, admits work through an estimated 8 GiB capacity, waits on durable callbacks, and prints the best model (c). No GPU is required. Remove the printed artifact directory after inspection. Start with `main.go`; the scenario tests exercise the same domain implementation.
-
-## Overview
-
-Four asynchronous mock jobs persist callback waits. Weighted resource admission permits two 4 GiB simulations under an estimated 8 GiB limit.
-
-## Architecture
-
-```mermaid
-flowchart TD
-  A[Submit training] --> B[Durable wait]
-  A --> C[Weighted admission]
-  C --> D[Mock trainer]
-  D --> E[Artifact]
-  E --> F[Callback]
-  F --> B
-  B --> G[Result]
-```
-
-**Reusable packages:** workflow.Async, resource, artifact, queue.Events.
-
-## Run
-
-From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
-
-```sh
+curl -fsS http://127.0.0.1:8096/models
+curl -fsS http://127.0.0.1:8096/resources
+curl -fsS http://127.0.0.1:8096/runs -H 'Content-Type: application/json' -d '{"id":"run-c","modelId":"c"}'
+curl -fsS http://127.0.0.1:8096/runs/run-c
 go test -v ./examples/model-training
 ```
 
-## Expected behavior
+Run identity is separate from model identity. SubmitSQL commits the run record and workflow atomically. Identical retries reuse the existing job; conflicts return 409. GET returns 202 while pending and 200 for terminal state. Fixed executor workers claim bounded SQL work and acquire weighted permits before completing training. Callbacks resolve physical job identity through the durable run record; the workflow inspects the provider and validates its artifact rather than trusting callback data.
 
-Check stable submission keys, duplicate callbacks, permit release, artifact verification and best synthetic loss.
+HTTP tests submit four runs and verify their results. Existing scenario tests retain deterministic resource overlap, duplicate callbacks and replay checks. The service uses a persistent SQL execution ledger and terminal notification intent. Completed synthetic executions are not repeated after restart; pending synthetic calculations may be recomputed, and callbacks are retried until acknowledged. No actual GPU or exactly-once external computation; SQL claims are fenced and resource admission is process-local. Workflow timeout is not proof that external work has stopped.
 
-## Boundaries
-
-Local in-memory provider and estimated resource units; no real GPU allocation or durable external execution ledger.
-
-## Additional notes
-
-Four jobs submit idempotent requests to a deterministic simulator and
-persist callback waits before any training finishes. A recreated plan
-resumes from durable events, including duplicate callbacks. A local
-weighted Resource budget admits two simulated 4 GiB jobs under an 8 GiB
-limit, and releases permits after completion. Artifact references preserve
-mock checkpoints; a single worker can resume every completion.
-
-No GPU, real training, distributed GPU allocator, or durable external
-execution ledger is implemented. The mock provider is in-memory, while
-the workflow queue is durable. Production execution requires a real
-idempotent provider and distributed resource/usage reconciliation.
-Run `go test -v ./examples/model-training`.
-
-The simulator now implements `executor.Executor`, the same boundary as automated testing and scientific discovery. It records a stable execution ID and immutable specification, publishes a report artifact, and emits duplicate wake-up callbacks. The workflow reads the trusted status via Inspect; the callback cannot supply a verdict. The simulator does not provide actual remote cancellation or a persistent provider ledger.
-
-## Application contract
-
-Bind, SubmitBatch, Signal and Await connect the training plan. Configurations in one batch share a deadline. Simulator work has a cancellable scope and is joined on return.
+Execution claims now carry an independent SQL fence and lease. The simulator explicitly opts into reclaiming expired repeatable work, with a renewable three-second lease. Ordinary claims never replay expired running work. The memory budget remains process-local; this is not distributed GPU scheduling.

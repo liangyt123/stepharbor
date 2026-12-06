@@ -113,6 +113,9 @@ type Async[S any] struct {
 type Step[S any] struct {
 	// ReplaySafe opts a synchronous step into in-memory chaining. It must
 	// have no external side effects and tolerate replay from a prior checkpoint.
+	// State must round-trip losslessly through the codec. Handlers must
+	// tolerate shared attempt/timeout metadata and not depend on an
+	// intermediate checkpoint, wall clock, or changing external data.
 	ReplaySafe bool
 	Next       []string
 	Run        func(context.Context, StepContext, S) (Outcome[S], error)
@@ -156,6 +159,9 @@ type Spec[S, R any] struct {
 	Propagator     tracing.Propagator
 	Encoding       codec.RecordOptions
 	MaxInlineSteps int // zero defaults to 8; one disables chaining
+	// InlinePolicy optionally narrows the compiled ReplaySafe permissions.
+	// Changing checkpoint policy for deployed work requires a new version.
+	InlinePolicy InlinePolicy
 	// ReuseLocalState opts into typed state reuse after an acknowledged Next.
 	// State must round-trip losslessly through the selected codec, and handlers
 	// must not retain/mutate state after returning. See the durability guide.
@@ -168,8 +174,8 @@ type Plan[S, R any] struct {
 	result               func(S) R
 	propagator           tracing.Propagator
 	encoding             codec.RecordOptions
-	maxInlineSteps       int
 	reuseLocalState      bool
+	execution            compiledExecution
 }
 
 var mermaidPage = template.Must(template.New("workflow").Parse(`<!doctype html>
@@ -231,7 +237,11 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if err := spec.Encoding.Validate(); err != nil {
 		return nil, err
 	}
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, maxInlineSteps: spec.MaxInlineSteps, reuseLocalState: spec.ReuseLocalState}, nil
+	execution := analyzeExecution(steps, spec.MaxInlineSteps)
+	if err := execution.applyPolicy(spec.InlinePolicy); err != nil {
+		return nil, err
+	}
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }

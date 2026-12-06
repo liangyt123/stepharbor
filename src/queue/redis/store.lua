@@ -483,6 +483,10 @@ else
     end
     if op == 'renew' then
         job.lease_until = now + arg.lease
+    elseif op == 'release_unstarted' then
+        if job.attempt <= 0 then return redis.error_reply('SH_LEASE_LOST') end
+        job.state, job.ready_at, job.lease_until = 'ready', now, nil
+        job.fence, job.attempt = job.fence + 1, job.attempt - 1
     elseif op == 'apply' or op == 'spawn' or op == 'child_apply' then
         job.state, job.ready_at = 'ready', now
         job.lease_until, job.wait_key, job.wait_until, job.last_error = nil, nil, nil, nil

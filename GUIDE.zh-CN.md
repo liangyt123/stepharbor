@@ -401,3 +401,9 @@ Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持�
 应用级扩展优先使用 Config.Middleware、ConfigureWorker、App.Manage 与 CustomStorage。详见 [扩展开发指南](docs/EXTENSIONS.zh-CN.md)，包含观察、准入、重试、组件注册和第三方存储契约。
 
 在服务端复用一个 App：先绑定全部计划，再 Start，使用 Handle.Submit、Await、Status、Signal、Cancel。取消调用方等待不取消持久任务；复杂任务树取消通过持久化恢复继续执行。只有 BindTask 的失败任务支持 Handle.Retry。外部副作用须有独立幂等保障。参见 [任务树生命周期](docs/TREE-LIFECYCLE.zh-CN.md)。
+
+## 执行计划静态分析
+
+Build 校验逻辑图，并通过 `plan.ExecutionPlan()` 提供现有 ReplaySafe 执行权限。每条边记录端点声明及阶段上限是否允许连续执行；实际路径仍由运行结果、取消、等待、事务副作用及 Spawn 决定。分支、汇合和循环沿用现有运行时策略。运行时自动使用同一份编译后的边权限；编译保持既有 ReplaySafe 连续执行策略，不额外新增或删除检查点。
+
+Flow 中的 `workflow.Compute(name, transform)` 仅适用于确定性、无外部副作用、允许从之前检查点重放、共享一次执行超时及重试预算、且状态经过 Codec 往返保持业务语义的转换。普通 Transform、Do 不变，显式 Step.ReplaySafe 保留原有行为。不能满足契约时使用普通持久化阶段。框架无法证明任意 Go 回调等价；差分测试仅验证代表性流程。

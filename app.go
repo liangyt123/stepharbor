@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"stepharbor/src/engine"
 	"stepharbor/src/lifecycle"
@@ -24,6 +25,8 @@ type Config struct {
 	Performance worker.PerformanceProfile
 	Resources   scheduler.ResourceConfig
 	OnError     func(error)
+	// ShutdownTimeout bounds the default drain phase. Zero uses 30 seconds.
+	ShutdownTimeout time.Duration
 	// ConfigureWorker customizes execution policy per registered plan. It runs
 	// during binding, before workers start. The shared runtime owns the store,
 	// handler, identity and resource controller; the callback must not replace them.
@@ -41,6 +44,15 @@ type App struct {
 	engine                 *engine.Engine
 	registered             map[string]bool
 	started, closed        bool
+	draining               bool
+	drain                  chan struct{}
+	workerDone             []<-chan struct{}
+	ingressDone            []<-chan struct{}
+	dependencyDone         []<-chan struct{}
+	ingressDrain           chan struct{}
+	dependencyDrain        chan struct{}
+	shutdownOnce           sync.Once
+	shutdownErr            error
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	ready, done, closeDone chan struct{}
@@ -50,11 +62,14 @@ type App struct {
 
 // Open initializes storage but does not start workers. ctx bounds setup only.
 func Open(ctx context.Context, cfg Config) (*App, error) {
-	if ctx == nil || cfg.Storage.open == nil || cfg.Workers < 0 || cfg.Workers > 1000 {
+	if ctx == nil || cfg.Storage.open == nil || cfg.Workers < 0 || cfg.Workers > 1000 || cfg.ShutdownTimeout < 0 {
 		return nil, errors.New("stepharbor: invalid application configuration")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if cfg.ShutdownTimeout == 0 {
+		cfg.ShutdownTimeout = 30 * time.Second
 	}
 	if cfg.Workers == 0 {
 		cfg.Workers = 4
@@ -70,13 +85,16 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return nil, err
 	}
 	return &App{
-		cfg:        cfg,
-		backend:    b,
-		engine:     engine.New(engine.Config{Resources: cfg.Resources}),
-		registered: make(map[string]bool),
-		ready:      make(chan struct{}),
-		done:       make(chan struct{}),
-		closeDone:  make(chan struct{}),
+		cfg:             cfg,
+		backend:         b,
+		engine:          engine.New(engine.Config{Resources: cfg.Resources}),
+		registered:      make(map[string]bool),
+		ready:           make(chan struct{}),
+		done:            make(chan struct{}),
+		closeDone:       make(chan struct{}),
+		drain:           make(chan struct{}),
+		ingressDrain:    make(chan struct{}),
+		dependencyDrain: make(chan struct{}),
 	}, nil
 }
 
@@ -121,16 +139,23 @@ func (a *App) register(items ...registration) error {
 	}
 	seen := make(map[string]bool, len(items))
 	opts := make([]engine.Option, 0, len(items))
+	done := make([]<-chan struct{}, 0, len(items))
 	for _, item := range items {
 		if a.registered[item.name] || seen[item.name] {
 			return fmt.Errorf("stepharbor: duplicate workflow %q", item.name)
 		}
 		seen[item.name] = true
-		opts = append(opts, engine.WithWorker(item.name, item.worker))
+		stopped := make(chan struct{})
+		done = append(done, stopped)
+		opts = append(opts, engine.WithService(item.name, func(ctx context.Context) {
+			defer close(stopped)
+			item.worker.RunDraining(ctx, a.drain)
+		}, nil))
 	}
 	if err := a.engine.Use(opts...); err != nil {
 		return err
 	}
+	a.workerDone = append(a.workerDone, done...)
 	for name := range seen {
 		a.registered[name] = true
 	}
@@ -170,7 +195,7 @@ func (a *App) workerConfig(info WorkerInfo, n int) (worker.Config, error) {
 
 // Start launches the registered workers through Engine. It returns after
 // lifecycle startup, not after any particular job is claimed. ctx controls
-// the entire running lifetime. Start may only succeed once.
+// the running lifetime; cancellation requests graceful shutdown. Start may only succeed once.
 func (a *App) Start(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("stepharbor: context is required")
@@ -187,7 +212,7 @@ func (a *App) Start(ctx context.Context) error {
 		a.mu.Unlock()
 		return err
 	}
-	a.ctx, a.cancel = context.WithCancel(ctx)
+	a.ctx, a.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	a.started = true
 	go func() {
 		defer close(a.done)
@@ -195,28 +220,43 @@ func (a *App) Start(ctx context.Context) error {
 		a.runErr = a.engine.Run(a.ctx)
 	}()
 	a.mu.Unlock()
+	go func() {
+		select {
+		case <-ctx.Done():
+			if err := a.Close(); err != nil && a.cfg.OnError != nil {
+				a.cfg.OnError(err)
+			}
+		case <-a.done:
+		}
+	}()
 	select {
 	case <-a.ready:
-		return a.ctx.Err()
+		return errors.Join(ctx.Err(), a.ctx.Err())
 	case <-a.done:
 		if a.runErr != nil {
 			return a.runErr
 		}
 		return ErrNotRunning
 	case <-ctx.Done():
-		return ctx.Err()
+		// Startup may be blocked inside a component opener. Cancel it
+		// immediately rather than waiting for workers that never started.
+		return errors.Join(ctx.Err(), a.Abort())
 	}
 }
 
 // begin prevents storage shutdown during a handle call and cancels local
 // waiting on application shutdown. It never cancels a persisted job.
 func (a *App) begin(ctx context.Context) (context.Context, func(), error) {
+	return a.beginOperation(ctx, false)
+}
+
+func (a *App) beginOperation(ctx context.Context, callback bool) (context.Context, func(), error) {
 	if ctx == nil {
 		return nil, nil, errors.New("stepharbor: context is required")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.started || a.closed || a.ctx.Err() != nil {
+	if !a.started || a.closed || (a.draining && !callback) || a.ctx.Err() != nil {
 		return nil, nil, ErrNotRunning
 	}
 	select {
@@ -233,9 +273,42 @@ func (a *App) begin(ctx context.Context) (context.Context, func(), error) {
 	return op, func() { stop(); cancel(); a.ops.Done() }, nil
 }
 
-// Close stops the Engine, joins active handle calls and closes owned storage.
-// It does not remove persisted jobs. Call Close even if Start fails.
+// Close is the default graceful shutdown path. The configured timeout
+// bounds draining, not the time an uncooperative handler takes to exit.
 func (a *App) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.ShutdownTimeout)
+	defer cancel()
+	return a.Shutdown(ctx)
+}
+
+// Shutdown rejects new handle calls and stops claiming work. Claimed
+// handlers, persistence, renewals and managed dependencies remain alive
+// until the workers have drained. Unclaimed jobs and durable waits survive.
+// Expiry escalates to Abort; all goroutines still join before storage closes.
+func (a *App) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("stepharbor: shutdown context is required")
+	}
+	// Serialize phase transitions; a concurrent caller with a shorter
+	// deadline can still escalate via Abort.
+	finished := make(chan struct{})
+	go func() {
+		a.shutdownOnce.Do(func() { a.shutdownErr = a.drainAndClose(ctx) })
+		close(finished)
+	}()
+	select {
+	case <-finished:
+		return a.shutdownErr
+	case <-ctx.Done():
+		err := a.Abort()
+		<-finished
+		return errors.Join(ctx.Err(), err, a.shutdownErr)
+	}
+}
+
+// Abort cancels the execution context immediately, joins workers and handle
+// calls, then closes owned storage. It is the explicit force-stop path.
+func (a *App) Abort() error {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
@@ -259,4 +332,20 @@ func (a *App) Close() error {
 	a.closeErr = errors.Join(a.runErr, storageErr)
 	close(a.closeDone)
 	return a.closeErr
+}
+
+// Wait joins the running application and its cleanup.
+func (a *App) Wait() error {
+	a.mu.Lock()
+	started := a.started
+	a.mu.Unlock()
+	if !started {
+		return ErrNotRunning
+	}
+	select {
+	case <-a.closeDone:
+		return a.closeErr
+	case <-a.done:
+		return a.Abort()
+	}
 }

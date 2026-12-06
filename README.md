@@ -118,3 +118,13 @@ The [validation guide](examples/SCENARIOS.md) describes disposable databases, sc
 This project is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for project attribution. Third-party components remain subject to their respective licenses.
 
 Optional cache capabilities live in [plugins/cache](plugins/cache/README.md). Core execution does not depend on plugins.
+
+### Graceful service shutdown
+
+Use `app.Shutdown(shutdownCtx)` while the context passed to `Start` is still alive. It rejects new handle calls, stops new claims and lets already claimed execution windows persist with leases and managed components alive. Unclaimed jobs and durable waits remain in storage. Deadline expiry falls back to `Close`; cancellation-cooperative handlers are required. `Close` retains immediate-stop semantics, and crashed or unacknowledged leases recover through expiry and fencing. This is not a promise to finish an entire workflow tree before shutdown.
+
+Unstarted acknowledged leases may be returned through the optional `queue.LeaseReleaser` contract. Built-in SQL and Redis adapters preserve checkpoints and invalidate the old fence; an unsupported adapter or failed release falls back to expiry. An interrupted handler or ambiguous persistence is never released through this path.
+
+### Default application shutdown
+
+`Start(ctx)` cancellation and `Close()` now request graceful draining by default (`Config.ShutdownTimeout`, 30 seconds by default). `Shutdown(ctx)` supplies an explicit deadline; `Abort()` immediately cancels execution. Durable waits and unclaimed jobs remain persisted. Managed dependencies stay alive while workflow workers drain; independent external services still require appropriate lifecycle registration. Uncooperative handlers can delay final cleanup.

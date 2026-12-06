@@ -333,3 +333,9 @@ It exercises 100/500/1000/2000/5000 jobs/s in separate three-second phases; ordi
 Prefer Config.Middleware, ConfigureWorker, App.Manage and CustomStorage for application-level extension. See the [extension guide](docs/EXTENSIONS.md) for observation, admission, retry, component registration and storage contracts.
 
 Reuse one App in a service: bind all plans before Start, then use Handle.Submit, Await, Status, Signal and Cancel. Cancelling a caller's wait does not cancel the durable job; complex tree cancellation resumes through durable recovery. Handle.Retry is limited to failed BindTask jobs. External effects require independent idempotency. See [tree lifecycle](docs/TREE-LIFECYCLE.md).
+
+## Execution plan analysis
+
+Build validates the logical graph and records the existing ReplaySafe execution permissions in `plan.ExecutionPlan()`. Each edge reports whether inline chaining is permitted by its endpoints and the configured limit; actual execution still follows the chosen outcome, cancellation, waits, effects and spawn boundaries. Branches and cycles retain their existing runtime policy. The runtime consumes the same compiled edge permissions automatically; compilation preserves existing ReplaySafe chaining and does not introduce or remove checkpoints relative to that policy.
+
+Use `workflow.Compute(name, transform)` in Flow only for deterministic, side-effect-free transformations that tolerate replay from the preceding checkpoint, share a claim's timeout and attempt, and preserve business meaning across codec round trips. Ordinary Transform and Do remain unchanged. Explicit Step.ReplaySafe retains its existing opt-in behavior. If those guarantees cannot be made, retain ordinary durable stages. The framework cannot prove arbitrary Go callbacks equivalent. Differential tests compare representative workflows with chaining enabled and disabled; they do not prove arbitrary application code safe.

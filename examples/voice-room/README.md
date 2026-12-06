@@ -93,3 +93,5 @@ go test -race ./examples/voice-room
 ## Runtime and shutdown contract
 
 Lifecycle Group supervises the worker and HTTP service. Service failure cancels siblings, and the database closes after all components have exited.
+
+The server registers the workflow and HTTP service through Engine. The low-level transaction in session admission remains essential: pair reservation, seats and enqueue must commit together using the original job ID.

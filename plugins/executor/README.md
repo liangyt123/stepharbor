@@ -29,3 +29,7 @@ SQLite-backed demo service using a fixed pure objective and content-addressed
 reports. The service has no production authentication or sandbox; it is a
 loopback test fixture. Its synchronous submission is a deliberate test
 simplification, not a long-running executor implementation.
+
+## Reconciliation primitives
+
+SubmitConfirmed, InspectConfirmed and CancelConfirmed perform exactly one explicit remote action, validate request identity and validate the returned status. They do not retry, poll, settle budget, infer success from callbacks, or convert a missing record into a new submission. Use InspectConfirmed after a callback, lost response or restart when the durable identity is known. If a caller explicitly chooses to replay a submission, SubmitConfirmed uses the original persisted Spec and the remote service must enforce idempotency. A nonterminal or missing result is not proof of completion or cancellation. Domain workflows own deadline, wait/resume, retry, artifact verification and settlement decisions. The three example workflows use the shared primitives; no independent orchestration engine or background reconciliation loop is introduced.

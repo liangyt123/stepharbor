@@ -18,6 +18,7 @@ import (
 	gormdb "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"stepharbor/src/engine"
 	"stepharbor/src/httpkit"
 	"stepharbor/src/lifecycle"
 	"stepharbor/src/queue"
@@ -94,29 +95,25 @@ func run() error {
 		return nil
 	// Run the durable worker and HTTP callback service.
 	case "serve":
-		worker, err := plan.NewWorker(store, store, worker.Config{
-			Concurrency: 1, ClaimBatch: 1, Poll: 100 * time.Millisecond,
-			OnError: func(err error) { log.Print(err) },
-		})
-		if err != nil {
-			return err
-		}
 		mux := http.NewServeMux()
 		mux.Handle("/callback", httpkit.EventHandler(store, store, func(r *http.Request) bool {
 			return r.Header.Get("X-Callback-Token") == "local-demo"
 		}))
-		var services lifecycle.Group
-		if err := services.AddService("review-worker", worker.Run, nil); err != nil {
+		app := engine.New(engine.Config{})
+		if err := app.Use(
+			engine.WithWorkflow("review-worker", plan, store, store, worker.Config{
+				Concurrency: 1, ClaimBatch: 1, Poll: 100 * time.Millisecond,
+				OnError: func(err error) { log.Print(err) },
+			}),
+			engine.WithComponent("callback-api", func(context.Context) (lifecycle.Runner, func(), error) {
+				return func(ctx context.Context) error {
+					return httpkit.Serve(ctx, "127.0.0.1:8090", mux)
+				}, nil, nil
+			}),
+		); err != nil {
 			return err
 		}
-		if err := services.Add("callback-api", func(context.Context) (lifecycle.Runner, func(), error) {
-			return func(ctx context.Context) error {
-				return httpkit.Serve(ctx, "127.0.0.1:8090", mux)
-			}, nil, nil
-		}); err != nil {
-			return err
-		}
-		return services.Run(ctx)
+		return app.Run(ctx)
 	default:
 		return errors.New("usage: durable-review serve | enqueue ID | result ID")
 	}

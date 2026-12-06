@@ -68,3 +68,16 @@ Run `go test -v ./examples/deep-research`.
 The recursive workflow uses `orchestration.SpawnWait`, the same typed fan-out helper as Search. It supplies only domain questions and validates evidence lineage.
 
 The entry point uses `stepharbor.RunTree` for binding, startup, waiting and cleanup; recursive policy remains in `research.go`.
+
+## HTTP service
+
+Startup initializes storage and registers workflows without submitting jobs. Recursive synthetic research, bounded depth 0–2; returns leaf identities rather than retrieved evidence.
+
+```sh
+go run ./examples/deep-research
+curl -fsS http://127.0.0.1:8097/researches -H 'Content-Type: application/json' -d '{"id":"first","depth":2}'
+curl -fsS http://127.0.0.1:8097/researches/first
+go test ./examples/deep-research
+```
+
+Set RESEARCH_DIR to change the persistent data directory. The previous command-line automatic scenario is now triggered through HTTP; underlying scenario tests remain.

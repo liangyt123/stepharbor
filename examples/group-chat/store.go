@@ -37,6 +37,12 @@ type delivery struct {
 	Seq       int64
 }
 
+var (
+	errInvalidMessage  = errors.New("invalid message")
+	errMessageConflict = errors.New("conflicting message identity")
+	errSequence        = errors.New("invalid group sequence")
+)
+
 type chatStore struct {
 	db *gorm.DB
 	mu sync.Mutex
@@ -48,34 +54,41 @@ type chatStore struct {
 func (s *chatStore) accept(ctx context.Context, m message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if m.Group == "" || m.ID == "" || m.Seq <= 0 || m.From <= 0 || len(m.Body) == 0 || len(m.Body) > 4096 {
-		return errors.New("invalid message")
-	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var old message
-		err := tx.First(&old, "id = ?", m.ID).Error
-		if err == nil {
-			if old != m {
-				return errors.New("conflicting message identity")
-			}
-			return nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		var sender member
-		if err := tx.First(&sender, " `group` = ? AND user = ?", m.Group, m.From).Error; err != nil {
-			return err
-		}
-		var last int64
-		if err := tx.Model(&message{}).Where("`group` = ?", m.Group).Select("COALESCE(MAX(seq), 0)").Scan(&last).Error; err != nil {
-			return err
-		}
-		if last+1 != m.Seq {
-			return fmt.Errorf("expected group sequence %d", last+1)
-		}
-		return tx.Create(&m).Error
+		_, err := acceptMessage(tx, m)
+		return err
 	})
+}
+
+// acceptMessage runs entirely in the caller-owned SQL transaction. The
+// boolean distinguishes a new message from an identical committed retry.
+func acceptMessage(tx *gorm.DB, m message) (bool, error) {
+	if m.Group == "" || m.ID == "" || len(m.ID) > 128 || m.Seq <= 0 || m.From <= 0 || len(m.Body) == 0 || len(m.Body) > 4096 {
+		return false, errInvalidMessage
+	}
+	var old message
+	err := tx.First(&old, "id = ?", m.ID).Error
+	if err == nil {
+		if old != m {
+			return false, errMessageConflict
+		}
+		return false, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, err
+	}
+	var sender member
+	if err := tx.First(&sender, " `group` = ? AND user = ?", m.Group, m.From).Error; err != nil {
+		return false, err
+	}
+	var last int64
+	if err := tx.Model(&message{}).Where("`group` = ?", m.Group).Select("COALESCE(MAX(seq), 0)").Scan(&last).Error; err != nil {
+		return false, err
+	}
+	if last+1 != m.Seq {
+		return false, fmt.Errorf("%w: expected %d", errSequence, last+1)
+	}
+	return true, tx.Create(&m).Error
 }
 
 // Batch writes share the fenced terminal transaction of a child task.

@@ -53,3 +53,16 @@ go test -v ./examples/auto-optimizer
 ## 能力边界
 
 小规模闭环负载；观测结果延迟是上界；不证明生产最优或 RSS 硬上限。
+
+## HTTP
+
+启动初始化数据库，HTTP 请求触发任务，结果持久化。保留原有模拟业务及场景测试。
+
+```sh
+go run ./examples/auto-optimizer
+curl -fsS http://127.0.0.1:8101/optimizations -H 'Content-Type: application/json' -d '{"id":"first"}'
+curl -fsS http://127.0.0.1:8101/optimizations/first
+go test ./examples/auto-optimizer
+```
+
+Data directory: `OPTIMIZER_DIR`.

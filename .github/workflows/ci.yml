@@ -98,88 +98,50 @@ jobs:
             quickstarts)
               go run ./examples/quickstart > branches.txt
               grep -Fx 'Hello, StepHarbor!' branches.txt
-              grep -Fx 'Hello, world!' branches.txt
               go run ./examples/quickstart/task | grep -Fx 'Result: 42'
               go run ./examples/quickstart/pipeline | grep -Fx 'Hello, StepHarbor!'
               ;;
             room-recommendation)
-              go run ./examples/room-recommendation > rooms.txt
-              grep -Fx '1. Go Workshop (0.43)' rooms.txt
-              grep -Fx '2. Go Clinic (0.29)' rooms.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/room-recommendation
               ;;
             voice-matching)
-              go run ./examples/voice-matching | grep -Fx 'Lin matched with Riley (waiting 40s)'
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/voice-matching
               ;;
             activity-task)
-              go run ./examples/activity-task > activity.txt
-              grep -Fx 'lin-first: goal met' activity.txt
-              grep -Fx 'lin-again: goal met' activity.txt
-              grep -Fx 'sam-first: goal not met' activity.txt
-              test "$(grep -c 'earned' activity.txt)" = 1
-              grep -Fx 'lin earned 100 points in launch-week' activity.txt
+              go test -count=1 -run '^TestActivityHTTP$' ./examples/activity-task
               ;;
             agent-harness|durable-review|postmatch|voice-room)
               bash .github/scripts/example-service-smoke.sh "$DEMO"
               ;;
             automated-testing)
-              go run ./examples/automated-testing > demo.txt
-              cat demo.txt
-              grep -F 'Release: APPROVED' demo.txt
-              grep -F 'attempts: 15' demo.txt
-              if go run ./examples/automated-testing -regression > blocked.txt; then
-                echo "Regression incorrectly allowed release"
-                exit 1
-              fi
-              grep -F 'Release: BLOCKED' blocked.txt
-              grep -E '^integration +SKIPPED' blocked.txt
+              go test -count=1 -run '^TestTestingHTTP$' ./examples/automated-testing
               ;;
             deep-research)
-              go run ./examples/deep-research > deep-research.txt
-              cat deep-research.txt
-              grep -F 'Research complete: 4 leaves' deep-research.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/deep-research
               ;;
             multi-agent)
-              go run ./examples/multi-agent > multi-agent.txt
-              cat multi-agent.txt
-              grep -F 'Consensus: true' multi-agent.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/multi-agent
               ;;
             market-intelligence)
-              go run ./examples/market-intelligence > market-intelligence.txt
-              cat market-intelligence.txt
-              grep -F 'Rounds: 3; evaluations: 9' market-intelligence.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/market-intelligence
               ;;
             scientific-discovery)
-              go run ./examples/scientific-discovery > scientific-discovery.txt
-              cat scientific-discovery.txt
-              grep -F 'Verified: true' scientific-discovery.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/scientific-discovery
               ;;
             auto-optimizer)
-              go run ./examples/auto-optimizer > auto-optimizer.txt
-              cat auto-optimizer.txt
-              grep -F 'Trials: 5' auto-optimizer.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/auto-optimizer
               ;;
             streaming-etl)
-              go run ./examples/streaming-etl > streaming-etl.txt
-              cat streaming-etl.txt
-              grep -F 'ETL complete' streaming-etl.txt
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/streaming-etl
               ;;
             group-chat)
-              go run ./examples/group-chat > group-chat.txt
-              cat group-chat.txt
-              grep -Fx 'Message 1: 20 shards; 5000 online intents' group-chat.txt
-              grep -Fx 'History: 2 messages; delivery intents: 10000' group-chat.txt
-              grep -Fx 'Group chat demo complete' group-chat.txt
+              go test -count=1 -run '^TestGroupChatEndToEnd$' ./examples/group-chat
               ;;
             payment)
-              go run ./examples/payment > payment.txt
-              cat payment.txt
-              grep -Fx 'Payment demo complete' payment.txt
-              grep -Fx 'Journal: 4 entries; net=5000 minor units' payment.txt
+              go test -count=1 -run '^TestPaymentHTTP$' ./examples/payment
               ;;
             model-training)
-              go run ./examples/model-training > model-training.txt
-              cat model-training.txt
-              grep -F 'Best model: c; loss: 0' model-training.txt
+              go test -count=1 -run '^TestTrainingHTTP$' ./examples/model-training
               ;;
           esac
 

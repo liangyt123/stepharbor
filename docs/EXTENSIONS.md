@@ -81,3 +81,11 @@ go test -race ./...
 ```
 
 Check success and error propagation, permanent errors, duplicate callbacks, resource release, startup rollback, expired leases and storage atomicity. See [scenario validation](../examples/SCENARIOS.md) for the full backend matrix. Passing tests does not guarantee exactly-once external execution.
+
+## 6. Optional execution policy plugins
+
+`workflow.Spec.InlinePolicy` accepts a pure build-time callback over a copied execution plan. It may only lower the configured inline limit or request checkpoints on declared edges; Core rejects invalid proposals before creating the plan. No plugin can grant new replay permissions or alter handlers. The default is unchanged. Use `plugins/optimizer.Linear` for a conservative policy that preserves branch and join boundaries, optionally limiting claim length. This can increase persistence and change retry granularity; opt in only if those differences are acceptable, and use a new workflow version for deployed plans when changing checkpoint policy. Middleware still wraps runtime handler calls rather than compiling plans. Policy errors fail Build; no silent fallback.
+
+## 7. Optional resource and worker policy plugins
+
+`plugins/admission` composes existing scheduler lanes and operation.NetworkPolicy, with caller-classified overload cooldown. Share one controller across operations; callers still own error classification and retry policy. It is process-local, not a distributed limiter. `plugins/tuning.ByRole` selects existing worker performance profiles through Config.ConfigureWorker; Auto retains the existing adaptive persistence controller. Neither plugin creates a worker, replaces storage, or retries calls. See the plugin READMEs for configuration and limitations.

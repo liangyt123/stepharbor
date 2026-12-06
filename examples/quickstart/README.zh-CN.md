@@ -6,7 +6,7 @@
 
 ## 概述
 
-纯 Go 类型化流程：清理输入并选择已声明的分支，不需要数据库、队列或外部服务。
+类型化持久流程：清理输入并选择已声明分支，通过 RunFlow 与临时 SQLite 执行，不需要外部服务。
 
 ## 架构
 
@@ -29,20 +29,20 @@ flowchart TD
 go run ./examples/quickstart
 ```
 
-直接使用 Plan.Execute，默认分支输出 Hello, world!，非空输入输出 Hello, StepHarbor!。
+通过公开 Application API 执行，不需要手动循环调用 Plan.Execute。
 
 ## 预期结果
 
-输出 Hello, StepHarbor! 与 Hello, world!。
+输出 `Hello, StepHarbor!`；空输入分支由测试验证。
 
 ## 能力边界
 
-直接调用 Plan.Execute，不演示持久化 Worker。
+RunFlow 管理持久化 Worker 和应用生命周期。
 
 
 ## 持久任务入门
 
-运行 `go run ./examples/quickstart/task`，输出 `Result: 42`。此入口使用公开的 Application API，与本目录原有的纯 Go 分支示例不同；详见[应用指南](../../docs/APPLICATION.zh-CN.md)。
+运行 `go run ./examples/quickstart/task`，输出 `Result: 42`。此入口用同一公开 Application API 执行单任务；详见[应用指南](../../docs/APPLICATION.zh-CN.md)。
 
 ## 顺序工作流入门
 

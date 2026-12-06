@@ -59,7 +59,7 @@ func (h *Handle[Q, R]) Signal(ctx context.Context, id, key string, payload []byt
 	if !validID(id) || key == "" || len(key) > 255 || !utf8.ValidString(key) || strings.HasPrefix(key, "join:") {
 		return errors.New("stepharbor: invalid callback identity")
 	}
-	ctx, end, err := h.app.begin(ctx)
+	ctx, end, err := h.app.beginOperation(ctx, true)
 	if err != nil {
 		return err
 	}

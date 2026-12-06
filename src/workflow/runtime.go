@@ -124,9 +124,9 @@ func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker
 				return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
 			}
 		}
-		// Only explicitly replay-safe synchronous steps may share a durable
-		// claim. A retry starts from the original checkpoint; no intermediate
-		// side effect or async boundary may be crossed.
+		// Build compiles the original ReplaySafe policy into edge permissions.
+		// The actual outcome selects the edge; dynamic boundaries and the
+		// per-claim limit still take precedence.
 		var outcome Outcome[S]
 		keepPayload := true
 		for n := 1; ; n++ {
@@ -142,9 +142,10 @@ func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker
 				return queue.Transition{}, err
 			}
 			keepPayload = keepPayload && outcome.KeepState
-			if n >= p.maxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
-				outcome.Effect != nil || outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete ||
-				!p.steps[step].ReplaySafe || !p.steps[outcome.Next].ReplaySafe {
+			if n >= p.execution.plan.MaxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
+				outcome.Effect != nil || outcome.BatchEffect || outcome.GroupedEffect != nil ||
+				outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete ||
+				!p.execution.canInline(step, outcome.Next) {
 				break
 			}
 			step, state = outcome.Next, outcome.State

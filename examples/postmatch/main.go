@@ -1,22 +1,14 @@
-// Package main wires the Postmatch v2 demo application.
 // Assemble a content-matching service with external model calls and asynchronous review.
 package main
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-
-	gormmysql "gorm.io/driver/mysql"
-	gormpostgres "gorm.io/driver/postgres"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	cacheplugin "stepharbor/plugins/cache/vectors"
 	"stepharbor/src/engine"
@@ -65,42 +57,33 @@ func run() error {
 		return err
 	}
 
-	// Translate existing checkpoints before starting the renamed workflow.
-	if err := db.WithContext(ctx).Table(store.Tables.Jobs).
-		Where("kind = ? AND version = ? AND state <> ?", "postmatch.recall", "v1", "done").
-		Update("kind", "postmatch.match").Error; err != nil {
-		return fmt.Errorf("rename Postmatch checkpoint: %w", err)
+	if err := migrateCheckpoints(ctx, db, store); err != nil {
+		return err
 	}
 
-	address := env("HTTP_ADDR", "127.0.0.1:8080")
-	callbackURL := env("CALLBACK_URL", "http://"+address+"/internal/moderation/callback")
-	callbackToken := env("CALLBACK_TOKEN", "demo-callback-token")
-	understandURL := env("UNDERSTAND_URL", "http://127.0.0.1:8081")
-	decideURL := env("DECIDE_URL", "http://127.0.0.1:8082")
-	reviewURL := env("REVIEW_URL", "http://127.0.0.1:8083")
-	workers, claimBatch := envInt("WORKERS", 12), envInt("CLAIM_BATCH", 12)
+	cfg := loadConfig(demo)
 	if demo {
-		providers := newDemoProviders(callbackURL, callbackToken)
+		providers := newDemoProviders(cfg.callbackURL, cfg.callbackToken)
 		defer providers.Close()
-		understandURL, decideURL, reviewURL = providers.URL, providers.URL, providers.URL
-		workers, claimBatch = 1, 1
+		cfg.understandURL, cfg.decideURL, cfg.reviewURL = providers.URL, providers.URL, providers.URL
 	}
+
 	// Share bounded CPU, network, database and live execution resources.
 	engineApp := engine.New(engine.Config{Resources: scheduler.ResourceConfig{CPUSlots: 8, NetworkSlots: 32, DatabaseSlots: 8, LiveSlots: 40}})
 	newClient := func(url string) (*httpkit.JSONClient, error) {
 		return engineApp.NewJSONClient(httpkit.JSONConfig{BaseURL: url, Timeout: 3 * time.Second, MaxResponseBytes: 1 << 20})
 	}
-	understandClient, err := newClient(understandURL)
+	understandClient, err := newClient(cfg.understandURL)
 	if err != nil {
 		return err
 	}
 	defer understandClient.Close()
-	decideClient, err := newClient(decideURL)
+	decideClient, err := newClient(cfg.decideURL)
 	if err != nil {
 		return err
 	}
 	defer decideClient.Close()
-	reviewClient, err := newClient(reviewURL)
+	reviewClient, err := newClient(cfg.reviewURL)
 	if err != nil {
 		return err
 	}
@@ -123,7 +106,7 @@ func run() error {
 	}
 	defer memoryCache.Close()
 	// Compose domain retrieval, memory loading, model operations and moderation.
-	plan, err := buildWorkflow(sqlPeopleSource{db: db}, memoryCache, reviewStarter(reviewClient, callbackURL, callbackToken), envInt("MEMORY_VERSION", 1), understandOp, decideOp)
+	plan, err := buildWorkflow(sqlPeopleSource{db: db}, memoryCache, reviewStarter(reviewClient, cfg.callbackURL, cfg.callbackToken), cfg.memoryVersion, understandOp, decideOp)
 	if err != nil {
 		return err
 	}
@@ -135,61 +118,24 @@ func run() error {
 		engine.WithManaged("understanding", understandOp),
 		engine.WithManaged("persona-decision", decideOp),
 		engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{
-			Concurrency: workers, ClaimBatch: claimBatch, Lease: 30 * time.Second,
+			Concurrency: cfg.workers, ClaimBatch: cfg.claimBatch, Lease: 30 * time.Second,
 			Timeout: 25 * time.Second, Poll: 100 * time.Millisecond,
 			Recovery: recovery.Policy{MaxAttempts: 5, BaseDelay: time.Second, MaxDelay: time.Minute, Permanent: permanentError},
 			Observe:  metrics.ObserveWorker(stageMetrics["worker"]), OnError: func(err error) { log.Print(err) },
 		}),
 		engine.WithComponent("http-api", func(context.Context) (lifecycle.Runner, func(), error) {
 			return func(ctx context.Context) error {
-				return httpkit.Serve(ctx, address, router)
+				return httpkit.Serve(ctx, cfg.address, router)
 			}, nil, nil
 		}),
 	); err != nil {
 		return err
 	}
-	log.Printf("postmatch listening on %s; workflow graph: %s/workflow", address, address)
+	log.Printf("postmatch listening on %s; workflow graph: %s/workflow", cfg.address, cfg.address)
 	return engineApp.Run(ctx)
 }
-func openDB(demo bool) (*gorm.DB, error) {
-	if demo {
-		return gorm.Open(sqlite.Open(env("DEMO_DB", "postmatch.db")+"?_busy_timeout=5000"), &gorm.Config{
-			Logger: logger.Default.LogMode(logger.Silent),
-		})
-	}
-	driver, dsn := env("DB_DRIVER", "postgres"), os.Getenv("DB_DSN")
-	if dsn == "" {
-		if driver == "mysql" {
-			dsn = "postmatch:local-only@tcp(127.0.0.1:3306)/postmatch?parseTime=true"
-		} else {
-			dsn = "postgres://postmatch:local-only@127.0.0.1:5432/postmatch?sslmode=disable"
-		}
-	}
-	var dialector gorm.Dialector
-	if driver == "postgres" {
-		dialector = gormpostgres.Open(dsn)
-	} else if driver == "mysql" {
-		dialector = gormmysql.Open(dsn)
-	} else {
-		return nil, fmt.Errorf("unsupported DB_DRIVER %q (use postgres or mysql)", driver)
-	}
-	return gorm.Open(dialector, &gorm.Config{})
-}
+
 func permanentError(err error) bool {
 	var httpErr *httpkit.StatusError
 	return errors.As(err, &httpErr) && httpErr.Permanent()
-}
-
-func env(k, fallback string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return fallback
-}
-func envInt(k string, fallback int) int {
-	var n int
-	if _, err := fmt.Sscan(os.Getenv(k), &n); err != nil || n < 1 {
-		return fallback
-	}
-	return n
 }

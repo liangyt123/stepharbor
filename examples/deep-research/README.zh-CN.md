@@ -56,3 +56,14 @@ go test -v ./examples/deep-research
 递归工作流复用 Search 所使用的 `orchestration.SpawnWait` 类型化派生辅助接口，仅提供子问题与证据谱系校验策略。
 
 入口使用 `stepharbor.RunTree` 统一管理绑定、启动、等待和关闭；递归策略仍定义在 `research.go`。
+
+## HTTP 服务
+
+启动只初始化存储和注册工作流，不主动提交任务。原命令行自动运行场景改为 HTTP 请求触发，保留底层场景测试。环境变量 RESEARCH_DIR 指定持久目录。
+
+```sh
+go run ./examples/deep-research
+curl -fsS http://127.0.0.1:8097/researches -H 'Content-Type: application/json' -d '{"id":"first","depth":2}'
+curl -fsS http://127.0.0.1:8097/researches/first
+go test ./examples/deep-research
+```

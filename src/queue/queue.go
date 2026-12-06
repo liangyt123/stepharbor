@@ -168,6 +168,16 @@ type Store interface {
 	Fail(context.Context, Job, error) error
 }
 
+// LeaseReleaser is optional. ReleaseUnstarted returns an acknowledged
+// lease to the ready queue without charging an execution attempt. The caller
+// must own the lease and prove that no handler or persistence operation has
+// begun under that fence. Implementations fence the release, preserve the
+// checkpoint and callback identity, and notify ordinary scheduling paths.
+// Never use it to resolve an ambiguous commit or an interrupted handler.
+type LeaseReleaser interface {
+	ReleaseUnstarted(context.Context, Job) error
+}
+
 // ReadyProbe is a non-locking scheduling hint. False means no candidate
 // was visible at the probe instant, not that a future claim cannot succeed.
 // Workers must retain bounded polling and ordinary fenced Claim semantics.
