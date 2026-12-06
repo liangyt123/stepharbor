@@ -12,11 +12,12 @@ import (
 type Operation string
 
 const (
-	Claim Operation = "claim"
-	Renew Operation = "renew"
-	Apply Operation = "apply"
-	Retry Operation = "retry"
-	Fail  Operation = "fail"
+	Claim      Operation = "claim"
+	Renew      Operation = "renew"
+	Apply      Operation = "apply"
+	Retry      Operation = "retry"
+	Fail       Operation = "fail"
+	AfterApply Operation = "after-apply"
 )
 
 // Fault is consumed once, before forwarding an operation. A nil Err
@@ -110,7 +111,10 @@ func (s *Store) Apply(ctx context.Context, job queue.Job, tr queue.Transition) e
 	if err := s.before(ctx, Apply, job.ID); err != nil {
 		return err
 	}
-	return s.Store.Apply(ctx, job, tr)
+	if err := s.Store.Apply(ctx, job, tr); err != nil {
+		return err
+	}
+	return s.before(ctx, AfterApply, job.ID)
 }
 
 func (s *Store) Retry(ctx context.Context, job queue.Job, ready time.Time, cause error) error {
