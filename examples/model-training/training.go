@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -45,7 +43,7 @@ type provider struct {
 	submitted  chan execution
 }
 
-func executionID(job string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(job))) }
+func executionID(job string) string { return executor.ExecutionID(job) }
 func (p *provider) Submit(ctx context.Context, spec executor.Spec) (executor.Status, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

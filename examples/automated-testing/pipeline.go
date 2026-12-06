@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"time"
 
@@ -220,7 +218,7 @@ func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan
 	}
 	run := func(ctx context.Context, info workflow.StepContext, m MatrixCase) (workflow.Outcome[MatrixCase], error) {
 		var zero workflow.Outcome[MatrixCase]
-		id := fmt.Sprintf("%x", sha256.Sum256([]byte(info.JobID)))
+		id := executor.ExecutionID(info.JobID)
 		key := workflow.CallbackKey(info.JobID, "run", info.Generation, info.ReplayCount)
 		result := MatrixResult{Stage: m.Stage, Environment: m.Environment, CaseID: m.Case.ID, Attempt: m.Attempt, ExecutionID: id}
 		finish := func(status Outcome, detail string) (workflow.Outcome[MatrixCase], error) {
