@@ -9,6 +9,7 @@ import (
 
 	"stepharbor/examples/internal/exampletest"
 	"stepharbor/internal/scenariotest"
+	"stepharbor/src/orchestration"
 	"stepharbor/src/queue"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
@@ -21,7 +22,7 @@ type research struct {
 	Done                       bool
 }
 
-func loadPlans(join search.JoinBackend, n int) (*workflow.Plan[search.State[research, int], search.State[research, int]], *workflow.Plan[int, int], error) {
+func loadPlans(join orchestration.JoinReader, n int) (*workflow.Plan[search.State[research, int], search.State[research, int]], *workflow.Plan[int, int], error) {
 	child, err := workflow.Build(workflow.Spec[int, int]{
 		Name: "experiment", Version: "1", Start: "evaluate",
 		Result: func(v int) int { return (v - 7) * (v - 7) },
