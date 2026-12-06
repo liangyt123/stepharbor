@@ -387,6 +387,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 		}
 	}
 	persisted := false
+	terminalFailure := false
 	defer func() {
 		err := finishRenewal()
 		cancelLease()
@@ -461,6 +462,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 					decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
 					if decision.Fail {
 						err = w.cfg.Store.Fail(persistCtx, job, runErr)
+						terminalFailure = err == nil
 					} else {
 						err = w.cfg.Store.Retry(persistCtx, job, decision.RetryAt, runErr)
 					}
@@ -488,6 +490,9 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	ticket.finish(time.Now(), persisted, ctx.Err() != nil)
 	if err != nil && !persisted && ctx.Err() == nil {
 		w.report(fmt.Errorf("worker: persist job %s: %w", job.ID, err))
+	}
+	if terminalFailure {
+		w.report(fmt.Errorf("worker: job %s (%s@%s) failed after attempt %d: %w", job.ID, job.Kind, job.Version, job.Attempt, runErr))
 	}
 	return next
 }
