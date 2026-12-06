@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"stepharbor/src/batch"
 )
 
 type State uint8
@@ -310,46 +312,25 @@ func (c *SWR[K, V]) Run(ctx context.Context) {
 
 func (c *SWR[K, V]) refreshWorker(ctx context.Context) {
 	defer c.workers.Done()
-	var pending *refreshTask[K, V]
-	for {
-		var first refreshTask[K, V]
-		if pending != nil {
-			first = *pending
-			pending = nil
-		} else {
-			select {
-			case <-ctx.Done():
-				return
-			case first = <-c.refresh:
-			}
-		}
-		batch := []*Flight[K, V]{first.flight}
-		timer := time.NewTimer(c.options.RefreshBatchWait)
-	collect:
-		for len(batch) < c.options.RefreshBatchSize {
-			select {
-			case <-ctx.Done():
-				break collect
-			case task := <-c.refresh:
-				if task.group != first.group {
-					pending = &task
-					break collect
-				}
-				batch = append(batch, task.flight)
-			case <-timer.C:
-				break collect
-			}
-		}
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
+	batch.RunGrouped(ctx, c.refresh, batch.Options{
+		MaxSize: c.options.RefreshBatchSize,
+		MaxWait: c.options.RefreshBatchWait,
+	}, func(a, b refreshTask[K, V]) bool {
+		return a.group == b.group
+	}, func(tasks []refreshTask[K, V]) {
+		flights := make([]*Flight[K, V], len(tasks))
+		for i, task := range tasks {
+			flights[i] = task.flight
 		}
 		op, cancel := context.WithTimeout(ctx, c.options.RefreshTimeout)
-		c.fill(op, batch)
-		cancel()
-	}
+		defer cancel()
+		c.fill(op, flights)
+	}, func(tasks []refreshTask[K, V]) {
+		var zero V
+		for _, task := range tasks {
+			c.flights.Complete(task.flight, zero, ctx.Err())
+		}
+	})
 }
 
 // SWRStats is a read-only snapshot of the cache's execution counters.
