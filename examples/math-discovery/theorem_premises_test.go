@@ -80,14 +80,3 @@ func TestPremiseSelectionDAG(t *testing.T) {
 		t.Fatal("unretrieved premise accepted")
 	}
 }
-
-func TestBoundedLeanOutput(t *testing.T) {
-	var output boundedLeanOutput
-	p := []byte(strings.Repeat("x", 128<<10))
-	if n, err := output.Write(p); err != nil || n != len(p) || output.buffer.Len() != 64<<10 {
-		t.Fatalf("bounded write: n=%d err=%v len=%d", n, err, output.buffer.Len())
-	}
-	if n, err := output.Write(p); err != nil || n != len(p) || output.buffer.Len() != 64<<10 {
-		t.Fatalf("second bounded write: n=%d err=%v len=%d", n, err, output.buffer.Len())
-	}
-}

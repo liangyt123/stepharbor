@@ -21,3 +21,5 @@ Calls must be serial. Only use trusted source in a trusted local project;
 this is not a sandbox for generated code. A failed request closes the
 session. The math-discovery example uses it as an opt-in advisory layer
 and independently rechecks all successful proofs.
+
+`OpenProject` fingerprints a prepared Lake project's toolchain, manifest and TOML configuration. `Project.Check` executes trusted Lean source in an independent process with a deadline, warning-as-error and bounded diagnostics. Neither method certifies a theorem or provides a sandbox; the application retains proof/axiom validation.

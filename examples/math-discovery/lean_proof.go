@@ -1,15 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"stepharbor/plugins/lean"
 )
 
 // FormalProof is distinct from the exact Go comparison. Only a successful
@@ -44,28 +45,11 @@ type leanProver struct {
 }
 
 func openLeanProver(project string) (*leanProver, error) {
-	dir, err := filepath.Abs(project)
+	p, err := lean.OpenProject(project)
 	if err != nil {
 		return nil, err
 	}
-	lake, err := exec.LookPath("lake")
-	if err != nil {
-		return nil, fmt.Errorf("Lean lake executable: %w", err)
-	}
-	toolchain, err := os.ReadFile(filepath.Join(dir, "lean-toolchain"))
-	if err != nil {
-		return nil, fmt.Errorf("Lean project toolchain: %w", err)
-	}
-	manifest, err := os.ReadFile(filepath.Join(dir, "lake-manifest.json"))
-	if err != nil {
-		return nil, fmt.Errorf("prepare Lean project with lake update: %w", err)
-	}
-	config, err := os.ReadFile(filepath.Join(dir, "lakefile.toml"))
-	if err != nil {
-		return nil, fmt.Errorf("Lean project configuration: %w", err)
-	}
-	identity := fmt.Sprintf("%x/%x/%x", sha256.Sum256(toolchain), sha256.Sum256(manifest), sha256.Sum256(config))
-	return &leanProver{project: dir, lake: lake, identity: identity}, nil
+	return &leanProver{project: p.Dir, lake: p.Lake, identity: p.Identity}, nil
 }
 
 // enableSearch requires the separate prepared project with the pinned
@@ -147,41 +131,18 @@ func (p *leanProver) check(ctx context.Context, c Candidate) FormalProof {
 func (p *leanProver) runProof(ctx context.Context, source, verdict, backend string, timeout time.Duration) FormalProof {
 	result := FormalProof{Status: "error", Source: source, Backend: backend}
 	result.SourceSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(source)))
-	// The temporary file name and process arguments are not model-controlled.
-	dir, err := os.MkdirTemp("", "math-proof-")
-	if err != nil {
-		result.Diagnostic = err.Error()
-		return result
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "Proof.lean")
-	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
-		result.Diagnostic = err.Error()
-		return result
-	}
-	proofCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(proofCtx, p.lake, "env", "lean", "-DwarningAsError=true", path)
-	cmd.Dir = p.project
-	var capture boundedLeanOutput
-	cmd.Stdout, cmd.Stderr = &capture, &capture
-	err = cmd.Run()
-	output := capture.buffer.Bytes()
+	output, err := (lean.Project{Dir: p.project, Lake: p.lake}).Check(ctx, source, timeout)
 	if strings.Contains(source, "\n  find\n#print axioms research_goal") {
 		result.Premises = parseLeanPremises(string(output))
 	}
 	if err != nil {
-		if proofCtx.Err() != nil {
-			result.Diagnostic = proofCtx.Err().Error()
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			result.Diagnostic = err.Error()
 		} else {
 			result.Diagnostic = fmt.Sprintf("%v: %s", err, output[:min(len(output), 2048)])
 			result.RemainingGoals = remainingLeanGoals(string(output))
 			result.StateDisplayHash = leanStateDisplayHash(string(output))
 		}
-		return result
-	}
-	if proofCtx.Err() != nil {
-		result.Diagnostic = proofCtx.Err().Error()
 		return result
 	}
 	if strings.Contains(source, "#print axioms research_goal") {
@@ -237,17 +198,4 @@ func remainingLeanGoals(output string) []string {
 		}
 	}
 	return goals
-}
-
-// Bound diagnostic capture even when Mathlib returns many matches.
-type boundedLeanOutput struct {
-	buffer bytes.Buffer
-}
-
-func (b *boundedLeanOutput) Write(p []byte) (int, error) {
-	const limit = 64 << 10
-	if remaining := limit - b.buffer.Len(); remaining > 0 {
-		_, _ = b.buffer.Write(p[:min(remaining, len(p))])
-	}
-	return len(p), nil
 }

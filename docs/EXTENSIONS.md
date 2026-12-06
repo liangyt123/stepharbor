@@ -97,3 +97,5 @@ Check success and error propagation, permanent errors, duplicate callbacks, reso
 `plugins/lean` provides an optional local, versioned Lean diagnostic session. The application owns source trust and proof certification. See [Lean adapter](../plugins/lean/README.md).
 
 `plugins/llm/ollama.GenerateJSON[T]` adapts local model generation to strictly decoded typed JSON using `src/httpkit`. Prompts, model options and domain validation remain in the application. See [Ollama adapter](../plugins/llm/ollama/README.md).
+
+`plugins/lean.Project.Check` also exposes standalone trusted-source verification with bounded process output; application-specific theorem and axiom checks stay outside the plugin.
