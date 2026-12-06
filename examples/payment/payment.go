@@ -52,7 +52,7 @@ func paymentPlan(p *provider, timeout time.Duration) (*workflow.Plan[payment, pa
 			}
 			return workflow.Continue(s), nil
 		}),
-		workflow.Wait("charge", workflow.Async[payment]{
+		workflow.Await("charge", workflow.Async[payment]{
 			Timeout: timeout,
 			Start: func(ctx context.Context, _ workflow.StepContext, s payment, key string) error {
 				// Replays use the same order identity and callback key.
