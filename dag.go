@@ -2,38 +2,201 @@ package stepharbor
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"time"
 
 	"stepharbor/src/dag"
-	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
 
-// BindDAG registers a durable dynamic dependency graph and a shared child
-// workflow. Nodes are declared in topological order and can be appended by
-// expand after each joined wave. Register before App.Start.
-func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, expand dag.Expand[Q, R], child *workflow.Plan[dag.Task[Q, R], R]) (*Handle[[]dag.Node[Q], dag.Result[Q, R]], error) {
-	if a == nil {
-		return nil, errors.New("stepharbor: application is required")
+// GraphHandle uses the graph store, never a coordinator job or join wave.
+// A graph is sealed on Submit or Run. Create/Append/Seal allow runtime
+// expansion with explicit, durable topology boundaries.
+type GraphHandle[Q, R any] struct {
+	app    *App
+	store  dag.Store
+	plan   *workflow.Plan[dag.Task[Q, R], R]
+	limits dag.Limits
+}
+
+// BindDAG registers one existing workflow plan as the graph node executor.
+// Dependencies are hydrated at a separate durable entry step, using the
+// ordinary result store. Register before App.Start.
+func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *workflow.Plan[dag.Task[Q, R], R]) (*GraphHandle[Q, R], error) {
+	if a == nil || child == nil || a.backend.graph == nil {
+		return nil, errors.New("stepharbor: graph-capable storage and child plan required")
 	}
-	p, err := dag.Build(name, version, limits, expand, child, a.backend.join)
+	if err := (dag.GraphSpec{ID: "validate", MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}).Validate(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	store, err := a.backend.graph(ctx)
 	if err != nil {
 		return nil, err
 	}
-	h, err := bindJoined(a, p, child, func(nodes []dag.Node[Q]) search.State[dag.State[Q, R], dag.Task[Q, R]] {
-		return search.State[dag.State[Q, R], dag.Task[Q, R]]{Data: dag.Initial[Q, R](nodes)}
+	p, err := child.WithEntry(name, version, "dag-parents", func(ctx context.Context, info workflow.StepContext, task dag.Task[Q, R]) (workflow.Outcome[dag.Task[Q, R]], error) {
+		refs, err := store.Parents(ctx, info.Subject, task.ID)
+		if err != nil {
+			return workflow.Outcome[dag.Task[Q, R]]{}, err
+		}
+		task.Parents = make([]dag.Parent[R], 0, len(refs))
+		for _, ref := range refs {
+			value, err := child.LoadResult(ctx, a.backend.base, ref.JobID)
+			if err != nil {
+				return workflow.Outcome[dag.Task[Q, R]]{}, err
+			}
+			task.Parents = append(task.Parents, dag.Parent[R]{ID: ref.ID, Value: value})
+		}
+		return workflow.Continue(task), nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &Handle[[]dag.Node[Q], dag.Result[Q, R]]{
-		app: h.app, name: h.name, version: h.version, newJob: h.newJob,
-		await: func(ctx context.Context, id string) (dag.Result[Q, R], error) {
-			result, err := h.await(ctx, id)
-			if err != nil {
-				return dag.Result[Q, R]{}, err
+	cfg, err := a.workerConfig(WorkerInfo{Name: p.Name(), Version: p.Version(), Role: ChildWorker}, a.cfg.Workers)
+	if err != nil {
+		return nil, err
+	}
+	w, err := p.NewWorker(store.WorkerStore(), a.backend.base, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.register(registration{registrationName(p), w}); err != nil {
+		return nil, err
+	}
+	return &GraphHandle[Q, R]{app: a, store: store, plan: p, limits: limits}, nil
+}
+
+// RunID is stable for the same binding name, version, and logical ID.
+func (h *GraphHandle[Q, R]) RunID(id string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q:%q:%q", h.plan.Name(), h.plan.Version(), id))))
+}
+
+func (h *GraphHandle[Q, R]) specs(ctx context.Context, id string, nodes []dag.Node[Q]) ([]dag.NodeSpec, error) {
+	run := h.RunID(id)
+	out := make([]dag.NodeSpec, 0, len(nodes))
+	now := time.Now()
+	for _, n := range nodes {
+		job, err := h.plan.NewJob(ctx, dag.JobID(run, n.ID), run, dag.Task[Q, R]{ID: n.ID, GraphID: id, Input: n.Input}, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, dag.NodeSpec{ID: n.ID, Parents: n.DependsOn, Job: job})
+	}
+	return out, nil
+}
+
+func (h *GraphHandle[Q, R]) begin(ctx context.Context, id string) (context.Context, func(), error) {
+	if !validID(id) {
+		return nil, nil, errors.New("stepharbor: invalid graph ID")
+	}
+	return h.app.begin(ctx)
+}
+
+func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.Node[Q], sealed bool) error {
+	ctx, end, err := h.begin(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer end()
+	specs, err := h.specs(ctx, id, nodes)
+	if err != nil {
+		return err
+	}
+	return h.store.Create(ctx, dag.GraphSpec{ID: h.RunID(id), MaxNodes: h.limits.MaxNodes, MaxParallel: h.limits.MaxParallel, Sealed: sealed}, specs)
+}
+
+func (h *GraphHandle[Q, R]) Submit(ctx context.Context, id string, nodes []dag.Node[Q]) error {
+	return h.create(ctx, id, nodes, true)
+}
+
+func (h *GraphHandle[Q, R]) Create(ctx context.Context, id string, nodes []dag.Node[Q]) error {
+	return h.create(ctx, id, nodes, false)
+}
+
+func (h *GraphHandle[Q, R]) Append(ctx context.Context, id string, nodes []dag.Node[Q]) error {
+	ctx, end, err := h.begin(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer end()
+	specs, err := h.specs(ctx, id, nodes)
+	if err != nil {
+		return err
+	}
+	return h.store.Append(ctx, h.RunID(id), specs)
+}
+
+func (h *GraphHandle[Q, R]) Seal(ctx context.Context, id string) error {
+	ctx, end, err := h.begin(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer end()
+	return h.store.Seal(ctx, h.RunID(id))
+}
+
+func (h *GraphHandle[Q, R]) Cancel(ctx context.Context, id, reason string) error {
+	ctx, end, err := h.begin(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer end()
+	return h.store.Cancel(ctx, h.RunID(id), reason)
+}
+
+func (h *GraphHandle[Q, R]) Snapshot(ctx context.Context, id string) (dag.GraphSnapshot, error) {
+	ctx, end, err := h.begin(ctx, id)
+	if err != nil {
+		return dag.GraphSnapshot{}, err
+	}
+	defer end()
+	return h.store.Snapshot(ctx, h.RunID(id))
+}
+
+// Await is observation only, not scheduling. Polling is bounded by the
+// caller/application context and does not occupy a worker or create events.
+// A cancelled wait does not cancel the graph.
+func (h *GraphHandle[Q, R]) Await(ctx context.Context, id string) (dag.Result[R], error) {
+	ctx, end, err := h.begin(ctx, id)
+	if err != nil {
+		return dag.Result[R]{}, err
+	}
+	defer end()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	run := h.RunID(id)
+	for {
+		snapshot, err := h.store.Snapshot(ctx, run)
+		if err != nil {
+			return dag.Result[R]{}, err
+		}
+		if snapshot.Done() {
+			result := dag.Result[R]{GraphSnapshot: snapshot, Values: make(map[string]R)}
+			for _, node := range snapshot.Nodes {
+				if node.Status == dag.Succeeded {
+					value, err := h.plan.LoadResult(ctx, h.app.backend.base, node.JobID)
+					if err != nil {
+						return dag.Result[R]{}, err
+					}
+					result.Values[node.ID] = value
+				}
 			}
-			return dag.Project(result), nil
-		},
-	}, nil
+			return result, nil
+		}
+		select {
+		case <-ctx.Done():
+			return dag.Result[R]{}, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (h *GraphHandle[Q, R]) Run(ctx context.Context, id string, nodes []dag.Node[Q]) (dag.Result[R], error) {
+	if err := h.Submit(ctx, id, nodes); err != nil {
+		return dag.Result[R]{}, err
+	}
+	return h.Await(ctx, id)
 }
