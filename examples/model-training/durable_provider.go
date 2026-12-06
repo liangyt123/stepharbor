@@ -13,7 +13,8 @@ import (
 	"stepharbor/src/resource"
 )
 
-// Durable simulator: only one process owns this ledger. The synthetic
+// Durable simulator: execution claims are fenced. The local resource budget
+// is still process-local. The synthetic
 // calculation is repeatable after interruption; real GPU work requires
 // provider-side inspection and must not use this restart policy.
 type durableProvider struct {
@@ -67,9 +68,9 @@ func startDurableSimulator(ctx context.Context, p *durableProvider, blobs artifa
 		tick := time.NewTicker(25 * time.Millisecond)
 		defer tick.Stop()
 		for ctx.Err() == nil {
-			records, err := p.ledger.Pending(ctx, 2)
+			records, err := p.ledger.ReclaimRepeatable(ctx, 2, 90*time.Second)
 			report(err)
-			if err == nil {
+			if len(records) != 0 {
 				var batch sync.WaitGroup
 				for _, record := range records {
 					batch.Add(1)
@@ -89,11 +90,11 @@ func startDurableSimulator(ctx context.Context, p *durableProvider, blobs artifa
 							var ref artifact.Ref
 							ref, err = trainingArtifact(work, blobs, req)
 							if err == nil {
-								err = p.ledger.Finish(work, executor.Status{ID: spec.ID, State: executor.Succeeded, Output: []artifact.Ref{ref}})
+								err = p.ledger.Finish(work, record, executor.Status{ID: spec.ID, State: executor.Succeeded, Output: []artifact.Ref{ref}})
 							}
 						}
 						if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-							err = p.ledger.Finish(ctx, executor.Status{ID: spec.ID, State: executor.Failed, Error: "simulation deadline elapsed"})
+							err = p.ledger.Finish(ctx, record, executor.Status{ID: spec.ID, State: executor.Failed, Error: "simulation deadline elapsed"})
 						}
 						report(err)
 					}()

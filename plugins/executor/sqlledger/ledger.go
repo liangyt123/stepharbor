@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -16,11 +17,13 @@ import (
 )
 
 type row struct {
-	ID       string `gorm:"primaryKey;size:128"`
-	Spec     string
-	Status   string
-	State    string `gorm:"index"`
-	Notified bool   `gorm:"index"`
+	ID         string     `gorm:"primaryKey;size:128"`
+	Spec       string
+	Status     string
+	State      string     `gorm:"index"`
+	Notified   bool       `gorm:"index"`
+	Fence      uint64     `gorm:"not null;default:0"`
+	LeaseUntil *time.Time `gorm:"index"`
 }
 
 func (row) TableName() string { return "executor_ledger" }
@@ -28,9 +31,11 @@ func (row) TableName() string { return "executor_ledger" }
 type Ledger struct{ db *gorm.DB }
 
 type Record struct {
-	Spec     executor.Spec
-	Status   executor.Status
-	Notified bool
+	Spec       executor.Spec
+	Status     executor.Status
+	Notified   bool
+	Fence      uint64
+	LeaseUntil time.Time
 }
 
 func Open(ctx context.Context, db *gorm.DB) (*Ledger, error) {
@@ -52,6 +57,10 @@ func decode(r row) (Record, error) {
 		return out, err
 	}
 	out.Notified = r.Notified
+	out.Fence = r.Fence
+	if r.LeaseUntil != nil {
+		out.LeaseUntil = r.LeaseUntil.UTC()
+	}
 	if out.Spec.ID != r.ID || out.Spec.Validate() != nil || out.Status.Validate(r.ID) != nil || string(out.Status.State) != r.State {
 		return out, executor.ErrInvalid
 	}
@@ -139,39 +148,6 @@ func (l *Ledger) list(ctx context.Context, where string, args []any, limit int) 
 		out = append(out, v)
 	}
 	return out, nil
-}
-
-// Finish commits terminal status and notification intent in the same row.
-// Duplicate identical completion is harmless; terminal status is immutable.
-// The caller must establish actual terminal execution before calling Finish.
-func (l *Ledger) Finish(ctx context.Context, status executor.Status) error {
-	if status.Validate(status.ID) != nil || !status.State.Terminal() {
-		return executor.ErrInvalid
-	}
-	raw, err := json.Marshal(status)
-	if err != nil {
-		return err
-	}
-	res := l.db.WithContext(ctx).Model(&row{}).Where("id = ? AND state IN ?", status.ID, []string{string(executor.Queued), string(executor.Running)}).
-		Updates(map[string]any{"status": string(raw), "state": string(status.State), "notified": false})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 1 {
-		return nil
-	}
-	old, err := l.Read(ctx, status.ID)
-	if err != nil {
-		return err
-	}
-	prior, err := json.Marshal(old.Status)
-	if err != nil {
-		return err
-	}
-	if string(prior) != string(raw) {
-		return executor.ErrConflict
-	}
-	return nil
 }
 
 // AckNotification is called only after the recipient durably acknowledges
