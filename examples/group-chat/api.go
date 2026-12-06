@@ -85,6 +85,10 @@ func (s *chatService) routes() http.Handler {
 			writeJSON(w, http.StatusOK, result)
 			return
 		}
+		if status.State == queue.JobFailed || status.State == queue.JobCancelled {
+			writeJSON(w, http.StatusOK, map[string]any{"state": status.State})
+			return
+		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"state": status.State})
 	})
 	return mux
