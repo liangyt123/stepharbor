@@ -1,4 +1,5 @@
 // Activity tasks award points once when a participant meets an activity goal.
+// Award points when a participant meets a goal, without duplicating the award.
 package main
 
 import (
@@ -36,17 +37,20 @@ type award struct {
 func (award) TableName() string { return "activity_awards" }
 
 func buildPlan() (*workflow.Plan[task, string], error) {
+	// Group business writes in the same SQL transaction as the durable transition.
 	awards := queue.NewEffectGroup(func(tx queue.Transaction, rows []award) error {
 		db, ok := tx.(*gorm.DB)
 		if !ok {
 			return errors.New("award requires a GORM transaction")
 		}
+		// Use the activity/participant primary key to make duplicate awards harmless.
 		return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 	})
 	return workflow.Build(workflow.Spec[task, string]{
 		Name: "activity-task", Version: "1", Start: "check-progress", ReuseLocalState: true,
 		Steps: map[string]workflow.Step[task]{
 			"check-progress": {Next: []string{"award-points"}, Run: func(_ context.Context, _ workflow.StepContext, state task) (workflow.Outcome[task], error) {
+				// Business rule: fewer than three actions completes without awarding points.
 				if state.CompletedActions < 3 {
 					state.Status = "goal not met"
 					return workflow.Complete(state), nil
@@ -55,6 +59,7 @@ func buildPlan() (*workflow.Plan[task, string], error) {
 			}},
 			"award-points": {Run: func(_ context.Context, _ workflow.StepContext, state task) (workflow.Outcome[task], error) {
 				state.Status = "goal met"
+				// Commit the award and terminal checkpoint together.
 				return workflow.CompleteWithGroupedEffect(state, awards(award{
 					Activity: state.Activity, Participant: state.Participant, Points: 100,
 				})), nil
@@ -65,11 +70,13 @@ func buildPlan() (*workflow.Plan[task, string], error) {
 }
 
 func run() error {
+	// Create an isolated directory for this run's local state.
 	dir, err := os.MkdirTemp("", "stepharbor-activity-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	// Set a deadline for the demo's lifetime and its work.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "activity.db")), &gorm.Config{
@@ -96,6 +103,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Submit qualifying, duplicate, and nonqualifying cases to demonstrate the rule.
 	jobs := []struct {
 		ID   string
 		Task task
@@ -104,6 +112,7 @@ func run() error {
 		{"lin-again", task{Activity: "launch-week", Participant: "lin", CompletedActions: 4}},
 		{"sam-first", task{Activity: "launch-week", Participant: "sam", CompletedActions: 1}},
 	}
+	// Enqueue the initial checkpoints atomically.
 	if err := store.Transact(ctx, func(tx queue.Transaction) error {
 		for _, job := range jobs {
 			if err := plan.Enqueue(ctx, store, tx, job.ID, job.Task.Participant, job.Task, time.Now().UTC()); err != nil {
@@ -114,6 +123,7 @@ func run() error {
 	}); err != nil {
 		return err
 	}
+	// Use the low-level worker to demonstrate transactional business effects.
 	w, err := plan.NewWorker(store, nil, worker.Config{
 		Poll: 20 * time.Millisecond, OnError: func(err error) { log.Print(err) },
 	})
@@ -134,6 +144,7 @@ func run() error {
 	defer ticker.Stop()
 	for _, job := range jobs {
 		for {
+			// Read the persisted outcome; the example polls until it becomes available.
 			result, err := plan.LoadResult(ctx, store, job.ID)
 			if err == nil {
 				fmt.Printf("%s: %s\n", job.ID, result)
