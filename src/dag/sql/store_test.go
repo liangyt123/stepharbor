@@ -3,6 +3,7 @@ package sql_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,6 +98,58 @@ func TestIndependentDAG(t *testing.T) {
 			must(base.LoadResult(ctx, dag.JobID(run, "a"), &result))
 			if result != 42 {
 				t.Fatal(result)
+			}
+
+			// A duplicate or invalid append must roll back the entire batch.
+			run = "rollback"
+			spec = dag.GraphSpec{ID: run, MaxNodes: 5, MaxParallel: 2}
+			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a")}))
+			if err := s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "a"), node(run, "c", "unknown")}); err == nil {
+				t.Fatal("invalid append accepted")
+			}
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if len(snap.Nodes) != 1 || snap.InFlight != 1 {
+				t.Fatalf("partial append committed: %+v", snap)
+			}
+			if err := s.Create(ctx, spec, []dag.NodeSpec{node(run, "a")}); err == nil {
+				t.Fatal("duplicate graph accepted")
+			}
+			finish(byID(claim(1), dag.JobID(run, "a")))
+			// Append after the graph temporarily becomes idle.
+			must(s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "a")}))
+			must(s.Seal(ctx, run))
+			finish(byID(claim(1), dag.JobID(run, "b")))
+
+			// Concurrent terminal commits serialize on the run row. The
+			// shared child is enqueued exactly once by the last parent.
+			run = "concurrent"
+			spec = dag.GraphSpec{ID: run, MaxNodes: 3, MaxParallel: 2, Sealed: true}
+			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a"), node(run, "b"), node(run, "c", "a", "b")}))
+			initial = claim(2)
+			var wg sync.WaitGroup
+			errs := make(chan error, len(initial))
+			for _, job := range initial {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					errs <- s.WorkerStore().Apply(ctx, job, queue.Transition{Complete: true, Result: []byte("42")})
+				}()
+			}
+			wg.Wait()
+			close(errs)
+			for err := range errs {
+				must(err)
+			}
+			ready := claim(2)
+			if len(ready) != 1 {
+				t.Fatalf("shared child must be issued once: %+v", ready)
+			}
+			finish(byID(ready, dag.JobID(run, "c")))
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if !snap.Done() || snap.Terminal != 3 {
+				t.Fatal(snap)
 			}
 
 			run = "failure"

@@ -286,12 +286,14 @@ func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string)
 	run.Terminal++
 	// Success touches only direct children. Failure visits reachable pending
 	// descendants once; blocked nodes cannot have a running descendant.
+	// Current reads are required under MySQL repeatable-read: an append
+	// may have committed new edges while we waited for the graph lock.
 	todo := []string{id}
 	for len(todo) > 0 {
 		parent := todo[0]
 		todo = todo[1:]
 		var edges []edgeRow
-		if err := tx.Table(s.edges).Where("parent_id = ?", parent).Find(&edges).Error; err != nil {
+		if err := tx.Table(s.edges).Clauses(clause.Locking{Strength: "UPDATE"}).Where("parent_id = ?", parent).Find(&edges).Error; err != nil {
 			return err
 		}
 		for _, edge := range edges {

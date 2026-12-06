@@ -27,7 +27,6 @@ var (
 	ErrGraphExists = errors.New("dag: graph already exists")
 	ErrGraphSealed = errors.New("dag: graph sealed")
 	ErrGraphAbsent = errors.New("dag: graph not found")
-	ErrNodeReplay  = errors.New("dag: terminal graph nodes cannot be replayed independently")
 )
 
 const Queued Status = "queued"
