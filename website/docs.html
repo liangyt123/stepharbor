@@ -1,0 +1,222 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Developer documentation | StepHarbor"><title>Developer documentation · StepHarbor</title><link rel="stylesheet" href="style.css"></head><body><header><nav aria-label="Navigation"><a class="brand" href="index.html"><span>Step</span>Harbor</a><div class="links"><a href="index.html">Home</a><a href="docs.html">Documentation</a><a href="performance.html">Performance</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs-zh.html">中文</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>Build with StepHarbor</h1><p>Choose a computation pattern, inspect real Go code, and follow the source documentation.</p></div><section id="quickstart"><h2>Quickstart</h2><p>Go 1.24+; SQLite examples require CGO and a C compiler. Run from the cloned module root.</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
+cd stepharbor
+go run ./examples/quickstart/task</code></pre></div><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>Four application entry points</h2><p>Switch between complete source files from runnable examples. Search and Tree also rely on their sibling Go files; use the full repository to run them.</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — Durable task</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"stepharbor"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-task-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	task, err := stepharbor.BindTask(app, "double", "1", func(_ context.Context, n int) (int, error) { return n * 2, nil })
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	result, err := task.Run(ctx, "job-001", 21)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Result: %d\n", result)
+	return nil
+}
+</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — Linear workflow</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"stepharbor"
+	"stepharbor/src/workflow"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-pipeline-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	plan, err := workflow.Linear("greeting", "1", func(s string) string { return s },
+		workflow.LinearStep[string]{Name: "normalize", Run: func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }},
+		workflow.LinearStep[string]{Name: "greet", Run: func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }},
+	)
+	if err != nil {
+		return err
+	}
+	greeting, err := stepharbor.Bind(app, plan)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	result, err := greeting.Run(ctx, "greeting-001", " StepHarbor ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(result)
+	return nil
+}
+</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — Iterative search</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/main.go</div><pre tabindex="0"><code>package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"stepharbor"
+	"stepharbor/src/search"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-agents-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	initial := discussion{Draft: "release plan"}
+	fmt.Println("Proposal:", initial.Draft)
+	fmt.Println("Reviewers: correctness and risk (rule-based simulated agents)")
+	strategy, child, err := reviewSetup()
+	if err != nil {
+		return err
+	}
+	handle, err := stepharbor.BindSearch(app, "collaboration", "1", reviewLimits(), strategy, child)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	report, err := handle.Run(ctx, "review", initial)
+	if err != nil {
+		return err
+	}
+	for _, feedback := range report.Data.Feedback {
+		fmt.Println("Requested change:", feedback)
+	}
+	fmt.Println("Revised proposal:", report.Data.Draft)
+	fmt.Printf("Rounds: %d; reviews: %d\n", report.Round, report.Issued)
+	fmt.Printf("Consensus: %t\n", report.Status == search.Converged &amp;&amp; report.Data.Approved)
+	if report.Status != search.Converged || !report.Data.Approved {
+		return fmt.Errorf("review did not reach consensus: %s", report.Status)
+	}
+	return nil
+}
+</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — Recursive tree</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/deep-research/main.go</div><pre tabindex="0"><code>package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"stepharbor"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-research-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
+	fmt.Println("  Availability -&gt; failure modes / recovery")
+	fmt.Println("  Operations   -&gt; monitoring / capacity")
+	handle, err := stepharbor.BindTree(app, plans)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	// Even a single recursive worker can finish the tree: durable waits
+	// release execution capacity instead of blocking the worker.
+	report, err := handle.Run(ctx, "root", question{Path: "q", Depth: 2})
+	if err != nil {
+		return err
+	}
+	topics := map[string]string{"qaa": "failure modes", "qab": "recovery", "qba": "monitoring", "qbb": "capacity"}
+	fmt.Println("Research report (illustrative leaf topics, not retrieved evidence):")
+	for _, leaf := range report.Leaves {
+		fmt.Printf("  %s: %s\n", leaf, topics[leaf])
+	}
+	fmt.Printf("Research complete: %d leaves\n", len(report.Leaves))
+	return nil
+}
+</code></pre></div><p><code>go run ./examples/deep-research</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/main.go">Source on GitHub ↗</a></p></div></details></div></section><section><h2>Documentation library</h2><div class="grid"><article class="card"><div class="num">01</div><h3>Getting started</h3><p>Clone and run the minimal example.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/README.md">Read source documentation ↗</a></article><article class="card"><div class="num">02</div><h3>Application API</h3><p>Open, bind, start, submit, await and close.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.md">Read source documentation ↗</a></article><article class="card"><div class="num">03</div><h3>Developer guide</h3><p>Workflow construction and runtime primitives.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/GUIDE.md">Read source documentation ↗</a></article><article class="card"><div class="num">04</div><h3>Architecture</h3><p>Layers, shared runtime and persistence contracts.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/ARCHITECTURE.md">Read source documentation ↗</a></article><article class="card"><div class="num">05</div><h3>Persistence</h3><p>Fencing, batching and continuation.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/PERSISTENCE.md">Read source documentation ↗</a></article><article class="card"><div class="num">06</div><h3>Tree lifecycle</h3><p>Cancellation intents and recovery boundaries.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/TREE-LIFECYCLE.md">Read source documentation ↗</a></article><article class="card"><div class="num">07</div><h3>Examples</h3><p>Sixteen runnable computation patterns.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/README.md">Read source documentation ↗</a></article><article class="card"><div class="num">08</div><h3>Validation</h3><p>Disposable backends, race and scenario tests.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/SCENARIOS.md">Read source documentation ↗</a></article><article class="card"><div class="num">09</div><h3>Performance</h3><p>Historical profiling and verified snapshots.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/PERFORMANCE.md">Read source documentation ↗</a></article></div></section></main><footer><span>StepHarbor · Go workflow orchestration</span><a href="https://github.com/liangyt123/stepharbor">GitHub / liangyt123/stepharbor</a></footer></body></html>
