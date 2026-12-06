@@ -20,7 +20,7 @@ type treeCancellation struct {
 }
 
 func validTreeCancellation(id, kind, version, reason string) bool {
-	return id != "" && len(id) <= 128 && !strings.HasPrefix(id, "child:") &&
+	return id != "" && len(id) <= 128 && !strings.HasPrefix(id, "child:") && !strings.HasPrefix(id, "dag:") &&
 		kind != "" && len(kind) <= 255 && !strings.HasSuffix(kind, ".*") &&
 		version != "" && len(version) <= 128 && reason != "" &&
 		len(reason) <= 2048 && utf8.ValidString(reason)

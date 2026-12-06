@@ -10,6 +10,7 @@ import (
 
 	"stepharbor"
 	"stepharbor/examples/internal/demoruntime"
+	"stepharbor/src/dag"
 	"stepharbor/src/httpkit"
 	gormqueue "stepharbor/src/queue/gorm"
 )
@@ -46,7 +47,11 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 		closeService()
 		return nil, nil, err
 	}
-	h, err := stepharbor.BindTree(app, plans)
+	child, err := researchGraphPlan()
+	if err != nil {
+		return fail(err)
+	}
+	h, err := stepharbor.BindDAG(app, "research-graph", "1", dag.Limits{MaxNodes: 8, MaxParallel: 4}, child)
 	if err != nil {
 		return fail(err)
 	}
@@ -68,8 +73,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 			http.Error(w, "depth must be between zero and two", 400)
 			return
 		}
-		input := question{Path: "q", Depth: req.Depth}
-		err := h.SubmitSQL(r.Context(), req.ID, input, func(tx *gorm.DB) error {
+		err := h.SubmitSQL(r.Context(), req.ID, researchGraph(req.Depth), func(tx *gorm.DB) error {
 			var old submission
 			err := tx.First(&old, "id = ?", req.ID).Error
 			if err == nil {
@@ -87,7 +91,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 		case err == nil:
 			demoruntime.JSON(w, 202, map[string]string{"id": req.ID})
 		case errors.Is(err, errDuplicate):
-			if _, err := h.Status(r.Context(), req.ID); err != nil {
+			if _, err := h.Snapshot(r.Context(), req.ID); err != nil {
 				http.Error(w, "status unavailable", 500)
 				return
 			}
@@ -98,6 +102,31 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 			http.Error(w, "submission failed", 500)
 		}
 	})
-	mux.HandleFunc("GET /researches/{id}", demoruntime.Result(h))
+	mux.HandleFunc("GET /researches/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		snapshot, err := h.Snapshot(r.Context(), id)
+		if errors.Is(err, dag.ErrGraphAbsent) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "status unavailable", 500)
+			return
+		}
+		if !snapshot.Done() {
+			demoruntime.JSON(w, 202, map[string]string{"state": "ready"})
+			return
+		}
+		result, err := h.Await(r.Context(), id)
+		if err != nil {
+			http.Error(w, "result unavailable", 500)
+			return
+		}
+		if root, ok := result.Values["q"]; ok {
+			demoruntime.JSON(w, 200, map[string]any{"state": "done", "result": root})
+		} else {
+			demoruntime.JSON(w, 200, map[string]string{"state": "failed"})
+		}
+	})
 	return mux, closeService, nil
 }

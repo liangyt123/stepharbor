@@ -89,6 +89,7 @@ func (r record) job() queue.Job {
 
 type request struct {
 	GroupID       string           `json:"group_id,omitempty"`
+	Cursor        int              `json:"cursor,omitempty"`
 	Policy        queue.JoinPolicy `json:"policy,omitempty"`
 	Quorum        int              `json:"quorum,omitempty"`
 	Children      []record         `json:"children,omitempty"`
@@ -135,12 +136,16 @@ func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
 	// Binary arguments bypass JSON and base64. Transaction items each have
 	// one payload argument; an apply carries the checkpoint and result.
 	switch value := arg.(type) {
+	case graphRequest:
+		for _, payload := range value.payloads {
+			args = append(args, payload)
+		}
 	case []request:
 		for _, item := range value {
 			args = append(args, item.Payload)
 		}
 	case request:
-		if op == "apply" || op == "spawn" || op == "child_apply" {
+		if op == "apply" || op == "spawn" || op == "child_apply" || op == "dag_apply" {
 			args = append(args, value.Payload, value.Result)
 			for _, payload := range value.ChildPayloads {
 				args = append(args, payload)
@@ -705,6 +710,40 @@ func parseReceipts(reply any) ([]queue.ChildReceipt, error) {
 		out[i] = queue.ChildReceipt{ID: id, Index: int(index), Failed: failed == 1, Cancelled: cancelled == 1, Error: reason, Payload: []byte(payload)}
 	}
 	return out, nil
+}
+
+// JoinReceiptsAfter returns a completion-ordered immutable receipt delta and
+// its high-water mark from a single Redis script snapshot.
+func (s Store) JoinReceiptsAfter(ctx context.Context, parent, group string, after int) (int, bool, []queue.ChildReceipt, error) {
+	if !validText(parent, 128) || !validGroupID(group) || after < 0 || after > 1000 {
+		return 0, false, nil, errors.New("queue redis: invalid receipt cursor")
+	}
+	reply, err := s.run(ctx, "join_receipts_after", request{ID: parent, GroupID: group, Cursor: after})
+	if err != nil {
+		return 0, false, nil, err
+	}
+	fields, ok := reply.([]interface{})
+	if !ok || len(fields) != 3 {
+		return 0, false, nil, errors.New("queue redis: invalid receipt page")
+	}
+	cursor, a := fields[0].(int64)
+	finished, b := fields[1].(int64)
+	if !a || !b || cursor < int64(after) || cursor > 1000 || (finished != 0 && finished != 1) {
+		return 0, false, nil, errors.New("queue redis: invalid receipt watermark")
+	}
+	rows, err := parseReceipts(fields[2])
+	if err != nil {
+		return 0, false, nil, err
+	}
+	if int(cursor)-after != len(rows) {
+		return 0, false, nil, errors.New("queue redis: incomplete receipt page")
+	}
+	for _, row := range rows {
+		if row.Index < 0 || row.Index >= 1000 || row.ID != fmt.Sprintf("child:%s:%d", group, row.Index) {
+			return 0, false, nil, errors.New("queue redis: inconsistent receipt identity")
+		}
+	}
+	return int(cursor), finished == 1, rows, nil
 }
 
 // CancelGroup atomically revokes unfinished direct child leases and records

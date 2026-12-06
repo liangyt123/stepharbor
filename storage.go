@@ -9,6 +9,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"stepharbor/src/dag"
+	dagsql "stepharbor/src/dag/sql"
 	"stepharbor/src/orchestration"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
@@ -36,6 +38,7 @@ type backend struct {
 	child queue.Store
 	join  orchestration.JoinReader
 	tree  orchestration.TreeLifecycle
+	graph func(context.Context) (dag.Store, error)
 	close func() error
 }
 
@@ -47,6 +50,8 @@ type StorageAdapter struct {
 	Child queue.Store
 	Join  orchestration.JoinReader
 	Tree  orchestration.TreeLifecycle
+	// Graph is optional. It must share the Base transaction domain.
+	Graph dag.Store
 	Close func() error
 }
 
@@ -69,7 +74,11 @@ func CustomStorage(open func(context.Context) (StorageAdapter, error)) Storage {
 			}
 			return backend{}, err
 		}
-		return backend{base: adapter.Base, child: adapter.Child, join: adapter.Join, tree: adapter.Tree, close: adapter.Close}, nil
+		b := backend{base: adapter.Base, child: adapter.Child, join: adapter.Join, tree: adapter.Tree, close: adapter.Close}
+		if adapter.Graph != nil {
+			b.graph = func(context.Context) (dag.Store, error) { return adapter.Graph, nil }
+		}
+		return b, nil
 	}}
 }
 
@@ -115,7 +124,17 @@ func SQL(adapter gormqueue.Store, prefix string) Storage {
 		if err := join.EnsureTables(ctx); err != nil {
 			return backend{}, err
 		}
-		return backend{base: base, child: join.ChildStore(), join: join, tree: join}, nil
+		graph := func(ctx context.Context) (dag.Store, error) {
+			store, err := dagsql.New(base, prefix)
+			if err != nil {
+				return nil, err
+			}
+			if err := store.EnsureTables(ctx); err != nil {
+				return nil, err
+			}
+			return store, nil
+		}
+		return backend{base: base, child: join.ChildStore(), join: join, tree: join, graph: graph}, nil
 	}}
 }
 
@@ -134,6 +153,7 @@ func Redis(adapter redisqueue.Store) Storage {
 			base.Wakeup = &queue.Wakeup{}
 		}
 		join := orchestration.Redis{Base: base}
-		return backend{base: base, child: join.ChildStore(), join: join, tree: join}, nil
+		graph := func(context.Context) (dag.Store, error) { return redisqueue.NewGraphStore(base) }
+		return backend{base: base, child: join.ChildStore(), join: join, tree: join, graph: graph}, nil
 	}}
 }

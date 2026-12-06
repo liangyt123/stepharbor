@@ -7,7 +7,7 @@ The root package `stepharbor` provides application assembly, not a second execut
 ## Lifecycle
 
 1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` initializes storage. Its context bounds setup.
-2. Bind all plans with `BindTask`, `Bind`, `BindSearch`, `BindTree` or `FanOut` before starting.
+2. Bind all plans with `BindTask`, `Bind`, `BindSearch`, `BindTree`, `BindDAG` or `FanOut` before starting.
 3. `Start(lifetimeCtx)` starts registered workers. This context governs the application lifetime, not just startup.
 4. Submit work and await persisted results using typed handles.
 5. `Close()` stops workers and active handle calls before closing owned storage. Call even if startup fails; do not call it from a worker handler or its error callback.
@@ -26,6 +26,7 @@ go run ./examples/quickstart/task
 | Bind | Existing Workflow plan state | Plan result |
 | BindSearch | Domain search state, strategy and child plan | Complete search.State, including status |
 | BindTree | Root and recursive child plans built against the application join backend | Root plan result |
+| BindDAG | Typed nodes, dependencies and child plan | GraphHandle, dag.Result (node states and successful values) |
 | FanOut | One-round split, child plan and collector | FanOutResult, including completion, timeout and issued count |
 
 Handle.Submit commits the initial checkpoint; Await reads persisted results; Run combines them. Submit and Await are separate operations. Duplicate IDs are rejected by the store; after an ambiguous submission, reconcile or await the existing ID rather than changing it. The stable physical ID from Handle.JobID is scoped to the workflow name, version and logical ID. Keep versions stable for compatible persisted checkpoints. New application IDs do not address legacy jobs enqueued with raw IDs.
@@ -136,3 +137,33 @@ recovery.Permanent(err) preserves the cause and prevents automatic retry. CPU, n
 Ordinary PRs run fast CI; add the full-ci label or dispatch CI for complete validation. Dispatch Performance separately. Before release, verify full tests, race checks, performance results and documentation against the same revision.
 
 See the [extension guide](EXTENSIONS.md) for code fragments and validation contracts.
+
+## Dynamic dependency graphs
+
+Open an application, register the plan before Start, and close it after use. The fragment assumes an initialized app and bounded ctx; import context, stepharbor, stepharbor/src/dag and stepharbor/src/workflow.
+
+```go
+type Task = dag.Task[int, int]
+child, err := workflow.Flow("node", "1", func(t Task) int { return t.Input },
+    workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
+        for _, p := range t.Parents {
+            t.Input += p.Value
+        }
+        return t, nil
+    }))
+// Check err before binding.
+h, err := stepharbor.BindDAG(app, "diamond", "1",
+    dag.Limits{MaxNodes: 100, MaxParallel: 4}, child)
+// Check err; start app before submitting.
+result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
+    {ID: "a", Input: 1},
+    {ID: "b", Input: 2, DependsOn: []string{"a"}},
+    {ID: "c", Input: 3, DependsOn: []string{"a"}},
+    {ID: "d", Input: 4, DependsOn: []string{"b", "c"}},
+})
+// Check err and node statuses; result.Values["d"] == 11 on success.
+```
+
+Submit / Run create sealed graphs; Create / Append / Seal permit bounded append-only expansion. Snapshot reads graph metadata; Await observes persisted results, not scheduling. Done means every node is terminal, not all succeeded. Cancel fences admitted jobs and cancels pending nodes. A timed-out Await does not cancel work. Reattach using the same binding name, version and logical ID.
+
+GraphHandle.SubmitSQL(ctx, id, nodes, func(tx *gorm.DB) error { ... }) atomically commits SQL domain records and a sealed graph. Redis rejects this SQL-only operation before the callback. See [DAG limits](../src/dag/README.md).

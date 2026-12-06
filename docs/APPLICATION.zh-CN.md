@@ -7,7 +7,7 @@
 ## 生命周期
 
 1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` 初始化存储，此上下文限定初始化过程。
-2. 启动前使用 BindTask、Bind、BindSearch、BindTree 或 FanOut 注册全部计划。
+2. 启动前使用 BindTask、Bind、BindSearch、BindTree、BindDAG 或 FanOut 注册全部计划。
 3. Start(lifetimeCtx) 启动 Worker；上下文控制整个应用运行周期。
 4. 使用类型化句柄提交任务并等待持久结果。
 5. Close() 停止 Worker，等待进行中的句柄调用，再关闭自有存储；启动失败也应调用。不要在 Worker 处理函数或错误回调中调用 Close。
@@ -26,6 +26,7 @@ go run ./examples/quickstart/task
 | Bind | 已有 Workflow 的状态 | Plan 结果 |
 | BindSearch | 领域搜索状态、策略与子计划 | 完整 search.State（含终止状态） |
 | BindTree | 使用应用汇聚后端构建根计划与递归子计划 | 根计划结果 |
+| BindDAG | 类型化节点、依赖与子计划 | GraphHandle，dag.Result（节点状态及成功结果） |
 | FanOut | 单轮分片策略、子计划与汇聚函数 | FanOutResult（含完成、超时及数量） |
 
 Submit 持久提交初始检查点，Await 读取持久结果，Run 依次执行二者。二者并非同一事务。重复 ID 由存储拒绝；提交结果不确定时，应对账或等待原 ID，而不是随意换 ID。Handle.JobID 返回由流程名、版本及逻辑 ID 确定的稳定物理 ID。兼容检查点应保持版本稳定。此入口生成的 ID 不会自动定位旧接口直接提交的原始 ID。
@@ -136,3 +137,33 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 日常 PR 执行快速 CI；添加 full-ci 标签或手动运行 CI 进行完整验收；Performance 单独手动执行。发布前检查对应提交的完整测试、Race、性能结果与文档一致性。
 
 完整扩展代码与测试契约见 [扩展开发指南](EXTENSIONS.zh-CN.md)。
+
+## 动态依赖图
+
+先 Open，绑定全部计划后 Start，使用结束后 Close。以下片段导入 context、stepharbor、stepharbor/src/dag 和 stepharbor/src/workflow；app 已初始化，ctx 有调用截止时间。
+
+```go
+type Task = dag.Task[int, int]
+child, err := workflow.Flow("node", "1", func(t Task) int { return t.Input },
+    workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
+        for _, p := range t.Parents {
+            t.Input += p.Value
+        }
+        return t, nil
+    }))
+// Check err before binding.
+h, err := stepharbor.BindDAG(app, "diamond", "1",
+    dag.Limits{MaxNodes: 100, MaxParallel: 4}, child)
+// Check err; start app before submitting.
+result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
+    {ID: "a", Input: 1},
+    {ID: "b", Input: 2, DependsOn: []string{"a"}},
+    {ID: "c", Input: 3, DependsOn: []string{"a"}},
+    {ID: "d", Input: 4, DependsOn: []string{"b", "c"}},
+})
+// Check err and node statuses; result.Values["d"] == 11 on success.
+```
+
+Submit / Run 创建封闭图；Create / Append / Seal 支持有界追加。Snapshot 读取图状态；Await 仅观察结果，不参与调度。Done 表示全部节点终态，不代表全部成功。Cancel 撤销已准入任务租约并取消待执行节点。Await 超时不取消图。重启使用相同绑定名、版本与逻辑 ID。
+
+GraphHandle.SubmitSQL(ctx, id, nodes, func(tx *gorm.DB) error { ... }) 将 SQL 领域记录和封闭图原子提交。Redis 在执行回调前拒绝该 SQL 专用接口。详见 [DAG 边界](../src/dag/README.zh-CN.md)。

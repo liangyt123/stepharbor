@@ -156,3 +156,7 @@ market predictions or continuous production streaming is claimed.
 [CI 47532775133](https://github.com/liangyt123/stepharbor/actions/runs/47532775133), commit 5042933: 8/8 jobs passed, including the six new examples and four-backend scientific search. Automated testing was added later and is not included in this snapshot.
 
 [CI run 47534958843](https://github.com/liangyt123/stepharbor/actions/runs/47534958843) (commit `e1f4b80`): all eight jobs passed. On SQLite, PostgreSQL, MySQL and Redis, the testing platform executed seven green-matrix attempts and four blocked-matrix attempts, with eleven unique remote execution records per backend. The basic automated-testing scenario also passed on all four backends.
+
+## DAG integration
+
+Run `go test -v ./... -run 'Test(IndependentDAG|DAGBindingAllBackends|DAGSubmitSQLAtomic)'` with the existing disposable database environment variables. Missing service addresses skip the applicable subtests. The shared contracts cover four backends, no-wave dependency release, append/seal, graph permits, failures, cancellation fencing and reopen. SQL admission tests cover rollback; Redis rejects SQL callbacks. The three migrated HTTP demos retain the earlier Search/Tree regression tests. DAG core four-backend validation: [CI 47646436953](https://github.com/liangyt123/stepharbor/actions/runs/47646436953). This is not a new throughput benchmark.

@@ -12,7 +12,9 @@ import (
 	"stepharbor"
 	"stepharbor/examples/internal/demoruntime"
 	"stepharbor/src/budget"
+	"stepharbor/src/dag"
 	"stepharbor/src/httpkit"
+	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/search"
 )
@@ -68,6 +70,14 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 	if err != nil {
 		return fail(err)
 	}
+	verifyPlan, err := verificationPlan(blobs)
+	if err != nil {
+		return fail(err)
+	}
+	verify, err := stepharbor.BindDAG(app, "scientific-verification", "1", dag.Limits{MaxNodes: 11, MaxParallel: 4}, verifyPlan)
+	if err != nil {
+		return fail(err)
+	}
 	if err := app.Start(ctx); err != nil {
 		return fail(err)
 	}
@@ -119,5 +129,70 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 		}
 	})
 	mux.HandleFunc("GET /investigations/{id}", demoruntime.Result(h))
+	// Search remains authoritative for candidate selection and experiment
+	// budget. Verification is a separately addressable immutable DAG, never
+	// a side effect of GET and never another experiment submission.
+	mux.HandleFunc("POST /investigations/{id}/verification", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		status, err := h.Status(r.Context(), id)
+		if errors.Is(err, queue.ErrJobNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "status unavailable", 500)
+			return
+		}
+		if status.State != queue.JobDone {
+			http.Error(w, "investigation not completed", 409)
+			return
+		}
+		result, err := h.Await(r.Context(), id)
+		if err != nil {
+			http.Error(w, "investigation unavailable", 500)
+			return
+		}
+		if result.Status != search.Converged {
+			http.Error(w, "investigation not verified", 409)
+			return
+		}
+		nodes, err := verificationGraph(result.Data)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		err = verify.Submit(r.Context(), id, nodes)
+		if err != nil && !errors.Is(err, dag.ErrGraphExists) {
+			http.Error(w, "verification unavailable", 500)
+			return
+		}
+		demoruntime.JSON(w, 202, map[string]string{"id": id})
+	})
+	mux.HandleFunc("GET /investigations/{id}/verification", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		snapshot, err := verify.Snapshot(r.Context(), id)
+		if errors.Is(err, dag.ErrGraphAbsent) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "verification unavailable", 500)
+			return
+		}
+		if !snapshot.Done() {
+			demoruntime.JSON(w, 202, map[string]string{"state": "ready"})
+			return
+		}
+		result, err := verify.Await(r.Context(), id)
+		if err != nil {
+			http.Error(w, "verification unavailable", 500)
+			return
+		}
+		if final, ok := result.Values["verify"]; ok {
+			demoruntime.JSON(w, 200, map[string]any{"state": "done", "result": final})
+		} else {
+			demoruntime.JSON(w, 200, map[string]string{"state": "failed"})
+		}
+	})
 	return mux, closeService, nil
 }

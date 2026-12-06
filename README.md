@@ -6,7 +6,7 @@
 
 **Typed, durable workflow and computation orchestration for Go.**
 
-Run static graphs, asynchronous callbacks, dynamic fan-out, iterative search, and parallel joins on one runtime. Define typed state and domain policies; StepHarbor handles scheduling, persistence, leases, recovery, and resource admission.
+Run static graphs, asynchronous callbacks, dynamic dependency graphs (DAGs), fan-out, iterative search, and parallel joins on one runtime. Define typed state and domain policies; StepHarbor handles scheduling, persistence, leases, recovery, and resource admission.
 
 [Architecture](ARCHITECTURE.md) · [Guide](GUIDE.md) · [Extensions](docs/EXTENSIONS.md) · [Examples](examples/README.md) · [Validation](examples/SCENARIOS.md) · [Performance](examples/PERFORMANCE.md)
 
@@ -14,6 +14,7 @@ Run static graphs, asynchronous callbacks, dynamic fan-out, iterative search, an
 
 - **Typed workflows:** generic Go state, declared branches, durable checkpoints, and asynchronous waits.
 - **Dynamic execution:** spawn/join, early decisions, direct cancellation, and bounded iterative search.
+- **Durable DAG:** multi-parent dependencies, runtime append, ordered parent results, event-driven admission and graph-level cancellation on SQL and standalone Redis.
 - **Shared runtime:** one worker model across SQL and standalone Redis, with Auto, Latency, and Throughput persistence profiles.
 - **Composable computation:** retrieval, ranking, batching, caching, resource admission, and cumulative budgets.
 - **External execution:** stable execution identities, immutable artifact references, and explicit reconciliation boundaries.
@@ -26,6 +27,9 @@ flowchart TD
   A --> C["workflow"]
   B --> C --> D["worker · recovery"]
   B --> H["orchestration"]
+  A --> DAG["dag.Store"]
+  DAG --> C
+  DAG --> E
   H --> E["queue.Store"]
   D --> E
   E --> F["SQLite · PostgreSQL · MySQL"]
@@ -73,12 +77,17 @@ See the [application API guide](docs/APPLICATION.md). The application facade reu
 |---|---|---|
 | One durable task | RunTask | [Task quickstart](examples/quickstart/task/main.go) |
 | Ordered workflow | Flow + RunFlow | [Pipeline quickstart](examples/quickstart/pipeline/main.go) |
-| Iterative search and decisions | RunSearch | [Automated testing](examples/automated-testing/README.md) |
-| Recursive spawn and join | RunTree | [Deep research](examples/deep-research/README.md) |
+| Iterative search and decisions | RunSearch | [Auto optimizer](examples/auto-optimizer/README.md) |
+| Recursive spawn and join | RunTree | [Recursive research scenarios](examples/deep-research/README.md) |
+| Dynamic dependencies, multiple parents | BindDAG | [Deep research DAG](examples/deep-research/README.md) |
 | One-round parallel dispatch | FanOut | [Group chat](examples/group-chat/README.md) |
 | Long-running services, multiple plans and callbacks | Open / Bind / Start / Close | [Payment](examples/payment/README.md) |
 
 Use Transform for simple stages, Do for explicit outcomes and transactional effects, Await for callbacks, and Spec for arbitrary branches. All durable entry points reuse the same Plan, Worker and storage contracts; recommendation and matching can also run without a durable runtime.
+
+## Durable dependency graphs
+
+BindDAG reuses typed workflow plans, workers and canonical results. Each node is admitted when its dependencies succeed and a graph permit is free; unrelated running nodes do not create a wave barrier. Use Create / Append / Seal for dynamic topology, or Run for a sealed graph. See the [DAG contract](src/dag/README.md) and [application guide](docs/APPLICATION.md#dynamic-dependency-graphs).
 
 ## Examples
 
@@ -92,14 +101,14 @@ Use Transform for simple stages, Do for explicit outcomes and transactional effe
 | [Durable review](examples/durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` |
 | [Postmatch](examples/postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [Voice room](examples/voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |
-| [Scientific discovery](examples/scientific-discovery/README.md) | Iterative experiments | `go run ./examples/scientific-discovery` |
+| [Scientific discovery](examples/scientific-discovery/README.md) | Adaptive Search + evidence DAG | `go run ./examples/scientific-discovery` |
 | [Market intelligence](examples/market-intelligence/README.md) | Point-in-time evidence | `go run ./examples/market-intelligence` |
 | [Auto optimizer](examples/auto-optimizer/README.md) | Measured configuration search | `go run ./examples/auto-optimizer` |
-| [Deep research](examples/deep-research/README.md) | Recursive fan-out and join | `go run ./examples/deep-research` |
+| [Deep research](examples/deep-research/README.md) | Shared evidence DAG; recursive tree scenarios | `go run ./examples/deep-research` |
 | [Streaming ETL](examples/streaming-etl/README.md) | Batching and backpressure | `go run ./examples/streaming-etl` |
 | [Multi-agent](examples/multi-agent/README.md) | Review and revision | `go run ./examples/multi-agent` |
 | [Model training](examples/model-training/README.md) | Async resource admission | `go run ./examples/model-training` |
-| [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
+| [Automated testing](examples/automated-testing/README.md) | DAG test matrix and release gates | `go run ./examples/automated-testing` |
 | [Self-CI](examples/self-ci/README.md) | Real engineering check orchestration | `go run ./examples/self-ci` |
 | [Payment workflow](examples/payment/README.md) | Async settlement, reconciliation and refunds | `go run ./examples/payment` |
 | [Group chat](examples/group-chat/README.md) | Sharded fan-out and offline history | `go run ./examples/group-chat` |

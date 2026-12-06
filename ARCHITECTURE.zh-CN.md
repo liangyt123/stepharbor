@@ -17,6 +17,7 @@ flowchart TB
     M["matching"]
     R["retrieval"]
     S["search"]
+    DG["dag"]
     O["orchestration"]
     M --> R
     S --> O
@@ -37,6 +38,9 @@ flowchart TB
   end
   subgraph DATA["持久化"]
     Q["queue.Store"]
+    GS["dag.Store"]
+    GS --> SQL
+    GS --> RED
     SQL["queue/gorm"]
     RED["queue/redis"]
     Q --> SQL
@@ -45,6 +49,9 @@ flowchart TB
   A --> M
   B --> FACADE["stepharbor Application API"]
   C --> FACADE
+  FACADE --> DG
+  DG --> W
+  DG --> GS
   FACADE --> S
   FACADE --> W
   FACADE -.-> L["engine + lifecycle"]
@@ -153,3 +160,21 @@ Fence 不代表外部恰好一次；SQL 分组 Effect 共享回滚；Redis pipel
 Build 校验逻辑图，并通过 `plan.ExecutionPlan()` 提供现有 ReplaySafe 执行权限。每条边记录端点声明及阶段上限是否允许连续执行；实际路径仍由运行结果、取消、等待、事务副作用及 Spawn 决定。分支、汇合和循环沿用现有运行时策略。运行时自动使用同一份编译后的边权限；编译保持既有 ReplaySafe 连续执行策略，不额外新增或删除检查点。
 
 Flow 中的 `workflow.Compute(name, transform)` 仅适用于确定性、无外部副作用、允许从之前检查点重放、共享一次执行超时及重试预算、且状态经过 Codec 往返保持业务语义的转换。普通 Transform、Do 不变，显式 Step.ReplaySafe 保留原有行为。不能满足契约时使用普通持久化阶段。框架无法证明任意 Go 回调等价；差分测试仅验证代表性流程。
+
+## 独立持久化 DAG
+
+```mermaid
+flowchart TD
+  A[BindDAG / GraphHandle] --> G[dag.Store]
+  G --> S[SQL graph tables]
+  G --> R[Redis native graph keys]
+  S --> Q[Existing fenced queue]
+  R --> Q
+  Q --> W[Existing Worker]
+  W --> T[Terminal transition and result]
+  T --> G
+  G --> N[Release ready children within permits]
+  N --> Q
+```
+
+DAG 编排 Workflow 实例之间的依赖，而非内部控制流。Search 负责迭代决策，Tree 负责递归派生汇聚。节点仅依赖先声明节点，因此天然无环。围栏终态、依赖释放、额度补充和下游入队共享原子事务。失败阻断待执行后代；取消封闭图并撤销在途租约。无需新增协调器任务或逐节点唤醒事件。详见 [DAG 中文说明](src/dag/README.zh-CN.md)。

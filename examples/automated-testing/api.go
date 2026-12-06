@@ -7,8 +7,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"stepharbor/src/dag"
 	"stepharbor/src/httpkit"
-	"stepharbor/src/queue"
 )
 
 func (s *testingService) routes() http.Handler {
@@ -42,8 +42,8 @@ func (s *testingService) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /runs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		status, err := s.handle.Status(r.Context(), id)
-		if errors.Is(err, queue.ErrJobNotFound) {
+		snapshot, err := s.handle.Snapshot(r.Context(), id)
+		if errors.Is(err, dag.ErrGraphAbsent) {
 			http.NotFound(w, r)
 			return
 		}
@@ -51,19 +51,27 @@ func (s *testingService) routes() http.Handler {
 			http.Error(w, "status unavailable", 500)
 			return
 		}
-		switch status.State {
-		case queue.JobDone:
-			report, err := s.handle.Await(r.Context(), id)
-			if err != nil {
-				http.Error(w, "report unavailable", 500)
-				return
-			}
-			reply(w, 200, map[string]any{"state": status.State, "approved": ReleaseGate(report), "report": report})
-		case queue.JobFailed, queue.JobCancelled:
-			reply(w, 200, map[string]any{"state": status.State, "approved": false})
-		default:
-			reply(w, 202, map[string]any{"state": status.State})
+		if !snapshot.Done() {
+			reply(w, 202, map[string]string{"state": "ready"})
+			return
 		}
+		var req runRequest
+		if err := s.db.WithContext(r.Context()).First(&req, "id = ?", id).Error; err != nil {
+			http.Error(w, "run unavailable", 500)
+			return
+		}
+		var p Pipeline
+		if err := json.Unmarshal([]byte(req.GraphInput), &p); err != nil {
+			http.Error(w, "report unavailable", 500)
+			return
+		}
+		result, err := s.handle.Await(r.Context(), id)
+		if err != nil || len(result.Nodes) != len(matrixGraph(p)) {
+			http.Error(w, "report unavailable", 500)
+			return
+		}
+		report := matrixGraphReport(p, result)
+		reply(w, 200, map[string]any{"state": "done", "approved": ReleaseGate(report), "report": report})
 	})
 	return mux
 }
