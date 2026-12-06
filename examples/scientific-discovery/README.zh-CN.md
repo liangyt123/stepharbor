@@ -71,3 +71,5 @@ go test -v -run TestScientificExecutorScenario ./examples/scientific-discovery
 单轮 10/100/1,000 候选负载与多轮外部执行场景统一使用 `search.Build`。负载测试复用同一后端参数化实现，派生后重建 Plan。单轮仍执行纯目标函数，不是 HTTP 执行器压测。Search 引入候选记录和检查点，应使用相同新工作负载进行性能比较。
 
 命令行入口使用 `stepharbor.RunSearch` 执行有界搜索，集成测试独立验证多后端与故障场景。
+
+`main.go` 展示科研预算与 RunSearch；`research.go` 定义业务决策；`demo_provider.go` 装配模拟 HTTP 执行器与产物存储，`runner.go` 实现模拟服务。

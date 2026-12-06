@@ -68,3 +68,5 @@ curl -fsS http://127.0.0.1:8080/v1/posts/POST_ID \
 Engine 统一管理模型操作、Worker 与 HTTP 服务；HTTP 服务异常会传播到运行时并取消其他组件。启动过程中已创建的客户端也会在退出时释放。
 
 记忆向量通过按版本隔离的 Ristretto SWR 缓存读取，软 TTL 1 分钟、硬 TTL 5 分钟，估算向量成本预算 32 MiB（不是 RSS 上限）。缺失向量缓存为空结果；更新记忆应使用新版本。Engine 管理刷新生命周期，前台加载复用当前 Worker 的数据库许可；后台刷新也复用 Engine 的数据库许可，并受自身有界 Worker 限制。通用缓存装配由 plugins/cache/vectors 的 VersionedVectors 完成，业务只传容量与数据加载函数。
+
+`main.go` 展示组件装配，`config.go` 管理环境与数据库兼容设置，`workflow.go` 定义业务编排，`api.go` 负责原子帖子准入，`demo.go` 提供模拟服务。保留原有任务身份与事务准入。

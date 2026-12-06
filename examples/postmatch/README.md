@@ -88,3 +88,5 @@ When upgrading an existing example database, stop old Postmatch workers before s
 Engine supervises model operations, workers and the HTTP service together. HTTP failures propagate to the runtime and cancel sibling components. Clients allocated during startup are also closed on return.
 
 Memory vectors use a version-scoped Ristretto SWR cache with a one-minute soft TTL, five-minute hard TTL and an estimated 32 MiB vector cost budget (not an RSS cap). Missing vectors are cached as empty results; publish updated memory under a new version. Engine manages refresh lifecycle. Foreground loads reuse the active worker's database permit; background refresh shares the Engine database lane and retains its bounded worker limit. The reusable plugins/cache/vectors VersionedVectors constructor owns the cache assembly; the application supplies only capacity and the authoritative loader.
+
+Read `main.go` for component assembly, `config.go` for environment and database compatibility settings, `workflow.go` for business orchestration, `api.go` for atomic post admission, and `demo.go` for simulated providers. Existing task IDs and atomic admission are intentionally retained.

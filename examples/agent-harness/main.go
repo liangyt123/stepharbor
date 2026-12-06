@@ -12,21 +12,12 @@ import (
 	"syscall"
 	"time"
 
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
-
+	"stepharbor/examples/internal/demoruntime"
 	"stepharbor/src/engine"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/worker"
 )
-
-type agentStore interface {
-	queue.Store
-	queue.Events
-	queue.ResultReader
-}
 
 func main() {
 	if err := run(); err != nil {
@@ -45,16 +36,11 @@ func run() error {
 	if path == "" {
 		path = "agent.db"
 	}
-	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000&_journal_mode=WAL"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, closeDB, err := demoruntime.OpenSQLite(path)
 	if err != nil {
 		return err
 	}
-	conn, err := db.DB()
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	conn.SetMaxOpenConns(1)
+	defer closeDB()
 	store := gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "agent_jobs", Events: "agent_events", Results: "agent_results"}}
 	if err := store.EnsureTables(ctx); err != nil {
 		return err

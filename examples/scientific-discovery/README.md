@@ -109,3 +109,5 @@ A distinct two-dimensional tuning scenario in src/search tests reuse.
 ## Shared search path
 
 The single-round 10/100/1,000-candidate load and the adaptive external-executor example both use `search.Build`. The load uses one shared backend-parametric test implementation and reconstructs the plan after spawn. It is still a pure objective, not an HTTP executor benchmark. Search adds its own checkpoint and candidate bookkeeping; compare performance only against an equivalent revised workload.
+
+`main.go` shows the investigation budget and RunSearch; `research.go` owns domain decisions; `demo_provider.go` assembles the simulated HTTP executor and artifact store, while `runner.go` implements the fixture service.

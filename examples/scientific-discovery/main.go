@@ -11,8 +11,6 @@ import (
 
 	"stepharbor"
 	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
 	"stepharbor/src/budget"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/search"
@@ -39,30 +37,12 @@ func run() error {
 		return err
 	}
 	defer closeDB()
-	// Separate provider ledger: the runner owns execution idempotency.
-	db, closeProvider, err := demoruntime.OpenSQLite(filepath.Join(dir, "experiments.db"))
+	// The demo provider owns its execution ledger and immutable reports.
+	client, blobs, closeProvider, err := openDemoProvider(dir)
 	if err != nil {
 		return err
 	}
 	defer closeProvider()
-	if err := db.AutoMigrate(&executionRow{}); err != nil {
-		return err
-	}
-	// Store experiment evidence separately from compact workflow state.
-	blobs, err := artifact.NewFilesystem(filepath.Join(dir, "artifacts"), 1<<20)
-	if err != nil {
-		return err
-	}
-	// Use a simulated provider with a separate execution ledger.
-	url, closeRunner, err := demoruntime.ServeLoopback(executionService(db, blobs))
-	if err != nil {
-		return err
-	}
-	defer closeRunner()
-	client, err := executor.NewHTTP(url, "", 10*time.Second, 1<<20)
-	if err != nil {
-		return err
-	}
 	// Track cumulative experiment spending in durable storage.
 	ledger, err := budget.NewSQL(workflowDB, "research")
 	if err != nil {

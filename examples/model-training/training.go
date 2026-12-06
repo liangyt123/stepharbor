@@ -31,6 +31,7 @@ type request struct {
 	Job, Key string
 	Config   config
 }
+
 func executionID(job string) string { return executor.ExecutionID(job) }
 
 func plan(remote executor.Executor, blobs artifact.Store) (*workflow.Plan[trainingState, trainingState], error) {
