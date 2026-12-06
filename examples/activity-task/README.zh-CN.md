@@ -1,44 +1,15 @@
-# 活动任务
+# 活动积分服务
 
 [English](README.md)
 
-[示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
-
-## 概述
-
-持久化工作流检查目标，达标后用分组事务 Effect 发放 100 积分，以活动与参与者的组合主键保证重复请求不重复发放。
-
-## 架构
-
-```mermaid
-flowchart TD
-  N0["入队"]
-  N1["检查进度"]
-  N2["达标后分组写入积分"]
-  N3["事务提交"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-```
-
-**复用模块：** workflow, worker, queue/gorm, grouped effects.
-
-## 运行
-
-在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+启动本地常驻 HTTP 服务。初始化 SQLite、launch-week 活动和 Lin/Sam 演示参与者，不自动提交业务任务。进度记录与任务原子入队；达标后复用分组 SQL Effect 发放一次 100 积分。进度由演示客户端提供，不代表生产环境真实行为统计。
 
 ```sh
 go run ./examples/activity-task
+curl -fsS http://127.0.0.1:8093/activities/launch-week/progress -H 'Content-Type: application/json' -d '{"id":"p1","participant":"lin","completedActions":3}'
+curl -fsS http://127.0.0.1:8093/progress/p1
+curl -fsS http://127.0.0.1:8093/activities/launch-week/participants/lin/points
 go test -v ./examples/activity-task
 ```
 
-未达标直接结束；达标后使用 GroupedEffect 写入积分，活动和参与者组合主键确保同一奖励不重复。临时 SQLite CLI 会自动清理。
-
-## 预期结果
-
-Lin 获得一次积分；Sam 未达标。重复请求由场景测试覆盖。
-
-## 能力边界
-
-CLI 使用临时 SQLite；集成测试覆盖 SQL 后端；真实活动数据由应用提供。
-
+ACTIVITY_DB 指定数据库。相同进度重试复用原任务，冲突 ID 返回 409；未完成状态返回 202。不同进度 ID 也不会重复发放同一活动奖励。新增 HTTP 请求测试，原有 SQL 多后端场景与压测保留。仅本地演示，无真实鉴权与行为数据验证。
