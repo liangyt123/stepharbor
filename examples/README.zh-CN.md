@@ -29,3 +29,13 @@
 `internal/exampletest` 是示例专用测试辅助包，复用根目录 `internal/scenariotest`，不是业务示例或公开 API。仅使用专用测试数据库。`internal/demoruntime` 提供可运行示例共用的本地 SQLite 与 Worker 装配，不是另一套执行引擎或公开 API。
 
 [架构](../ARCHITECTURE.zh-CN.md) · [场景验证](SCENARIOS.zh-CN.md) · [性能](PERFORMANCE.zh-CN.md)
+
+## API 选择
+
+- 单次计算：RunTask、RunFlow、RunSearch、RunTree。
+- 长期运行或组合应用：Open / Bind / Start / Close，使用 WithApp 管理作用域。
+- 支付、活动、群聊保留事务效果与持久化边界。
+- 自动化测试保留 Search，因为阶段推进与基础设施重试依赖前一轮结果。
+- 跨进程审批及原子业务提交保留底层队列接口；无状态推荐与匹配不需要持久化 Worker。
+
+高级示例不必强行使用同一 API；优先选择能表达业务语义的最小接口。
