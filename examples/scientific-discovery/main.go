@@ -84,25 +84,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Initialize the shared runtime and its configured storage.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: workflowDB}, "demo"), Workers: 4})
-	if err != nil {
-		return err
-	}
-	// Stop the application before releasing its storage.
-	defer app.Close()
-	// Bind the domain search strategy with explicit round and candidate limits.
-	handle, err := stepharbor.BindSearch(app, "multiround", "1", search.Limits{MaxRounds: 4, MaxPerRound: 5, MaxCandidates: count, RoundTimeout: time.Minute}, researchStrategy(), child)
-	if err != nil {
-		return err
-	}
-	// Start registered workers; the context controls their lifetime.
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
 	initial := investigation{Ledger: "research", Deadline: time.Now().UTC().Add(2 * time.Minute)}
 	// Submit the investigation and wait for its joined results.
-	report, err := handle.Run(ctx, "research", initial)
+	report, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: workflowDB}, "demo"), Workers: 4}, "multiround", "1", search.Limits{MaxRounds: 4, MaxPerRound: 5, MaxCandidates: count, RoundTimeout: time.Minute}, researchStrategy(), child, "research", initial)
 	if err != nil {
 		return err
 	}
