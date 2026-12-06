@@ -94,7 +94,8 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 		return out, nil
 	}
 	collect := func(_ context.Context, s fanout, rows []receipt) (fanout, error) {
-		if len(rows) != (s.Members+shardSize-1)/shardSize {
+		expected := (s.Members + shardSize - 1) / shardSize
+		if len(rows) != expected {
 			return s, errors.New("incomplete fan-out")
 		}
 		// Validate every joined child, including its expected range.
