@@ -122,11 +122,25 @@ type Step[S any] struct {
 // OperationStep adapts a reusable typed operation into a workflow stage.
 // The operation must be registered with the service lifecycle before workers run.
 func OperationStep[S, Q, R any](next []string, op *operation.Operation[Q, R], input func(S) Q, apply func(S, R) (Outcome[S], error)) Step[S] {
+	var execute func(context.Context, Q) (R, error)
+	if op != nil {
+		execute = op.Execute
+	}
+	return CallStep(next, execute, input, apply, errors.New("workflow: operation, input projection, and result handler are required"))
+}
+
+// CallStep adapts a typed synchronous call without starting a new execution
+// lifecycle. The caller supplies its configuration error to preserve domain
+// diagnostics. Only the applied state is returned to the durable workflow.
+func CallStep[S, Q, R any](next []string, call func(context.Context, Q) (R, error), input func(S) Q, apply func(S, R) (Outcome[S], error), invalid error) Step[S] {
 	return Step[S]{Next: append([]string(nil), next...), Run: func(ctx context.Context, _ StepContext, state S) (Outcome[S], error) {
-		if op == nil || input == nil || apply == nil {
-			return Outcome[S]{}, errors.New("workflow: operation, input projection, and result handler are required")
+		if call == nil || input == nil || apply == nil {
+			if invalid == nil {
+				return Outcome[S]{}, errors.New("workflow: call, input projection, and result handler are required")
+			}
+			return Outcome[S]{}, invalid
 		}
-		result, err := op.Execute(ctx, input(state))
+		result, err := call(ctx, input(state))
 		if err != nil {
 			return Outcome[S]{}, err
 		}

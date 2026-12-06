@@ -62,16 +62,19 @@ func (s *Strategy[Q, C]) TopK(ctx context.Context, query Q, k int) ([]Scored[C],
 // TopKStep adapts a strategy into a typed workflow stage. The application
 // projects its query from state and decides how ranked candidates update state.
 func TopKStep[S, Q, C any](next []string, strategy *Strategy[Q, C], limit int, query func(S) Q, apply func(S, []Scored[C]) S) workflow.Step[S] {
-	return workflow.Step[S]{Next: append([]string(nil), next...), Run: func(ctx context.Context, _ workflow.StepContext, state S) (workflow.Outcome[S], error) {
-		if strategy == nil || query == nil || apply == nil {
-			return workflow.Outcome[S]{}, errors.New("retrieval: strategy, query projection, and state update are required")
+	var call func(context.Context, Q) ([]Scored[C], error)
+	if strategy != nil {
+		call = func(ctx context.Context, q Q) ([]Scored[C], error) {
+			return strategy.TopK(ctx, q, limit)
 		}
-		ranked, err := strategy.TopK(ctx, query(state), limit)
-		if err != nil {
-			return workflow.Outcome[S]{}, err
+	}
+	var update func(S, []Scored[C]) (workflow.Outcome[S], error)
+	if apply != nil {
+		update = func(state S, ranked []Scored[C]) (workflow.Outcome[S], error) {
+			return workflow.Continue(apply(state, ranked)), nil
 		}
-		return workflow.Continue(apply(state, ranked)), nil
-	}}
+	}
+	return workflow.CallStep(next, call, query, update, errors.New("retrieval: strategy, query projection, and state update are required"))
 }
 
 // ScanTopK scans every source shard without loading the full candidate set.
