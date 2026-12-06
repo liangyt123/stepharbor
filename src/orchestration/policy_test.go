@@ -199,6 +199,101 @@ func TestJoinPolicies(t *testing.T) {
 					}
 				})
 			}
+
+			t.Run("repeatable-progress", func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				must := func(err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				id, kind := "progress-parent", "progress-child"
+				job := func(id, kind string) queue.Job {
+					return queue.Job{ID: id, Kind: kind, Version: "1", Subject: "test", Payload: []byte("0"), ReadyAt: time.Now()}
+				}
+				must(base.Transact(ctx, func(tx queue.Transaction) error { return base.Enqueue(ctx, tx, job(id, id)) }))
+				claim := func(store queue.Store, kind string) queue.Job {
+					t.Helper()
+					jobs, err := store.Claim(ctx, kind, "1", 1, time.Minute)
+					must(err)
+					if len(jobs) != 1 {
+						t.Fatalf("missing ready %s: %+v", kind, jobs)
+					}
+					return jobs[0]
+				}
+				g := NewGroup(id, 0, 0, time.Now().Add(time.Minute))
+				g.Policy = WaitProgress
+				initial, err := g.ProgressWait(0)
+				must(err)
+				change := queue.Transition{Wait: initial, Payload: []byte("0")}
+				attach(g, []queue.Job{job(g.ChildID(0), kind), job(g.ChildID(1), kind), job(g.ChildID(2), kind), job(g.ChildID(3), kind)}, &change)
+				must(base.Apply(ctx, claim(base, id), change))
+				first := claim(children, kind)
+				must(children.Apply(ctx, first, queue.Transition{Complete: true, Result: []byte("first")}))
+				p := claim(base, id)
+				frozen, err := groups.Decision(ctx, g)
+				must(err)
+				page, err := groups.ReceiptsAfter(ctx, g, 0)
+				must(err)
+				if page.Cursor != 1 || page.Finished {
+					t.Fatal(page)
+				}
+
+				// Second receipt commits between reading the cursor and
+				// persisting the next Wait. Its early event must survive.
+				second := claim(children, kind)
+				must(children.Apply(ctx, second, queue.Transition{Complete: true, Result: []byte("second")}))
+				wait, err := g.ProgressWait(page.Cursor)
+				must(err)
+				must(base.Apply(ctx, p, queue.Transition{Wait: wait, Payload: []byte("1")}))
+				p = claim(base, id)
+				payload, err := events.Event(ctx, id, wait.Key, wait.Deadline)
+				must(err)
+				if string(payload) != "join-progress" {
+					t.Fatal(string(payload))
+				}
+				page, err = groups.ReceiptsAfter(ctx, g, 1)
+				must(err)
+				if page.Cursor != 2 || page.Finished || len(page.Receipts) != 1 {
+					t.Fatal(page)
+				}
+
+				// Now install the wait first. Cancelling the two remaining
+				// children writes both completion notifications atomically.
+				wait, err = g.ProgressWait(page.Cursor)
+				must(err)
+				must(base.Apply(ctx, p, queue.Transition{Wait: wait, Payload: []byte("2")}))
+				jobs, err := base.Claim(ctx, id, "1", 1, time.Minute)
+				must(err)
+				if len(jobs) != 0 {
+					t.Fatal("woke before progress")
+				}
+				n, err := groups.Cancel(ctx, g, "stop remaining nodes")
+				must(err)
+				if n != 2 {
+					t.Fatal(n)
+				}
+				p = claim(base, id)
+				page, err = groups.ReceiptsAfter(ctx, g, 2)
+				must(err)
+				if !page.Finished || page.Cursor != 4 || len(page.Receipts) != 2 || !page.Receipts[0].Cancelled || !page.Receipts[1].Cancelled {
+					t.Fatal(page)
+				}
+				last, err := g.ProgressWait(3)
+				must(err)
+				// A second early notification from a batched cancellation
+				// is retained even if the consumer skips directly to cursor 4.
+				must(base.Apply(ctx, p, queue.Transition{Wait: last, Payload: []byte("3")}))
+				p = claim(base, id)
+				after, err := groups.Decision(ctx, g)
+				must(err)
+				if !reflect.DeepEqual(frozen, after) {
+					t.Fatal("one-shot decision changed")
+				}
+				must(base.Apply(ctx, p, queue.Transition{Complete: true, Result: []byte("done")}))
+			})
 			t.Run("cancel-remainder", func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()

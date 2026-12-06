@@ -71,14 +71,22 @@ Re-reading a checkpointed cursor is safe; later terminal results never
 modify the one-shot `Decision` snapshot. The cursor is group-specific and
 must be committed atomically with its consumed graph state.
 
-This is an observation primitive, not a new scheduler. The current
-BindDAG still uses WaitAll waves. A future event-driven coordinator needs
-an atomic, repeatable wait registration against the observed watermarks
-of all active groups. Simply using WaitAny and waiting again on the same
-key is incorrect: the original event is immutable and later receipts
-do not rearm it. Registration must check for already committed progress
-in the same transaction/script that persists the coordinator wait to
-prevent lost wakeups. It must retain a global in-flight limit, immutable
+For opt-in groups with policy `WaitProgress`, each committed receipt
+also publishes an immutable event for its preceding cursor, transactionally
+with the receipt. `group.ProgressWait(cursor)` returns the corresponding
+wait (cursor zero is the original spawn key). A completion before the
+wait is installed is retained in the existing event inbox; a completion
+after installation wakes the job. The original group deadline is never
+extended. Batched terminal accounting emits the intervening cursor events.
+The initial Decision still freezes at the first terminal receipt.
+Other join policies do not emit these additional events. This opt-in
+mechanism costs up to one event per member; consumed or skipped events
+follow existing parent event retention.
+
+BindDAG still uses WaitAll waves. Progress waits provide safe repeated
+notification for **one group**; a coordinator that waits for progress
+from any of multiple active groups still needs a separate multiplexed
+notification contract. It must retain global in-flight limits, immutable
 node identities, group deadlines, cancellation fencing and terminal
 receipt consumption across restart. Do not poll via an unbounded Next
 loop or invoke blocking waits from worker handlers.

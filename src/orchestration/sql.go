@@ -185,6 +185,25 @@ func (s *SQL) wake(tx *gorm.DB, group groupRow) error {
 	return err
 }
 
+// wakeProgress writes the receipt notification in the same transaction as
+// terminal accounting. EmitEvent accepts early delivery and serializes with
+// the parent's fenced Wait. Cursor-specific keys never reuse a prior event.
+func (s *SQL) wakeProgress(tx *gorm.DB, group groupRow, finished int) error {
+	if !time.Now().Before(group.Deadline) {
+		return nil
+	}
+	for cursor := group.Finished; cursor < finished; cursor++ {
+		err := s.base.EmitEvent(tx.Statement.Context, tx, group.ParentID, progressKey(group.ID, cursor), []byte("join-progress"))
+		if errors.Is(err, gormqueue.ErrEventClosed) || errors.Is(err, gormqueue.ErrEventLate) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ChildStore is intentionally opt-in and must only serve spawned child jobs.
 // Ordinary workers continue using the original queue store without any new
 // queries or tables. The child terminal receipt shares its fenced transaction.

@@ -100,7 +100,7 @@ local function decideJoin(g)
     local policy = g.policy or 0
     local successes = g.successes or 0
     if policy == 0 then return g.finished == g.expected, g.finished == g.expected end
-    if policy == 1 then return g.finished > 0, g.finished > 0 end
+    if policy == 1 or policy == 4 then return g.finished > 0, g.finished > 0 end
     if successes >= g.quorum then return true,true end
     if successes + g.expected - g.finished < g.quorum then return true,false end
     return false,false
@@ -133,6 +133,26 @@ local function wakeJoin(gid,g)
     end
 end
 
+-- Progress policy is opt-in. Unlike one-shot join delivery, future
+-- cursor keys may be recorded before the parent starts waiting on them.
+-- The receipt and its notification are staged and flushed atomically.
+local function wakeProgress(gid,g,after)
+    if now >= g.deadline then return end
+    local parent = read(g.parent)
+    if not parent or (parent.state ~= 'ready' and parent.state ~= 'running') then return end
+    local wake = false
+    for cursor=after,g.finished-1 do
+        local key = cursor==0 and 'join:'..gid or 'join-progress:'..gid..':'..cursor
+        local prior = readEvent(parent.id,key)
+        if prior and prior.payload ~= 'join-progress' then return redis.error_reply('SH_EVENT_CONFLICT') end
+        if not prior then
+            stage(eventHash(parent.id),'hash','HSET',key,cmsgpack.pack({payload='join-progress',at=now}))
+        end
+        if parent.state=='ready' and parent.wait_key==key and now < parent.wait_until then wake=true end
+    end
+    if wake then parent.ready_at=now;save(parent) end
+end
+
 local function recordTerminal(child, failed, reason, payload)
     local gid = redis.call('HGET', joinMembers, child.id)
     if not gid then return redis.error_reply('SH_JOIN_MEMBER_MISSING') end
@@ -145,6 +165,7 @@ local function recordTerminal(child, failed, reason, payload)
     stage(joinReceipts,'hash','HSET',child.id,cmsgpack.pack({failed=failed,reason=reason,payload=payload,sequence=g.finished}))
     local notify=markDecision(g)
     stage(joinGroups,'hash','HSET',gid,cjson.encode(g))
+    if (g.policy or 0)==4 then return wakeProgress(gid,g,g.finished-1) end
     if notify then return wakeJoin(gid,g) end
 end
 
@@ -257,7 +278,10 @@ if op == 'cancel_group' then
     if count==0 then return 0 end
     g.finished = g.expected
     stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode(g))
-    if notify then
+    if (g.policy or 0)==4 then
+        local err = wakeProgress(arg.group_id,g,initialFinished)
+        if err then return err end
+    elseif notify then
         local err = wakeJoin(arg.group_id,g)
         if err then return err end
     end
