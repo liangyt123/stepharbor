@@ -18,13 +18,13 @@ go run ./examples/math-discovery -offline -rounds 3 -id offline-001
 go run ./examples/math-discovery -model phi4-mini-reasoning -rounds 8 -timeout 20m -id local-001
 ```
 
-For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the Ollama server environment before starting the server. The client requests a 2048-token context and at most 1024 generated tokens. Actual GPU usage depends on the installed model and server.
+For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the Ollama server environment before starting the server. The default MiniCPM5 model requests an 8192-token context and at most 4096 generated tokens for deep reasoning. Actual GPU usage depends on the installed model and server.
 
 ## Flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| -model | qwen3.5:4b-q4_K_M | Shared local reasoning model |
+| -model | openbmb/minicpm5-2b | Shared local reasoning model |
 | -decision-model | same as -model | Candidate ranking; explicit empty uses rules; offline always uses rules |
 | -db | math-discovery.db | SQLite workflow storage |
 | -id | math-demo-002 | Logical run ID |
@@ -54,7 +54,7 @@ ollama pull qwen2.5:0.5b
 go run ./examples/math-discovery -decision-model qwen2.5:0.5b -rounds 3 -id ranked-001
 ```
 
-The decision model requests a 2048-token context, at most 128 generated tokens, and `keep_alive: 0` to release its allocation after ranking. Actual model switching latency and memory usage depend on the Ollama server. The default empty decision model avoids downloading another model.
+The decision model requests a 2048-token context, at most 128 generated tokens, and `keep_alive: 0` to release its allocation after ranking. Actual model switching latency and memory usage depend on the Ollama server. The default ranking model now reuses the selected generation model; an explicit empty decision model uses rules.
 
 ## Adaptive research branches
 
@@ -219,18 +219,17 @@ DAG run identity differs from the previous adaptive Search identity. Use fresh I
 
 ## Single-model deployment (default)
 
-The shared default is defined in `models.json`: `qwen3.5:4b-q4_K_M`.
+The shared default is defined in `models.json`: `openbmb/minicpm5-2b`.
 The online launcher downloads only this one model if absent. It reuses that
 same model for deep generation (thinking enabled) and candidate ranking
 (thinking disabled); these are two modes of one general-purpose model,
 not a dedicated one-pass System One network. A short keep-alive between
 generation and ranking reduces model reloads; ranking requests release it.
-For Qwen3.5 the generation context is limited to 4096 tokens and the
-generation limit to 2048 tokens. The actual memory use must be verified
+For MiniCPM5-2B both modes use an 8192-token context, with up to 4096 generated tokens for deep reasoning and 256 for ranking. The [official Ollama model](https://ollama.com/openbmb/minicpm5-2b) defaults to Q4_K_M (1.6 GB) and supports the think switch. The actual memory use must be verified
 locally.
 
 ```sh
-sh examples/math-discovery/scripts/run.sh online qwen-001
+sh examples/math-discovery/scripts/run.sh online minicpm-001
 ```
 
 If nomic-embed-text is already installed, the launcher reuses it and

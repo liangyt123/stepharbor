@@ -85,9 +85,8 @@ func rankCandidates(ctx context.Context, endpoint, model string, candidates []Ca
 		"prompt":     fmt.Sprintf("Order these integer polynomial comparison examples for presentation, placing varied coefficient patterns first. Return only a JSON object with Order, a permutation of the zero-based indices 0 through %d. Do not decide mathematical truth. Examples: %s", len(candidates)-1, data),
 	}
 	requestTimeout := 30 * time.Second
-	if isQwen35(model) {
-		payload["think"] = false
-		payload["options"] = map[string]any{"num_ctx": 4096, "num_predict": 128, "temperature": 0}
+	applyThinkingOptions(payload, model, false)
+	if isQwen35(model) || isMiniCPM5(model) {
 		requestTimeout = 60 * time.Second
 	}
 	raw, err := json.Marshal(payload)
