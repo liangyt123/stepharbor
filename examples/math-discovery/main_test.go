@@ -27,3 +27,18 @@ func TestCandidateKey(t *testing.T) {
  b:=Candidate{[]int64{3,0},[]int64{1,2}}
  if candidateKey(a)!=candidateKey(b) {t.Fatal("equivalent candidate keys differ")}
 }
+
+func TestCrossRoundMemory(t *testing.T) {
+ c:=Candidate{[]int64{1,2},[]int64{1,2,0}}
+ s,err:=evaluate(context.Background(),State{Candidates:[]Candidate{c}})
+ if err!=nil || s.Round!=1 || s.Accepted!=1 {t.Fatalf("first round: %+v %v",s,err)}
+ s.Candidates=[]Candidate{{[]int64{1,2,0},[]int64{1,2}}, {[]int64{3},[]int64{4}}}
+ s,err=evaluate(context.Background(),s)
+ if err!=nil || s.Round!=2 || s.Duplicates!=1 || s.Rejected!=1 || len(s.History)!=2 || len(s.Seen)!=2 {t.Fatalf("second round: %+v %v",s,err)}
+}
+func TestPlanBounds(t *testing.T) {
+ for _, n:=range []int{0,33} {
+  if _,err:=buildPlan(n,"fixture",true,true);err==nil {t.Fatalf("accepted invalid round count %d",n)}
+ }
+ if _,err:=buildPlan(3,"fixture",true,true);err!=nil {t.Fatal(err)}
+}
