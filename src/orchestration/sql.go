@@ -23,7 +23,7 @@ type SQL struct {
 
 type groupRow struct {
 	ID         string    `gorm:"primaryKey;size:64"`
-	ParentID   string    `gorm:"size:128;not null"`
+	ParentID   string    `gorm:"size:128;index;not null"`
 	Deadline   time.Time `gorm:"not null"`
 	Expected   int       `gorm:"not null"`
 	Finished   int       `gorm:"not null"`
