@@ -82,7 +82,7 @@ func TestRegisteredGraphService(t *testing.T) {
 		got := call(service.Request{Operation: "result", Capability: "sum", RunID: "diamond"})
 		if got.Error == nil {
 			values := got.Data.(map[string]any)["Values"].(map[string]any)
-			if values["d"] != float64(11) {
+			if values["d"] != json.Number("11") {
 				t.Fatal(values)
 			}
 			break

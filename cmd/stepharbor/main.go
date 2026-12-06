@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,7 +68,7 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("call: request too large")
 		}
 		var req service.Request
-		if err := json.Unmarshal(raw, &req); err != nil {
+		if err := service.Decode(bytes.NewReader(raw), &req); err != nil {
 			return err
 		}
 		endpoint := os.Getenv("STEPHARBOR_URL")
@@ -125,7 +126,7 @@ func serve(ctx context.Context, addr, db, token string) error {
 	err = service.RegisterGraph(registry, service.Descriptor{
 		Name: "sum", Description: "Demonstration: sum a bounded integer and successful parent results.",
 		InputSchema: json.RawMessage(`{"type":"integer","minimum":-1000000,"maximum":1000000}`),
-		MaxNodes: 100, MaxParallel: 4,
+		MaxNodes:    100, MaxParallel: 4,
 	}, h, func(n int64) error {
 		if n < -1000000 || n > 1000000 {
 			return errors.New("input outside numeric bound")

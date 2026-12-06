@@ -14,7 +14,9 @@ import (
 	"time"
 )
 
-func ValidToken(token string) bool { return len(token) >= 32 && len(token) <= 512 && !strings.ContainsAny(token, " \t\r\n") }
+func ValidToken(token string) bool {
+	return len(token) >= 32 && len(token) <= 512 && !strings.ContainsAny(token, " \t\r\n")
+}
 
 // LoopbackAddress accepts only literal loopback IPs (not DNS names).
 func LoopbackAddress(addr string) bool {
@@ -99,8 +101,14 @@ func (c *Client) Call(ctx context.Context, req Request) (Response, error) {
 		return Response{}, errors.New("service: invalid or oversized response")
 	}
 	var out Response
-	if err := Decode(bytes.NewReader(body), &out); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&out); err != nil {
 		return out, err
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return Response{}, errors.New("service: trailing response data")
 	}
 	if res.StatusCode != 200 && out.Error == nil {
 		return Response{}, errors.New("service: HTTP request failed")
