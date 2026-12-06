@@ -10,11 +10,20 @@ import (
 	"stepharbor/src/workflow"
 )
 
+// FanOutResult exposes only the domain result and one-round execution status.
+// TimedOut does not imply that child effects have stopped.
+type FanOutResult[S any] struct {
+	Data      S
+	Issued    int
+	Completed bool
+	TimedOut  bool
+}
+
 // FanOut binds one bounded parallel round. Split returns work items and
 // collect receives successful results in split order. Failed or cancelled
 // children prevent collection; an empty split is rejected. It uses the same
 // durable join engine as Search, without the extra round transition.
-func FanOut[S, C, R any](a *App, name, version string, maxItems int, timeout time.Duration, split func(context.Context, S) ([]C, error), child *workflow.Plan[C, R], collect func(context.Context, S, []R) (S, error)) (*Handle[S, search.State[S, C]], error) {
+func FanOut[S, C, R any](a *App, name, version string, maxItems int, timeout time.Duration, split func(context.Context, S) ([]C, error), child *workflow.Plan[C, R], collect func(context.Context, S, []R) (S, error)) (*Handle[S, FanOutResult[S]], error) {
 	if a == nil || split == nil || collect == nil {
 		return nil, errors.New("stepharbor: fan-out requires application, split and collect")
 	}
@@ -46,5 +55,20 @@ func FanOut[S, C, R any](a *App, name, version string, maxItems int, timeout tim
 	if err != nil {
 		return nil, err
 	}
-	return bindJoined(a, p, child, func(s S) search.State[S, C] { return search.State[S, C]{Data: s} })
+	h, err := bindJoined(a, p, child, func(s S) search.State[S, C] { return search.State[S, C]{Data: s} })
+	if err != nil {
+		return nil, err
+	}
+	// Project the existing checkpoint on reads; no second persistence or
+	// execution path is introduced. A timed-out group remains cancellable.
+	return &Handle[S, FanOutResult[S]]{
+		app: h.app, name: h.name, version: h.version, newJob: h.newJob,
+		await: func(ctx context.Context, id string) (FanOutResult[S], error) {
+			result, err := h.await(ctx, id)
+			if err != nil {
+				return FanOutResult[S]{}, err
+			}
+			return FanOutResult[S]{Data: result.Data, Issued: result.Issued, Completed: result.Status == search.Converged, TimedOut: result.Status == search.TimedOut}, nil
+		},
+	}, nil
 }
