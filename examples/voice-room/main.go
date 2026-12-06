@@ -1,4 +1,5 @@
 // Voice room demonstrates recommendation, matching, and durable room sessions.
+// Serve recommendation and matching endpoints with durable room-join sessions.
 package main
 
 import (
@@ -28,6 +29,7 @@ type application struct {
 }
 
 func openApp(ctx context.Context, path string, joinTimeout time.Duration) (*application, func() error, error) {
+	// Open the SQLite database used by room records and workflow state.
 	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
@@ -39,6 +41,7 @@ func openApp(ctx context.Context, path string, joinTimeout time.Duration) (*appl
 		return nil, nil, err
 	}
 	conn.SetMaxOpenConns(1)
+	// Assemble domain storage and the durable join timeout.
 	app := &application{db: db, store: gormqueue.Store{DB: db}, joinTimeout: joinTimeout}
 	if err := app.setup(ctx); err != nil {
 		_ = conn.Close()
@@ -48,6 +51,7 @@ func openApp(ctx context.Context, path string, joinTimeout time.Duration) (*appl
 }
 
 func (a *application) newWorker() (*worker.Worker, error) {
+	// Create a worker over the persisted room-session plan.
 	return a.plan.NewWorker(a.store, a.store, worker.Config{
 		Poll: 40 * time.Millisecond, OnError: func(err error) { log.Print(err) },
 	})
@@ -65,6 +69,7 @@ func run() error {
 		return err
 	}
 	defer closeDB()
+	// Start a background worker alongside the HTTP application.
 	w, err := a.newWorker()
 	if err != nil {
 		return err
@@ -80,6 +85,7 @@ func run() error {
 	}()
 	const addr = "127.0.0.1:8091"
 	log.Printf("voice room listening on http://%s", addr)
+	// Serve business endpoints until the lifetime context is cancelled.
 	err = httpkit.Serve(ctx, addr, a.routes())
 	if errors.Is(err, context.Canceled) {
 		return nil
