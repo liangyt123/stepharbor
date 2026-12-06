@@ -1,24 +1,24 @@
 package main
 
 type Report struct {
- Model string
- Offline bool
- Feedback bool
- Rounds int
- Total RoundResult
- UniqueCandidates int
- History []RoundResult
- Evidence []EvidenceRecord
- DecisionHistory [][]Decision
+	Model            string
+	Offline          bool
+	Feedback         bool
+	Rounds           int
+	Total            RoundResult
+	UniqueCandidates int
+	History          []RoundResult
+	Evidence         []EvidenceRecord
+	DecisionHistory  [][]Decision
 }
 
 func summarize(s State, model string, offline, feedback bool) Report {
- r:=Report{Model:model,Offline:offline,Feedback:feedback,Rounds:s.Round,UniqueCandidates:len(s.Seen),History:s.History,Evidence:s.Evidence,DecisionHistory:s.DecisionHistory}
- for _, h:=range s.History {
-  r.Total.Accepted+=h.Accepted
-  r.Total.Rejected+=h.Rejected
-  r.Total.Duplicates+=h.Duplicates
-  r.Total.Invalid+=h.Invalid
- }
- return r
+	r := Report{Model: model, Offline: offline, Feedback: feedback, Rounds: s.Round, UniqueCandidates: len(s.Seen), History: s.History, Evidence: s.Evidence, DecisionHistory: s.DecisionHistory}
+	for _, h := range s.History {
+		r.Total.Accepted += h.Accepted
+		r.Total.Rejected += h.Rejected
+		r.Total.Duplicates += h.Duplicates
+		r.Total.Invalid += h.Invalid
+	}
+	return r
 }
