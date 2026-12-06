@@ -17,7 +17,7 @@ import (
 )
 
 type row struct {
-	ID         string     `gorm:"primaryKey;size:128"`
+	ID         string `gorm:"primaryKey;size:128"`
 	Spec       string
 	Status     string
 	State      string     `gorm:"index"`
