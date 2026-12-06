@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        demo: [quickstarts, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training, payment, group-chat]
+        demo: [quickstarts, room-recommendation, voice-matching, activity-task, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training, payment, group-chat]
     env:
       CGO_ENABLED: 1
     steps:
@@ -64,8 +64,27 @@ jobs:
           set -euo pipefail
           case "$DEMO" in
             quickstarts)
+              go run ./examples/quickstart > branches.txt
+              grep -Fx 'Hello, StepHarbor!' branches.txt
+              grep -Fx 'Hello, world!' branches.txt
               go run ./examples/quickstart/task | grep -Fx 'Result: 42'
               go run ./examples/quickstart/pipeline | grep -Fx 'Hello, StepHarbor!'
+              ;;
+            room-recommendation)
+              go run ./examples/room-recommendation > rooms.txt
+              grep -Fx '1. Go Workshop (0.43)' rooms.txt
+              grep -Fx '2. Go Clinic (0.29)' rooms.txt
+              ;;
+            voice-matching)
+              go run ./examples/voice-matching | grep -Fx 'Lin matched with Riley (waiting 40s)'
+              ;;
+            activity-task)
+              go run ./examples/activity-task > activity.txt
+              grep -Fx 'lin-first: goal met' activity.txt
+              grep -Fx 'lin-again: goal met' activity.txt
+              grep -Fx 'sam-first: goal not met' activity.txt
+              test "$(grep -c 'earned' activity.txt)" = 1
+              grep -Fx 'lin earned 100 points in launch-week' activity.txt
               ;;
             automated-testing)
               go run ./examples/automated-testing > demo.txt
@@ -128,6 +147,19 @@ jobs:
               grep -F 'Best model: c; loss: 0' model-training.txt
               ;;
           esac
+
+  example-race:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Example failure and concurrency checks
+        run: go test -race -count=1 -timeout=5m ./examples/...
 
   test:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')

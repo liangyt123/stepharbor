@@ -9,13 +9,18 @@ import (
 	"time"
 
 	"stepharbor"
+	"stepharbor/src/worker"
 	"stepharbor/src/workflow"
 )
 
 func TestCallbackSurvivesApplicationRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "restart.db")), Workers: 1}
+	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "restart.db")), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
+		cfg.Lease = 2 * time.Second
+		cfg.Timeout = time.Second
+		return nil
+	}}
 	keys := make(chan string, 8)
 	var completed atomic.Int32
 	plan, err := workflow.Flow("approval", "1", func(n int) int { return n },

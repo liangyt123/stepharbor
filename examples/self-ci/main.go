@@ -13,6 +13,7 @@ import (
 
 	"stepharbor"
 	"stepharbor/src/search"
+	"stepharbor/src/worker"
 	"stepharbor/src/workflow"
 )
 
@@ -150,7 +151,14 @@ func run(ctx context.Context, dir string) error {
 	// Allow exactly one round containing at most three checks.
 	limits := search.Limits{MaxRounds: 1, MaxPerRound: 3, MaxCandidates: 3, RoundTimeout: 7 * time.Minute}
 	// Run a bounded check matrix using the scoped application API.
-	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2}, "self-ci", "1", limits, strategy(), child, "checks", report{Checks: []check{{Name: "vet"}, {Name: "core-tests"}, {Name: "api-tests"}}})
+	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2, ConfigureWorker: func(info stepharbor.WorkerInfo, cfg *worker.Config) error {
+		if info.Role == stepharbor.ChildWorker {
+			cfg.Timeout = 3*time.Minute + 10*time.Second
+			cfg.Lease = 4 * time.Minute
+			cfg.Recovery.MaxAttempts = 1
+		}
+		return nil
+	}}, "self-ci", "1", limits, strategy(), child, "checks", report{Checks: []check{{Name: "vet"}, {Name: "core-tests"}, {Name: "api-tests"}}})
 	if err != nil {
 		return err
 	}
