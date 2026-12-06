@@ -33,6 +33,8 @@ type State struct {
  Seen map[string]bool
  History []RoundResult
  Evidence []EvidenceRecord
+ Decisions []Decision
+ DecisionHistory [][]Decision
 }
 type RoundResult struct {
  Accepted, Rejected, Duplicates, Invalid int
@@ -111,7 +113,7 @@ func generate(ctx context.Context, model string, previous State, feedback bool) 
 
 func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan[State,State],error) {
  if rounds<1 || rounds>32 {return nil,fmt.Errorf("rounds must be 1–32")}
- stages:=make([]workflow.Stage[State],0,2*rounds)
+ stages:=make([]workflow.Stage[State],0,3*rounds)
  for i:=0;i<rounds;i++ {
   stages=append(stages,
    workflow.Transform(fmt.Sprintf("generate-%02d",i),func(ctx context.Context,s State)(State,error){
@@ -122,10 +124,11 @@ func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan
     }
     return generate(ctx,model,s,feedback)
    }),
+   workflow.Transform(fmt.Sprintf("decide-%02d",i),decide),
    workflow.Transform(fmt.Sprintf("verify-%02d",i),evaluate),
   )
  }
- version:=fmt.Sprintf("4-r%d-offline%t-feedback%t",rounds,offline,feedback)
+ version:=fmt.Sprintf("5-r%d-offline%t-feedback%t",rounds,offline,feedback)
  return workflow.Flow("math-discovery",version,func(s State)State{return s},stages...)
 }
 
