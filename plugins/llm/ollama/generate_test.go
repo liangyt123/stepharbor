@@ -66,7 +66,7 @@ func TestStructuredCorrection(t *testing.T) {
 		X int `json:"x" schema:"required"`
 	}
 	type reply struct {
-		Text string `schema:"required"`
+		Text        string `schema:"required"`
 		Experiments []experiment
 	}
 	var calls atomic.Int32
@@ -107,12 +107,12 @@ func TestStructuredCorrection(t *testing.T) {
 
 func TestOutputSchema(t *testing.T) {
 	type item struct {
-		X int `json:"x" schema:"required"`
+		X    int    `json:"x" schema:"required"`
 		Skip string `json:"-"`
 	}
 	type result struct {
 		Items []item
-		Next *item
+		Next  *item
 	}
 	s, err := outputSchema[result]()
 	if err != nil {
@@ -122,7 +122,7 @@ func TestOutputSchema(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), `"required":["x"]`) || strings.Contains(string(raw), "Skip") || !strings.Contains(string(raw), `"additionalProperties":false`) {
 		t.Fatalf("schema=%s err=%v", raw, err)
 	}
-	type recursive struct { Next *recursive }
+	type recursive struct{ Next *recursive }
 	if _, err := outputSchema[recursive](); err == nil {
 		t.Fatal("accepted recursive schema")
 	}
