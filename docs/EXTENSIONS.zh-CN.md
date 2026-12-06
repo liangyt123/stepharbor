@@ -95,3 +95,5 @@ go test -race ./...
 `plugins/search` 提供类型化自适应束搜索和公平交错候选分配，复用 `src/rank`；应用保留领域评分、去重、合法性判断与持久化编排。参见[插件说明](../plugins/search/README.md)。
 
 `plugins/lean` 提供可选的本地版本化 Lean 诊断会话，应用负责源代码可信性及证明认证。参见 [Lean 插件](../plugins/lean/README.md)。
+
+`plugins/llm/ollama.GenerateJSON[T]` 复用 `src/httpkit`，提供本地模型结构化 JSON 生成与严格类型解码；提示词、模型参数、业务校验仍由应用负责。参见 [Ollama 插件](../plugins/llm/ollama/README.md)。

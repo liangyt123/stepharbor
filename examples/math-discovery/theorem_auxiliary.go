@@ -1,18 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"stepharbor/plugins/llm/ollama"
 )
 
 // A proposal is data, not Lean source. A small arithmetic expression grammar
@@ -220,33 +219,9 @@ func requestAuxiliary(ctx context.Context, model, prompt string) (*AuxiliaryProp
 		"prompt":  prompt,
 	}
 	applyThinkingOptions(payload, model, true)
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ollamaURL()+"/api/generate", bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 300 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
+	proposal, err := ollama.GenerateJSON[AuxiliaryProposal](ctx, ollama.Config{Endpoint: ollamaURL() + "/api/generate", Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, payload)
 	if err != nil {
 		return nil, ctx.Err()
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, nil
-	}
-	var response struct{ Response string }
-	if json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&response) != nil {
-		return nil, nil
-	}
-	var proposal AuxiliaryProposal
-	decoder := json.NewDecoder(strings.NewReader(response.Response))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&proposal) != nil || decoder.Decode(new(any)) != io.EOF {
-		return nil, nil
 	}
 	if _, err := auxiliaryStatement(proposal); err != nil {
 		return nil, nil

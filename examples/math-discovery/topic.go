@@ -1,19 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math/big"
-	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"stepharbor"
+	"stepharbor/plugins/llm/ollama"
 	"stepharbor/src/dag"
 	"stepharbor/src/workflow"
 )
@@ -119,39 +117,12 @@ func topicInference(ctx context.Context, model string, t topicTask, offline bool
 	}
 	request := map[string]any{"model": model, "stream": false, "format": "json", "keep_alive": 0, "prompt": topicPrompt(t), "options": map[string]any{"num_ctx": 8192, "num_predict": 2048}}
 	applyThinkingOptions(request, model, true)
-	raw, err := json.Marshal(request)
-	if err != nil {
-		return topicOutput{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ollamaURL()+"/api/generate", bytes.NewReader(raw))
-	if err != nil {
-		return topicOutput{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 300 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
-	if err != nil {
-		return topicOutput{}, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return topicOutput{}, fmt.Errorf("topic inference: Ollama status %d", res.StatusCode)
-	}
-	var response struct{ Response string }
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&response); err != nil {
-		return topicOutput{}, err
-	}
-	var payload struct {
+	payload, err := ollama.GenerateJSON[struct {
 		Text        string
 		Experiments []PowerExperiment
-	}
-	decoder := json.NewDecoder(strings.NewReader(response.Response))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&payload); err != nil {
+	}](ctx, ollama.Config{Endpoint: ollamaURL() + "/api/generate", Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, request)
+	if err != nil {
 		return topicOutput{}, err
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return topicOutput{}, fmt.Errorf("unexpected trailing topic JSON")
 	}
 	if strings.TrimSpace(payload.Text) == "" || utf8.RuneCountInString(payload.Text) > 1500 || len(payload.Experiments) > 4 {
 		return topicOutput{}, fmt.Errorf("topic output exceeds bounds or is empty")

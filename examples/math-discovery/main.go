@@ -1,21 +1,19 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"time"
 
 	"stepharbor"
+	"stepharbor/plugins/llm/ollama"
 	"stepharbor/src/workflow"
 )
 
@@ -148,36 +146,9 @@ func generate(ctx context.Context, model string, previous State, feedback bool) 
 		last := previous.History[len(previous.History)-1]
 		request["prompt"] = request["prompt"].(string) + fmt.Sprintf(" Previous round: accepted=%d rejected=%d duplicate=%d invalid=%d. Vary coefficients and avoid malformed arrays.", last.Accepted, last.Rejected, last.Duplicates, last.Invalid)
 	}
-	raw, err := json.Marshal(request)
+	payload, err := ollama.GenerateJSON[struct{ Candidates []Candidate }](ctx, ollama.Config{Endpoint: ollamaURL() + "/api/generate", Timeout: requestTimeout, MaxResponseBytes: 1 << 20}, request)
 	if err != nil {
 		return State{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ollamaURL()+"/api/generate", bytes.NewReader(raw))
-	if err != nil {
-		return State{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
-	if err != nil {
-		return State{}, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return State{}, fmt.Errorf("ollama status %d", res.StatusCode)
-	}
-	var response struct{ Response string }
-	if err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&response); err != nil {
-		return State{}, err
-	}
-	var payload struct{ Candidates []Candidate }
-	d := json.NewDecoder(strings.NewReader(response.Response))
-	d.DisallowUnknownFields()
-	if err = d.Decode(&payload); err != nil {
-		return State{}, err
-	}
-	if err = d.Decode(new(any)); err != io.EOF {
-		return State{}, fmt.Errorf("unexpected trailing JSON")
 	}
 	if len(payload.Candidates) == 0 || len(payload.Candidates) > 8 {
 		return State{}, fmt.Errorf("candidate count must be 1–8")

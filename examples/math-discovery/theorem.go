@@ -1,18 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"stepharbor"
+	"stepharbor/plugins/llm/ollama"
 	"stepharbor/src/dag"
 	"stepharbor/src/workflow"
 )
@@ -199,35 +197,14 @@ func chooseRecipesRanked(ctx context.Context, model, statement string, previous 
 		"prompt":  fmt.Sprintf("Select up to %d different available Lean proof paths for the exact proposition. A slash separates successive fixed actions. Paths extending earlier failed paths replay the entire prefix before applying one additional action. Use remaining goals and diagnostics to choose an extension. Return only JSON with Recipes (array of exact available path names). Do not write code or change the proposition. Proposition: %s. Available: %v. Earlier failed diagnostics: %v. Historical proof hints (not current proofs): %v.", width, statement, available, diagnostics, memory),
 	}
 	applyThinkingOptions(payload, model, true)
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ollamaURL()+"/api/generate", bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 300 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
+	choice, err := ollama.GenerateJSON[struct{ Recipes []string }](ctx, ollama.Config{Endpoint: ollamaURL() + "/api/generate", Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, payload)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return fallback, nil
 	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fallback, nil
-	}
-	var response struct{ Response string }
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&response); err != nil {
-		return fallback, nil
-	}
-	var choice struct{ Recipes []string }
-	d := json.NewDecoder(strings.NewReader(response.Response))
-	d.DisallowUnknownFields()
-	if d.Decode(&choice) != nil || d.Decode(new(any)) != io.EOF || len(choice.Recipes) == 0 || len(choice.Recipes) > width {
+	if len(choice.Recipes) == 0 || len(choice.Recipes) > width {
 		return fallback, nil
 	}
 	allowed := map[string]bool{}

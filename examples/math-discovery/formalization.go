@@ -1,16 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"stepharbor/plugins/llm/ollama"
 )
 
 // A draft is only a translation proposal. It has not been elaborated by
@@ -66,36 +64,9 @@ func formalizeQuestion(ctx context.Context, model, topic string) (FormalizationR
 		"prompt":  "Translate the user's public mathematics question into ONE Lean 4 proposition (not a theorem declaration, program or proof). Preserve quantifiers, domains, hypotheses and conclusion. Do not simplify to a different goal. A proof-method constraint (such as elementary proof) is not encoded by a proposition; explicitly list that limitation. Return JSON with Statement (single-line proposition using ordinary arithmetic and logic notation), Explanation (plain-language reading in the user's language), Assumptions (array), Limitations (array). If the question is open-ended, ambiguous, or cannot be expressed in the restricted notation, return an empty Statement and explain why. No executable code, tactics, imports, axioms or proof. Question: " + topic,
 	}
 	applyThinkingOptions(payload, model, true)
-	raw, err := json.Marshal(payload)
+	draft, err := ollama.GenerateJSON[FormalizationDraft](ctx, ollama.Config{Endpoint: ollamaURL() + "/api/generate", Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, payload)
 	if err != nil {
-		return FormalizationReport{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ollamaURL()+"/api/generate", bytes.NewReader(raw))
-	if err != nil {
-		return FormalizationReport{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 300 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
-	if err != nil {
-		return FormalizationReport{}, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return FormalizationReport{}, fmt.Errorf("formalization: Ollama status %d", res.StatusCode)
-	}
-	var response struct{ Response string }
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&response); err != nil {
-		return FormalizationReport{}, err
-	}
-	var draft FormalizationDraft
-	decoder := json.NewDecoder(strings.NewReader(response.Response))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&draft); err != nil {
-		return FormalizationReport{}, fmt.Errorf("invalid formalization response: %w", err)
-	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return FormalizationReport{}, fmt.Errorf("trailing formalization JSON")
+		return FormalizationReport{}, fmt.Errorf("formalization: %w", err)
 	}
 	report := FormalizationReport{Kind: "formalization-draft", Topic: topic, Model: model, Status: "needs-review", ProofStatus: "unverified"}
 	if draft.Statement == "" {

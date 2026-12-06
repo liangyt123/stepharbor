@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"strings"
 	"time"
+
+	"stepharbor/plugins/llm/ollama"
 )
 
 // evaluationOrder accepts only a complete permutation, including for restored state.
@@ -89,36 +87,9 @@ func rankCandidates(ctx context.Context, endpoint, model string, candidates []Ca
 	if isQwen35(model) || isMiniCPM5(model) {
 		requestTimeout = 60 * time.Second
 	}
-	raw, err := json.Marshal(payload)
+	output, err := ollama.GenerateJSON[struct{ Order []int }](ctx, ollama.Config{Endpoint: endpoint, Timeout: requestTimeout, MaxResponseBytes: 64 << 10}, payload)
 	if err != nil {
 		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("decision model status %d", res.StatusCode)
-	}
-	var response struct{ Response string }
-	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&response); err != nil {
-		return nil, err
-	}
-	var output struct{ Order []int }
-	d := json.NewDecoder(strings.NewReader(response.Response))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&output); err != nil {
-		return nil, err
-	}
-	if err := d.Decode(new(any)); err != io.EOF {
-		return nil, fmt.Errorf("unexpected trailing decision JSON")
 	}
 	if len(output.Order) != len(candidates) {
 		return nil, fmt.Errorf("incomplete decision order")
