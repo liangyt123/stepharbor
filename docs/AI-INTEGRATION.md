@@ -1,0 +1,29 @@
+# AI integration (local operator preview)
+
+Skill, CLI and future MCP adapters share one local execution service. The service wraps registered typed GraphHandles; no second task store or scheduler is created. A long-running service owns the worker lifecycle; callers may disconnect without cancelling accepted jobs.
+
+## Run
+
+From the repository root, build with Go 1.24+ and CGO:
+
+```sh
+go build -o stepharbor-cli ./cmd/stepharbor
+export STEPHARBOR_TOKEN="$(openssl rand -hex 32)"
+./stepharbor-cli serve -db agent.db
+```
+
+Use the same token in a separate terminal via a secure environment configuration. Default endpoint: http://127.0.0.1:8787. Set STEPHARBOR_URL for another literal loopback IP/port. Do not expose the token in logs, chat or shell arguments. Only a local single trust domain is supported.
+
+```sh
+printf '%s' '{"operation":"list"}' | ./stepharbor-cli call
+printf '%s' '{"operation":"describe","capability":"sum"}' | ./stepharbor-cli call
+./stepharbor-cli call examples/ai-integration/diamond.json
+printf '%s' '{"operation":"status","capability":"sum","run_id":"diamond-001"}' | ./stepharbor-cli call
+printf '%s' '{"operation":"result","capability":"sum","run_id":"diamond-001"}' | ./stepharbor-cli call
+```
+
+The result is available when sealed and terminal; inspect node states. On success d = 11. Reusing the ID returns already_exists. A request can fail after commit; reconcile the same ID. Result does not hold a worker or block waiting. The service is intentionally loopback-only, with one bearer token, bounded JSON requests and responses, and no arbitrary code execution. It is not a multi-tenant gateway.
+
+Application developers register existing typed GraphHandles using service.RegisterGraph with an explicit input validator, descriptor schema and admission limits. The authoritative graph store still validates topology and budgets transactionally. JSON schema describes the input; Go decoding and the registered validator enforce it. This preview registers DAGs only; other typed handles and the MCP transport are subsequent work. The CLI is a thin transport, not a code generator.
+
+Copy the complete skills/stepharbor directory to the skill directory supported by the chosen coding agent. Installation is explicit, never a remote shell pipe. The skill references the actual repository and operator contract.
