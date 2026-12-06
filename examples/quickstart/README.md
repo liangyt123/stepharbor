@@ -40,3 +40,7 @@ This calls Plan.Execute directly, not a durable worker.
 ## Durable task quickstart
 
 Run `go run ./examples/quickstart/task` to print `Result: 42`. This entry point uses the public application API, unlike the original pure Go branch example. See the [application guide](../../docs/APPLICATION.md).
+
+## Durable linear workflow
+
+Run `go run ./examples/quickstart/pipeline` to declare two durable steps with `workflow.Linear` and execute through an application handle. Prints `Hello, StepHarbor!`.

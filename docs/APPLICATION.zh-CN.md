@@ -30,6 +30,26 @@ Submit 持久提交初始检查点，Await 读取持久结果，Run 依次执行
 
 Await 沿用 Plan.AwaitResult 语义：没有结果的缺失或失败任务等待至调用方超时。取消等待不等同取消持久任务，必要时使用底层恢复与取消接口。任务可能重放，外部副作用须幂等，不保证外部执行恰好一次。
 
+## 顺序工作流
+
+对于固定顺序的状态转换，可以直接构建普通 Plan，无需手动声明步骤图：
+
+```go
+plan, err := workflow.Linear("order", "1", func(s Order) Order { return s },
+    workflow.LinearStep[Order]{Name: "validate", Run: validate},
+    workflow.LinearStep[Order]{Name: "prepare", Run: prepare},
+)
+handle, err := stepharbor.Bind(app, plan)
+```
+
+其中 validate 和 prepare 的签名均为 `func(context.Context, Order) (Order, error)`。片段省略错误检查；绑定后调用 Start，再通过句柄提交任务。Linear 仅将顺序步骤转换为原有 Spec，不自动推断可安全重放的内联步骤。分支、回调和事务效果仍使用 Spec。步骤可能在故障后重放，业务处理必须满足相应幂等要求。
+
+运行[完整示例](../examples/quickstart/pipeline/main.go)：
+
+```sh
+go run ./examples/quickstart/pipeline
+```
+
 ## 存储与边界
 
 - SQLite(path)：应用拥有本地文件连接；需要 CGO 和 C 编译器。

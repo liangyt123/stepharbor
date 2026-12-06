@@ -30,6 +30,26 @@ Handle.Submit commits the initial checkpoint; Await reads persisted results; Run
 
 Await inherits Plan.AwaitResult: a missing or failed job without a result waits until the caller deadline. Cancelling a caller's wait does not cancel the durable job. Use the low-level recovery/cancellation APIs where needed. Retried handlers must tolerate replay; no exactly-once external effects are promised.
 
+## Linear workflows
+
+For a fixed sequence of state transformations, build an ordinary Plan without manually declaring graph edges:
+
+```go
+plan, err := workflow.Linear("order", "1", func(s Order) Order { return s },
+    workflow.LinearStep[Order]{Name: "validate", Run: validate},
+    workflow.LinearStep[Order]{Name: "prepare", Run: prepare},
+)
+handle, err := stepharbor.Bind(app, plan)
+```
+
+Both validate and prepare have signature `func(context.Context, Order) (Order, error)`. Error checks are omitted in this fragment; start the app after binding, then submit through the handle. Linear converts ordered steps into the existing Spec without inferring replay-safe inlining. Use Spec for branching, callbacks and transactional effects. Handlers must tolerate replay.
+
+Run the [complete example](../examples/quickstart/pipeline/main.go):
+
+```sh
+go run ./examples/quickstart/pipeline
+```
+
 ## Storage and limits
 
 - SQLite(path): owned local file connection; requires CGO and a C compiler.

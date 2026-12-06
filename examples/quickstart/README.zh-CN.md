@@ -43,3 +43,7 @@ go run ./examples/quickstart
 ## 持久任务入门
 
 运行 `go run ./examples/quickstart/task`，输出 `Result: 42`。此入口使用公开的 Application API，与本目录原有的纯 Go 分支示例不同；详见[应用指南](../../docs/APPLICATION.zh-CN.md)。
+
+## 顺序工作流入门
+
+运行 `go run ./examples/quickstart/pipeline`，使用 `workflow.Linear` 声明两个持久步骤，并通过 Application 句柄执行，输出 `Hello, StepHarbor!`。
