@@ -6,6 +6,47 @@
 
 可运行的示例见[示例索引](examples/README.zh-CN.md)，完整架构见[架构设计](ARCHITECTURE.zh-CN.md)。持久化实现细节见[持久化设计](docs/PERSISTENCE.zh-CN.md)。
 
+## 0. 先选择业务表达方式
+
+从仓库根目录运行 `go run ./examples/quickstart/task`。需要 Go 1.24+，SQLite 示例需要 CGO 和 C 编译器。
+
+```go
+result, err := stepharbor.RunTask(ctx, stepharbor.Config{
+    Storage: stepharbor.SQLite("app.db"),
+}, "double", "1", "job-001", 21,
+    func(ctx context.Context, n int) (int, error) {
+        return n * 2, nil
+    })
+```
+
+`ctx` 是有截止时间的调用上下文，需处理 err；片段在导入 context 和 stepharbor 后放入函数中执行。结果为 42；同一数据库中重复逻辑 ID 不会自动重新执行。
+
+| 场景 | 推荐入口 | 学习示例 |
+|---|---|---|
+| 单任务 | RunTask | [任务](examples/quickstart/task/main.go) |
+| 顺序流程 | Flow + RunFlow | [流水线](examples/quickstart/pipeline/main.go) |
+| 多轮计算 | RunSearch | [自动化测试](examples/automated-testing/README.zh-CN.md) |
+| 递归任务树 | RunTree | [深度研究](examples/deep-research/README.zh-CN.md) |
+| 一轮并行分发 | FanOut + Handle | [群聊](examples/group-chat/README.zh-CN.md) |
+| 长期服务及多个工作流 | Open / Bind / Start / Close | [支付](examples/payment/README.zh-CN.md) |
+| 无状态计算 | matching、retrieval、rank | [语音匹配](examples/voice-matching/README.zh-CN.md) |
+
+先阅读 [Application API](docs/APPLICATION.zh-CN.md)。普通顺序流程不需要自己构建 Steps map：
+
+```go
+plan, err := workflow.Flow("greeting", "1", func(s string) string { return s },
+    workflow.Transform("normalize", func(_ context.Context, s string) (string, error) {
+        return strings.TrimSpace(s), nil
+    }),
+    workflow.Transform("greet", func(_ context.Context, s string) (string, error) {
+        return "Hello, " + s + "!", nil
+    }),
+)
+// 检查 err 后调用 stepharbor.RunFlow(ctx, cfg, plan, id, input)。
+```
+
+Transform 处理普通状态变换，Do 返回显式 Outcome，Await 声明异步回调。Flow 保留各阶段的持久化边界，不自动启用 ReplaySafe；任意分支、循环及引擎元数据使用下文 Spec。完整源码见上表，以下高级章节展示原生事务、自定义 Worker 及模块组合，不是普通业务的必经步骤。
+
 ## 1. 定义可读的推荐流程
 
 状态需要能够被选定的序列化协议编解码。默认使用 MessagePack，达到 1 KiB 时尝试 Zstd 快速压缩，仅当至少节省 12.5% 时保留压缩结果。步骤边、分支和结束条件都集中在一个 `workflow.Spec` 中。
@@ -65,7 +106,7 @@ top, err := strategy.TopK(ctx, query, 20)
 
 数据源实现 `retrieval.ShardedSource[Query, Person]`，提供分片列表和游标分页。用稳定游标避免重复或漏项；过滤和打分策略由业务提供。分片全量扫描可控制内存和单次查询规模，但总耗时仍取决于分片数和数据量。
 
-## 3. 执行持久化 workflow
+## 3. 高级：原生事务与持久化 Worker
 
 `queue.Store` 使用 opaque `queue.Transaction`。框架不要求事务是 `*sql.Tx`；存储适配器可以用 GORM 原生的 `*gorm.DB` 事务。Store 契约要求所有状态推进、重试和失败写入都验证当前 fence。
 
@@ -352,3 +393,9 @@ Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取�
 SQL 使用事务 SpawnEffect，Redis 使用结构化 Outcome.Spawn。父 Worker 使用基础 Store，子任务 Kind 使用感知汇聚的 ChildStore。父任务持久等待时不占用 Worker。WaitAll 等待全部终态；WaitAny、WaitFirstSuccess、WaitQuorum 通过 Decision 读取冻结快照，Results 仍要求全部终态。超时不自动取消直接子任务，更不保证远端执行终止。显式 ReleaseGroup 要求父任务完成且直接子任务全部终态。
 
 Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持久 Next 切换代次，使用 MaxRounds、MaxPerRound 与 MaxCandidates 限制派发量。回调可重放，不执行非幂等副作用。累计费用与实验预算使用 Budget；Executor 需要提供幂等执行服务，Artifact 保存可校验的证据引用。参见[搜索](src/search/README.zh-CN.md)、[预算](src/budget/README.zh-CN.md)、[外部执行](src/executor/README.zh-CN.md)与[科研示例](examples/scientific-discovery/README.zh-CN.md)。
+
+## 扩展开发与运行边界
+
+应用级扩展优先使用 Config.Middleware、ConfigureWorker、App.Manage 与 CustomStorage。详见 [扩展开发指南](docs/EXTENSIONS.zh-CN.md)，包含观察、准入、重试、组件注册和第三方存储契约。
+
+在服务端复用一个 App：先绑定全部计划，再 Start，使用 Handle.Submit、Await、Status、Signal、Cancel。取消调用方等待不取消持久任务；复杂任务树取消通过持久化恢复继续执行。只有 BindTask 的失败任务支持 Handle.Retry。外部副作用须有独立幂等保障。参见 [任务树生命周期](docs/TREE-LIFECYCLE.zh-CN.md)。

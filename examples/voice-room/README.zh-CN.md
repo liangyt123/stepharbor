@@ -68,3 +68,7 @@ curl -fsS "$base/speakers/lin/points"
 ## 能力边界
 
 模拟媒体事件，不包含真实音频传输。
+
+## 运行时与退出契约
+
+Lifecycle Group 统一监督 Worker 与 HTTP 服务；服务异常触发取消，所有组件退出后再关闭数据库。

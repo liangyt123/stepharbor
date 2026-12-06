@@ -6,6 +6,47 @@
 
 StepHarbor validates typed workflow graphs and owns persistence, concurrency, retries, leases and asynchronous waits. Applications provide their data sources and domain policies. See [persistence internals](docs/PERSISTENCE.md) for low-level scheduling and storage contracts.
 
+## 0. Choose the business expression first
+
+Run `go run ./examples/quickstart/task` from the module root. Go 1.24+ is required; SQLite examples require CGO and a C compiler.
+
+```go
+result, err := stepharbor.RunTask(ctx, stepharbor.Config{
+    Storage: stepharbor.SQLite("app.db"),
+}, "double", "1", "job-001", 21,
+    func(ctx context.Context, n int) (int, error) {
+        return n * 2, nil
+    })
+```
+
+Supply a bounded context and handle err. This fragment belongs inside a function with context and stepharbor imported. The result is 42; a duplicate logical ID in the same storage does not automatically rerun.
+
+| Pattern | Recommended entry point | Example |
+|---|---|---|
+| One task | RunTask | [Task](examples/quickstart/task/main.go) |
+| Ordered flow | Flow + RunFlow | [Pipeline](examples/quickstart/pipeline/main.go) |
+| Iterative computation | RunSearch | [Automated testing](examples/automated-testing/README.md) |
+| Recursive tree | RunTree | [Deep research](examples/deep-research/README.md) |
+| One parallel round | FanOut + Handle | [Group chat](examples/group-chat/README.md) |
+| Long-running service, multiple plans | Open / Bind / Start / Close | [Payment](examples/payment/README.md) |
+| Stateless computation | matching, retrieval, rank | [Voice matching](examples/voice-matching/README.md) |
+
+Start with the [Application API](docs/APPLICATION.md). Ordinary ordered flows need no manually declared Steps map:
+
+```go
+plan, err := workflow.Flow("greeting", "1", func(s string) string { return s },
+    workflow.Transform("normalize", func(_ context.Context, s string) (string, error) {
+        return strings.TrimSpace(s), nil
+    }),
+    workflow.Transform("greet", func(_ context.Context, s string) (string, error) {
+        return "Hello, " + s + "!", nil
+    }),
+)
+// After checking err, call stepharbor.RunFlow(ctx, cfg, plan, id, input).
+```
+
+Transform handles ordinary state changes, Do returns explicit outcomes, and Await declares callbacks. Flow retains durable stage boundaries without automatically enabling ReplaySafe. Use Spec below for arbitrary branches, cycles and engine metadata. The linked examples contain complete programs. The advanced sections below cover native transactions, custom workers and component composition; they are not mandatory for ordinary applications.
+
 ## 1. Define a typed workflow
 
 State must round-trip through its codec. By default, records use MessagePack and try fast Zstd compression at 1 KiB, retaining it only when at least 12.5% is saved. Declare steps, allowed edges and final results in a single workflow.Spec.
@@ -59,7 +100,7 @@ top, err := strategy.TopK(ctx, query, 20)
 
 retrieval.TopKStep adapts a strategy to a typed workflow step using a state-to-query projection and a result mapping. Implement retrieval.ShardedSource with stable cursors and domain-defined filters/scores. Total scan cost still depends on catalog size and shard count. matching composes retrieval and reranking; rank provides reusable Top-K.
 
-## 3. Run a durable workflow
+## 3. Advanced: native transactions and durable workers
 
 The opaque queue.Transaction may be a native GORM transaction. Every state update, retry and failure must check its current fence.
 
@@ -284,3 +325,9 @@ go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis
 ```
 
 It exercises 100/500/1000/2000/5000 jobs/s in separate three-second phases; ordinary CI uses the endpoints, full profiling is manual. GOMEMLIMIT=1GiB is a GC target, not a hard RSS limit. Results describe synthetic workflows, not external API throughput. See [validation](examples/SCENARIOS.md) and [performance](examples/PERFORMANCE.md).
+
+## Extensions and operational boundaries
+
+Prefer Config.Middleware, ConfigureWorker, App.Manage and CustomStorage for application-level extension. See the [extension guide](docs/EXTENSIONS.md) for observation, admission, retry, component registration and storage contracts.
+
+Reuse one App in a service: bind all plans before Start, then use Handle.Submit, Await, Status, Signal and Cancel. Cancelling a caller's wait does not cancel the durable job; complex tree cancellation resumes through durable recovery. Handle.Retry is limited to failed BindTask jobs. External effects require independent idempotency. See [tree lifecycle](docs/TREE-LIFECYCLE.md).

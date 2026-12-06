@@ -8,12 +8,20 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/search"
+	"stepharbor"
 	"stepharbor/src/workflow"
 )
 
 const shardSize = 500
 const maxMembers = 10000
+
+func shardCount(members int) int {
+	count := members / shardSize
+	if members%shardSize != 0 {
+		count++
+	}
+	return count
+}
 
 type shard struct {
 	Message message
@@ -38,93 +46,85 @@ type fanout struct {
 
 // The parent generates at most twenty range-based tasks for a 10,000-member
 // fixture. The body is stored once; checkpoints contain only small metadata.
-func setup(store *chatStore) (search.Strategy[fanout, shard, receipt], *workflow.Plan[shard, receipt], error) {
-	child, err := workflow.Build(workflow.Spec[shard, receipt]{
-		Name: "chat-shard", Version: "1", Start: "deliver",
-		Result: func(s shard) receipt { return s.Result },
-		Steps: map[string]workflow.Step[shard]{
-			"deliver": {Run: func(ctx context.Context, _ workflow.StepContext, s shard) (workflow.Outcome[shard], error) {
-				var users []member
-				if err := store.db.WithContext(ctx).Where("`group` = ? AND user BETWEEN ? AND ?", s.Message.Group, s.First, s.Last).Order("user").Find(&users).Error; err != nil {
-					return workflow.Outcome[shard]{}, err
+func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout, stepharbor.FanOutResult[fanout]], error) {
+	child, err := workflow.Flow("chat-shard", "1", func(s shard) receipt { return s.Result },
+		workflow.Do("deliver", func(ctx context.Context, s shard) (workflow.Outcome[shard], error) {
+			var users []member
+			if err := store.db.WithContext(ctx).Where("`group` = ? AND user BETWEEN ? AND ?", s.Message.Group, s.First, s.Last).Order("user").Find(&users).Error; err != nil {
+				return workflow.Outcome[shard]{}, err
+			}
+			expected := s.Last - s.First + 1
+			if len(users) != expected {
+				return workflow.Outcome[shard]{}, errors.New("fixture membership changed")
+			}
+			rows := make([]delivery, 0, len(users))
+			for _, u := range users {
+				if u.Online && u.User != s.Message.From {
+					rows = append(rows, delivery{MessageID: s.Message.ID, User: u.User, Group: s.Message.Group, Seq: s.Message.Seq})
 				}
-				if len(users) != s.Last-s.First+1 {
-					return workflow.Outcome[shard]{}, errors.New("fixture membership changed")
-				}
-				rows := make([]delivery, 0, len(users))
-				for _, u := range users {
-					if u.Online && u.User != s.Message.From {
-						rows = append(rows, delivery{MessageID: s.Message.ID, User: u.User, Group: s.Message.Group, Seq: s.Message.Seq})
-					}
-				}
-				s.Result = receipt{First: s.First, Last: s.Last, Online: len(rows)}
-				// The child result and all notification intents commit together.
-				if len(rows) == 0 {
-					return workflow.Complete(s), nil
-				}
-				// Commit the entire shard as one grouped effect.
-				return workflow.CompleteWithGroupedEffect(s, commitDeliveries(rows)), nil
-			}},
-		},
-	})
+			}
+			s.Result = receipt{First: s.First, Last: s.Last, Online: len(rows)}
+			// The child result and all notification intents commit together.
+			if len(rows) == 0 {
+				return workflow.Complete(s), nil
+			}
+			// Commit the entire shard as one grouped effect.
+			return workflow.CompleteWithGroupedEffect(s, commitDeliveries(rows)), nil
+		}),
+	)
 	if err != nil {
-		return search.Strategy[fanout, shard, receipt]{}, nil, err
+		return nil, err
 	}
-	strategy := search.Strategy[fanout, shard, receipt]{
-		Generate: func(ctx context.Context, s fanout, limit int) ([]shard, error) {
-			if s.Members < 1 || s.Members > maxMembers {
-				return nil, errors.New("invalid membership bound")
-			}
-			var stored message
-			if err := store.db.WithContext(ctx).First(&stored, "id = ?", s.Message.ID).Error; err != nil {
-				return nil, err
-			}
-			// A parent can only distribute a previously accepted message.
-			if stored.Group != s.Message.Group || stored.Seq != s.Message.Seq || stored.From != s.Message.From {
-				return nil, errors.New("message identity mismatch")
-			}
-			var count int64
-			if err := store.db.WithContext(ctx).Model(&member{}).Where("`group` = ?", s.Message.Group).Count(&count).Error; err != nil {
-				return nil, err
-			}
-			if count != int64(s.Members) {
-				return nil, errors.New("fixture membership count mismatch")
-			}
-			n := (s.Members + shardSize - 1) / shardSize
-			if n > limit {
-				return nil, errors.New("shard budget exceeded")
-			}
-			out := make([]shard, 0, n)
-			for first := 1; first <= s.Members; first += shardSize {
-				last := min(first+shardSize-1, s.Members)
-				out = append(out, shard{Message: s.Message, First: first, Last: last})
-			}
-			return out, nil
-		},
-		Update: func(_ context.Context, s fanout, rows []search.Evaluation[shard, receipt]) (fanout, error) {
-			if len(rows) != (s.Members+shardSize-1)/shardSize {
-				return s, errors.New("incomplete fan-out")
-			}
-			// Validate every joined child, including its expected range.
-			for i, r := range rows {
-				first := i*shardSize + 1
-				last := min(first+shardSize-1, s.Members)
-				if r.Failed || r.Cancelled || r.Candidate.First != first || r.Candidate.Last != last || r.Value.First != first || r.Value.Last != last || r.Value.Online < 0 || r.Value.Online > last-first+1 {
-					return s, fmt.Errorf("invalid shard receipt %d", i)
-				}
-				s.Online += r.Value.Online
-			}
-			s.Shards = len(rows)
-			s.Done = true
-			return s, nil
-		},
-		Stop: func(s fanout) bool { return s.Done },
+	split := func(ctx context.Context, s fanout) ([]shard, error) {
+		if s.Members < 1 || s.Members > maxMembers {
+			return nil, errors.New("invalid membership bound")
+		}
+		var stored message
+		if err := store.db.WithContext(ctx).First(&stored, "id = ?", s.Message.ID).Error; err != nil {
+			return nil, err
+		}
+		// A parent can only distribute a previously accepted message.
+		if stored.Group != s.Message.Group || stored.Seq != s.Message.Seq || stored.From != s.Message.From {
+			return nil, errors.New("message identity mismatch")
+		}
+		var count int64
+		if err := store.db.WithContext(ctx).Model(&member{}).Where("`group` = ?", s.Message.Group).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count != int64(s.Members) {
+			return nil, errors.New("fixture membership count mismatch")
+		}
+		n := shardCount(s.Members)
+		out := make([]shard, 0, n)
+		for first := 1; first <= s.Members; first += shardSize {
+			end := first + shardSize - 1
+			last := min(end, s.Members)
+			out = append(out, shard{Message: s.Message, First: first, Last: last})
+		}
+		return out, nil
 	}
-	return strategy, child, nil
-}
-
-func limits() search.Limits {
-	return search.Limits{MaxRounds: 1, MaxPerRound: 20, MaxCandidates: 20, RoundTimeout: 30 * time.Second}
+	collect := func(_ context.Context, s fanout, rows []receipt) (fanout, error) {
+		expected := shardCount(s.Members)
+		if len(rows) != expected {
+			return s, errors.New("incomplete fan-out")
+		}
+		// Validate every joined child, including its expected range.
+		for i, r := range rows {
+			first := i * shardSize
+			first++
+			end := first + shardSize - 1
+			last := min(end, s.Members)
+			capacity := last - first + 1
+			if r.First != first || r.Last != last || r.Online < 0 || r.Online > capacity {
+				return s, fmt.Errorf("invalid shard receipt %d", i)
+			}
+			s.Online += r.Online
+		}
+		s.Shards = len(rows)
+		s.Done = true
+		return s, nil
+	}
+	return stepharbor.FanOut(app, "group-chat", "1", 20, 30*time.Second, split, child, collect)
 }
 
 // Only the message identity, sender and sequence travel through the workflow.

@@ -40,8 +40,12 @@ flowchart TB
     Q --> RED
   end
   A --> M
-  B --> S
-  C --> W
+  B --> FACADE["stepharbor Application API"]
+  C --> FACADE
+  FACADE --> S
+  FACADE --> W
+  FACADE -.-> L["engine + lifecycle"]
+  L -.-> WK
   M --> W
   S --> W
   O --> Q
@@ -54,6 +58,8 @@ flowchart TB
 
 | 模块 | 职责 |
 |---|---|
+| stepharbor | 类型化句柄、作用域执行、生命周期与扩展装配 |
+| middleware | 执行尝试的鉴权、限流与观察 |
 | workflow | 类型图、编码、等待 |
 | worker, recovery | 租约、重试、续接、提交策略 |
 | queue/gorm, queue/redis | 权威状态、事件、结果 |
@@ -105,7 +111,7 @@ sequenceDiagram
   P->>Q: 下一检查点或完成
 ```
 
-Group ID 由父任务 ID、代次和重放次数生成。WaitAll 等待全部终态；WaitAny、WaitFirstSuccess、WaitQuorum 固化提前决策。Results 仍需全部终态。显式 ReleaseGroup 要求父任务完成及直接子任务全部终态。取消不递归，超时不自动取消。
+Group ID 由父任务 ID、代次和重放次数生成。WaitAll 等待全部终态；WaitAny、WaitFirstSuccess、WaitQuorum 固化提前决策。Results 仍需全部终态。显式 ReleaseGroup 要求父任务完成及直接子任务全部终态。Scope.Cancel 仅取消直接子任务；Handle.Cancel 通过持久化取消意图级联取消保留的后代任务组，由应用恢复服务继续中断的取消。超时不会自动取消子任务。详见[任务树生命周期](docs/TREE-LIFECYCLE.zh-CN.md)。
 
 ## 多轮搜索
 

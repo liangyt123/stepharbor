@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"stepharbor/src/httpkit"
+	"stepharbor/src/lifecycle"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	redisqueue "stepharbor/src/queue/redis"
@@ -48,35 +49,31 @@ func run() error {
 	defer closeStore()
 
 	// Describe an asynchronous step with start, event and timeout handlers.
-	plan, err := workflow.Build(workflow.Spec[string, string]{
-		Name: "review", Version: "1", Start: "review",
-		Steps: map[string]workflow.Step[string]{
-			"review": {Async: &workflow.Async[string]{
-				Timeout: 2 * time.Minute,
-				Start: func(_ context.Context, step workflow.StepContext, _ string, key string) error {
-					// Expose the callback key needed to deliver the approval decision.
-					log.Printf("review requested for %s, callback key %s", step.JobID, key)
-					return nil
-				},
-				OnEvent: func(_ context.Context, _ workflow.StepContext, _ string, payload []byte) (workflow.Outcome[string], error) {
-					// Decode the external approval event and choose a terminal result.
-					var event struct{ Approved bool }
-					if err := json.Unmarshal(payload, &event); err != nil {
-						return workflow.Outcome[string]{}, err
-					}
-					if event.Approved {
-						return workflow.Complete("approved"), nil
-					}
-					return workflow.Complete("rejected"), nil
-				},
-				OnTimeout: func(context.Context, workflow.StepContext, string) (workflow.Outcome[string], error) {
-					// Finish explicitly if approval does not arrive before the deadline.
-					return workflow.Complete("timed out"), nil
-				},
-			}},
-		},
-		Result: func(s string) string { return s },
-	})
+	plan, err := workflow.Flow("review", "1", func(s string) string { return s },
+		workflow.Await("review", workflow.Async[string]{
+			Timeout: 2 * time.Minute,
+			Start: func(_ context.Context, step workflow.StepContext, _ string, key string) error {
+				// Expose the callback key needed to deliver the approval decision.
+				log.Printf("review requested for %s, callback key %s", step.JobID, key)
+				return nil
+			},
+			OnEvent: func(_ context.Context, _ workflow.StepContext, _ string, payload []byte) (workflow.Outcome[string], error) {
+				// Decode the external approval event and choose a terminal result.
+				var event struct{ Approved bool }
+				if err := json.Unmarshal(payload, &event); err != nil {
+					return workflow.Outcome[string]{}, err
+				}
+				if event.Approved {
+					return workflow.Complete("approved"), nil
+				}
+				return workflow.Complete("rejected"), nil
+			},
+			OnTimeout: func(context.Context, workflow.StepContext, string) (workflow.Outcome[string], error) {
+				// Finish explicitly if approval does not arrive before the deadline.
+				return workflow.Complete("timed out"), nil
+			},
+		}),
+	)
 	if err != nil {
 		return err
 	}
@@ -108,15 +105,18 @@ func run() error {
 		mux.Handle("/callback", httpkit.EventHandler(store, store, func(r *http.Request) bool {
 			return r.Header.Get("X-Callback-Token") == "local-demo"
 		}))
-		workerDone := make(chan struct{})
-		go func() {
-			defer close(workerDone)
-			worker.Run(ctx)
-		}()
-		err = httpkit.Serve(ctx, "127.0.0.1:8090", mux)
-		stop()
-		<-workerDone
-		return err
+		var services lifecycle.Group
+		if err := services.AddService("review-worker", worker.Run, nil); err != nil {
+			return err
+		}
+		if err := services.Add("callback-api", func(context.Context) (lifecycle.Runner, func(), error) {
+			return func(ctx context.Context) error {
+				return httpkit.Serve(ctx, "127.0.0.1:8090", mux)
+			}, nil, nil
+		}); err != nil {
+			return err
+		}
+		return services.Run(ctx)
 	default:
 		return errors.New("usage: durable-review serve | enqueue ID | result ID")
 	}

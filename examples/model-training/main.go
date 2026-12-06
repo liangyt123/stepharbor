@@ -68,10 +68,11 @@ func run() error {
 	}
 	fmt.Println("Training: four synthetic configurations; estimated capacity 8 GiB (no real GPU)")
 	// Prepare one durable submission per model configuration.
+	deadline := time.Now().UTC().Add(time.Minute)
 	items := make([]stepharbor.Submission[trainingState], 0, len(configs))
 	for _, c := range configs {
 		fmt.Printf("Submit model %s: rate=%d, estimated memory=4 GiB\n", c.ID, c.Rate)
-		items = append(items, stepharbor.Submission[trainingState]{ID: c.ID, Input: trainingState{Config: c, Deadline: time.Now().UTC().Add(time.Minute)}})
+		items = append(items, stepharbor.Submission[trainingState]{ID: c.ID, Input: trainingState{Config: c, Deadline: deadline}})
 	}
 	// Persist the initial batch atomically.
 	if err := handle.SubmitBatch(ctx, items); err != nil {
@@ -84,8 +85,13 @@ func run() error {
 		}
 		return handle.Signal(ctx, req.Config.ID, req.Key, []byte("ready"))
 	}
+	// Cancel outstanding simulator work before joining on early return.
+	workCtx, stopWork := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+	defer func() {
+		stopWork()
+		wg.Wait()
+	}()
 	errs := make(chan error, len(configs))
 	for range configs {
 		select {
@@ -97,13 +103,13 @@ func run() error {
 				defer wg.Done()
 				errs <- func() error {
 					// Acquire a resource permit before completing simulated training.
-					free, err := capacity.Acquire(ctx, e.Request.Config.Memory)
+					free, err := capacity.Acquire(workCtx, e.Request.Config.Memory)
 					if err != nil {
 						return err
 					}
 					defer free()
 					fmt.Println("Admitted model:", e.Request.Config.ID)
-					return finishTraining(ctx, deliver, remote, blobs, e)
+					return finishTraining(workCtx, deliver, remote, blobs, e)
 				}()
 			}(e)
 		}

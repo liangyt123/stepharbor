@@ -29,3 +29,13 @@ Nineteen executable examples demonstrate distinct computation patterns. Each inc
 `internal/exampletest` is shared example-test glue built on the repository's `internal/scenariotest`; it is neither an application nor a public API. Use disposable test databases only. `internal/demoruntime` is shared local SQLite and worker assembly for runnable examples; it is not a second execution engine or a public API.
 
 [Architecture](../ARCHITECTURE.md) · [Validation](SCENARIOS.md) · [Performance](PERFORMANCE.md)
+
+## Choosing an API
+
+- One-shot computations: RunTask, RunFlow, RunSearch, RunTree.
+- Long-running or composed applications: Open / Bind / Start / Close, with WithApp for scoped ownership.
+- Payment, activity and chat retain transactional effects and durable boundaries.
+- Automated testing retains Search because stage progression and infrastructure retries depend on previous results.
+- Cross-process approval and atomic business submission retain low-level queue interfaces; stateless recommendation and matching need no durable worker.
+
+Advanced examples need not use identical APIs; choose the smallest interface that preserves business semantics.

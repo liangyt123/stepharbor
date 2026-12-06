@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"stepharbor/src/httpkit"
+	"stepharbor/src/lifecycle"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/worker"
 	"stepharbor/src/workflow"
@@ -74,19 +75,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		w.Run(ctx)
-	}()
-	defer func() {
-		stop()
-		<-done
-	}()
+	var services lifecycle.Group
+	if err := services.AddService("room-worker", w.Run, nil); err != nil {
+		return err
+	}
 	const addr = "127.0.0.1:8091"
-	log.Printf("voice room listening on http://%s", addr)
-	// Serve business endpoints until the lifetime context is cancelled.
-	err = httpkit.Serve(ctx, addr, a.routes())
+	if err := services.Add("http-api", func(context.Context) (lifecycle.Runner, func(), error) {
+		return func(ctx context.Context) error {
+			log.Printf("voice room listening on http://%s", addr)
+			return httpkit.Serve(ctx, addr, a.routes())
+		}, nil, nil
+	}); err != nil {
+		return err
+	}
+	err = services.Run(ctx)
 	if errors.Is(err, context.Canceled) {
 		return nil
 	}

@@ -19,6 +19,26 @@ type Policy struct {
 	Delay       func(attempt int, err error) time.Duration
 }
 
+// permanentError preserves the original cause while marking it terminal.
+type permanentError struct{ error }
+
+func (e permanentError) Unwrap() error { return e.error }
+
+// Permanent marks a deterministic business failure as non-retryable.
+// A nil cause remains nil. Errors can be wrapped without losing the mark.
+func Permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+	return permanentError{err}
+}
+
+// IsPermanent reports whether any wrapped cause was marked permanent.
+func IsPermanent(err error) bool {
+	var marked permanentError
+	return errors.As(err, &marked)
+}
+
 type Decision struct {
 	RetryAt time.Time
 	Fail    bool
@@ -49,7 +69,7 @@ func (p Policy) Validate() error {
 // current claimed attempt number, starting at one.
 func (p Policy) Decide(attempt int, cause error, now time.Time) Decision {
 	p = p.Normalized()
-	if cause == nil || attempt >= p.MaxAttempts || p.Permanent != nil && p.Permanent(cause) {
+	if cause == nil || IsPermanent(cause) || attempt >= p.MaxAttempts || p.Permanent != nil && p.Permanent(cause) {
 		return Decision{Fail: true}
 	}
 	delay := time.Duration(0)

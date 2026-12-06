@@ -82,3 +82,9 @@ export REVIEW_REDIS_PREFIX=durable-review
 ```
 
 The worker stores checkpoints, callback events, and results in Redis. The named volume retains the AOF across container replacement. The adapter polls Redis and retains submitted jobs, events, and results by default; optional completed-job retention is available in the adapter but not enabled by this CLI. Use a dedicated namespace and size Redis for the data you retain.
+
+## Runtime and shutdown contract
+
+Lifecycle Group supervises the durable worker and callback HTTP service. Enqueue and result remain independent processes with unchanged task IDs.
+
+For a new database, complete schema initialization in one process before starting additional CLI commands or workers. Do not run automatic migrations concurrently. Production deployments should perform DDL in a separate migration step.

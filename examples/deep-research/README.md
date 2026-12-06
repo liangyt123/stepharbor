@@ -52,7 +52,7 @@ Depth two, four ordered leaves and recreated plan after initial spawn.
 
 ## Boundaries
 
-Fixed depth and synthetic evidence; recursive cancellation and hierarchical budget propagation are not implemented.
+Fixed depth and synthetic evidence; this example does not exercise recursive cancellation or hierarchical budget propagation.
 
 ## Additional notes
 
@@ -61,8 +61,10 @@ The recursive child workflow uses the same join-aware store as its leaf
 jobs, with a single worker. Durable waits must release execution capacity
 or the tree cannot finish. The root plan is recreated after the first spawn.
 Tests check complete, ordered lineage on SQLite, PostgreSQL, MySQL and Redis.
-Depth is explicitly bounded; recursive cancellation and shared budget
-propagation are not claimed. No live model or web retrieval is used.
+Depth is explicitly bounded; this example does not exercise recursive cancellation or shared budget
+propagation. No live model or web retrieval is used.
 Run `go test -v ./examples/deep-research`.
 
 The recursive workflow uses `orchestration.SpawnWait`, the same typed fan-out helper as Search. It supplies only domain questions and validates evidence lineage.
+
+The entry point uses `stepharbor.RunTree` for binding, startup, waiting and cleanup; recursive policy remains in `research.go`.

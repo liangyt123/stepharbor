@@ -28,28 +28,12 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// Initialize the shared runtime and its configured storage.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
-	if err != nil {
-		return err
-	}
-	// Stop the application before releasing its storage.
-	defer app.Close()
 	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
 	fmt.Println("  Availability -> failure modes / recovery")
 	fmt.Println("  Operations   -> monitoring / capacity")
-	// Register the root and recursive child plans against the application's join backend.
-	handle, err := stepharbor.BindTree(app, plans)
-	if err != nil {
-		return err
-	}
-	// Start registered workers; the context controls their lifetime.
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
 	// Even a single recursive worker can finish the tree: durable waits
 	// release execution capacity instead of blocking the worker.
-	report, err := handle.Run(ctx, "root", question{Path: "q", Depth: 2})
+	report, err := stepharbor.RunTree(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1}, plans, "root", question{Path: "q", Depth: 2})
 	if err != nil {
 		return err
 	}

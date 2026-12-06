@@ -56,10 +56,6 @@ func runETL(ctx context.Context, storage stepharbor.Storage, phases []int, onPha
 	if err != nil {
 		return result, err
 	}
-	if err := op.Start(ctx); err != nil {
-		return result, err
-	}
-	defer op.Close()
 	p, err := workflow.Build(workflow.Spec[record, record]{Name: "etl", Version: "1", Start: "clean", Result: func(r record) record { return r },
 		Steps: map[string]workflow.Step[record]{"clean": workflow.OperationStep(nil, op, func(r record) record { return r }, func(_ record, out record) (workflow.Outcome[record], error) { return workflow.Complete(out), nil })}})
 	if err != nil {
@@ -70,6 +66,9 @@ func runETL(ctx context.Context, storage stepharbor.Storage, phases []int, onPha
 		return result, err
 	}
 	defer app.Close()
+	if err := app.Manage("clean-transform", op); err != nil {
+		return result, err
+	}
 	handle, err := stepharbor.Bind(app, p)
 	if err != nil {
 		return result, err

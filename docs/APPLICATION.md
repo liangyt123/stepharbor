@@ -7,7 +7,7 @@ The root package `stepharbor` provides application assembly, not a second execut
 ## Lifecycle
 
 1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` initializes storage. Its context bounds setup.
-2. Bind all plans with `BindTask`, `Bind`, `BindSearch` or `BindTree` before starting.
+2. Bind all plans with `BindTask`, `Bind`, `BindSearch`, `BindTree` or `FanOut` before starting.
 3. `Start(lifetimeCtx)` starts registered workers. This context governs the application lifetime, not just startup.
 4. Submit work and await persisted results using typed handles.
 5. `Close()` stops workers and active handle calls before closing owned storage. Call even if startup fails; do not call it from a worker handler or its error callback.
@@ -26,6 +26,7 @@ go run ./examples/quickstart/task
 | Bind | Existing Workflow plan state | Plan result |
 | BindSearch | Domain search state, strategy and child plan | Complete search.State, including status |
 | BindTree | Root and recursive child plans built against the application join backend | Root plan result |
+| FanOut | One-round split, child plan and collector | FanOutResult, including completion, timeout and issued count |
 
 Handle.Submit commits the initial checkpoint; Await reads persisted results; Run combines them. Submit and Await are separate operations. Duplicate IDs are rejected by the store; after an ambiguous submission, reconcile or await the existing ID rather than changing it. The stable physical ID from Handle.JobID is scoped to the workflow name, version and logical ID. Keep versions stable for compatible persisted checkpoints. New application IDs do not address legacy jobs enqueued with raw IDs.
 
@@ -59,14 +60,14 @@ See [deep research](../examples/deep-research/README.md).
 For a fixed sequence of state transformations, build an ordinary Plan without manually declaring graph edges:
 
 ```go
-plan, err := workflow.Linear("order", "1", func(s Order) Order { return s },
-    workflow.LinearStep[Order]{Name: "validate", Run: validate},
-    workflow.LinearStep[Order]{Name: "prepare", Run: prepare},
+plan, err := workflow.Flow("order", "1", func(s Order) Order { return s },
+    workflow.Transform("validate", validate),
+    workflow.Transform("prepare", prepare),
 )
 handle, err := stepharbor.Bind(app, plan)
 ```
 
-Both validate and prepare have signature `func(context.Context, Order) (Order, error)`. Error checks are omitted in this fragment; start the app after binding, then submit through the handle. Linear converts ordered steps into the existing Spec without inferring replay-safe inlining. Use Spec for branching, callbacks and transactional effects. Handlers must tolerate replay.
+Both validate and prepare have signature `func(context.Context, Order) (Order, error)`. Error checks are omitted in this fragment; start the app after binding, then submit through the handle. Flow converts stages into the existing Spec without inferring replay-safe inlining. Transform handles state changes, Do handles explicit outcomes and transactional effects, Await handles callbacks. Use Spec for arbitrary branching. Handlers must tolerate replay.
 
 Run the [complete example](../examples/quickstart/pipeline/main.go):
 
@@ -80,7 +81,7 @@ go run ./examples/quickstart/pipeline
 - SQL(gormqueue.Store, prefix): borrowed GORM connection, with a stable dedicated join prefix. Supports SQLite, PostgreSQL and MySQL.
 - Redis(redisqueue.Store): borrowed standalone Redis client with a stable prefix. Configure persistence and noeviction.
 
-SQL initializes ordinary queue and join tables together. Borrowed connections remain open after App.Close. Config.Performance uses the existing Worker Auto, Latency and Throughput profiles; Auto is the default. For outbox notifications and advanced worker overrides, use Engine and the adapter APIs.
+SQL initializes ordinary queue and join tables together. Borrowed connections remain open after App.Close. Config.Performance uses the existing Worker Auto, Latency and Throughput profiles; Auto is the default. Use ConfigureWorker for per-plan execution policy; native transactions and adapter-specific integrations can still use Engine and the adapter APIs.
 
 Workers defaults to four per normal or child plan, plus one coordinator per search or tree. It is not a global worker limit; Resources configures shared resource permits. BindSearch constructs and registers its own join-aware child worker; avoid sharing that child registration with unrelated plans in this version. Search limits and termination checks still belong to the domain strategy.
 
@@ -93,14 +94,45 @@ Workers defaults to four per normal or child plan, plus one coordinator per sear
 - [Automated testing](../examples/automated-testing/README.md): application-bound matrix pipeline.
 - [Market intelligence](../examples/market-intelligence/README.md): application-bound iterative search.
 
-- [Multi-agent collaboration](../examples/multi-agent/README.md): shared review strategy bound through BindSearch.
+- [Multi-agent collaboration](../examples/multi-agent/README.md): shared review strategy executed through RunSearch.
 - [Auto optimizer](../examples/auto-optimizer/README.md): application-level search with explicit worker profiles inside measurement trials.
 - [Scientific discovery](../examples/scientific-discovery/README.md): borrowed SQL connection with domain budgets and a separate execution ledger.
 
-- [Deep research](../examples/deep-research/README.md): recursive plans registered with BindTree.
+- [Deep research](../examples/deep-research/README.md): recursive plans executed through RunTree.
 - [Model training](../examples/model-training/README.md): batch submission, Signal and explicit resource admission.
 - [Streaming ETL](../examples/streaming-etl/README.md): bounded atomic submission windows and batched Operations.
 
 Independent measurement trials, native transactions and advanced control can still use lower-level APIs.
 
 Use the root application API for ordinary business code; lower-level interfaces are for custom adapters, native transactions and controlled performance experiments.
+
+## Scoped tasks and one-round fan-out
+
+Standalone programs can execute one durable function with `RunTask(ctx, cfg, name, version, id, input, fn)`, closing the application on exit. Long-running services should explicitly Open, Bind, Start and Close; do not open one app per request. WithApp owns scoped cleanup and preserves close errors; its body still binds before starting.
+
+`FanOut(app, name, version, maxItems, timeout, split, child, collect)` expresses a bounded parallel round. Split produces child inputs; collect receives successful results in original order. Empty or oversized splits and failed or cancelled children prevent collection. It reuses Search's durable spawn/join mechanism and completes directly on success without another round checkpoint. FanOutResult.TimedOut reports timeout and does not imply external effects stopped. See [group chat](../examples/group-chat/README.md).
+
+### Scoped execution entry points
+
+| Function | Scope |
+|---|---|
+| RunTask(ctx, cfg, name, version, id, input, fn) | One durable function |
+| RunFlow(ctx, cfg, plan, id, input) | One validated Plan |
+| RunSearch(ctx, cfg, name, version, limits, strategy, child, id, input) | Bounded iterative search |
+| RunTree(ctx, cfg, build, id, input) | Recursive task tree |
+
+All four entry points share scoped lifecycle ownership and combine close errors with execution errors. Durable identities derive from plan name, version and logical ID; duplicate IDs are not automatically rerun. Reuse handles in long-running services.
+
+## Extension contracts
+
+Global Config.Middleware wraps per-plan middleware configured through ConfigureWorker. WorkerInfo identifies the plan and role. Middleware must preserve job identity and durable boundaries; it must not replay external side effects independently. Observations describe attempts rather than committed transactions. Limit rejects excess work with a transient error that can exhaust the retry budget.
+
+App.Use and App.Manage register lifecycle components before Start. Components must honor cancellation; opened components close in reverse order on startup failure. Do not synchronously close the owning App from a component callback.
+
+CustomStorage accepts an initialized StorageAdapter. Base, Child, Join and Tree must share one transaction domain and preserve fencing, atomic spawning, event and receipt consistency. Optional Close transfers resource ownership to App. Interface conformance alone is not durability certification; third-party implementations require their own failure-recovery and transactional tests.
+
+recovery.Permanent(err) preserves the cause and prevents automatic retry. CPU, network, database and live-job permits remain under the shared scheduler.
+
+Ordinary PRs run fast CI; add the full-ci label or dispatch CI for complete validation. Dispatch Performance separately. Before release, verify full tests, race checks, performance results and documentation against the same revision.
+
+See the [extension guide](EXTENSIONS.md) for code fragments and validation contracts.

@@ -8,7 +8,7 @@
 
 使用同一运行时执行静态流程、异步回调、动态任务派生、多轮搜索与并行汇聚。业务只提供类型化状态和领域策略；框架负责调度、持久化、租约、恢复与资源准入。
 
-[架构](ARCHITECTURE.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [示例](examples/README.zh-CN.md) · [场景验证](examples/SCENARIOS.zh-CN.md) · [性能](examples/PERFORMANCE.zh-CN.md)
+[架构](ARCHITECTURE.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [扩展开发](docs/EXTENSIONS.zh-CN.md) · [示例](examples/README.zh-CN.md) · [场景验证](examples/SCENARIOS.zh-CN.md) · [性能](examples/PERFORMANCE.zh-CN.md)
 
 ## 核心能力
 
@@ -54,23 +54,31 @@ go run ./examples/quickstart
 go run ./examples/quickstart/task
 ```
 
-业务代码只需绑定任务并提交输入。以下片段省略错误检查；[完整可运行程序](examples/quickstart/task/main.go)包含所有检查。
+业务代码只需声明函数并执行持久任务。以下片段省略错误检查；[完整可运行程序](examples/quickstart/task/main.go)包含所有检查。
 
 ```go
-app, err := stepharbor.Open(ctx, stepharbor.Config{
+result, err := stepharbor.RunTask(ctx, stepharbor.Config{
     Storage: stepharbor.SQLite("app.db"),
-    Workers: 4,
-})
-defer app.Close()
-task, err := stepharbor.BindTask(app, "double", "1",
+}, "double", "1", "job-001", 21,
     func(ctx context.Context, n int) (int, error) {
         return n * 2, nil
-    })
-err = app.Start(ctx)
-result, err := task.Run(ctx, "job-001", 21) // 42
+    }) // 42
 ```
 
 参见[应用 API 指南](docs/APPLICATION.zh-CN.md)。Application 复用 Engine、Workflow 与 Search；普通业务优先使用应用 API，底层接口用于自定义集成。
+
+## 选择业务 API
+
+| 需求 | 入口 | 示例 |
+|---|---|---|
+| 单次持久任务 | RunTask | [任务入门](examples/quickstart/task/main.go) |
+| 顺序工作流 | Flow + RunFlow | [流程入门](examples/quickstart/pipeline/main.go) |
+| 多轮搜索与决策 | RunSearch | [自动化测试](examples/automated-testing/README.zh-CN.md) |
+| 递归派生与汇聚 | RunTree | [深度研究](examples/deep-research/README.zh-CN.md) |
+| 单轮并行分发 | FanOut | [群聊](examples/group-chat/README.zh-CN.md) |
+| 长期服务、多计划及异步回调 | Open / Bind / Start / Close | [支付](examples/payment/README.zh-CN.md) |
+
+简单阶段使用 Transform，显式结果及事务效果使用 Do，回调使用 Await，任意分支使用 Spec。所有持久执行入口复用同一个 Plan、Worker 与存储契约；推荐和匹配也可以不使用持久化运行时。
 
 ## 示例
 

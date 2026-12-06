@@ -27,11 +27,19 @@ func bindJoined[Q, S, R, C, V any](a *App, parent *workflow.Plan[S, R], child *w
 	if parent == nil || child == nil || parent.Name() == child.Name() {
 		return nil, errors.New("stepharbor: distinct root and child plans are required")
 	}
-	pw, err := parent.NewWorker(a.backend.base, a.backend.base, a.workerConfig(1))
+	pc, err := a.workerConfig(WorkerInfo{Name: parent.Name(), Version: parent.Version(), Role: CoordinatorWorker}, 1)
 	if err != nil {
 		return nil, err
 	}
-	cw, err := child.NewWorker(a.backend.child, a.backend.base, a.workerConfig(a.cfg.Workers))
+	cc, err := a.workerConfig(WorkerInfo{Name: child.Name(), Version: child.Version(), Role: ChildWorker}, a.cfg.Workers)
+	if err != nil {
+		return nil, err
+	}
+	pw, err := parent.NewWorker(a.backend.base, a.backend.base, pc)
+	if err != nil {
+		return nil, err
+	}
+	cw, err := child.NewWorker(a.backend.child, a.backend.base, cc)
 	if err != nil {
 		return nil, err
 	}

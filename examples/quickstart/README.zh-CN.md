@@ -46,4 +46,4 @@ go run ./examples/quickstart
 
 ## 顺序工作流入门
 
-运行 `go run ./examples/quickstart/pipeline`，使用 `workflow.Linear` 声明两个持久步骤，并通过 Application 句柄执行，输出 `Hello, StepHarbor!`。
+运行 `go run ./examples/quickstart/pipeline`，使用 `workflow.Flow` + `workflow.Transform` 声明两个持久步骤，并通过 `stepharbor.RunFlow` 执行，输出 `Hello, StepHarbor!`。

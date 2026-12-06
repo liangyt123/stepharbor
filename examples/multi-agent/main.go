@@ -29,13 +29,6 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// Initialize the shared runtime and its configured storage.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2})
-	if err != nil {
-		return err
-	}
-	// Stop the application before releasing its storage.
-	defer app.Close()
 	// Provide the initial proposal as durable search state.
 	initial := discussion{Draft: "release plan"}
 	fmt.Println("Proposal:", initial.Draft)
@@ -45,17 +38,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Bind the bounded review process; the runtime schedules child evaluations.
-	handle, err := stepharbor.BindSearch(app, "collaboration", "1", reviewLimits(), strategy, child)
-	if err != nil {
-		return err
-	}
-	// Start registered workers; the context controls their lifetime.
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
-	// Wait for the joined reviews and revised proposal.
-	report, err := handle.Run(ctx, "review", initial)
+	// Execute the complete bounded search using a scoped runtime.
+	report, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2}, "collaboration", "1", reviewLimits(), strategy, child, "review", initial)
 	if err != nil {
 		return err
 	}

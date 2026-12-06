@@ -8,6 +8,7 @@ import (
 
 	"stepharbor"
 	gormqueue "stepharbor/src/queue/gorm"
+	"stepharbor/src/worker"
 )
 
 func TestPaymentEndToEnd(t *testing.T) {
@@ -101,7 +102,12 @@ func TestPaymentRestartAndDuplicateReconciliation(t *testing.T) {
 	}
 	p := &provider{db: remote}
 	order := payment{ID: "restart", Amount: 100, Currency: "USD"}
-	cfg := stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "restart"), Workers: 1}
+	cfg := stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "restart"), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
+		// Keep crash-recovery leases within the test lifetime.
+		cfg.Lease = 2 * time.Second
+		cfg.Timeout = time.Second
+		return nil
+	}}
 	plan, err := paymentPlan(p, 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +131,9 @@ func TestPaymentRestartAndDuplicateReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.Close()
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.decide(ctx, order.ID, "paid"); err != nil {
 		t.Fatal(err)
 	}

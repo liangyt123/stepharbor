@@ -14,7 +14,6 @@ import (
 
 	"stepharbor"
 	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/search"
 )
 
 func run(ctx context.Context, path string, count int) error {
@@ -40,11 +39,7 @@ func run(ctx context.Context, path string, count int) error {
 		return err
 	}
 	defer app.Close()
-	strategy, child, err := setup(store)
-	if err != nil {
-		return err
-	}
-	handle, err := stepharbor.BindSearch(app, "group-chat", "1", limits(), strategy, child)
+	handle, err := bindChat(app, store)
 	if err != nil {
 		return err
 	}
@@ -67,7 +62,7 @@ func run(ctx context.Context, path string, count int) error {
 		if err != nil {
 			return err
 		}
-		if report.Status != search.Converged || !report.Data.Done || report.Data.Online != count/2 {
+		if !report.Completed || !report.Data.Done || report.Data.Online != count/2 {
 			return fmt.Errorf("incomplete fan-out: %+v", report.Data)
 		}
 		fmt.Printf("Message %d: %d shards; %d online intents\n", seq, report.Data.Shards, report.Data.Online)

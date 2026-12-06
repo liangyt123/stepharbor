@@ -20,7 +20,9 @@ type Storage struct {
 	open func(context.Context) (backend, error)
 }
 
-type store interface {
+// DurableStore is the base persistence contract required by typed handles.
+// Implementations must preserve fenced updates and atomic transactions.
+type DurableStore interface {
 	queue.Store
 	queue.Events
 	queue.ResultReader
@@ -30,11 +32,45 @@ type store interface {
 }
 
 type backend struct {
-	base  store
+	base  DurableStore
 	child queue.Store
 	join  orchestration.JoinReader
 	tree  orchestration.TreeLifecycle
 	close func() error
+}
+
+// StorageAdapter supplies one initialized transaction domain. Base and Child
+// must share atomic spawn, event and receipt semantics with Join and Tree.
+// Close is optional; when supplied, ownership transfers to the application.
+type StorageAdapter struct {
+	Base  DurableStore
+	Child queue.Store
+	Join  orchestration.JoinReader
+	Tree  orchestration.TreeLifecycle
+	Close func() error
+}
+
+// CustomStorage opens a third-party adapter through the same runtime used by
+// built-in backends. The opener must clean up on error. Interface presence
+// alone does not prove durability: adapters must pass backend contract tests.
+func CustomStorage(open func(context.Context) (StorageAdapter, error)) Storage {
+	return Storage{open: func(ctx context.Context) (backend, error) {
+		if open == nil {
+			return backend{}, errors.New("stepharbor: storage opener is required")
+		}
+		adapter, err := open(ctx)
+		if err != nil {
+			return backend{}, err
+		}
+		if adapter.Base == nil || adapter.Child == nil || adapter.Join == nil || adapter.Tree == nil {
+			err := errors.New("stepharbor: storage requires base, child, join and tree capabilities")
+			if adapter.Close != nil {
+				err = errors.Join(err, adapter.Close())
+			}
+			return backend{}, err
+		}
+		return backend{base: adapter.Base, child: adapter.Child, join: adapter.Join, tree: adapter.Tree, close: adapter.Close}, nil
+	}}
 }
 
 // SQLite opens and owns a local file database. Use a dedicated database file.

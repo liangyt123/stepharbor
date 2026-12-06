@@ -65,3 +65,7 @@ idempotent provider and distributed resource/usage reconciliation.
 Run `go test -v ./examples/model-training`.
 
 The simulator now implements `executor.Executor`, the same boundary as automated testing and scientific discovery. It records a stable execution ID and immutable specification, publishes a report artifact, and emits duplicate wake-up callbacks. The workflow reads the trusted status via Inspect; the callback cannot supply a verdict. The simulator does not provide actual remote cancellation or a persistent provider ledger.
+
+## Application contract
+
+Bind, SubmitBatch, Signal and Await connect the training plan. Configurations in one batch share a deadline. Simulator work has a cancellable scope and is joined on return.

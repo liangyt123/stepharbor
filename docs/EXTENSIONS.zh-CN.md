@@ -1,0 +1,83 @@
+# 扩展开发指南
+
+[English](EXTENSIONS.md) · [应用 API](APPLICATION.zh-CN.md) · [总体架构](../ARCHITECTURE.zh-CN.md)
+
+普通业务使用 Task、Flow、Search、Tree 或 FanOut；需要改变执行策略时通过应用扩展接入，不另建执行引擎。以下 Go 片段省略导入及部分业务实现；完整契约测试位于根目录 extension_contract_test.go 与 src/middleware。
+
+## 1. 中间件
+
+全局 Config.Middleware 包裹各计划的局部中间件，按照声明顺序进入、逆序退出。每次 handler 调用可能重试；观察到成功不等于持久化提交成功。
+
+```go
+limit, err := middleware.Limit(32)
+if err != nil { return err }
+cfg := stepharbor.Config{
+    Storage: stepharbor.SQLite("app.db"),
+    Middleware: []worker.Middleware{
+        middleware.Observe(func(o middleware.Observation) {
+            log.Printf("%s attempt=%d duration=%s err=%v",
+                o.Kind, o.Attempt, o.Duration, o.Err)
+        }),
+        limit,
+    },
+}
+```
+
+Limit 使用同一实例共享并发限制，超限返回 ErrBusy 并进入重试策略，不阻塞等待许可。重试耗尽可能失败；它不是 HTTP 入口限流，也不是持久化并发预算。Observe 回调必须并发安全、快速返回。Authorize 在每次执行尝试时检查权限，拒绝为永久错误；不能代替业务入口鉴权。自定义中间件应调用 next，保留原始任务身份、错误与 Transition，不独立重放外部副作用。
+
+## 2. 每个计划的执行策略
+
+```go
+cfg.ConfigureWorker = func(info stepharbor.WorkerInfo, w *worker.Config) error {
+    if info.Role == stepharbor.ChildWorker {
+        w.Concurrency = 8
+        w.Timeout = 20 * time.Second
+        w.Lease = 30 * time.Second
+    }
+    w.Recovery = recovery.Policy{
+        MaxAttempts: 3,
+        BaseDelay: time.Second,
+        MaxDelay: 10 * time.Second,
+    }
+    return nil
+}
+```
+
+角色包括 StandaloneWorker、CoordinatorWorker、ChildWorker。不要替换 Store、Handler、LocalHandler、Kind、Version 或共享 Resources。并发数是每计划的执行限制，不是全应用的资源上限。应用共享 CPU、网络、数据库与 Live Permit；执行等待时是否释放 CPU 取决于调度器资源作用域。外部调用必须遵守上下文。recovery.Permanent(err) 保留原始错误且禁止自动重试。业务必须独立保证外部操作幂等。
+
+## 3. 组件生命周期
+
+对于实现 Start(context.Context) error 与 Close() 的组件，使用 App.Manage：
+
+```go
+if err := app.Manage("transform", op); err != nil {
+    return err
+}
+// 此处绑定所有计划，然后调用 app.Start(ctx)。
+```
+
+一般组件可用 App.Use 注册 lifecycle.Component；返回 Runner、清理函数与错误。启动按注册顺序，组件并发执行，错误触发取消，退出后逆序清理。启动失败时先取消上下文再清理已打开组件。不要在组件内同步调用 App.Close。已构造但尚未注册或启动的资源由构造者负责清理。
+
+## 4. 自定义存储
+
+CustomStorage 接收 func(context.Context) (stepharbor.StorageAdapter, error)。Adapter 提供 Base（DurableStore）、Child（queue.Store）、Join（orchestration.JoinReader）、Tree（orchestration.TreeLifecycle）及可选 Close。
+
+| 接口 | 必须满足的语义 |
+|---|---|
+| Base | 事务、租约围栏、回调、结果、状态、恢复、取消 |
+| Child | 子任务终态与汇聚收据原子提交 |
+| Join | 一致的成员关系、结果及提前决策 |
+| Tree | 级联取消意图、围栏及中断恢复 |
+| Close | 仅释放应用拥有的资源 |
+
+四个接口须属于同一一致性和事务域。初始化失败的 opener 自己清理资源；成功返回后由 App 管理 Close。仅实现接口不能证明一致性，第三方适配器应通过独立的并发、失败注入与恢复验证。可参考 extension_contract_test.go 的 SQLite 自定义适配器测试和 [持久化设计](PERSISTENCE.zh-CN.md)。
+
+## 5. 验证扩展
+
+```sh
+go test -count=1 .
+go test -race ./src/middleware ./src/lifecycle ./src/scheduler ./src/recovery
+go test -race ./...
+```
+
+检查成功与错误传播、永久失败、重复回调、资源释放、启动回滚、租约失效及存储原子性。完整后端验证见 [场景验证](../examples/SCENARIOS.zh-CN.md)。测试通过不代表真实外部服务恰好一次执行。

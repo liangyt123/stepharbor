@@ -7,7 +7,7 @@
 ## 生命周期
 
 1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` 初始化存储，此上下文限定初始化过程。
-2. 启动前使用 BindTask、Bind、BindSearch 或 BindTree 注册全部计划。
+2. 启动前使用 BindTask、Bind、BindSearch、BindTree 或 FanOut 注册全部计划。
 3. Start(lifetimeCtx) 启动 Worker；上下文控制整个应用运行周期。
 4. 使用类型化句柄提交任务并等待持久结果。
 5. Close() 停止 Worker，等待进行中的句柄调用，再关闭自有存储；启动失败也应调用。不要在 Worker 处理函数或错误回调中调用 Close。
@@ -26,6 +26,7 @@ go run ./examples/quickstart/task
 | Bind | 已有 Workflow 的状态 | Plan 结果 |
 | BindSearch | 领域搜索状态、策略与子计划 | 完整 search.State（含终止状态） |
 | BindTree | 使用应用汇聚后端构建根计划与递归子计划 | 根计划结果 |
+| FanOut | 单轮分片策略、子计划与汇聚函数 | FanOutResult（含完成、超时及数量） |
 
 Submit 持久提交初始检查点，Await 读取持久结果，Run 依次执行二者。二者并非同一事务。重复 ID 由存储拒绝；提交结果不确定时，应对账或等待原 ID，而不是随意换 ID。Handle.JobID 返回由流程名、版本及逻辑 ID 确定的稳定物理 ID。兼容检查点应保持版本稳定。此入口生成的 ID 不会自动定位旧接口直接提交的原始 ID。
 
@@ -59,14 +60,14 @@ err := handle.SubmitBatch(ctx, []stepharbor.Submission[Order]{
 对于固定顺序的状态转换，可以直接构建普通 Plan，无需手动声明步骤图：
 
 ```go
-plan, err := workflow.Linear("order", "1", func(s Order) Order { return s },
-    workflow.LinearStep[Order]{Name: "validate", Run: validate},
-    workflow.LinearStep[Order]{Name: "prepare", Run: prepare},
+plan, err := workflow.Flow("order", "1", func(s Order) Order { return s },
+    workflow.Transform("validate", validate),
+    workflow.Transform("prepare", prepare),
 )
 handle, err := stepharbor.Bind(app, plan)
 ```
 
-其中 validate 和 prepare 的签名均为 `func(context.Context, Order) (Order, error)`。片段省略错误检查；绑定后调用 Start，再通过句柄提交任务。Linear 仅将顺序步骤转换为原有 Spec，不自动推断可安全重放的内联步骤。分支、回调和事务效果仍使用 Spec。步骤可能在故障后重放，业务处理必须满足相应幂等要求。
+其中 validate 和 prepare 的签名均为 `func(context.Context, Order) (Order, error)`。片段省略错误检查；绑定后调用 Start，再通过句柄提交任务。Flow 将阶段转换为原有 Spec，不自动推断安全重放的内联步骤。Transform 处理状态转换，Do 处理显式结果及事务效果，Await 处理回调。任意分支仍使用 Spec。步骤可能在故障后重放，业务处理必须满足相应幂等要求。
 
 运行[完整示例](../examples/quickstart/pipeline/main.go)：
 
@@ -80,7 +81,7 @@ go run ./examples/quickstart/pipeline
 - SQL(gormqueue.Store, prefix)：借用 GORM 连接，使用稳定、独立的汇聚表前缀；支持 SQLite、PostgreSQL、MySQL。
 - Redis(redisqueue.Store)：借用单实例 Redis 客户端及稳定前缀，需配置持久化和 noeviction。
 
-SQL 统一初始化队列表与汇聚表。Close 不关闭借入连接。Config.Performance 直接使用 Worker 的 Auto、Latency、Throughput 偏好，默认 Auto。Outbox 与更底层的高级调优仍使用 Engine 和适配器。
+SQL 统一初始化队列表与汇聚表。Close 不关闭借入连接。Config.Performance 直接使用 Worker 的 Auto、Latency、Throughput 偏好，默认 Auto。使用 ConfigureWorker 按计划调整执行策略；原生事务与适配器专属集成仍可使用 Engine 和底层接口。
 
 Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 或 Tree 增加一个父协调 Worker，并非全局并发限制；Resources 控制共享资源许可。BindSearch 自动注册 Join-aware 子 Worker，当前版本不要将同一子计划重复注册到其他流程。Search 限制与终止状态仍由业务策略处理。
 
@@ -93,14 +94,45 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 - [自动化测试](../examples/automated-testing/README.zh-CN.md)：通过应用接口绑定测试矩阵。
 - [新闻分析](../examples/market-intelligence/README.zh-CN.md)：通过应用接口绑定迭代搜索。
 
-- [多智能体](../examples/multi-agent/README.zh-CN.md)：共享审核策略，通过 BindSearch 注册和执行。
+- [多智能体](../examples/multi-agent/README.zh-CN.md)：共享审核策略，通过 RunSearch 执行。
 - [自动优化](../examples/auto-optimizer/README.zh-CN.md)：外层采用应用 API，内层实测保留独立 Worker 性能配置。
 - [科学发现](../examples/scientific-discovery/README.zh-CN.md)：借用 SQL 连接，保留业务预算与独立执行账本。
 
-- [深度研究](../examples/deep-research/README.zh-CN.md)：BindTree 自动注册递归计划。
+- [深度研究](../examples/deep-research/README.zh-CN.md)：RunTree 自动管理递归计划的生命周期。
 - [模型训练](../examples/model-training/README.zh-CN.md)：批量提交、Signal 与显式资源准入。
 - [流式处理](../examples/streaming-etl/README.zh-CN.md)：有界窗口原子提交与 Operation 批处理。
 
 独立性能测量、原生事务和高级控制仍可直接使用底层接口。
 
 普通业务优先使用根包应用 API；底层接口用于自定义适配器、原生事务和受控性能实验。
+
+## 单次执行与单轮分发
+
+独立程序可通过 `RunTask(ctx, cfg, name, version, id, input, fn)` 执行单个持久化任务，自动关闭应用。长期运行的服务继续显式 Open、Bind、Start、Close；不要为每个请求重新创建应用。WithApp 管理作用域内的关闭并保留关闭错误，回调内仍需先绑定再启动。
+
+`FanOut(app, name, version, maxItems, timeout, split, child, collect)` 表达一次有界并行分发。split 产生子任务输入，collect 按原顺序接收成功结果；空分片、超限、失败或取消的子任务阻止汇聚。复用原有 Search 的持久化派生与汇聚实现，成功时直接完成，不额外推进轮次检查点。FanOutResult.TimedOut 表示超时，并不意味着外部副作用已停止。见 [群聊](../examples/group-chat/README.zh-CN.md)。
+
+### 单次执行入口
+
+| 函数 | 执行范围 |
+|---|---|
+| RunTask(ctx, cfg, name, version, id, input, fn) | 一个持久函数 |
+| RunFlow(ctx, cfg, plan, id, input) | 一个已验证的 Plan |
+| RunSearch(ctx, cfg, name, version, limits, strategy, child, id, input) | 有界迭代搜索 |
+| RunTree(ctx, cfg, build, id, input) | 递归任务树 |
+
+四个入口共享作用域生命周期，关闭错误会与执行错误合并。持久化任务身份由计划名称、版本和逻辑 ID 决定；重复 ID 不会自动重跑。长期服务复用 Handle，不要每个请求创建应用。
+
+## 扩展契约
+
+全局 `Config.Middleware` 在工作流专属中间件外层执行；`ConfigureWorker` 按 WorkerInfo 的角色和身份调整执行策略。中间件必须保持任务身份与持久化边界，不能自行重放已执行的外部副作用。观察器记录的是执行尝试，不是已提交事务。Limit 超限返回临时错误，可能耗尽重试预算。
+
+`App.Use` 与 `App.Manage` 在启动前注册生命周期组件。组件应响应上下文取消；启动失败时，已打开的组件逆序释放。不得在组件回调中同步关闭自身所在 App。
+
+`CustomStorage` 接收已初始化的 StorageAdapter。Base、Child、Join、Tree 必须共享同一事务域，保证租约围栏、原子派生、事件及收据一致性。可选 Close 表示资源所有权转交给 App。接口满足不等于一致性认证；第三方实现需另行验证故障恢复和事务语义。
+
+`recovery.Permanent(err)` 保留原始错误并禁止自动重试。CPU、网络、数据库及 Live Permit 仍由统一调度器管理。
+
+日常 PR 执行快速 CI；添加 full-ci 标签或手动运行 CI 进行完整验收；Performance 单独手动执行。发布前检查对应提交的完整测试、Race、性能结果与文档一致性。
+
+完整扩展代码与测试契约见 [扩展开发指南](EXTENSIONS.zh-CN.md)。

@@ -70,3 +70,25 @@ func TestGroupJoinsComponentsBeforeClosing(t *testing.T) {
 		t.Fatalf("close order = %v", order)
 	}
 }
+
+func TestStartupRollbackCancelsBeforeClosing(t *testing.T) {
+	var group Group
+	failure := errors.New("startup failed")
+	if err := group.Add("first", func(ctx context.Context) (Runner, func(), error) {
+		return func(context.Context) error { return nil }, func() {
+			if ctx.Err() == nil {
+				t.Error("cleanup started before cancellation")
+			}
+		}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Add("second", func(context.Context) (Runner, func(), error) {
+		return nil, nil, failure
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Run(context.Background()); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+}

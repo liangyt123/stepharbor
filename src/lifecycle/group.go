@@ -81,6 +81,7 @@ func (g *Group) Run(ctx context.Context) error {
 	for _, item := range items {
 		run, close, err := item.open(runCtx)
 		if err != nil {
+			cancel()
 			if close != nil {
 				close()
 			}
@@ -91,6 +92,7 @@ func (g *Group) Run(ctx context.Context) error {
 			closers = append(closers, close)
 		}
 		if run == nil {
+			cancel()
 			closeAll()
 			return fmt.Errorf("lifecycle: component %s returned no runner", item.name)
 		}

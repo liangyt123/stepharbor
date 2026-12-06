@@ -6,8 +6,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: performance-${{ github.ref }}
-  cancel-in-progress: false
+  group: performance-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   profile:

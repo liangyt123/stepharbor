@@ -89,3 +89,7 @@ Run the integration tests to exercise concurrent reservations, cancellation, tim
 ```sh
 go test -race ./examples/voice-room
 ```
+
+## Runtime and shutdown contract
+
+Lifecycle Group supervises the worker and HTTP service. Service failure cancels siblings, and the database closes after all components have exited.

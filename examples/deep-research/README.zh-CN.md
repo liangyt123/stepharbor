@@ -43,7 +43,7 @@ flowchart TD
 go test -v ./examples/deep-research
 ```
 
-固定深度 2，每层二分，四个有序叶子。首次 Spawn 后重建 Plan。只有一个递归子 Worker，父任务等待必须释放执行容量。四种后端验证；没有真实检索、模型或递归取消。
+固定深度 2，每层二分，四个有序叶子。首次 Spawn 后重建 Plan。只有一个递归子 Worker，父任务等待必须释放执行容量。四种后端验证；没有真实检索或模型；本例未演示递归取消。
 
 ## 预期结果
 
@@ -51,6 +51,8 @@ go test -v ./examples/deep-research
 
 ## 能力边界
 
-固定深度和模拟证据；未实现递归取消及层级预算传递。
+固定深度和模拟证据；本例未演示递归取消及层级预算传递。
 
 递归工作流复用 Search 所使用的 `orchestration.SpawnWait` 类型化派生辅助接口，仅提供子问题与证据谱系校验策略。
+
+入口使用 `stepharbor.RunTree` 统一管理绑定、启动、等待和关闭；递归策略仍定义在 `research.go`。
