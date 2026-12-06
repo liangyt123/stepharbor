@@ -68,7 +68,7 @@ type Options[K comparable, V any] struct {
 	RefreshBatchWait time.Duration
 	RefreshRate      float64
 	// RefreshRateSet distinguishes an explicit zero from the default rate of one.
-	RefreshRateSet   bool
+	RefreshRateSet bool
 	// RefreshGroup keeps keys from different logical loaders in separate batches.
 	// Empty groups are treated as one shared batch.
 	RefreshGroup func(K) string

@@ -8,7 +8,7 @@ import (
 
 func TestExplicitZeroRefreshRate(t *testing.T) {
 	c := NewSWR(Options[string, int]{
-		Policy: Policy{SoftTTL: time.Minute, HardTTL: time.Hour},
+		Policy:        Policy{SoftTTL: time.Minute, HardTTL: time.Hour},
 		RefreshBuffer: 1, RefreshTimeout: time.Second,
 		RefreshRateSet: true,
 		Lookup: func(string) (Entry[int], bool) {
