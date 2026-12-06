@@ -4,6 +4,16 @@
 
 [示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
 
+## 直接运行
+
+从仓库根目录执行（Go 1.24+，需要 CGO 与 C 编译器）：
+
+```sh
+go run ./examples/auto-optimizer
+```
+
+在相同的 48 任务 SQLite 负载下实测五组配置，输出吞吐量与本次最优配置，不代表生产 SLA。 从 `main.go` 开始阅读；原有场景测试复用相同的业务实现。
+
 ## 概述
 
 两轮搜索依次实测五组 SQLite 工作流配置，对比 Auto、Latency、Throughput 并探索并发数。

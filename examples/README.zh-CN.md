@@ -14,15 +14,15 @@
 | [持久化审批](durable-review/README.zh-CN.md) | 回调与重启 | `go run ./examples/durable-review serve` |
 | [帖子匹配](postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [语音房](voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |
-| [科学发现](scientific-discovery/README.zh-CN.md) | 迭代实验 | `go test -v ./examples/scientific-discovery` |
-| [新闻舆论](market-intelligence/README.zh-CN.md) | 时点证据 | `go test -v ./examples/market-intelligence` |
-| [自动优化](auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go test -v ./examples/auto-optimizer` |
-| [深度研究](deep-research/README.zh-CN.md) | 递归派生汇聚 | `go test -v ./examples/deep-research` |
-| [流式处理](streaming-etl/README.zh-CN.md) | 批处理与背压 | `go test -v ./examples/streaming-etl` |
-| [多智能体](multi-agent/README.zh-CN.md) | 审核与修订 | `go test -v ./examples/multi-agent` |
-| [模型训练](model-training/README.zh-CN.md) | 异步资源准入 | `go test -v ./examples/model-training` |
-| [自动化测试](automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go test -v ./examples/automated-testing` |
+| [科学发现](scientific-discovery/README.zh-CN.md) | 迭代实验 | `go run ./examples/scientific-discovery` |
+| [新闻舆论](market-intelligence/README.zh-CN.md) | 时点证据 | `go run ./examples/market-intelligence` |
+| [自动优化](auto-optimizer/README.zh-CN.md) | 实测配置搜索 | `go run ./examples/auto-optimizer` |
+| [深度研究](deep-research/README.zh-CN.md) | 递归派生汇聚 | `go run ./examples/deep-research` |
+| [流式处理](streaming-etl/README.zh-CN.md) | 批处理与背压 | `go run ./examples/streaming-etl` |
+| [多智能体](multi-agent/README.zh-CN.md) | 审核与修订 | `go run ./examples/multi-agent` |
+| [模型训练](model-training/README.zh-CN.md) | 异步资源准入 | `go run ./examples/model-training` |
+| [自动化测试](automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
 
-`internal/exampletest` 是示例专用测试辅助包，复用根目录 `internal/scenariotest`，不是业务示例或公开 API。仅使用专用测试数据库。
+`internal/exampletest` 是示例专用测试辅助包，复用根目录 `internal/scenariotest`，不是业务示例或公开 API。仅使用专用测试数据库。`internal/demoruntime` 提供可运行示例共用的本地 SQLite 与 Worker 装配，不是另一套执行引擎或公开 API。
 
 [架构](../ARCHITECTURE.zh-CN.md) · [场景验证](SCENARIOS.zh-CN.md) · [性能](PERFORMANCE.zh-CN.md)

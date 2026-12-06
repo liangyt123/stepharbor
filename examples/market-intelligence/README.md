@@ -4,6 +4,16 @@
 
 [Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
 
+## Run the demo
+
+From the repository root (Go 1.24+, CGO and a C compiler):
+
+```sh
+go run ./examples/market-intelligence
+```
+
+Synthetic news and fictional company exposures are evaluated in three rounds; prints the direction, pricing context and evidence IDs. Start with `main.go`; the scenario tests exercise the same domain implementation.
+
 ## Overview
 
 Map point-in-time news to company exposures, evaluate direct transmission, opposing evidence and pricing context in three rounds.

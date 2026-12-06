@@ -16,7 +16,7 @@ concurrency:
 jobs:
   fast:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     env:
       CGO_ENABLED: 1
     steps:
@@ -25,6 +25,49 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Go formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+      - name: Runnable automated testing demo
+        run: |
+          go run ./examples/automated-testing > demo.txt
+          cat demo.txt
+          grep -F 'Release: APPROVED' demo.txt
+          grep -F 'attempts: 15' demo.txt
+          if go run ./examples/automated-testing -regression > blocked.txt; then
+            echo "Regression incorrectly allowed release"
+            exit 1
+          fi
+          grep -F 'Release: BLOCKED' blocked.txt
+          grep -E '^integration +SKIPPED' blocked.txt
+      - name: Other runnable business demos
+        timeout-minutes: 4
+        run: |
+          go run ./examples/deep-research > deep-research.txt
+          cat deep-research.txt
+          grep -F 'Research complete: 4 leaves' deep-research.txt
+          go run ./examples/multi-agent > multi-agent.txt
+          cat multi-agent.txt
+          grep -F 'Consensus: true' multi-agent.txt
+          go run ./examples/market-intelligence > market-intelligence.txt
+          cat market-intelligence.txt
+          grep -F 'Rounds: 3; evaluations: 9' market-intelligence.txt
+          go run ./examples/scientific-discovery > scientific-discovery.txt
+          cat scientific-discovery.txt
+          grep -F 'Verified: true' scientific-discovery.txt
+          go run ./examples/auto-optimizer > auto-optimizer.txt
+          cat auto-optimizer.txt
+          grep -F 'Trials: 5' auto-optimizer.txt
+          go run ./examples/streaming-etl > streaming-etl.txt
+          cat streaming-etl.txt
+          grep -F 'ETL complete' streaming-etl.txt
+          go run ./examples/model-training > model-training.txt
+          cat model-training.txt
+          grep -F 'Best model: c; loss: 0' model-training.txt
       - name: Vet
         run: go vet ./...
       - name: Fast unit tests (no external services)

@@ -68,14 +68,14 @@ This is an assembly snippet; see the examples for complete programs. Auto conser
 | [Durable review](examples/durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` |
 | [Postmatch](examples/postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [Voice room](examples/voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |
-| [Scientific discovery](examples/scientific-discovery/README.md) | Iterative experiments | `go test -v ./examples/scientific-discovery` |
-| [Market intelligence](examples/market-intelligence/README.md) | Point-in-time evidence | `go test -v ./examples/market-intelligence` |
-| [Auto optimizer](examples/auto-optimizer/README.md) | Measured configuration search | `go test -v ./examples/auto-optimizer` |
-| [Deep research](examples/deep-research/README.md) | Recursive fan-out and join | `go test -v ./examples/deep-research` |
-| [Streaming ETL](examples/streaming-etl/README.md) | Batching and backpressure | `go test -v ./examples/streaming-etl` |
-| [Multi-agent](examples/multi-agent/README.md) | Review and revision | `go test -v ./examples/multi-agent` |
-| [Model training](examples/model-training/README.md) | Async resource admission | `go test -v ./examples/model-training` |
-| [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go test -v ./examples/automated-testing` |
+| [Scientific discovery](examples/scientific-discovery/README.md) | Iterative experiments | `go run ./examples/scientific-discovery` |
+| [Market intelligence](examples/market-intelligence/README.md) | Point-in-time evidence | `go run ./examples/market-intelligence` |
+| [Auto optimizer](examples/auto-optimizer/README.md) | Measured configuration search | `go run ./examples/auto-optimizer` |
+| [Deep research](examples/deep-research/README.md) | Recursive fan-out and join | `go run ./examples/deep-research` |
+| [Streaming ETL](examples/streaming-etl/README.md) | Batching and backpressure | `go run ./examples/streaming-etl` |
+| [Multi-agent](examples/multi-agent/README.md) | Review and revision | `go run ./examples/multi-agent` |
+| [Model training](examples/model-training/README.md) | Async resource admission | `go run ./examples/model-training` |
+| [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
 
 ## Validation
 

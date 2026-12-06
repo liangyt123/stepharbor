@@ -20,20 +20,43 @@ flowchart TD
   F -->|否| G["允许放行"]
 ```
 
-## 运行
+## 快速开始
+
+从仓库根目录运行（Go 1.24+，SQLite 需要 CGO 和 C 编译器）：
+
+```sh
+go run ./examples/automated-testing
+go run ./examples/automated-testing -regression
+go run ./examples/automated-testing -outage
+```
+
+默认成功。后两条演示拒绝发布并返回非零退出码。输出包括各测试尝试、阶段汇总及证据目录。预期成功摘要：
+
+```text
+Pipeline: commit-001 (simulated runner)
+unit         8/8 passed
+integration  4/4 passed
+e2e          2/2 passed
+Rounds: 4; attempts: 15; search status: converged
+Release: APPROVED
+```
+
+环境与测试阶段均为演示标签；实际检查是整数解析。默认首轮注入一次 Linux 基础设施故障，只重试该用例。失败断言阻止后续阶段；持续故障复测一次后拒绝放行。SQLite 检查点和产物保存在输出所示的临时目录，查看后可自行删除。
+
+## 阅读顺序
+
+- `main.go`：声明版本、阶段和环境矩阵，调用 runPipeline 并输出报告。
+- `pipeline.go`：业务编排策略、Executor 与 Artifact 集成。
+- `runner.go`：模拟执行器，使用本地回环 HTTP 接口。
+- `pipeline_test.go`：原有四后端场景、重复执行重放、回调和超时测试。
+
+运行原有集成验证：
 
 ```sh
 go test -v ./examples/automated-testing
 ```
 
-其他后端使用[场景验证](../SCENARIOS.zh-CN.md)中指定的临时测试服务。
-
-## 实现
-
-- `platform.go`：领域类型、矩阵展开、阶段门禁、有界复测、Executor 与 Artifact 集成。
-- `platform_test.go`：实际 HTTP 客户端及可信本地执行器、四后端场景、重复执行重放、回调和超时检查。
-
-Search 与 Workflow 负责编排，Worker 与 ChildStore 负责执行及持久汇聚；不再保留旧版 Harness 或额外测试调度器。验证绿矩阵七次、阻断矩阵四次、持续故障两次（每后端十三条唯一远端记录）。
+其他后端见[场景验证](../SCENARIOS.zh-CN.md)。演示不提供跨进程恢复命令；生产执行器必须具有持久账本。
 
 ## 能力边界
 

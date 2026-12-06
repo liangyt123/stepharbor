@@ -4,6 +4,16 @@
 
 [Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
 
+## Run the demo
+
+From the repository root (Go 1.24+, CGO and a C compiler):
+
+```sh
+go run ./examples/multi-agent
+```
+
+Rule-based reviewers request tests and rollback; the revised proposal reaches consensus in two rounds. Start with `main.go`; the scenario tests exercise the same domain implementation.
+
 ## Overview
 
 Two deterministic review roles independently evaluate a release draft, return feedback, and repeat until both approve or limits are reached.
