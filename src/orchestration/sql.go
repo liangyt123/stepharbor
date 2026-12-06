@@ -14,11 +14,12 @@ import (
 )
 
 type SQL struct {
-	base     gormqueue.Store
-	groups   string
-	children string
-	results  string
-	jobs     string
+	base          gormqueue.Store
+	groups        string
+	children      string
+	results       string
+	jobs          string
+	cancellations string
 }
 
 type groupRow struct {
@@ -56,6 +57,7 @@ func NewSQL(base gormqueue.Store, prefix string) (*SQL, error) {
 		return nil, errors.New("orchestration: invalid SQL store or prefix")
 	}
 	groups, children := prefix+"_groups", prefix+"_children"
+	cancellations := prefix+"_cancellations"
 	// Resolve the same defaults as the base adapter, and validate all names
 	// before constructing any query.
 	names := base.Tables
@@ -76,11 +78,11 @@ func NewSQL(base gormqueue.Store, prefix string) (*SQL, error) {
 		return nil, err
 	}
 	for _, name := range []string{names.Jobs, names.Events, names.Results, names.Outbox} {
-		if name == groups || name == children {
+		if name == groups || name == children || name == cancellations {
 			return nil, errors.New("orchestration: table collision")
 		}
 	}
-	return &SQL{base: base, groups: groups, children: children, results: names.Results, jobs: names.Jobs}, nil
+	return &SQL{base: base, groups: groups, children: children, results: names.Results, jobs: names.Jobs, cancellations: cancellations}, nil
 }
 
 func (s *SQL) EnsureTables(ctx context.Context) error {
@@ -91,7 +93,10 @@ func (s *SQL) EnsureTables(ctx context.Context) error {
 	if err := db.Table(s.groups).AutoMigrate(&groupRow{}); err != nil {
 		return err
 	}
-	return db.Table(s.children).AutoMigrate(&childRow{})
+	if err := db.Table(s.children).AutoMigrate(&childRow{}); err != nil {
+		return err
+	}
+	return db.Table(s.cancellations).AutoMigrate(&treeCancellation{})
 }
 
 // Spawn is called ONLY from the parent's fenced Wait transition effect.
