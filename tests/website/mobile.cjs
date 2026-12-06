@@ -1,0 +1,55 @@
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+
+(async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    for (const profile of [
+      {viewport:{width:1280,height:800}},
+      {viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3},
+      {viewport:{width:320,height:640},isMobile:true,hasTouch:true,deviceScaleFactor:2}
+    ]) {
+      const context = await browser.newContext(profile);
+      for (const [home,docs] of [["index.html","docs.html"],["zh.html","docs-zh.html"]]) {
+        const page = await context.newPage();
+        const errors = [];
+        page.on("pageerror", err => errors.push(err.message));
+        await page.goto("http://127.0.0.1:8765/"+home);
+        const start = page.locator("#pg-start");
+        const click = async locator => profile.hasTouch ? locator.tap() : locator.click();
+        await click(page.locator(".hero a[href='#playground']"));
+        await page.waitForFunction(() => !document.querySelector("#pg-start").disabled);
+        const visible = await start.boundingBox();
+        assert(visible && visible.width >= 44 && visible.height >= 44, "Run control missing or too small");
+        await start.scrollIntoViewIfNeeded();
+        assert(await page.evaluate(() => {
+          const panel = document.querySelector(".pg-panel");
+          const p = panel.getBoundingClientRect();
+          return p.left >= -1 && p.right <= innerWidth+1 && panel.scrollWidth <= panel.clientWidth+1;
+        }), "Playground overflows viewport");
+        await page.locator("#pg-parallel").selectOption("4");
+        await page.locator("#pg-mode").selectOption("retry");
+        await click(start);
+        await page.waitForFunction(() => document.querySelector("#pg-join").dataset.state === "done", {timeout:10000});
+        assert.equal(await page.locator("#pg-completed").textContent(),"4 / 4");
+        assert.equal(await page.locator("#pg-retries").textContent(),"1");
+        await click(start);
+        await page.waitForFunction(() => document.querySelector("[data-worker='1']").dataset.state === "running");
+        await click(page.locator("#pg-cancel"));
+        assert.equal(await page.locator("#pg-parent").getAttribute("data-state"),"cancelled");
+        await click(page.locator("#pg-reset"));
+        assert.equal(await page.locator("#pg-parent").getAttribute("data-state"),"idle");
+        await page.waitForTimeout(800);
+        assert.equal(await page.locator("#pg-completed").textContent(),"0 / 4");
+        await page.goto("http://127.0.0.1:8765/"+docs+"#api");
+        assert((await page.locator(".api-detail").first().locator("pre").textContent()).includes("// "));
+        assert.deepEqual(errors, []);
+        console.log(home,profile.viewport.width,"PASS");
+        await page.close();
+      }
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode=1; });
