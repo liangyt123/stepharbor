@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"time"
 
 	"stepharbor"
+	searchpolicy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
@@ -40,46 +40,6 @@ type researchGraph = stepharbor.GraphHandle[graphInput, graphOutput]
 
 func planID(round int) string { return fmt.Sprintf("r%02d-plan", round) }
 func joinID(round int) string { return fmt.Sprintf("r%02d-join", round) }
-
-// Every expansion is one atomic Append with stable node IDs. A retry after
-// an ambiguous response consults the durable topology before retrying.
-// The preceding workflow step has already checkpointed the batch's inputs.
-func appendResearch(ctx context.Context, graph *researchGraph, id string, nodes []dag.Node[graphInput]) error {
-	present := func() (int, error) {
-		s, err := graph.Snapshot(ctx, id)
-		if err != nil {
-			return 0, err
-		}
-		ids := make(map[string]bool, len(s.Nodes))
-		for _, node := range s.Nodes {
-			ids[node.ID] = true
-		}
-		count := 0
-		for _, node := range nodes {
-			if ids[node.ID] {
-				count++
-			}
-		}
-		return count, nil
-	}
-	count, err := present()
-	if err != nil {
-		return err
-	}
-	if count == len(nodes) {
-		return nil
-	}
-	if count != 0 {
-		return fmt.Errorf("research DAG: partially present expansion")
-	}
-	if err := graph.Append(ctx, id, nodes); err != nil {
-		if count, checkErr := present(); checkErr == nil && count == len(nodes) {
-			return nil
-		}
-		return err
-	}
-	return nil
-}
 
 func previousState(t graphTask) (State, error) {
 	if t.Input.Round == 1 {
@@ -230,46 +190,18 @@ func researchGraphPlan(strategy search.Strategy[State, branch, comparison], roun
 			}
 			switch t.Input.Kind {
 			case "plan":
-				return t, appendResearch(ctx, *graph, t.GraphID, graphRoundNodes(t))
+				return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, graphRoundNodes(t))
 			case "join":
 				next := t.Input.Round + 1
 				nodes := []dag.Node[graphInput]{{
 					ID: planID(next), Input: graphInput{Kind: "plan", Round: next},
 					DependsOn: []string{t.ID},
 				}}
-				return t, appendResearch(ctx, *graph, t.GraphID, nodes)
+				return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, nodes)
 			default:
 				return t, nil
 			}
 		}))
-}
-
-// An unsealed graph with only terminal nodes cannot expand again. Seal it
-// for observation if a failed planner/join could not reach its expansion
-// step. Scheduling and dependency release remain entirely in StepHarbor.
-func awaitResearchGraph(ctx context.Context, graph *researchGraph, id string) (dag.Result[graphOutput], error) {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		s, err := graph.Snapshot(ctx, id)
-		if err != nil {
-			return dag.Result[graphOutput]{}, err
-		}
-		if s.Done() {
-			return graph.Await(ctx, id)
-		}
-		if !s.Sealed && len(s.Nodes) > 0 && s.Terminal == len(s.Nodes) {
-			if err := graph.Seal(ctx, id); err != nil {
-				return dag.Result[graphOutput]{}, err
-			}
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return dag.Result[graphOutput]{}, ctx.Err()
-		case <-ticker.C:
-		}
-	}
 }
 
 func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds, budget int, model, decisionModel string, offline, feedback bool, prover *leanProver, policy goalPolicy, shared ...EvidenceRecord) (State, error) {
@@ -310,7 +242,7 @@ func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds,
 			return State{}, err
 		}
 	}
-	result, err := awaitResearchGraph(ctx, graph, id)
+	result, err := searchpolicy.AwaitTerminal(ctx, graph, id)
 	if err != nil {
 		return State{}, err
 	}

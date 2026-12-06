@@ -194,21 +194,9 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 					if err != nil {
 						return t, err
 					}
-					source, err := auxiliaryProofSource(*p)
+					proof, err := checkAuxiliary(ctx, *p, true, check)
 					if err != nil {
 						return t, err
-					}
-					var proof FormalProof
-					if witness := findArithmeticCounterexample(*p); witness != nil {
-						proof = counterexampleReceipt(source, witness)
-					} else {
-						proof = check(ctx, source, p.Recipe)
-					}
-					if err := ctx.Err(); err != nil {
-						return t, err
-					}
-					if proof.Source != source || proof.SourceSHA256 != sourceDigest(source) {
-						return t, fmt.Errorf("invalid discovery proof receipt")
 					}
 					f.Statement, f.Proposal, f.Proof, f.Status = statement, p, &proof, "unproved"
 					if proof.Counterexample != nil {

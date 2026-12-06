@@ -103,3 +103,5 @@ Check success and error propagation, permanent errors, duplicate callbacks, reso
 `plugins/knowledge` provides a scoped typed SQLite catalog, bounded priority lookup and atomic idempotent migrations. Domain validation and relevance remain caller-owned. See [knowledge catalog](../plugins/knowledge/README.md).
 
 `plugins/search.NewHistory` supplies reusable typed history observations (visits, predecessor, repeated fingerprint, stagnation, ancestor recurrence) without owning persistence or interpreting domain equivalence.
+
+`plugins/search.AppendOnce` and `AwaitTerminal` consolidate node-owned DAG expansion reconciliation and terminal observation, using the existing graph handle. Stable checkpointed IDs are required; external producers must not use automatic sealing.

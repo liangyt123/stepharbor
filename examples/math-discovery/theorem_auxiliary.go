@@ -228,3 +228,26 @@ func requestAuxiliary(ctx context.Context, model, prompt string) (*AuxiliaryProp
 	}
 	return &proposal, nil
 }
+
+// checkAuxiliary centralizes the domain verification pipeline shared by
+// theorem search and discovery: build trusted source, look for an exact
+// witness, run the independent checker if needed, validate its receipt.
+func checkAuxiliary(ctx context.Context, proposal AuxiliaryProposal, counterexamples bool, check theoremChecker) (FormalProof, error) {
+	source, err := auxiliaryProofSource(proposal)
+	if err != nil {
+		return FormalProof{}, err
+	}
+	var proof FormalProof
+	if witness := findArithmeticCounterexample(proposal); counterexamples && witness != nil {
+		proof = counterexampleReceipt(source, witness)
+	} else {
+		proof = check(ctx, source, proposal.Recipe)
+	}
+	if err := ctx.Err(); err != nil {
+		return FormalProof{}, err
+	}
+	if proof.Source != source || proof.SourceSHA256 != sourceDigest(source) {
+		return FormalProof{}, fmt.Errorf("invalid auxiliary proof receipt")
+	}
+	return proof, nil
+}

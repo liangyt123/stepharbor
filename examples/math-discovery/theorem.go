@@ -11,6 +11,7 @@ import (
 
 	"stepharbor"
 	"stepharbor/plugins/llm/ollama"
+	searchpolicy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
 	"stepharbor/src/workflow"
 )
@@ -223,30 +224,6 @@ func chooseRecipesRanked(ctx context.Context, model, statement string, previous 
 func theoremPlanID(round int) string { return fmt.Sprintf("r%02d-plan", round) }
 func theoremJoinID(round int) string { return fmt.Sprintf("r%02d-join", round) }
 
-func appendTheorem(ctx context.Context, graph *theoremGraph, id string, nodes []dag.Node[theoremInput]) error {
-	snapshot, err := graph.Snapshot(ctx, id)
-	if err != nil {
-		return err
-	}
-	present := map[string]bool{}
-	for _, n := range snapshot.Nodes {
-		present[n.ID] = true
-	}
-	count := 0
-	for _, n := range nodes {
-		if present[n.ID] {
-			count++
-		}
-	}
-	if count == len(nodes) {
-		return nil
-	}
-	if count != 0 {
-		return fmt.Errorf("partial theorem expansion")
-	}
-	return graph.Append(ctx, id, nodes)
-}
-
 type theoremChecker func(context.Context, string, string) FormalProof
 
 func theoremPlan(statement, model string, rounds, budget int, offline, synthesize bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
@@ -308,17 +285,8 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 				if t.Input.Auxiliary == nil {
 					return t, fmt.Errorf("missing auxiliary proposal")
 				}
-				source, err := auxiliaryProofSource(*t.Input.Auxiliary)
+				proof, err := checkAuxiliary(ctx, *t.Input.Auxiliary, !offline, check)
 				if err != nil {
-					return t, err
-				}
-				var proof FormalProof
-				if witness := findArithmeticCounterexample(*t.Input.Auxiliary); witness != nil && !offline {
-					proof = counterexampleReceipt(source, witness)
-				} else {
-					proof = check(ctx, source, t.Input.Auxiliary.Recipe)
-				}
-				if err := ctx.Err(); err != nil {
 					return t, err
 				}
 				out.Auxiliary = &AuxiliaryReceipt{Proposal: *t.Input.Auxiliary, NodeID: t.ID, Proof: proof, MemoryID: t.Input.MemoryID}
@@ -430,45 +398,21 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 					deps = append(deps, id)
 				}
 				nodes = append(nodes, dag.Node[theoremInput]{ID: theoremJoinID(t.Input.Round), Input: theoremInput{Role: "join", Round: t.Input.Round}, DependsOn: deps})
-				return t, appendTheorem(ctx, *graph, t.GraphID, nodes)
+				return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, nodes)
 			case "join":
 				if !offline && readyToCompose(statement, out.Attempts) {
 					deps := []string{t.ID}
 					for _, receipt := range verifiedTargets(statement, out.Attempts) {
 						deps = append(deps, receipt.NodeID)
 					}
-					return t, appendTheorem(ctx, *graph, t.GraphID, []dag.Node[theoremInput]{{ID: "compose", Input: theoremInput{Role: "compose", Round: t.Input.Round}, DependsOn: deps}})
+					return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, []dag.Node[theoremInput]{{ID: "compose", Input: theoremInput{Role: "compose", Round: t.Input.Round}, DependsOn: deps}})
 				}
 				next := t.Input.Round + 1
-				return t, appendTheorem(ctx, *graph, t.GraphID, []dag.Node[theoremInput]{{ID: theoremPlanID(next), Input: theoremInput{Role: "plan", Round: next}, DependsOn: []string{t.ID}}})
+				return t, searchpolicy.AppendOnce(ctx, *graph, t.GraphID, []dag.Node[theoremInput]{{ID: theoremPlanID(next), Input: theoremInput{Role: "plan", Round: next}, DependsOn: []string{t.ID}}})
 			default:
 				return t, nil
 			}
 		}))
-}
-
-func awaitTheorem(ctx context.Context, graph *theoremGraph, id string) (dag.Result[theoremOutput], error) {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		s, err := graph.Snapshot(ctx, id)
-		if err != nil {
-			return dag.Result[theoremOutput]{}, err
-		}
-		if s.Done() {
-			return graph.Await(ctx, id)
-		}
-		if !s.Sealed && len(s.Nodes) > 0 && s.Terminal == len(s.Nodes) {
-			if err := graph.Seal(ctx, id); err != nil {
-				return dag.Result[theoremOutput]{}, err
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return dag.Result[theoremOutput]{}, ctx.Err()
-		case <-ticker.C:
-		}
-	}
 }
 
 func executeTheorem(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, prover *leanProver) (TheoremReport, error) {
@@ -558,7 +502,7 @@ func executeTheoremWithMemory(ctx context.Context, db, id, model, statement stri
 			return TheoremReport{}, err
 		}
 	}
-	result, err := awaitTheorem(ctx, graph, id)
+	result, err := searchpolicy.AwaitTerminal(ctx, graph, id)
 	if err != nil {
 		return TheoremReport{}, err
 	}

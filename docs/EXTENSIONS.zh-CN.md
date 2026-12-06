@@ -103,3 +103,5 @@ go test -race ./...
 `plugins/knowledge` 提供类型化 SQLite 知识目录、作用域隔离、有界优先级查询与原子幂等迁移；业务验证及相关度由调用方负责。参见[知识库插件](../plugins/knowledge/README.md)。
 
 `plugins/search.NewHistory` 提供泛型历史状态观察（访问次数、前驱、重复指纹、停滞、祖先循环），不维护持久化状态，也不擅自判定领域等价。
+
+`plugins/search.AppendOnce` 与 `AwaitTerminal` 复用现有 DAG Handle，收敛节点自身负责的确定性扩展对账和终态观察。必须使用稳定的检查点 ID；存在外部生产者的图不得自动封闭。
