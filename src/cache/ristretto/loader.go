@@ -132,8 +132,16 @@ func (c *ScopedLoader[S, K, V]) Get(ctx context.Context, scope S, id K) (V, erro
 
 func (c *ScopedLoader[S, K, V]) MaxCost() int64 { return c.backend.MaxCost() }
 
-func (c *ScopedLoader[S, K, V]) Run(ctx context.Context) { c.swr.Run(ctx) }
-func (c *ScopedLoader[S, K, V]) Close()                  { c.backend.Close() }
+// Start implements lifecycle.Managed and starts background refresh.
+func (c *ScopedLoader[S, K, V]) Start(ctx context.Context) error { return c.swr.Start(ctx) }
+func (c *ScopedLoader[S, K, V]) Run(ctx context.Context)         { c.swr.Run(ctx) }
+
+// Close joins refresh workers before closing the backing store. Callers
+// must stop foreground cache users before closing the loader.
+func (c *ScopedLoader[S, K, V]) Close() {
+	c.swr.Close()
+	c.backend.Close()
+}
 
 type LoaderStats struct {
 	cache.SWRStats

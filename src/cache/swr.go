@@ -89,8 +89,9 @@ type SWR[K comparable, V any] struct {
 	refresh       chan refreshTask[K, V]
 	mu            sync.Mutex
 	stopped       bool
-	runOnce       sync.Once
-	workers       sync.WaitGroup
+	started       bool
+	cancel        context.CancelFunc
+	done          chan struct{}
 	counts        [6]atomic.Int64
 	loads         atomic.Int64
 }
@@ -148,6 +149,7 @@ func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
 	return &SWR[K, V]{
 		options: options, loader: loader, refreshLoader: refreshLoader,
 		refresh: make(chan refreshTask[K, V], options.RefreshBuffer),
+		done:    make(chan struct{}),
 	}
 }
 
@@ -315,25 +317,78 @@ func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V], load func
 	}
 }
 
-// Run owns the bounded background refresh queue. Call once with the
-// service context. Cancellation releases queued flights and stops future
-// refresh admission. Callers may still perform synchronous hard loads.
+// Start starts the single-use background refresh service. Foreground loads
+// remain independent of its lifetime.
+func (c *SWR[K, V]) Start(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("cache: refresh context is required")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.started || c.stopped {
+		return errors.New("cache: refresh service already started or stopped")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	c.started = true
+	c.cancel = cancel
+	go c.runRefresh(runCtx)
+	return nil
+}
+
+// Run adapts the managed service to context-driven callers.
 func (c *SWR[K, V]) Run(ctx context.Context) {
-	c.runOnce.Do(func() {
-		for i := 0; i < c.options.RefreshWorkers; i++ {
-			c.workers.Add(1)
-			go c.refreshWorker(ctx)
-		}
-	})
+	if err := c.Start(ctx); err != nil {
+		return
+	}
+	<-c.done
+}
+
+// Close stops refresh admission, cancels and joins refresh workers and
+// releases queued flights. It does not disable synchronous cache loads.
+func (c *SWR[K, V]) Close() {
+	c.mu.Lock()
+	c.stopped = true
+	cancel := c.cancel
+	started := c.started
+	if !started {
+		c.started = true
+	}
+	c.mu.Unlock()
+	if !started {
+		c.drainRefresh(context.Canceled)
+		close(c.done)
+	} else if cancel != nil {
+		cancel()
+	}
+	<-c.done
+}
+
+func (c *SWR[K, V]) runRefresh(ctx context.Context) {
+	var workers sync.WaitGroup
+	for i := 0; i < c.options.RefreshWorkers; i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			c.refreshWorker(ctx)
+		}()
+	}
 	<-ctx.Done()
 	c.mu.Lock()
 	c.stopped = true
 	c.mu.Unlock()
-	c.workers.Wait()
+	workers.Wait()
+	c.drainRefresh(ctx.Err())
+	close(c.done)
+}
+
+func (c *SWR[K, V]) drainRefresh(err error) {
 	for {
 		select {
 		case task := <-c.refresh:
-			c.reject([]*Flight[K, V]{task.flight}, ctx.Err())
+			c.reject([]*Flight[K, V]{task.flight}, err)
 		default:
 			return
 		}
@@ -341,7 +396,6 @@ func (c *SWR[K, V]) Run(ctx context.Context) {
 }
 
 func (c *SWR[K, V]) refreshWorker(ctx context.Context) {
-	defer c.workers.Done()
 	batch.RunGrouped(ctx, c.refresh, batch.Options{
 		MaxSize: c.options.RefreshBatchSize,
 		MaxWait: c.options.RefreshBatchWait,
