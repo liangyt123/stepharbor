@@ -21,3 +21,9 @@ func TestEvaluate(t *testing.T) {
  s,err:=evaluate(context.Background(),State{Candidates:[]Candidate{c,c,{[]int64{1},[]int64{2}},{}},Accepted:99})
  if err!=nil || s.Accepted!=1 || s.Duplicates!=1 || s.Rejected!=1 || s.Invalid!=1 {t.Fatalf("result=%+v err=%v",s,err)}
 }
+
+func TestCandidateKey(t *testing.T) {
+ a:=Candidate{[]int64{1,2,0},[]int64{3}}
+ b:=Candidate{[]int64{3,0},[]int64{1,2}}
+ if candidateKey(a)!=candidateKey(b) {t.Fatal("equivalent candidate keys differ")}
+}
