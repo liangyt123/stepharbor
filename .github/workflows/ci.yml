@@ -33,7 +33,8 @@ jobs:
             exit 1
           fi
       - name: Application task quickstart
-        run: go run ./examples/quickstart/task | grep -Fx 'Result: 42'
+        run: |
+          go run ./examples/quickstart/task | grep -Fx 'Result: 42'
       - name: Application linear pipeline quickstart
         run: go run ./examples/quickstart/pipeline | grep -Fx 'Hello, StepHarbor!'
       - name: Runnable automated testing demo
