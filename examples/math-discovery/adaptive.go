@@ -18,6 +18,7 @@ type ResearchNode struct {
 	Round, Index, Priority     int
 	Candidate                  Candidate
 	Proof                      *FormalProof
+	Plan                       *ResearchPlan
 }
 
 type branch struct {
@@ -163,6 +164,9 @@ func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch
 		s.ResearchNodes = append(s.ResearchNodes, n)
 	}
 	if len(rows) > 0 {
+		if plan := rows[0].Candidate.Node.Plan; plan != nil {
+			s.ResearchPlans = append(s.ResearchPlans, *plan)
+		}
 		s.DecisionSources = append(s.DecisionSources, rows[0].Candidate.Node.Source)
 		s.DecisionHistory = append(s.DecisionHistory, append([]Decision(nil), s.Decisions...))
 	}
@@ -177,6 +181,10 @@ func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch
 }
 
 func adaptiveStrategy(model, decisionModel string, offline, feedback bool) search.Strategy[State, branch, comparison] {
+	return adaptiveStrategyWithGoals(model, decisionModel, offline, feedback, goalPolicy{})
+}
+
+func adaptiveStrategyWithGoals(model, decisionModel string, offline, feedback bool, policy goalPolicy) search.Strategy[State, branch, comparison] {
 	return search.Strategy[State, branch, comparison]{
 		Generate: func(ctx context.Context, s State, limit int) ([]branch, error) {
 			// Do not expand a round that produced no valid new evidence.
@@ -188,7 +196,22 @@ func adaptiveStrategy(model, decisionModel string, offline, feedback bool) searc
 			s.Decisions = nil
 			s.DecisionHistory = nil
 			s.DecisionSources = nil
-			if offline {
+			var plan *ResearchPlan
+			if policy.enabled {
+				p, err := policy.choose(ctx, s, limit)
+				if err != nil {
+					return nil, err
+				}
+				if p.Goal == "" {
+					return nil, nil
+				}
+				plan = &p
+				limit = p.Width
+				s.ActiveGoal = p.Goal
+			}
+			if offline && plan != nil {
+				s.Candidates = goalFixture(plan.Goal, s.Round)
+			} else if offline {
 				n := int64(s.Round + 1)
 				s.Candidates = []Candidate{{[]int64{1, n}, []int64{1, n, 0}}, {[]int64{n}, []int64{n + 1}}}
 			} else {
@@ -202,10 +225,16 @@ func adaptiveStrategy(model, decisionModel string, offline, feedback bool) searc
 			if err != nil {
 				return nil, err
 			}
-			return selectBranches(s, limit), nil
+			branches := selectBranches(s, limit)
+			for i := range branches {
+				branches[i].Node.Plan = plan
+			}
+			return branches, nil
 		},
 		Update: collectBranches,
-		Stop:   func(State) bool { return false },
+		Stop: func(s State) bool {
+			return policy.enabled && len(missingGoals(s)) == 0
+		},
 	}
 }
 
@@ -214,6 +243,10 @@ func executeAdaptive(ctx context.Context, db, id string, resume bool, rounds, ma
 }
 
 func executeAdaptiveWithProof(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, shared ...EvidenceRecord) (State, error) {
+	return executeAdaptiveConfigured(ctx, db, id, resume, rounds, maxCandidates, model, decisionModel, offline, feedback, prover, goalPolicy{}, shared...)
+}
+
+func executeAdaptiveConfigured(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, policy goalPolicy, shared ...EvidenceRecord) (State, error) {
 	if rounds < 1 || rounds > 32 || maxCandidates < 1 || maxCandidates > 256 {
 		return State{}, fmt.Errorf("adaptive rounds must be 1–32 and candidates 1–256")
 	}
@@ -235,9 +268,12 @@ func executeAdaptiveWithProof(ctx context.Context, db, id string, resume bool, r
 			roundTimeout = 8 * time.Minute
 		}
 	}
+	if policy.enabled {
+		version = fmt.Sprintf("3-goals-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%t", version, policy.jev))))
+	}
 	h, err := stepharbor.BindSearch(app, "math-adaptive", version, search.Limits{
 		MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: maxCandidates, RoundTimeout: roundTimeout,
-	}, adaptiveStrategy(model, decisionModel, offline, feedback), child)
+	}, adaptiveStrategyWithGoals(model, decisionModel, offline, feedback, policy), child)
 	if err != nil {
 		return State{}, err
 	}

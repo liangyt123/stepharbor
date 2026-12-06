@@ -43,6 +43,8 @@ type State struct {
 	Issued          int
 
 	SharedEvidence []EvidenceRecord
+	ResearchPlans  []ResearchPlan
+	ActiveGoal     string
 }
 type RoundResult struct {
 	Accepted, Rejected, Duplicates, Invalid int
@@ -126,6 +128,9 @@ func evaluate(_ context.Context, s State) (State, error) {
 
 func generate(ctx context.Context, model string, previous State, feedback bool) (State, error) {
 	request := map[string]any{"model": model, "stream": false, "format": "json", "options": map[string]any{"num_ctx": 2048, "num_predict": 1024}, "prompt": "Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
+	if previous.ActiveGoal != "" {
+		request["prompt"] = request["prompt"].(string) + "\nResearch target: " + goalDescription(previous.ActiveGoal) + ". Generate comparisons that exercise this target. Do not assert a proof or novelty."
+	}
 	if feedback {
 		request["prompt"] = request["prompt"].(string) + referenceContext(previous) + branchFeedback(previous) + sharedFeedback(previous.SharedEvidence)
 	}
@@ -215,6 +220,8 @@ func run() error {
 	leanProject := flag.String("lean-project", "", "optional prepared Lean/Mathlib project for adaptive formal verification")
 	leanSearch := flag.Bool("lean-search", false, "try LeanCopilot/ReProver proof search before deterministic proof")
 	maxCandidates := flag.Int("max-candidates", 32, "adaptive search evaluation budget (1–256)")
+	goals := flag.Bool("research-goals", false, "enable bounded polynomial coverage goals and early convergence")
+	jev := flag.Bool("jev", false, "use local JevAny typed decisions for adaptive research goals")
 	flag.Parse()
 	if *timeout <= 0 {
 		return fmt.Errorf("timeout must be positive")
@@ -228,6 +235,12 @@ func run() error {
 	}
 	if *leanSearch && *leanProject == "" {
 		return fmt.Errorf("lean-search requires a prepared LeanCopilot project via lean-project")
+	}
+	if (*goals || *jev) && !*adaptive {
+		return fmt.Errorf("research-goals and jev require adaptive mode")
+	}
+	if *jev && *offline {
+		return fmt.Errorf("jev requires online mode")
 	}
 	var prover *leanProver
 	if *leanProject != "" {
@@ -255,7 +268,7 @@ func run() error {
 				return fmt.Errorf("shared memory retrieval: %w", err)
 			}
 		}
-		result, err := executeAdaptiveWithProof(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, seed...)
+		result, err := executeAdaptiveConfigured(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, goalPolicy{enabled: *goals || *jev, jev: *jev}, seed...)
 		if err != nil {
 			return err
 		}

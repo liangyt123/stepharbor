@@ -132,3 +132,27 @@ To exercise the real backend, run:
 ```sh
 MATH_DISCOVERY_COPILOT_PROJECT="$PWD/examples/math-discovery/lean-copilot" go test ./examples/math-discovery -run '^TestCopilotIntegration$' -count=1
 ```
+
+## Bounded autonomous goal selection (optional)
+
+`-research-goals` tracks six coverage targets: equal and unequal constant, linear, and higher-degree integer polynomial comparisons. The next round targets an uncovered category; only a deterministically rechecked result from the current run satisfies a goal. Completion of all six targets stops the existing BindSearch workflow early. Candidate and round limits still apply. This is coverage of a public benchmark, not a test of mathematical novelty.
+
+`-jev` enables those goals and uses the local [JevAny](https://github.com/SimpleJev/JevAny) typed decision API at `http://127.0.0.1:8008/v1/systemone` to choose the next uncovered category and round width. The request uses choice questions and the loaded model alias. Choices outside the allowed set or selected probabilities below 0.5 trigger deterministic fallback. The model cannot expand the budget, mark a goal complete, or change a proof verdict. The report records each completed round's chosen goal, width, source and model preference probability, and any remaining goals. No external service is required for rule mode.
+
+```sh
+go run ./examples/math-discovery -adaptive -research-goals -offline -rounds 10 -max-candidates 16 -id coverage-001
+```
+
+For JevAny, follow its official deployment instructions in a separate environment. For example, from an upstream checkout use `python -m pip install -e '.[serve]'` and:
+
+```sh
+jevany serve --checkpoint SimpleJev/JevAny-Qwen3.5-4B-LoRA --device cpu --dtype bf16 --host 127.0.0.1 --port 8008
+```
+
+Once the service is ready:
+
+```sh
+go run ./examples/math-discovery -adaptive -jev -decision-model qwen2.5:0.5b -rounds 10 -max-candidates 32 -id jev-001
+```
+
+The 4B checkpoint requires about 8 GB of BF16 weights before runtime overhead; CPU deployment is optional and needs sufficient RAM (upstream suggests about 12 GB free). It does not fit a 6 GB GPU in the documented BF16 mode. Ollama remains the default inference backend; JevAny is a separate optional policy service, not trained specifically on this benchmark. The rule fixture demonstrates convergence, not autonomous mathematical discovery. No framework or general DAG changes are included.
