@@ -89,18 +89,9 @@ func discoveryProposal(ctx context.Context, model, topic string, history []Disco
 }
 
 func discoveryNodes(rounds int) []dag.Node[discoveryInput] {
-	var nodes []dag.Node[discoveryInput]
-	var previous []string
-	for round := 1; round <= rounds; round++ {
-		plan := fmt.Sprintf("r%02d-propose", round)
-		check := fmt.Sprintf("r%02d-verify", round)
-		nodes = append(nodes,
-			dag.Node[discoveryInput]{ID: plan, Input: discoveryInput{Role: "propose", Round: round}, DependsOn: previous},
-			dag.Node[discoveryInput]{ID: check, Input: discoveryInput{Role: "verify", Round: round}, DependsOn: []string{plan}},
-		)
-		previous = []string{check}
-	}
-	return nodes
+	return searchpolicy.RoundNodes(rounds, [][]string{{"propose"}, {"verify"}}, func(round int, role string) discoveryInput {
+		return discoveryInput{Role: role, Round: round}
+	})
 }
 
 func executeDiscovery(ctx context.Context, db, id, model, topic string, rounds int, offline, resume bool, prover *leanProver) (DiscoveryReport, error) {

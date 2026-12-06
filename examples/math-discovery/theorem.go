@@ -484,7 +484,7 @@ func executeTheoremWithMemory(ctx context.Context, db, id, model, statement stri
 		searchpolicy.GraphRun[theoremInput]{
 			Name: "math-theorem", Version: version, ID: id, Resume: resume,
 			Limits: dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1},
-			Nodes: []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1, Memory: memory}}},
+			Nodes:  []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1, Memory: memory}}},
 		}, func(graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
 			return theoremPlan(statement, model, rounds, budget, offline, synthesize, check, graph)
 		})

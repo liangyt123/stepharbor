@@ -222,7 +222,7 @@ func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds,
 		searchpolicy.GraphRun[graphInput]{
 			Name: "math-research-dag", Version: version, ID: id, Resume: resume,
 			Limits: dag.Limits{MaxNodes: budget + 2*rounds, MaxParallel: workers},
-			Nodes: []dag.Node[graphInput]{{ID: planID(1), Input: graphInput{Kind: "plan", Round: 1, Seed: shared}}},
+			Nodes:  []dag.Node[graphInput]{{ID: planID(1), Input: graphInput{Kind: "plan", Round: 1, Seed: shared}}},
 		}, func(graph **researchGraph) (*workflow.Plan[graphTask, graphOutput], error) {
 			return researchGraphPlan(strategy, rounds, budget, prover, graph)
 		})

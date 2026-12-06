@@ -73,23 +73,9 @@ type TopicReport struct {
 }
 
 func topicNodes(topic string, rounds int) []dag.Node[topicInput] {
-	var nodes []dag.Node[topicInput]
-	var prev []string
-	for r := 1; r <= rounds; r++ {
-		prefix := fmt.Sprintf("r%02d-", r)
-		plan := prefix + "plan"
-		nodes = append(nodes, dag.Node[topicInput]{ID: plan, Input: topicInput{topic, "plan", r}, DependsOn: prev})
-		deps := []string{plan}
-		for _, role := range []string{"background", "approach", "experiment"} {
-			id := prefix + role
-			nodes = append(nodes, dag.Node[topicInput]{ID: id, Input: topicInput{topic, role, r}, DependsOn: []string{plan}})
-			deps = append(deps, id)
-		}
-		review := prefix + "review"
-		nodes = append(nodes, dag.Node[topicInput]{ID: review, Input: topicInput{topic, "review", r}, DependsOn: deps})
-		prev = []string{review}
-	}
-	return nodes
+	return searchpolicy.RoundNodes(rounds, [][]string{{"plan"}, {"background", "approach", "experiment"}, {"review"}}, func(round int, role string) topicInput {
+		return topicInput{topic, role, round}
+	})
 }
 
 func topicPrompt(t topicTask) string {
