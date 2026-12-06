@@ -33,6 +33,19 @@ func polynomialCandidates(ctx context.Context, c Config, s *State, limit int, as
 	if len(goals) == 0 {
 		return nil, nil
 	}
+	decision := BenchmarkDecision{Round: s.Round + 1, Width: limit, Source: "coverage-rules", Ranking: "rules"}
+	if c.Benchmark == "coverage" && c.JevURL != "" {
+		goal, width, probability, err := chooseCoverage(ctx, c.JevURL, goals, limit)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			decision.Source = "coverage-rules-fallback"
+		} else {
+			goals, limit = []string{goal}, width
+			decision.Source, decision.Goal, decision.Width, decision.Probability = "jevany", goal, width, probability
+		}
+	}
 	var proposals []Polynomial
 	if c.Offline {
 		for i := 0; i < limit; i++ {
@@ -62,6 +75,18 @@ func polynomialCandidates(ctx context.Context, c Config, s *State, limit int, as
 			break
 		}
 	}
+	if c.Rank && len(out) > 1 {
+		ordered, err := orderPolynomials(ctx, ask, out)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			decision.Ranking = "rules-fallback"
+		} else {
+			out, decision.Ranking = ordered, "ollama"
+		}
+	}
+	s.Decisions = append(s.Decisions, decision)
 	return out, nil
 }
 func verifyPolynomial(ctx context.Context, p Polynomial, project *lean.Project, offline bool) (Receipt, error) {

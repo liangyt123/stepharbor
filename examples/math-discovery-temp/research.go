@@ -46,6 +46,7 @@ type State struct {
 	Findings    []Finding
 	Memory      []Hint
 	Composition *Receipt
+	Decisions   []BenchmarkDecision
 }
 type Config struct {
 	DB, ID, Model, Endpoint, Statement, Topic string
@@ -54,6 +55,8 @@ type Config struct {
 	Session                                   bool
 	Benchmark                                 string
 	PolynomialLean                            bool
+	Rank                                      bool
+	JevURL                                    string
 }
 type input = policy.IterationInput[State, Candidate, Receipt]
 type output = policy.IterationOutput[State, Candidate, Receipt]
@@ -64,6 +67,7 @@ type modelReply struct {
 	Equalities  []Equality
 	Auxiliary   *Equality
 	Polynomials []Polynomial
+	Order       []int
 }
 type proposer func(context.Context, string) (modelReply, error)
 type verifier func(context.Context, Candidate) (Receipt, error)
@@ -393,6 +397,9 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	if c.Rounds < 1 || c.Rounds > 8 || c.Budget < 1 || c.Budget > 24 || c.ID == "" || modes != 1 || (c.Benchmark != "" && c.Benchmark != "fixed" && c.Benchmark != "coverage") {
 		return dag.Result[output]{}, fmt.Errorf("choose one theorem, topic or benchmark (fixed/coverage); rounds 1–8, budget 1–24")
 	}
+	if (c.Rank && (c.Offline || c.Benchmark == "")) || (c.JevURL != "" && (c.Offline || c.Benchmark != "coverage")) {
+		return dag.Result[output]{}, fmt.Errorf("ranking requires online benchmark; JevAny requires online coverage")
+	}
 	if c.Statement != "" {
 		if err := validateStatement(c.Statement); err != nil {
 			return dag.Result[output]{}, err
@@ -401,7 +408,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 		return dag.Result[output]{}, fmt.Errorf("topic too long")
 	}
 	limits := search.Limits{MaxRounds: c.Rounds, MaxPerRound: 3, MaxCandidates: c.Budget}
-	version := "3-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q/%q/%t", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session), c.Benchmark, c.PolynomialLean))
+	version := "4-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q/%q/%t/%t/%q", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session), c.Benchmark, c.PolynomialLean, c.Rank, c.JevURL))
 	seed := &State{}
 	if !c.Offline && !c.Resume && c.Statement != "" {
 		var err error
@@ -412,7 +419,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	}
 	tree := goals(c.Statement, "g", 0)
 	return policy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[input]{Name: "math-temp", Version: version, ID: c.ID, Resume: c.Resume, Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: 1}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
-		return policy.IterationPlan("math-temp-node", "3", policy.Iteration[State, Candidate, Receipt]{
+		return policy.IterationPlan("math-temp-node", "4", policy.Iteration[State, Candidate, Receipt]{
 			Strategy: search.Strategy[*State, Candidate, Receipt]{Generate: generate(c, ask), Update: func(_ context.Context, s *State, rows []search.Evaluation[Candidate, Receipt]) (*State, error) {
 				for _, row := range rows {
 					s.Findings = append(s.Findings, Finding{row.Candidate, row.Value})

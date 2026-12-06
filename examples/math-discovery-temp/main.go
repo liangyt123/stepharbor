@@ -27,6 +27,8 @@ func cli() error {
 	flag.StringVar(&c.Endpoint, "endpoint", "http://127.0.0.1:11434/api/generate", "local Ollama generate endpoint")
 	flag.StringVar(&c.Topic, "topic", "", "public arithmetic discovery topic")
 	flag.StringVar(&c.Benchmark, "benchmark", "", "fixed or coverage polynomial benchmark")
+	flag.BoolVar(&c.Rank, "rank", false, "rank candidates using the same installed model")
+	flag.StringVar(&c.JevURL, "jev-url", "", "optional local JevAny base URL for coverage decisions")
 	flag.BoolVar(&c.PolynomialLean, "polynomial-lean", false, "optionally certify exact polynomial comparisons with Lean")
 	exploreTopic := flag.String("explore-topic", "", "exploratory research; no proof claims")
 	flag.IntVar(&c.Rounds, "rounds", 3, "rounds")
@@ -57,7 +59,7 @@ func cli() error {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	if *draft != "" || *exploreTopic != "" {
-		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session {
+		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session || c.Rank || c.JevURL != "" {
 			return fmt.Errorf("choose exactly one research mode")
 		}
 		if *exploreTopic != "" {

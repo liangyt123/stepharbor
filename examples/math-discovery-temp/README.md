@@ -84,6 +84,36 @@ Python math checks with the original report checker. It does not replay Lean
 or certify proof semantics. CI runs both offline modes, checks reports and
 compares resumed outputs.
 
+## Version 4 — ranking, optional decisions and deployment
+
+The same installed Ollama model can rank admitted polynomial candidates with
+-rank. It must return a complete permutation; bad output falls back to rules.
+Optional -jev-url accepts a prepared JevAny base URL for choosing an uncovered
+coverage target and a bounded width. Low confidence or service failure falls
+back to the original coverage rules. Neither advisory decision changes exact
+comparison or proof semantics. The report records both sources. Use fresh run
+IDs for v4.
+
+The shared deployment launcher works from any directory (Python 3):
+
+    python3 examples/math-discovery-temp/scripts/deploy.py coverage local-v4 --offline
+    python3 examples/math-discovery-temp/scripts/deploy.py coverage local-v4 --offline --resume
+    python3 examples/math-discovery-temp/scripts/deploy.py draft draft-v4 --topic "integer identities"
+
+For online runs omit --offline. Add --rank for same-model ordering; --jev
+requires an already-running optional service. The launcher reuses the original
+Ollama/Lean/WSL preparation, uses the existing selected model, never pulls an
+embedding model and only prepares Lean where needed. Outputs and SQLite state
+are in the temp results directory. It checks a temporary report before atomic
+publication; a failed check preserves the previous report. A draft proposition
+is never overwritten if edited and must be reviewed before proof mode.
+For example, after reviewing a draft:
+
+    python3 examples/math-discovery-temp/scripts/deploy.py proof proof-v4 --theorem-file examples/math-discovery-temp/results/draft-v4.theorem.txt
+
+Optional vector retrieval remains pending. No real Ollama, Lean or JevAny
+service run is claimed by the fixture tests.
+
 ## Parity gate (before replacement)
 
 Baseline at f61d986: original 26 production Go files, 4,020 physical
@@ -102,8 +132,8 @@ Implemented in the prototype:
 
 Still required before replacement:
 - richer pruning metrics and relevance ranking for reusable lemmas;
-- optional embedding and ranking integrations;
-- standalone preparation/deployment integration (the run wrapper uses prepared services), real Lean and model tests;
+- optional vector memory integration;
+- real Lean and model tests;
 - parity against the original scenarios, including failure and restart,
   production LOC and API comparison. Do not delete the original until
   these requirements are met and replacement is approved.
@@ -115,3 +145,7 @@ Reuse: IterationPlan candidate subgraphs and Final/Finish, search History/Beam/I
 ## Capability harvest (v3)
 
 Reuse: the existing IterationPlan serves polynomial coverage/fixed search; RoundNodes and RunGraph serve exploration. A single typed model request configuration is shared by theorem, polynomial, exploration and formalization calls. The old and temp report checkers share the independent math checks in tools/math_report_checks.py rather than duplicate their arithmetic evaluator. Keep polynomial representation, exact comparison, coverage goals and power equations local: they are mathematical benchmark domain rules. No new framework public APIs, plugins, storage or scheduler. Pending: optional external JevAny and embedding/retrieval adapters, ranking parity and richer proof statistics; no replacement until parity tests pass. Version 3 production Go LOC: 1,672 (9 files); tests: 264 lines. Scope remains less than the complete original.
+
+## Capability harvest (v4)
+
+Reuse: same Ollama typed JSON generation and Keys for bounded permutations; httpkit.JSONClient for JevAny; original bootstrap dependency preparation for deployment. Keep target choices, width policy, exact arithmetic, and prompt semantics local. The deployment entry shares service preparation but currently depends on the original example layout; move the shared launcher during replacement. No new public framework APIs or plugins. The duplicated report publication flow is a small candidate for consolidation when the original launcher is removed, rather than adding an extra permanent wrapper. Production Go LOC: 1,795 (10 files). Vector retrieval and real backend verification remain outstanding.

@@ -1,0 +1,52 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import deploy
+
+
+class DeployTest(unittest.TestCase):
+    def test_profiles_and_arguments(self):
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            a = deploy.arguments(["coverage", "ci", "--offline", "--resume"])
+            env = {}
+            with patch.object(deploy.shared, "prepare") as prepare:
+                deploy.prepare(a, env)
+                prepare.assert_called_once_with("offline", env)
+            self.assertEqual(env[deploy.shared.MEMORY_ENV], "off")
+            cmd = deploy.run_args(a, env, out)
+            self.assertIn("-offline", cmd)
+            self.assertIn("-resume", cmd)
+            self.assertNotIn("-endpoint", cmd)
+            a = deploy.arguments(["coverage", "online", "--jev", "--rank", "--polynomial-lean"])
+            env = {deploy.shared.OLLAMA: "http://localhost:11434", deploy.shared.JEV: "http://localhost:8008"}
+            with patch.object(deploy.shared, "prepare") as prepare, patch.object(deploy.shared, "prepare_lean") as lean:
+                deploy.prepare(a, env)
+                prepare.assert_called_once_with("jev", env)
+                lean.assert_called_once_with(env, "research")
+            cmd = deploy.run_args(a, env, out)
+            self.assertIn("-rank", cmd)
+            self.assertIn("-jev-url", cmd)
+            self.assertIn("-lean-project", cmd)
+
+    def test_failed_checker_preserves_report(self):
+        a = deploy.arguments(["fixed", "ci", "--offline"])
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            target = out / "ci.json"
+            target.write_text("previous")
+            def execute(args, **kwargs):
+                if kwargs.get("stdout"):
+                    kwargs["stdout"].write(b"{}")
+                else:
+                    raise RuntimeError("bad report")
+            with patch.object(deploy.shared, "execute", side_effect=execute), self.assertRaises(RuntimeError):
+                deploy.publish(a, {}, out)
+            self.assertEqual(target.read_text(), "previous")
+            self.assertEqual(list(out.glob(".report.*")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
