@@ -150,6 +150,11 @@ func (a *App) begin(ctx context.Context) (context.Context, func(), error) {
 	if !a.started || a.closed || a.ctx.Err() != nil {
 		return nil, nil, ErrNotRunning
 	}
+	select {
+	case <-a.ready:
+	default:
+		return nil, nil, ErrNotRunning
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}

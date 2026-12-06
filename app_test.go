@@ -93,9 +93,14 @@ func TestApplicationLifecycle(t *testing.T) {
 }
 
 func TestApplicationSearch(t *testing.T) {
+	testApplicationSearch(t, stepharbor.SQLite(filepath.Join(t.TempDir(), "search.db")))
+}
+
+func testApplicationSearch(t *testing.T, storage stepharbor.Storage) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "search.db")), Workers: 2})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2})
 	must(t, err)
 	defer app.Close()
 	child, err := workflow.Build(workflow.Spec[int, int]{Name: "evaluate", Version: "1", Start: "score", Result: func(n int) int { return n * n }, Steps: map[string]workflow.Step[int]{"score": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {
