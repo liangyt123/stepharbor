@@ -64,3 +64,17 @@ STEPHARBOR_SCENARIO_LOAD=1 for the larger burst.
 ## Application contract
 
 App.Manage owns the batch Operation lifecycle. The source window controls backpressure; the Operation controls batching and estimated memory admission.
+
+## HTTP
+
+Submit individual raw records to a shared bounded batch operation. Results persist; metrics are process-local. The original windowed scenario remains a load test.
+
+```sh
+go run ./examples/streaming-etl
+curl -fsS http://127.0.0.1:8102/records -H 'Content-Type: application/json' -d '{"id":"first","raw":" 21 "}'
+curl -fsS http://127.0.0.1:8102/records/first
+curl -fsS http://127.0.0.1:8102/metrics
+go test ./examples/streaming-etl
+```
+
+Data directory: `ETL_DIR`.

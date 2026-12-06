@@ -75,8 +75,8 @@ Startup initializes storage and registers workflows without submitting jobs. Rec
 
 ```sh
 go run ./examples/deep-research
-curl -fsS http://127.0.0.1:8097/researchs -H 'Content-Type: application/json' -d '{"id":"first","depth":2}'
-curl -fsS http://127.0.0.1:8097/researchs/first
+curl -fsS http://127.0.0.1:8097/researches -H 'Content-Type: application/json' -d '{"id":"first","depth":2}'
+curl -fsS http://127.0.0.1:8097/researches/first
 go test ./examples/deep-research
 ```
 

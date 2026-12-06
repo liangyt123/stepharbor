@@ -73,3 +73,16 @@ Historical evaluation must use a later label window isolated from the
 analysis inputs and account for market/industry returns, latency, costs
 and selection bias. The included synthetic validation cannot establish
 predictive accuracy or alpha.
+
+## HTTP
+
+Fixed synthetic point-in-time catalog; three rounds and nine evaluations, no live market data.
+
+```sh
+go run ./examples/market-intelligence
+curl -fsS http://127.0.0.1:8100/analyses -H 'Content-Type: application/json' -d '{"id":"first"}'
+curl -fsS http://127.0.0.1:8100/analyses/first
+go test ./examples/market-intelligence
+```
+
+Data directory: `MARKET_DIR`.

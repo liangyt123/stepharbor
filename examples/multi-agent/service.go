@@ -13,7 +13,6 @@ import (
 	"stepharbor/examples/internal/demoruntime"
 	"stepharbor/src/httpkit"
 	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/search"
 )
 
 type submission struct {

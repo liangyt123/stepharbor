@@ -59,3 +59,16 @@ threshold is asserted. Small CI samples, sequential result observation,
 runner noise and queue prefill mean these are not production tuning advice.
 No hard RSS or latency optimization is claimed. Run
 `go test -v ./examples/auto-optimizer`.
+
+## HTTP
+
+Five measured trials on isolated 48-job SQLite workloads; one child worker avoids concurrent measurement within this service.
+
+```sh
+go run ./examples/auto-optimizer
+curl -fsS http://127.0.0.1:8101/optimizations -H 'Content-Type: application/json' -d '{"id":"first"}'
+curl -fsS http://127.0.0.1:8101/optimizations/first
+go test ./examples/auto-optimizer
+```
+
+Data directory: `OPTIMIZER_DIR`.

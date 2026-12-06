@@ -25,7 +25,7 @@ func TestServiceHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/researchs", bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, "POST", server.URL+"/researches", bytes.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +43,7 @@ func TestServiceHTTP(t *testing.T) {
 		Result answer
 	}
 	for {
-		req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/researchs/first", nil)
+		req, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/researches/first", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

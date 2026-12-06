@@ -54,3 +54,16 @@ go test -v ./examples/market-intelligence
 ## 能力边界
 
 合成数据与启发式评分，不是校准后的预测、实时行情或真实历史回测。
+
+## HTTP
+
+启动初始化数据库，HTTP 请求触发任务，结果持久化。保留原有模拟业务及场景测试。
+
+```sh
+go run ./examples/market-intelligence
+curl -fsS http://127.0.0.1:8100/analyses -H 'Content-Type: application/json' -d '{"id":"first"}'
+curl -fsS http://127.0.0.1:8100/analyses/first
+go test ./examples/market-intelligence
+```
+
+Data directory: `MARKET_DIR`.

@@ -54,7 +54,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 		return fail(err)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /researchs", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /researches", func(w http.ResponseWriter, r *http.Request) {
 		var req submission
 		if code, err := httpkit.DecodeJSON(w, r, 8192, &req); err != nil {
 			http.Error(w, err.Error(), code)
@@ -98,6 +98,6 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 			http.Error(w, "submission failed", 500)
 		}
 	})
-	mux.HandleFunc("GET /researchs/{id}", demoruntime.Result(h))
+	mux.HandleFunc("GET /researches/{id}", demoruntime.Result(h))
 	return mux, closeService, nil
 }
