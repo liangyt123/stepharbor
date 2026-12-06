@@ -1,0 +1,86 @@
+package stepharbor_test
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"stepharbor"
+	"stepharbor/src/workflow"
+)
+
+func TestCallbackSurvivesApplicationRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "restart.db")), Workers: 1}
+	keys := make(chan string, 8)
+	var completed atomic.Int32
+	plan, err := workflow.Flow("approval", "1", func(n int) int { return n },
+		workflow.Await("approval", workflow.Async[int]{
+			Timeout: time.Minute,
+			Start: func(ctx context.Context, _ workflow.StepContext, _ int, key string) error {
+				select {
+				case keys <- key:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			},
+			OnEvent: func(_ context.Context, _ workflow.StepContext, n int, payload []byte) (workflow.Outcome[int], error) {
+				if string(payload) != "approved" {
+					return workflow.Outcome[int]{}, errors.New("unexpected approval")
+				}
+				completed.Add(1)
+				return workflow.Complete(n * 2), nil
+			},
+			OnTimeout: func(context.Context, workflow.StepContext, int) (workflow.Outcome[int], error) {
+				return workflow.Outcome[int]{}, errors.New("approval expired")
+			},
+		}),
+	)
+	must(t, err)
+	app, err := stepharbor.Open(ctx, cfg)
+	must(t, err)
+	defer app.Close()
+	h, err := stepharbor.Bind(app, plan)
+	must(t, err)
+	must(t, app.Start(ctx))
+	must(t, h.Submit(ctx, "job", 21))
+	var key string
+	select {
+	case key = <-keys:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	waitCtx, stop := context.WithCancel(ctx)
+	stop()
+	if _, err := h.Await(waitCtx, "job"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	// The inbox must survive shutdown even if the worker has not consumed it.
+	must(t, h.Signal(ctx, "job", key, []byte("approved")))
+	must(t, app.Close())
+	reopened, err := stepharbor.Open(ctx, cfg)
+	must(t, err)
+	defer reopened.Close()
+	restored, err := stepharbor.Bind(reopened, plan)
+	must(t, err)
+	if restored.JobID("job") != h.JobID("job") {
+		t.Fatal("job identity changed across restart")
+	}
+	must(t, reopened.Start(ctx))
+	got, err := restored.Await(ctx, "job")
+	must(t, err)
+	if got != 42 {
+		t.Fatal(got)
+	}
+	must(t, reopened.Close())
+	// A handler attempt can be repeated before its commit. The durable result
+	// must nevertheless remain stable and no further attempt occurs after close.
+	if completed.Load() < 1 {
+		t.Fatal("approval handler did not run")
+	}
+}
