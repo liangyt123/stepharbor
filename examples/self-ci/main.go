@@ -147,26 +147,10 @@ func run(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	// Initialize the shared runtime and its configured storage.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2})
-	if err != nil {
-		return err
-	}
-	// Stop the application before releasing its storage.
-	defer app.Close()
 	// Allow exactly one round containing at most three checks.
 	limits := search.Limits{MaxRounds: 1, MaxPerRound: 3, MaxCandidates: 3, RoundTimeout: 7 * time.Minute}
-	// Register the parent coordinator and its durable child workflow.
-	handle, err := stepharbor.BindSearch(app, "self-ci", "1", limits, strategy(), child)
-	if err != nil {
-		return err
-	}
-	// Start registered workers; the context controls their lifetime.
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
-	// Submit the real check matrix and wait for the persisted joined result.
-	result, err := handle.Run(ctx, "checks", report{Checks: []check{{Name: "vet"}, {Name: "core-tests"}, {Name: "api-tests"}}})
+	// Run a bounded check matrix using the scoped application API.
+	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2}, "self-ci", "1", limits, strategy(), child, "checks", report{Checks: []check{{Name: "vet"}, {Name: "core-tests"}, {Name: "api-tests"}}})
 	if err != nil {
 		return err
 	}
