@@ -17,6 +17,7 @@ type ResearchNode struct {
 	ID, Parent, Status, Source string
 	Round, Index, Priority     int
 	Candidate                  Candidate
+	Proof                      *FormalProof
 }
 
 type branch struct {
@@ -26,6 +27,7 @@ type branch struct {
 
 type comparison struct {
 	Equal, Valid bool
+	Proof        *FormalProof
 }
 
 func branchFeedback(s State) string {
@@ -79,11 +81,31 @@ func selectBranches(s State, limit int) []branch {
 }
 
 func branchChild() (*workflow.Plan[branch, comparison], error) {
-	return workflow.Flow("math-comparison", "1", func(b branch) comparison { return b.Result },
+	return branchChildWithProof(nil)
+}
+
+func branchChildWithProof(prover *leanProver) (*workflow.Plan[branch, comparison], error) {
+	stages := []workflow.Stage[branch]{
 		workflow.Transform("verify", func(_ context.Context, b branch) (branch, error) {
 			b.Result.Equal, b.Result.Valid = verify(b.Node.Candidate)
 			return b, nil
+		}),
+	}
+	version := "1"
+	if prover != nil {
+		version = "2-lean"
+		stages = append(stages, workflow.Transform("formal-proof", func(ctx context.Context, b branch) (branch, error) {
+			if b.Result.Valid {
+				proof := prover.check(ctx, b.Node.Candidate)
+				b.Result.Proof = &proof
+			}
+			if err := ctx.Err(); err != nil {
+				return b, err
+			}
+			return b, nil
 		}))
+	}
+	return workflow.Flow("math-comparison", version, func(b branch) comparison { return b.Result }, stages...)
 }
 
 func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch, comparison]) (State, error) {
@@ -111,6 +133,7 @@ func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch
 			s.Invalid++
 			s.Evidence = append(s.Evidence, EvidenceRecord{Round: n.Round, Status: n.Status})
 		default:
+			n.Proof = row.Value.Proof
 			key := candidateKey(n.Candidate)
 			if s.Seen[key] {
 				n.Status = "duplicate"
@@ -184,6 +207,10 @@ func adaptiveStrategy(model, decisionModel string, offline, feedback bool) searc
 }
 
 func executeAdaptive(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, shared ...EvidenceRecord) (State, error) {
+	return executeAdaptiveWithProof(ctx, db, id, resume, rounds, maxCandidates, model, decisionModel, offline, feedback, nil, shared...)
+}
+
+func executeAdaptiveWithProof(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, shared ...EvidenceRecord) (State, error) {
 	if rounds < 1 || rounds > 32 || maxCandidates < 1 || maxCandidates > 256 {
 		return State{}, fmt.Errorf("adaptive rounds must be 1–32 and candidates 1–256")
 	}
@@ -192,13 +219,18 @@ func executeAdaptive(ctx context.Context, db, id string, resume bool, rounds, ma
 		return State{}, err
 	}
 	defer app.Close()
-	child, err := branchChild()
+	child, err := branchChildWithProof(prover)
 	if err != nil {
 		return State{}, err
 	}
 	version := fmt.Sprintf("1-%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%t/%t/%q/%q", rounds, maxCandidates, offline, feedback, model, decisionModel))))
+	roundTimeout := time.Minute
+	if prover != nil {
+		version = fmt.Sprintf("2-lean-%x", sha256.Sum256([]byte(version+"/"+prover.identity)))
+		roundTimeout = 4 * time.Minute
+	}
 	h, err := stepharbor.BindSearch(app, "math-adaptive", version, search.Limits{
-		MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: maxCandidates, RoundTimeout: time.Minute,
+		MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: maxCandidates, RoundTimeout: roundTimeout,
 	}, adaptiveStrategy(model, decisionModel, offline, feedback), child)
 	if err != nil {
 		return State{}, err

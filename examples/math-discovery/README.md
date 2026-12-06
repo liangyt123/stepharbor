@@ -43,7 +43,7 @@ The JSON report contains model settings, cumulative counts, round count, unique 
 
 ## Limitations
 
-Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Optional shared memory is available in online adaptive mode; formal proof is not yet implemented. Adaptive mode uses durable fan-out/join with bounded research lineage; general DAG merging and arbitrary task dependencies are not implemented. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
+Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Optional shared memory and bounded Lean formal verification are available in adaptive mode. Adaptive mode uses durable fan-out/join with bounded research lineage; general DAG merging and arbitrary task dependencies are not implemented. Optional model-based ranking is advisory and does not establish mathematical truth or novelty. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
 
 ## Optional lightweight decision model
 
@@ -82,3 +82,27 @@ go run ./examples/math-discovery -adaptive -shared-memory -rounds 3 -id memory-0
 Each new run retrieves up to eight prior coefficient comparisons from a dedicated collection. Only typed candidates with a matching deterministic verdict are accepted. The retrieved snapshot is persisted as part of the input, so resume never substitutes a new snapshot. The model receives bounded, reconstructed mathematical examples, not free-form database text. Shared examples do not count as evidence from the current run and are not silently treated as new discoveries.
 
 After the workflow returns, its valid accepted/rejected comparisons are embedded and upserted under stable IDs derived from normalized candidate keys. Identical examples overwrite their existing point; no duplicate records are created on retry. Publication is outside the workflow transaction: if it fails, the completed result remains in SQLite and repeating the original command with `-resume` retries publication. `MemoryPublished` counts successfully upserted unique points, not necessarily new points. `SharedEvidence` contains the retrieved snapshot. The collection is local to this benchmark; it is not a general mathematical corpus. Offline mode never calls either service and rejects `-shared-memory`. The default without this flag still requires no Qdrant.
+
+## Optional Lean 4 / Mathlib4 formal verification
+
+Install [Elan](https://github.com/leanprover/elan) (provides `lean` and `lake`). The bundled Lean project pins Lean and Mathlib to v4.24.0. Prepare the project once:
+
+```sh
+cd examples/math-discovery/lean
+lake update
+lake exe cache get
+cd ../../..
+go run ./examples/math-discovery -adaptive -offline -lean-project examples/math-discovery/lean -rounds 2 -max-candidates 4 -id lean-001
+```
+
+The same flag works with online inference and optional shared memory. Offline here means no Ollama/Qdrant; explicitly enabling Lean invokes the installed local proof checker. The default without `-lean-project` remains dependency-free with respect to Lean. Keep the prepared project unchanged when resuming a proof-enabled run; its toolchain and dependency manifest are hashed into the parent workflow version. Use a fresh run ID when changing proof configuration.
+
+Every valid adaptive child first runs the existing exact verifier. A separate durable proof stage builds a Lean theorem from bounded integer arrays, with no model-generated source or tactics. For equal arrays it proves equality for every integer input using Mathlib's `ring`; for unequal arrays it finds a concrete integer counterexample and proves non-universal equality using `norm_num`. The degree bound ensures that a nonzero difference cannot vanish at all nine tested integers. Lean has a 20-second per-attempt limit. Proof checker errors and timeouts are reported separately and do not upgrade a candidate to formal proof or invalidate the independent exact comparison.
+
+Each research node reports an optional `Proof` object with status (proved, refuted, error), the exact Lean source and its SHA-256, and checker diagnostic on failure. Shared knowledge still stores independently validated comparisons, not claims that a remote proof was checked. This implementation is limited to the existing polynomial benchmark; arbitrary theorem formalization, proof search, and model-generated tactics are not implemented.
+
+Run the opt-in real checker integration test after preparing Mathlib (Linux/macOS syntax; on PowerShell set the equivalent environment variable):
+
+```sh
+MATH_DISCOVERY_LEAN_PROJECT="$PWD/examples/math-discovery/lean" go test ./examples/math-discovery -run '^TestLeanIntegration$' -count=1
+```

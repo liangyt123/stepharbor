@@ -212,6 +212,7 @@ func run() error {
 	resume := flag.Bool("resume", false, "await an existing run with identical configuration")
 	adaptive := flag.Bool("adaptive", false, "run bounded durable branching search")
 	shared := flag.Bool("shared-memory", false, "retrieve and publish verified examples using local Qdrant and Ollama")
+	leanProject := flag.String("lean-project", "", "optional prepared Lean/Mathlib project for adaptive formal verification")
 	maxCandidates := flag.Int("max-candidates", 32, "adaptive search evaluation budget (1–256)")
 	flag.Parse()
 	if *timeout <= 0 {
@@ -224,6 +225,17 @@ func run() error {
 	if *shared && (!*adaptive || *offline || !*feedback) {
 		return fmt.Errorf("shared-memory requires online adaptive mode with feedback")
 	}
+	var prover *leanProver
+	if *leanProject != "" {
+		if !*adaptive {
+			return fmt.Errorf("lean-project requires adaptive mode")
+		}
+		var err error
+		prover, err = openLeanProver(*leanProject)
+		if err != nil {
+			return err
+		}
+	}
 	if *adaptive {
 		memory := localResearchMemory()
 		var seed []EvidenceRecord
@@ -234,7 +246,7 @@ func run() error {
 				return fmt.Errorf("shared memory retrieval: %w", err)
 			}
 		}
-		result, err := executeAdaptive(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, seed...)
+		result, err := executeAdaptiveWithProof(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, seed...)
 		if err != nil {
 			return err
 		}
