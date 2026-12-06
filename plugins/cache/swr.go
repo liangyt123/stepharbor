@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"math"
 	"math/rand"
 	"sync"
 	"sync/atomic"
@@ -66,6 +67,8 @@ type Options[K comparable, V any] struct {
 	RefreshBatchSize int
 	RefreshBatchWait time.Duration
 	RefreshRate      float64
+	// RefreshRateSet distinguishes an explicit zero from the default rate of one.
+	RefreshRateSet   bool
 	// RefreshGroup keeps keys from different logical loaders in separate batches.
 	// Empty groups are treated as one shared batch.
 	RefreshGroup func(K) string
@@ -119,10 +122,10 @@ func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
 	if options.RefreshBatchWait == 0 {
 		options.RefreshBatchWait = 10 * time.Millisecond
 	}
-	if options.RefreshRate == 0 {
+	if options.RefreshRate == 0 && !options.RefreshRateSet {
 		options.RefreshRate = 1
 	}
-	if options.RefreshRate < 0 || options.RefreshRate > 1 {
+	if math.IsNaN(options.RefreshRate) || options.RefreshRate < 0 || options.RefreshRate > 1 {
 		panic("cache: invalid SWR refresh rate")
 	}
 	loader, err := operation.New(operation.Config[[]K, map[K]V]{

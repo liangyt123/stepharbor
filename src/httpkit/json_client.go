@@ -69,6 +69,9 @@ func NewJSONClient(config JSONConfig) (*JSONClient, error) {
 	if config.MaxResponseBytes < 1 || config.MaxResponseBytes > 64<<20 {
 		return nil, errors.New("httpkit: response limit must be between 1 byte and 64 MiB")
 	}
+	if config.Timeout < 0 {
+		return nil, errors.New("httpkit: timeout must not be negative")
+	}
 	if config.Client == nil {
 		timeout := config.Timeout
 		if timeout == 0 {
@@ -98,6 +101,11 @@ func (c *JSONClient) Close() { c.config.Client.CloseIdleConnections() }
 func (c *JSONClient) CallJSON(ctx context.Context, path string, input, output any) error {
 	if c == nil || c.config.Client == nil {
 		return errors.New("httpkit: client is required")
+	}
+	if c.config.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.config.Timeout)
+		defer cancel()
 	}
 	endpoint, err := url.JoinPath(c.config.BaseURL, path)
 	if err != nil {

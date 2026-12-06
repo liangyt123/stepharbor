@@ -4,6 +4,7 @@ package cacheplugin
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -11,12 +12,41 @@ import (
 	"stepharbor/src/scheduler"
 )
 
+// StoreConfig is the underlying typed Ristretto configuration.
+type StoreConfig = ristrettostore.Config[ristrettostore.ScopedKey[int, string], [][]float32]
+
+type vectorConfig struct {
+	softTTL time.Duration
+	store StoreConfig
+	loader []ristrettostore.LoaderOption
+}
+
+// Option customizes the preset before the underlying loader is built.
+type Option func(*vectorConfig)
+
+// WithTTL sets the soft and hard expiration boundaries.
+func WithTTL(soft, hard time.Duration) Option {
+	return func(c *vectorConfig) { c.softTTL, c.store.HardTTL = soft, hard }
+}
+
+// WithStoreConfig customizes the underlying store configuration.
+func WithStoreConfig(configure func(*StoreConfig)) Option {
+	if configure == nil {
+		return nil
+	}
+	return func(c *vectorConfig) { configure(&c.store) }
+}
+
+// WithLoaderOptions forwards loader options after the preset defaults.
+func WithLoaderOptions(options ...ristrettostore.LoaderOption) Option {
+	return func(c *vectorConfig) { c.loader = append(c.loader, options...) }
+}
+
 // VersionedVectors caches immutable float32 vector lists by version and ID.
 // Missing IDs are negative entries. Publish changed vectors under a new
 // version. maxBytes bounds estimated vector cost, not process RSS.
-func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(context.Context, int, []string) (map[string][][]float32, error)) (*ristrettostore.ScopedLoader[int, string, [][]float32], error) {
-	return ristrettostore.NewScopedLoader(time.Minute, load,
-		ristrettostore.Config[ristrettostore.ScopedKey[int, string], [][]float32]{
+func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(context.Context, int, []string) (map[string][][]float32, error), options ...Option) (*ristrettostore.ScopedLoader[int, string, [][]float32], error) {
+	cfg := vectorConfig{softTTL: time.Minute, store: StoreConfig{
 			Key: func(k ristrettostore.ScopedKey[int, string]) string {
 				return strconv.Itoa(k.Scope) + ":" + k.Key
 			},
@@ -28,13 +58,23 @@ func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(
 				return cost
 			},
 			HardTTL: 5 * time.Minute, MaxCost: maxBytes, NumCounters: 20000, BufferItems: 64,
-		}, ristrettostore.WithMissingZero(), ristrettostore.WithLoadResource(
+		}, loader: []ristrettostore.LoaderOption{ristrettostore.WithMissingZero(), ristrettostore.WithLoadResource(
 			func(ctx context.Context, run func(context.Context) error) error {
 				call := func() error { return run(ctx) }
 				if scope := scheduler.ScopeFrom(ctx); scope != nil {
 					return scope.Database(ctx, call)
 				}
+				if resources == nil {
+					return call()
+				}
 				return resources.Database(ctx, call)
 			},
-		))
+		)}}
+	for _, option := range options {
+		if option == nil {
+			return nil, errors.New("vectors: nil option")
+		}
+		option(&cfg)
+	}
+	return ristrettostore.NewScopedLoader(cfg.softTTL, load, cfg.store, cfg.loader...)
 }

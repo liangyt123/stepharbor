@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"stepharbor/plugins/cache"
@@ -21,6 +22,7 @@ type loaderConfig struct {
 	batchSize   int
 	batchWait   time.Duration
 	refreshRate float64
+	refreshRateSet bool
 	missingZero bool
 	resource    operation.ResourcePolicy
 }
@@ -36,6 +38,7 @@ func WithRefresh(buffer int, timeout time.Duration) LoaderOption {
 func WithRefreshScheduling(workers, batchSize int, batchWait time.Duration, rate float64) LoaderOption {
 	return func(c *loaderConfig) {
 		c.workers, c.batchSize, c.batchWait, c.refreshRate = workers, batchSize, batchWait, rate
+		c.refreshRateSet = true
 	}
 }
 
@@ -47,7 +50,12 @@ func WithLoadResource(policy operation.ResourcePolicy) LoaderOption {
 // WithMissingZero treats omitted keys from a successful load as negative
 // entries. Without this explicit policy omitted keys remain load errors.
 func WithMissingZero() LoaderOption {
-	return func(c *loaderConfig) { c.missingZero = true }
+	return WithMissingZeroEnabled(true)
+}
+
+// WithMissingZeroEnabled allows a preset's negative caching policy to be overridden.
+func WithMissingZeroEnabled(enabled bool) LoaderOption {
+	return func(c *loaderConfig) { c.missingZero = enabled }
 }
 
 // ScopedLoader owns the cost-bounded backing store, SWR, in-flight loads,
@@ -65,9 +73,12 @@ func NewScopedLoader[S, K comparable, V any](
 ) (*ScopedLoader[S, K, V], error) {
 	opt := loaderConfig{buffer: 64, timeout: 2 * time.Second}
 	for _, option := range options {
+		if option == nil {
+			return nil, errors.New("cache: nil loader option")
+		}
 		option(&opt)
 	}
-	if load == nil || softTTL <= 0 || softTTL > cfg.HardTTL || opt.buffer < 1 || opt.timeout <= 0 {
+	if load == nil || softTTL <= 0 || softTTL > cfg.HardTTL || opt.buffer < 1 || opt.timeout <= 0 || opt.workers < 0 || opt.batchSize < 0 || opt.batchWait < 0 || math.IsNaN(opt.refreshRate) || opt.refreshRate < 0 || opt.refreshRate > 1 {
 		return nil, errors.New("cache: invalid scoped loader options")
 	}
 	backend, err := New(cfg)
@@ -82,6 +93,7 @@ func NewScopedLoader[S, K comparable, V any](
 		RefreshBatchSize: opt.batchSize,
 		RefreshBatchWait: opt.batchWait,
 		RefreshRate:      opt.refreshRate,
+		RefreshRateSet:   opt.refreshRateSet,
 		LoadResource:     opt.resource,
 		Lookup:           backend.Lookup,
 		Store:            backend.Store,

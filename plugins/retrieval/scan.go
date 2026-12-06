@@ -46,10 +46,13 @@ func NewStrategy[Q, C any](source ShardedSource[Q, C], config ScanConfig[Q, C]) 
 	if source == nil || config.Score == nil || config.Better == nil {
 		return nil, errors.New("retrieval: source, score, and ordering are required")
 	}
-	if config.PageSize <= 0 {
+	if config.PageSize < 0 || config.Concurrency < 0 {
+		return nil, errors.New("retrieval: negative scan limits")
+	}
+	if config.PageSize == 0 {
 		config.PageSize = 100
 	}
-	if config.Concurrency <= 0 {
+	if config.Concurrency == 0 {
 		config.Concurrency = 4
 	}
 	return &Strategy[Q, C]{source: source, config: config}, nil
@@ -88,6 +91,9 @@ func ScanTopK[Q, C any](ctx context.Context, source ShardedSource[Q, C], query Q
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if cfg.PageSize < 0 || cfg.Concurrency < 0 {
+		return nil, errors.New("retrieval: negative scan limits")
 	}
 	pageSize := cfg.PageSize
 	if pageSize <= 0 {
