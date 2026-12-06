@@ -89,3 +89,7 @@ go test -race ./...
 ## 7. 可选资源及 Worker 策略插件
 
 `plugins/admission` 复用 scheduler 弹性通道与 operation.NetworkPolicy，按业务明确分类的过载错误暂停通道。多个 Operation 可共享控制器；错误分类和重试策略由业务负责，仅进程内协调。`plugins/tuning.ByRole` 通过 Config.ConfigureWorker 选择已有 Worker 性能模式，Auto 沿用自适应持久化控制器。两个插件均不创建 Worker、不替换存储、不自行重试调用。配置及限制见插件 README。
+
+## 可选搜索策略插件
+
+`plugins/search` 提供类型化自适应束搜索和公平交错候选分配，复用 `src/rank`；应用保留领域评分、去重、合法性判断与持久化编排。参见[插件说明](../plugins/search/README.md)。

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	searchpolicy "stepharbor/plugins/search"
 )
 
 // Fixed, audited actions. No model text is interpolated as Lean code.
@@ -98,48 +100,33 @@ func rankedAvailableRecipes(previous []theoremAttempt, offline bool) ([]string, 
 		}
 	}
 	var out []string
-	add := func(recipe string) {
+	add := func(recipe string) bool {
 		if seen[recipe] {
 			stats.DuplicatePaths++
-			return
+			return false
 		}
 		code, err := recipeTactics(recipe)
 		if err != nil {
-			return
+			return false
 		}
 		if rendered[code] {
 			stats.DuplicatePaths++
-			return
+			return false
 		}
 		out = append(out, recipe)
 		seen[recipe], rendered[code] = true, true
+		return true
 	}
 	if !offline {
 		parents := rankedContinuationParents(previous, &stats)
 		tried := triedProofCode(previous)
-		actions := make([][]string, len(parents))
+		groups := make([][]string, len(parents))
 		for i, a := range parents {
-			actions[i] = remainingContinuationActions(a, tried)
-		}
-		// Interleave candidates instead of allowing a single prefix with
-		// many library matches to consume the entire frontier.
-		for offset := 0; ; offset++ {
-			active := false
-			for i, a := range parents {
-				if offset >= len(actions[i]) {
-					continue
-				}
-				active = true
-				if len(out) >= maxContinuationOptions {
-					stats.DeferredOptions++
-					continue
-				}
-				add(a.Recipe + "/" + actions[i][offset])
-			}
-			if !active {
-				break
+			for _, action := range remainingContinuationActions(a, tried) {
+				groups[i] = append(groups[i], a.Recipe+"/"+action)
 			}
 		}
+		stats.DeferredOptions += searchpolicy.Interleave(groups, maxContinuationOptions, add)
 	}
 	for _, name := range recipeOrder {
 		add(name)

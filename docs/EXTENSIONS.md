@@ -89,3 +89,7 @@ Check success and error propagation, permanent errors, duplicate callbacks, reso
 ## 7. Optional resource and worker policy plugins
 
 `plugins/admission` composes existing scheduler lanes and operation.NetworkPolicy, with caller-classified overload cooldown. Share one controller across operations; callers still own error classification and retry policy. It is process-local, not a distributed limiter. `plugins/tuning.ByRole` selects existing worker performance profiles through Config.ConfigureWorker; Auto retains the existing adaptive persistence controller. Neither plugin creates a worker, replaces storage, or retries calls. See the plugin READMEs for configuration and limitations.
+
+## Optional search policies
+
+`plugins/search` supplies typed adaptive beam selection and fair round-robin candidate allocation. It builds on `src/rank`; the application retains scoring, deduplication, domain validity and durable orchestration. See [search policies](../plugins/search/README.md).

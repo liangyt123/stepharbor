@@ -1,8 +1,9 @@
 package main
 
 import (
-	"sort"
 	"strings"
+
+	searchpolicy "stepharbor/plugins/search"
 )
 
 // Counts are accumulated across actual planner calls, not distinct global
@@ -95,11 +96,6 @@ func triedProofCode(previous []theoremAttempt) map[string]bool {
 }
 
 func rankedContinuationParents(previous []theoremAttempt, stats *ProofPruningStats) []theoremAttempt {
-	type ranked struct {
-		attempt theoremAttempt
-		score   int
-		visits  int
-	}
 	byID := map[string]theoremAttempt{}
 	visits := map[string]int{}
 	for _, a := range previous {
@@ -110,7 +106,7 @@ func rankedContinuationParents(previous []theoremAttempt, stats *ProofPruningSta
 	}
 	tried := triedProofCode(previous)
 	seenDisplay := map[string]bool{}
-	var choices []ranked
+	var choices []searchpolicy.Branch[theoremAttempt]
 	for _, a := range previous {
 		if !canContinue(a) {
 			continue
@@ -154,33 +150,12 @@ func rankedContinuationParents(previous []theoremAttempt, stats *ProofPruningSta
 			}
 		}
 		score += min(3, len(a.Proof.Premises))
-		choices = append(choices, ranked{a, score, visits[a.NodeID]})
+		choices = append(choices, searchpolicy.Branch[theoremAttempt]{Value: a, Score: score, Visits: visits[a.NodeID]})
 	}
-	sort.SliceStable(choices, func(i, j int) bool { return choices[i].score > choices[j].score })
-	// Widen when the frontier contains repeated/stagnant displays or
-	// many competing prefixes. This is bounded exploration, not a proof
-	// of completeness. Always leave one slot for a less-visited branch
-	// if there are more eligible prefixes than the current beam.
-	width := minContinuationBeam + len(choices)/3
-	if stats.StagnantDisplays+stats.CycleDisplays > 0 {
-		width++
-	}
-	width = min(len(choices), maxContinuationBeam, width)
-	var out []theoremAttempt
-	if width > 0 {
-		for _, choice := range choices[:width] {
-			out = append(out, choice.attempt)
-		}
-		if len(choices) > width {
-			explore := width - 1
-			for i := width; i < len(choices); i++ {
-				if choices[i].visits < choices[explore].visits {
-					explore = i
-				}
-			}
-			out[width-1] = choices[explore].attempt
-		}
-	}
+	out := searchpolicy.Beam(choices, searchpolicy.BeamConfig{
+		Min: minContinuationBeam, Max: maxContinuationBeam,
+		Widen: stats.StagnantDisplays+stats.CycleDisplays > 0,
+	})
 	stats.SelectedParents += len(out)
 	stats.DeferredParents += len(choices) - len(out)
 	stats.BeamWidthPeak = max(stats.BeamWidthPeak, len(out))
