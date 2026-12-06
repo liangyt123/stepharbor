@@ -97,9 +97,9 @@ func proofSource(statement, recipe string) (string, error) {
 	if err := validateProposition(statement); err != nil {
 		return "", err
 	}
-	tactic, ok := proofRecipes[recipe]
-	if !ok {
-		return "", fmt.Errorf("unknown proof recipe %q", recipe)
+	tactic, err := recipeTactics(recipe)
+	if err != nil {
+		return "", err
 	}
 	// No model-controlled tactics, imports, identifiers or options.
 	// The kernel verifies the complete, unchanged proposition.
@@ -107,15 +107,17 @@ func proofSource(statement, recipe string) (string, error) {
 }
 
 type theoremAttempt struct {
-	Recipe string
-	Target string
-	NodeID string
-	Proof  FormalProof
+	Recipe         string
+	Target         string
+	NodeID         string
+	ContinuationOf string
+	Proof          FormalProof
 }
 
 type theoremChoice struct {
-	Recipe string
-	Target string
+	Recipe         string
+	Target         string
+	ContinuationOf string
 }
 
 type theoremOutput struct {
@@ -128,11 +130,12 @@ type theoremOutput struct {
 }
 
 type theoremInput struct {
-	Role   string
-	Round  int
-	Recipe string
-	Target string
-	Result theoremOutput
+	Role           string
+	Round          int
+	Recipe         string
+	Target         string
+	ContinuationOf string
+	Result         theoremOutput
 }
 
 type theoremTask = dag.Task[theoremInput, theoremOutput]
@@ -152,16 +155,7 @@ type TheoremReport struct {
 }
 
 func chooseRecipes(ctx context.Context, model, statement string, previous []theoremAttempt, width int, offline bool) ([]string, error) {
-	seen := map[string]bool{}
-	for _, a := range previous {
-		seen[a.Recipe] = true
-	}
-	var available []string
-	for _, name := range recipeOrder {
-		if !seen[name] {
-			available = append(available, name)
-		}
-	}
+	available := availableRecipes(previous, offline)
 	width = min(width, len(available))
 	if width == 0 {
 		return nil, nil
@@ -181,7 +175,7 @@ func chooseRecipes(ctx context.Context, model, statement string, previous []theo
 	payload := map[string]any{
 		"model": model, "stream": false, "format": "json", "keep_alive": 0,
 		"options": map[string]any{"num_ctx": 4096, "num_predict": 256},
-		"prompt":  fmt.Sprintf("Select up to %d different available Lean proof recipes for the exact proposition. Return only JSON with Recipes (array of recipe names). Do not write code or change the proposition. Proposition: %s. Available: %v. Earlier failed diagnostics: %v.", width, statement, available, diagnostics),
+		"prompt":  fmt.Sprintf("Select up to %d different available Lean proof paths for the exact proposition. A slash separates successive fixed actions. Paths extending earlier failed paths replay the entire prefix before applying one additional action. Use remaining goals and diagnostics to choose an extension. Return only JSON with Recipes (array of exact available path names). Do not write code or change the proposition. Proposition: %s. Available: %v. Earlier failed diagnostics: %v.", width, statement, available, diagnostics),
 	}
 	applyThinkingOptions(payload, model, true)
 	raw, err := json.Marshal(payload)
@@ -215,11 +209,15 @@ func chooseRecipes(ctx context.Context, model, statement string, previous []theo
 	if d.Decode(&choice) != nil || d.Decode(new(any)) != io.EOF || len(choice.Recipes) == 0 || len(choice.Recipes) > width {
 		return fallback, nil
 	}
+	allowed := map[string]bool{}
+	for _, name := range available {
+		allowed[name] = true
+	}
 	for _, name := range choice.Recipes {
-		if proofRecipes[name] == "" || seen[name] {
+		if !allowed[name] {
 			return fallback, nil
 		}
-		seen[name] = true
+		delete(allowed, name)
 	}
 	return choice.Recipes, nil
 }
@@ -254,7 +252,7 @@ func appendTheorem(ctx context.Context, graph *theoremGraph, id string, nodes []
 type theoremChecker func(context.Context, string, string) FormalProof
 
 func theoremPlan(statement, model string, rounds, budget int, offline bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
-	return workflow.Flow("theorem-node", "3", func(t theoremTask) theoremOutput { return t.Input.Result },
+	return workflow.Flow("theorem-node", "4", func(t theoremTask) theoremOutput { return t.Input.Result },
 		workflow.Transform("investigate", func(ctx context.Context, t theoremTask) (theoremTask, error) {
 			out := theoremOutput{}
 			for _, parent := range t.Parents {
@@ -274,6 +272,9 @@ func theoremPlan(statement, model string, rounds, budget int, offline bool, chec
 					out.Status = "unproved"
 				}
 			case "attempt":
+				if err := validateContinuation(t); err != nil {
+					return t, err
+				}
 				target, err := theoremTarget(statement, t.Input.Target)
 				if err != nil {
 					return t, err
@@ -286,7 +287,7 @@ func theoremPlan(statement, model string, rounds, budget int, offline bool, chec
 				if err := ctx.Err(); err != nil {
 					return t, err
 				}
-				out.Attempt = &theoremAttempt{Recipe: t.Input.Recipe, Target: t.Input.Target, NodeID: t.ID, Proof: proof}
+				out.Attempt = &theoremAttempt{Recipe: t.Input.Recipe, Target: t.Input.Target, NodeID: t.ID, ContinuationOf: t.Input.ContinuationOf, Proof: proof}
 			case "join":
 				if len(t.Parents) < 2 {
 					return t, fmt.Errorf("missing proof attempts")
@@ -354,7 +355,11 @@ func theoremPlan(statement, model string, rounds, budget int, offline bool, chec
 				var nodes []dag.Node[theoremInput]
 				for i, choice := range out.Choices {
 					id := fmt.Sprintf("r%02d-proof-%d", t.Input.Round, i+1)
-					nodes = append(nodes, dag.Node[theoremInput]{ID: id, Input: theoremInput{Role: "attempt", Round: t.Input.Round, Recipe: choice.Recipe, Target: choice.Target}, DependsOn: []string{t.ID}})
+					parents := []string{t.ID}
+					if choice.ContinuationOf != "" {
+						parents = append(parents, choice.ContinuationOf)
+					}
+					nodes = append(nodes, dag.Node[theoremInput]{ID: id, Input: theoremInput{Role: "attempt", Round: t.Input.Round, Recipe: choice.Recipe, Target: choice.Target, ContinuationOf: choice.ContinuationOf}, DependsOn: parents})
 					deps = append(deps, id)
 				}
 				nodes = append(nodes, dag.Node[theoremInput]{ID: theoremJoinID(t.Input.Round), Input: theoremInput{Role: "join", Round: t.Input.Round}, DependsOn: deps})
@@ -435,7 +440,7 @@ func executeTheoremWithChecker(ctx context.Context, db, id, model, statement str
 	if err != nil {
 		return TheoremReport{}, err
 	}
-	version := fmt.Sprintf("3-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q", statement, model, rounds, budget, offline, identity))))
+	version := fmt.Sprintf("4-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q", statement, model, rounds, budget, offline, identity))))
 	graph, err = stepharbor.BindDAG(app, "math-theorem", version, dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1}, plan)
 	if err != nil {
 		return TheoremReport{}, err

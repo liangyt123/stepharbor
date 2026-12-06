@@ -62,3 +62,7 @@ MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples
 ```
 
 常规 CI 使用模拟验证器；此集成测试未配置项目路径时跳过。
+
+### 证明路径延伸（v4）
+
+模型可以选择 intro、constructor 等受控起始动作。当失败回执包含 Lean 剩余目标时，下一轮可选择 intro/simp 等路径。延伸节点真实依赖同一子目标的失败节点，重放从原命题开始的完整路径，最多四个策略段。仍使用全局候选与轮数预算。最终组合重放成功叶子的完整路径。不运行模型生成的 Lean 源码，也不保存可执行的实时 Lean 状态。离线基准保持原有策略顺序，另有模拟测试覆盖路径延伸。v4 使用新 ID。

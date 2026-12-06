@@ -183,7 +183,7 @@ func chooseTheoremChoices(ctx context.Context, model, statement string, attempts
 			return nil, err
 		}
 		for _, recipe := range recipes {
-			out = append(out, theoremChoice{Recipe: recipe, Target: target.ID})
+			out = append(out, theoremChoice{Recipe: recipe, Target: target.ID, ContinuationOf: continuationParent(recipe, history[target.ID])})
 		}
 	}
 	return out, nil
@@ -237,7 +237,11 @@ func compositionSource(statement string, receipts ...*theoremAttempt) (string, e
 		if err != nil || a.Proof.Status != "proved" || a.Proof.Source != expected || a.Proof.SourceSHA256 != sourceDigest(expected) {
 			return "", fmt.Errorf("invalid lemma proof receipt")
 		}
-		source += "theorem " + lemmaName(goal.ID) + " : (" + goal.Statement + ") := by\n  " + proofRecipes[a.Recipe] + "\n"
+		tactic, err := recipeTactics(a.Recipe)
+		if err != nil {
+			return "", err
+		}
+		source += "theorem " + lemmaName(goal.ID) + " : (" + goal.Statement + ") := by\n  " + tactic + "\n"
 	}
 	return source + "theorem research_goal : (" + statement + ") := by\n  exact " + tree.proofTerm() + "\n#print axioms research_goal\n", nil
 }

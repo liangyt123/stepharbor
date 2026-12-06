@@ -160,6 +160,8 @@ def check_theorem(report):
     require([t["Statement"] for t in targets] == (lemmas or [report["Statement"]]), "target statements mismatch")
     require(all(t["ID"] and all(p in ("left", "right") for p in t["ID"].split("-")) for t in targets) if lemmas else list(target_map) == [""], "invalid target IDs")
     verified = {}
+    prior_attempts = {}
+    graph_by_id = {n["ID"]: n for n in report["GraphNodes"]}
     for a in attempts:
         target = a.get("Target", "")
         key = (target, a["Recipe"])
@@ -167,6 +169,22 @@ def check_theorem(report):
         recipes.add(key)
         require(target in target_map, "invalid attempt target")
         p = a["Proof"]
+        node_id = a["NodeID"]
+        require(node_id in graph_by_id and node_id not in prior_attempts, "invalid attempt node")
+        prefix, sep, action = a["Recipe"].rpartition("/")
+        predecessor = a.get("ContinuationOf", "")
+        if sep:
+            require(len(a["Recipe"].split("/")) <= 4, "proof path too long")
+            require(action in ("simp", "omega", "ring", "norm_num", "assumption", "rfl", "intro", "constructor",
+                               "exact_search", "aesop", "linarith", "nlinarith"), "unsupported continuation action")
+            old = prior_attempts.get(predecessor)
+            require(old is not None and old["Recipe"] == prefix and old.get("Target", "") == target
+                    and old["Proof"]["Status"] == "error" and old["Proof"].get("RemainingGoals"),
+                    "invalid continuation receipt")
+            require(predecessor in (graph_by_id[node_id].get("DependsOn") or []), "missing continuation dependency")
+        else:
+            require(not predecessor, "unexpected predecessor")
+        prior_attempts[node_id] = a
         require(p["Status"] in ("proved", "error"), "invalid proof receipt")
         require(hashlib.sha256(p["Source"].encode()).hexdigest() == p["SourceSHA256"], "source hash mismatch")
         goal = target_map[target]

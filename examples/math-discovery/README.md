@@ -313,3 +313,18 @@ MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples
 ```
 
 The standard fast CI uses deterministic mocks and skips this optional integration test unless the prepared project is supplied.
+
+### Bounded proof-path continuation (v4)
+
+The planner may choose a fixed opening action such as `intro` or
+`constructor`. When a failed Lean receipt contains remaining goal
+display lines, the next plan may select a path such as `intro/simp`
+or `intro/constructor/simp`. Each extension has a direct DAG dependency
+on the actual failed attempt for the same target. The renderer translates
+only exact allowlisted action names to Lean tactics; the full path is
+replayed from the unchanged proposition (no live Lean state or generated
+source execution). A path has at most four recipe segments. The existing
+global candidate and round budgets still apply. Successful leaves
+replay their complete path during final composition. Offline fixtures
+retain the original deterministic strategy order; mocked tests exercise
+continuation separately. Use new IDs for the v4 theorem graph.
