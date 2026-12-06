@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"stepharbor/src/batch"
+	"stepharbor/src/operation"
 )
 
 type State uint8
@@ -68,6 +69,9 @@ type Options[K comparable, V any] struct {
 	// RefreshGroup keeps keys from different logical loaders in separate batches.
 	// Empty groups are treated as one shared batch.
 	RefreshGroup func(K) string
+	// LoadResource optionally shares resource admission across foreground
+	// misses and background refreshes. Fresh hits never acquire permits.
+	LoadResource operation.ResourcePolicy
 	Lookup       func(K) (Entry[V], bool)
 	Load         func(context.Context, []K) (map[K]V, error)
 	Store        func([]K, map[K]V, time.Time)
@@ -78,15 +82,17 @@ type Options[K comparable, V any] struct {
 // and batches hard misses. Storage eviction and value ownership remain
 // explicit caller policies. Values should be treated as immutable.
 type SWR[K comparable, V any] struct {
-	options Options[K, V]
-	flights Group[K, V]
-	refresh chan refreshTask[K, V]
-	mu      sync.Mutex
-	stopped bool
-	runOnce sync.Once
-	workers sync.WaitGroup
-	counts  [6]atomic.Int64
-	loads   atomic.Int64
+	options       Options[K, V]
+	loader        *operation.Operation[[]K, map[K]V]
+	refreshLoader *operation.Operation[[]K, map[K]V]
+	flights       Group[K, V]
+	refresh       chan refreshTask[K, V]
+	mu            sync.Mutex
+	stopped       bool
+	runOnce       sync.Once
+	workers       sync.WaitGroup
+	counts        [6]atomic.Int64
+	loads         atomic.Int64
 }
 
 type refreshTask[K comparable, V any] struct {
@@ -118,7 +124,31 @@ func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
 	if options.RefreshRate < 0 || options.RefreshRate > 1 {
 		panic("cache: invalid SWR refresh rate")
 	}
-	return &SWR[K, V]{options: options, refresh: make(chan refreshTask[K, V], options.RefreshBuffer)}
+	loader, err := operation.New(operation.Config[[]K, map[K]V]{
+		Name: "cache-load", Resource: options.LoadResource, Handle: options.Load,
+	})
+	if err != nil {
+		panic(err)
+	}
+	refreshLoader, err := operation.New(operation.Config[[]K, map[K]V]{
+		Name: "cache-refresh", Timeout: options.RefreshTimeout,
+		Resource: options.LoadResource, Handle: options.Load,
+	})
+	if err != nil {
+		panic(err)
+	}
+	// Direct operations allocate no background workers. Foreground loads
+	// remain available before Run and after the refresh service stops.
+	if err := loader.Start(context.Background()); err != nil {
+		panic(err)
+	}
+	if err := refreshLoader.Start(context.Background()); err != nil {
+		panic(err)
+	}
+	return &SWR[K, V]{
+		options: options, loader: loader, refreshLoader: refreshLoader,
+		refresh: make(chan refreshTask[K, V], options.RefreshBuffer),
+	}
 }
 
 func (c *SWR[K, V]) observe(event Event) {
@@ -213,7 +243,7 @@ func (c *SWR[K, V]) Fetch(ctx context.Context, keys []K, consume func(K, V)) err
 	}
 	// Complete owned loads before waiting on other flights. Overlapping
 	// batches cannot create a circular wait.
-	c.fill(ctx, leaders)
+	c.fill(ctx, leaders, c.loader.Execute)
 	for _, f := range waiting {
 		value, err := f.Wait(ctx)
 		if err != nil {
@@ -256,7 +286,7 @@ func (c *SWR[K, V]) offer(flights []*Flight[K, V]) {
 	}
 }
 
-func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V]) {
+func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V], load func(context.Context, []K) (map[K]V, error)) {
 	if len(flights) == 0 {
 		return
 	}
@@ -265,7 +295,7 @@ func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V]) {
 		keys[i] = f.Key()
 	}
 	c.loads.Add(1)
-	data, err := c.options.Load(ctx, keys)
+	data, err := load(ctx, keys)
 	if err == nil {
 		for _, key := range keys {
 			if _, ok := data[key]; !ok {
@@ -322,9 +352,7 @@ func (c *SWR[K, V]) refreshWorker(ctx context.Context) {
 		for i, task := range tasks {
 			flights[i] = task.flight
 		}
-		op, cancel := context.WithTimeout(ctx, c.options.RefreshTimeout)
-		defer cancel()
-		c.fill(op, flights)
+		c.fill(ctx, flights, c.refreshLoader.Execute)
 	}, func(tasks []refreshTask[K, V]) {
 		var zero V
 		for _, task := range tasks {

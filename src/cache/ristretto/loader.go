@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"stepharbor/src/cache"
+	"stepharbor/src/operation"
 )
 
 // ScopedKey is kept as an alias for the Ristretto loader's public API.
@@ -21,6 +22,7 @@ type loaderConfig struct {
 	batchWait   time.Duration
 	refreshRate float64
 	missingZero bool
+	resource    operation.ResourcePolicy
 }
 
 type LoaderOption func(*loaderConfig)
@@ -35,6 +37,11 @@ func WithRefreshScheduling(workers, batchSize int, batchWait time.Duration, rate
 	return func(c *loaderConfig) {
 		c.workers, c.batchSize, c.batchWait, c.refreshRate = workers, batchSize, batchWait, rate
 	}
+}
+
+// WithLoadResource shares resource admission for cache misses and refreshes.
+func WithLoadResource(policy operation.ResourcePolicy) LoaderOption {
+	return func(c *loaderConfig) { c.resource = policy }
 }
 
 // WithMissingZero treats omitted keys from a successful load as negative
@@ -75,6 +82,7 @@ func NewScopedLoader[S, K comparable, V any](
 		RefreshBatchSize: opt.batchSize,
 		RefreshBatchWait: opt.batchWait,
 		RefreshRate:      opt.refreshRate,
+		LoadResource:     opt.resource,
 		Lookup:           backend.Lookup,
 		Store:            backend.Store,
 		Load: func(ctx context.Context, keys []ScopedKey[S, K]) (map[ScopedKey[S, K]]V, error) {
