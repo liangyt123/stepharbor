@@ -41,6 +41,9 @@ type App struct {
 	engine                 *engine.Engine
 	registered             map[string]bool
 	started, closed        bool
+	draining               bool
+	drain                  chan struct{}
+	workerDone             []<-chan struct{}
 	ctx                    context.Context
 	cancel                 context.CancelFunc
 	ready, done, closeDone chan struct{}
@@ -77,6 +80,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		ready:      make(chan struct{}),
 		done:       make(chan struct{}),
 		closeDone:  make(chan struct{}),
+		drain:      make(chan struct{}),
 	}, nil
 }
 
@@ -121,16 +125,23 @@ func (a *App) register(items ...registration) error {
 	}
 	seen := make(map[string]bool, len(items))
 	opts := make([]engine.Option, 0, len(items))
+	done := make([]<-chan struct{}, 0, len(items))
 	for _, item := range items {
 		if a.registered[item.name] || seen[item.name] {
 			return fmt.Errorf("stepharbor: duplicate workflow %q", item.name)
 		}
 		seen[item.name] = true
-		opts = append(opts, engine.WithWorker(item.name, item.worker))
+		stopped := make(chan struct{})
+		done = append(done, stopped)
+		opts = append(opts, engine.WithService(item.name, func(ctx context.Context) {
+			defer close(stopped)
+			item.worker.RunDraining(ctx, a.drain)
+		}, nil))
 	}
 	if err := a.engine.Use(opts...); err != nil {
 		return err
 	}
+	a.workerDone = append(a.workerDone, done...)
 	for name := range seen {
 		a.registered[name] = true
 	}
@@ -216,7 +227,7 @@ func (a *App) begin(ctx context.Context) (context.Context, func(), error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.started || a.closed || a.ctx.Err() != nil {
+	if !a.started || a.closed || a.draining || a.ctx.Err() != nil {
 		return nil, nil, ErrNotRunning
 	}
 	select {
@@ -231,6 +242,41 @@ func (a *App) begin(ctx context.Context) (context.Context, func(), error) {
 	op, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(a.ctx, cancel)
 	return op, func() { stop(); cancel(); a.ops.Done() }, nil
+}
+
+// Shutdown rejects new handle calls and stops workers from claiming new
+// jobs. Already claimed work can finish its bounded local execution window
+// while leases, persistence and managed components remain alive. Durable
+// waits and unclaimed jobs remain for a future application. The Start
+// context must remain alive during draining; Close or cancellation aborts it.
+// If ctx expires, Shutdown switches to Close and returns ctx.Err joined
+// with cleanup errors. As with Close, handlers must cooperate with cancellation;
+// an uncooperative handler can delay final cleanup past the deadline.
+func (a *App) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("stepharbor: shutdown context is required")
+	}
+	a.mu.Lock()
+	if !a.started || a.closed {
+		a.mu.Unlock()
+		return errors.Join(ctx.Err(), a.Close())
+	}
+	if !a.draining {
+		a.draining = true
+		close(a.drain)
+	}
+	done := append([]<-chan struct{}(nil), a.workerDone...)
+	a.mu.Unlock()
+	for _, stopped := range done {
+		select {
+		case <-stopped:
+		case <-a.done:
+			return errors.Join(ctx.Err(), a.Close())
+		case <-ctx.Done():
+			return errors.Join(ctx.Err(), a.Close())
+		}
+	}
+	return errors.Join(ctx.Err(), a.Close())
 }
 
 // Close stops the Engine, joins active handle calls and closes owned storage.

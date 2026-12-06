@@ -118,3 +118,7 @@ go test -race ./...
 本项目采用 [Apache License 2.0](LICENSE) 开源协议。项目归属声明见 [NOTICE](NOTICE)。第三方组件仍适用各自的许可协议。
 
 可选缓存插件见 [plugins/cache](plugins/cache/README.md)，核心执行层不依赖插件。
+
+### 服务优雅关闭
+
+在 Start 的运行 Context 仍有效时调用 `app.Shutdown(shutdownCtx)`：拒绝新 Handle 调用、停止领取任务，同时保持已领取执行窗口的续租、持久化与托管组件。未领取任务和持久等待保留在存储中。超时回退 Close，Handler 必须配合取消；Close 保留立即停止语义。崩溃或未确认租约仍通过过期与 Fence 恢复，不保证关闭前完成整个工作流树。

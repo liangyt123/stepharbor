@@ -172,9 +172,35 @@ func New(cfg Config) (*Worker, error) {
 // Run starts the configured worker loops and returns after cancellation and
 // all currently executing handlers have stopped.
 func (w *Worker) Run(ctx context.Context) {
+	w.RunDraining(ctx, nil)
+}
+
+// RunDraining stops claiming when drain closes, but lets already claimed
+// work reach its durable boundary with renewals and persistence still alive.
+// Cancellation of ctx remains an immediate stop. Pending jobs and durable
+// waits are not drained to completion; another worker may resume them.
+func (w *Worker) RunDraining(ctx context.Context, drain <-chan struct{}) {
 	// A worker owns its execution scopes. Preserve the caller's cancellation
 	// and other values, but never inherit a goroutine-local CPU permit.
 	ctx = scheduler.WithScope(ctx, nil)
+	ctx, stopSupport := context.WithCancel(ctx)
+	defer stopSupport()
+	claimCtx, stopClaim := context.WithCancel(ctx)
+	defer stopClaim()
+	if drain != nil {
+		select {
+		case <-drain:
+			stopClaim()
+		default:
+			go func() {
+				select {
+				case <-drain:
+					stopClaim()
+				case <-claimCtx.Done():
+				}
+			}()
+		}
+	}
 	var workers sync.WaitGroup
 	if w.cfg.Outbox != nil {
 		workers.Add(1)
@@ -213,13 +239,14 @@ func (w *Worker) Run(ctx context.Context) {
 	leases := newLeaseManager(w.cfg.Store, w.cfg.Lease)
 	workers.Add(1)
 	go func() { defer workers.Done(); leases.run(ctx) }()
-	w.loop(ctx, applier, leases)
+	w.loop(claimCtx, ctx, drain, applier, leases)
+	stopSupport()
 	workers.Wait()
 }
 
 // loop maintains a rolling window of claimed jobs. Only the claim loop
 // mutates inFlight; completions return capacity after releasing resources.
-func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseManager) {
+func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, applier *applyBatcher, leases *leaseManager) {
 	var active sync.WaitGroup
 	defer active.Wait()
 	finished := make(chan struct{}, w.cfg.Concurrency)
@@ -237,6 +264,11 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 			}
 		}
 	claim:
+		select {
+		case <-drain:
+			return
+		default:
+		}
 		if inFlight == w.cfg.Concurrency {
 			select {
 			case <-ctx.Done():
@@ -339,9 +371,9 @@ func (w *Worker) loop(ctx context.Context, applier *applyBatcher, leases *leaseM
 				defer active.Done()
 				defer func() { finished <- struct{}{} }()
 				if w.cfg.Resources != nil {
-					w.cfg.Resources.RunReserved(ctx, func(scoped context.Context) { w.processManaged(scoped, job, applier, leases) })
+					w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) { w.processManaged(scoped, job, applier, leases) })
 				} else {
-					w.processManaged(ctx, job, applier, leases)
+					w.processManaged(executionCtx, job, applier, leases)
 				}
 			}(job)
 		}
