@@ -56,3 +56,9 @@ with open(sys.argv[1]) as f:
     data = json.load(f)["data"]
 assert data["Values"]["b"] == 3, data
 PY
+
+# Optional real-model evaluation uses the same fresh service; never pull a
+# model automatically or send private data. Ollama must already be running.
+if [[ -n "${STEPHARBOR_EVAL_MODEL:-}" ]]; then
+  (cd "$root/plugins/mcp" && go test -count=1 -timeout=6m -run '^TestOllamaAgent$' -v .)
+fi

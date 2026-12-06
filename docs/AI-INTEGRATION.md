@@ -60,3 +60,13 @@ bash scripts/install-ai.sh "$HOME/.local/share/stepharbor-ai"
 The installer builds both binaries, copies the skill, generates an operator token in a private file and provides wrappers that read the same token without putting it in MCP configuration. It refuses an existing installation directory and does not alter AI client configuration or start a service. Review the generated mcp-config.example.json and codex-config.example.toml, merge the appropriate entry into the client configuration, and explicitly install the copied skill into the client's supported skill directory. No remote shell pipe is required. Keep the service running separately. Other users of the same OS account are within the trust domain.
 
 CI includes a real installed service and stdio SDK client smoke test, including a restarted MCP process, graph append/seal, duplicate ordinary task admission and CLI result reconciliation. This is a deterministic integration test, not an LLM reasoning benchmark.
+
+## Optional real model evaluation
+
+Start local Ollama on 127.0.0.1:11434 and install a tool-capable local model yourself (for example qwen3:8b if suitable for your hardware). Then run:
+
+```sh
+STEPHARBOR_EVAL_MODEL=qwen3:8b bash .github/scripts/ai-smoke.sh
+```
+
+The script builds a fresh private installation and disposable SQLite service. After the deterministic smoke test, the optional evaluator loads the actual Skill and operator reference, discovers MCP tool schemas and passes them to Ollama's chat tool-calling API. The model chooses calls; no scripted repair or fallback supplies a missing result. The evaluator checks discovery, validation, open graph creation, append, seal, status, persisted topology, node states and values, and a matching final JSON answer. Limits: 20 model rounds, 32 tool calls, five-minute context; only the disposable sum capability and one run ID are allowed. It never downloads models or enables arbitrary tools. Use only a local model and no private data. A failed model score is not by itself a runtime failure. The default CI does not run a model; no model score has yet been measured. See https://docs.ollama.com/capabilities/tool-calling for the protocol.
