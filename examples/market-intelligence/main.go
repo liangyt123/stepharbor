@@ -29,13 +29,6 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// Initialize the shared runtime and its configured storage.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 3})
-	if err != nil {
-		return err
-	}
-	// Stop the application before releasing its storage.
-	defer app.Close()
 	// Load synthetic companies, evidence and a fixed decision time.
 	catalog, initial := demoCatalog()
 	fmt.Println("Synthetic news: memory supply cut")
@@ -46,17 +39,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Supply the domain strategy; the framework schedules and joins evaluations within limits.
-	handle, err := stepharbor.BindSearch(app, "market", "1", search.Limits{MaxRounds: 3, MaxPerRound: 3, MaxCandidates: 9, RoundTimeout: 20 * time.Second}, catalog.Strategy(), child)
-	if err != nil {
-		return err
-	}
-	// Start registered workers; the context controls their lifetime.
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
-	// Submit the initial analysis and await the complete report.
-	report, err := handle.Run(ctx, "market", initial)
+	// Execute the complete bounded search using a scoped runtime.
+	report, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 3}, "market", "1", search.Limits{MaxRounds: 3, MaxPerRound: 3, MaxCandidates: 9, RoundTimeout: 20 * time.Second}, catalog.Strategy(), child, "market", initial)
 	if err != nil {
 		return err
 	}
