@@ -335,6 +335,46 @@ func (s *SQL) Decision(ctx context.Context, g Group) (Decision, error) {
 	return Decision{Satisfied: group.Satisfied, Receipts: receipts}, nil
 }
 
+var _ ReceiptReader = (*SQL)(nil)
+
+// ReceiptsAfter reads a bounded high-water mark followed by immutable rows.
+// Concurrent completions beyond the high-water mark belong to the next page.
+func (s *SQL) ReceiptsAfter(ctx context.Context, g Group, after int) (ReceiptPage, error) {
+	if after < 0 || after > MaxChildren || !groupIDPattern.MatchString(g.ID) || g.ParentID == "" {
+		return ReceiptPage{}, errors.New("orchestration: invalid receipt cursor")
+	}
+	db := s.base.DB.WithContext(ctx)
+	var group groupRow
+	if err := db.Table(s.groups).Where("id = ? AND parent_id = ?", g.ID, g.ParentID).Take(&group).Error; err != nil {
+		return ReceiptPage{}, err
+	}
+	if group.Expected < 1 || group.Expected > MaxChildren || group.Finished < after || group.Finished > group.Expected {
+		return ReceiptPage{}, errors.New("orchestration: invalid receipt watermark")
+	}
+	page := ReceiptPage{Cursor: group.Finished, Finished: group.Finished == group.Expected}
+	if after == page.Cursor {
+		return page, nil
+	}
+	var rows []childRow
+	if err := db.Table(s.children).Where("group_id = ? AND terminal = ? AND sequence > ? AND sequence <= ?", g.ID, true, after, page.Cursor).Order("sequence").Find(&rows).Error; err != nil {
+		return ReceiptPage{}, err
+	}
+	if len(rows) != page.Cursor-after {
+		return ReceiptPage{}, errors.New("orchestration: incomplete receipt page")
+	}
+	for i, row := range rows {
+		if row.Sequence != after+i+1 || row.Position < 0 || row.Position >= group.Expected || row.ID != g.ChildID(row.Position) {
+			return ReceiptPage{}, errors.New("orchestration: inconsistent receipt sequence")
+		}
+	}
+	receipts, err := s.hydrate(db, rows)
+	if err != nil {
+		return ReceiptPage{}, err
+	}
+	page.Receipts = receipts
+	return page, nil
+}
+
 // RenewBatch only renews fences; it does not commit terminal transitions.
 
 // hydrate reads canonical results in bounded batches, not one query per

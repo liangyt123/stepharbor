@@ -302,6 +302,37 @@ if op == 'release_group' then
     return flush() or 1
 end
 
+if op == 'join_receipts_after' then
+    local g = readGroup(arg.group_id)
+    if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
+    local after = arg.cursor or 0
+    if after < 0 or after > g.finished or g.finished > g.expected or g.expected < 1 or g.expected > 1000 then
+        return redis.error_reply('SH_JOIN_INCONSISTENT')
+    end
+    local result = {}
+    if after < g.finished then
+        for i=0,g.expected-1 do
+            local id = 'child:' .. arg.group_id .. ':' .. i
+            local raw = redis.call('HGET',joinReceipts,id)
+            if raw then
+                local r = cmsgpack.unpack(raw)
+                if not r.sequence or r.sequence < 1 or r.sequence > g.finished then
+                    return redis.error_reply('SH_JOIN_INCONSISTENT')
+                end
+                if r.sequence > after then
+                    local pos = r.sequence-after
+                    if result[pos] then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+                    result[pos] = {id,r.failed and 1 or 0,r.reason,r.payload,r.cancelled and 1 or 0,i}
+                end
+            end
+        end
+        for i=1,g.finished-after do
+            if not result[i] then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        end
+    end
+    return {g.finished,g.finished == g.expected and 1 or 0,result}
+end
+
 if op == 'join_results' or op == 'join_decision' then
     local g = readGroup(arg.group_id)
     if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end

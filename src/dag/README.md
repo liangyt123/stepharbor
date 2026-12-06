@@ -61,3 +61,24 @@ executed once per graph, subject to existing at-least-once attempt semantics.
   graph mutation, arbitrary edge insertion, per-node scheduling without
   wave barriers, node-specific cancellation, graph compaction and
   arbitrary heterogeneous workflow bindings are not implemented.
+
+## Incremental receipt foundation
+
+SQL and Redis join adapters expose `orchestration.ReceiptReader`.
+`ReceiptsAfter(ctx, group, cursor)` returns terminal receipts in commit
+sequence, the new high-water cursor, and whether every member is terminal.
+Re-reading a checkpointed cursor is safe; later terminal results never
+modify the one-shot `Decision` snapshot. The cursor is group-specific and
+must be committed atomically with its consumed graph state.
+
+This is an observation primitive, not a new scheduler. The current
+BindDAG still uses WaitAll waves. A future event-driven coordinator needs
+an atomic, repeatable wait registration against the observed watermarks
+of all active groups. Simply using WaitAny and waiting again on the same
+key is incorrect: the original event is immutable and later receipts
+do not rearm it. Registration must check for already committed progress
+in the same transaction/script that persists the coordinator wait to
+prevent lost wakeups. It must retain a global in-flight limit, immutable
+node identities, group deadlines, cancellation fencing and terminal
+receipt consumption across restart. Do not poll via an unbounded Next
+loop or invoke blocking waits from worker handlers.

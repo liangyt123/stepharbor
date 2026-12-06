@@ -86,6 +86,23 @@ type DecisionReader interface {
 	Decision(context.Context, Group) (Decision, error)
 }
 
+// ReceiptPage is a consistent snapshot of newly committed terminal receipts
+// in completion order. Cursor is the last consumed one-based sequence;
+// Finished indicates the group has no more receipts. A cursor is scoped
+// to a single group and is replayable until its history is released.
+type ReceiptPage struct {
+	Receipts []ChildResult
+	Cursor   int
+	Finished bool
+}
+
+// ReceiptReader supports incremental observation without changing the
+// one-shot join event or the immutable Decision snapshot. Readers must
+// checkpoint the returned cursor together with their consumed state.
+type ReceiptReader interface {
+	ReceiptsAfter(context.Context, Group, int) (ReceiptPage, error)
+}
+
 // decide returns ready and satisfied. WaitAll/WaitAny accept any terminal
 // state, while the success-based policies require successful receipts.
 func decide(policy JoinPolicy, quorum, expected, finished, successes int) (bool, bool) {

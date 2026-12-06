@@ -19,6 +19,7 @@ import (
 type policyBackend interface {
 	ScopeStore
 	DecisionReader
+	ReceiptReader
 }
 
 func TestJoinPolicies(t *testing.T) {
@@ -94,6 +95,14 @@ func TestJoinPolicies(t *testing.T) {
 					change := queue.Transition{Wait: g.Wait(), Payload: []byte("0")}
 					attach(g, jobs, &change)
 					must(base.Apply(ctx, p[0], change))
+					empty, err := groups.ReceiptsAfter(ctx, g, 0)
+					must(err)
+					if empty.Cursor != 0 || empty.Finished || len(empty.Receipts) != 0 {
+						t.Fatalf("unexpected initial page: %+v", empty)
+					}
+					if _, err := groups.ReceiptsAfter(ctx, g, 1); err == nil {
+						t.Fatal("accepted future cursor")
+					}
 					claimed, err := children.Claim(ctx, kind, "1", 3, time.Minute)
 					must(err)
 					if len(claimed) != 3 {
@@ -111,6 +120,16 @@ func TestJoinPolicies(t *testing.T) {
 							must(children.Fail(ctx, j, errors.New("failed")))
 						} else {
 							must(children.Apply(ctx, j, queue.Transition{Complete: true, Result: []byte(fmt.Sprint(index))}))
+						}
+						page, err := groups.ReceiptsAfter(ctx, g, i)
+						must(err)
+						if page.Cursor != i+1 || page.Finished != (i == 2) || len(page.Receipts) != 1 || page.Receipts[0].Index != index || page.Receipts[0].Failed != tc.failure[i] {
+							t.Fatalf("receipt delta: %+v", page)
+						}
+						replayed, err := groups.ReceiptsAfter(ctx, g, i)
+						must(err)
+						if !reflect.DeepEqual(page, replayed) {
+							t.Fatalf("receipt page replay changed: %+v vs %+v", page, replayed)
 						}
 						decision, err := groups.Decision(ctx, g)
 						if i+1 < tc.want {
@@ -152,6 +171,21 @@ func TestJoinPolicies(t *testing.T) {
 								t.Fatalf("decision changed: %+v vs %+v", decision, frozen)
 							}
 						}
+					}
+					all, err := groups.ReceiptsAfter(ctx, g, 0)
+					must(err)
+					if all.Cursor != 3 || !all.Finished || len(all.Receipts) != 3 || all.Receipts[0].Index != 2 || all.Receipts[1].Index != 0 || all.Receipts[2].Index != 1 {
+						t.Fatalf("completion order: %+v", all)
+					}
+					last, err := groups.ReceiptsAfter(ctx, g, 3)
+					must(err)
+					if last.Cursor != 3 || !last.Finished || len(last.Receipts) != 0 {
+						t.Fatalf("terminal cursor: %+v", last)
+					}
+					wrong := g
+					wrong.ParentID = "another-parent"
+					if _, err := groups.ReceiptsAfter(ctx, wrong, 0); err == nil {
+						t.Fatal("accepted wrong parent")
 					}
 					rows, err := groups.Results(ctx, g)
 					must(err)
@@ -207,6 +241,11 @@ func TestJoinPolicies(t *testing.T) {
 				must(err)
 				if !reflect.DeepEqual(before, after) || !after.Satisfied || len(after.Receipts) != 1 {
 					t.Fatalf("changed decision: %+v", after)
+				}
+				delta, err := groups.ReceiptsAfter(ctx, g, 1)
+				must(err)
+				if delta.Cursor != 3 || !delta.Finished || len(delta.Receipts) != 2 || !delta.Receipts[0].Cancelled || !delta.Receipts[1].Cancelled {
+					t.Fatalf("cancelled receipt delta: %+v", delta)
 				}
 				rows, err := groups.Results(ctx, g)
 				must(err)

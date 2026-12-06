@@ -61,6 +61,16 @@ func (s Redis) Decision(ctx context.Context, g Group) (Decision, error) {
 	return Decision{Satisfied: satisfied, Receipts: rows}, nil
 }
 
+var _ ReceiptReader = Redis{}
+
+func (s Redis) ReceiptsAfter(ctx context.Context, g Group, after int) (ReceiptPage, error) {
+	cursor, finished, rows, err := s.Base.JoinReceiptsAfter(ctx, g.ParentID, g.ID, after)
+	if err != nil {
+		return ReceiptPage{}, err
+	}
+	return ReceiptPage{Receipts: rows, Cursor: cursor, Finished: finished}, nil
+}
+
 // ApplyBatch never forwards terminal items to the ordinary queue batch path.
 func (s RedisChildStore) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error {
 	return s.base.ApplyChildBatch(ctx, items)
