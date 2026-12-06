@@ -15,6 +15,14 @@ import (
 const shardSize = 500
 const maxMembers = 10000
 
+func shardCount(members int) int {
+	count := members / shardSize
+	if members%shardSize != 0 {
+		count++
+	}
+	return count
+}
+
 type shard struct {
 	Message message
 	First   int
@@ -86,7 +94,7 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 		if count != int64(s.Members) {
 			return nil, errors.New("fixture membership count mismatch")
 		}
-		n := (s.Members + shardSize - 1) / shardSize
+		n := shardCount(s.Members)
 		out := make([]shard, 0, n)
 		for first := 1; first <= s.Members; first += shardSize {
 			end := first + shardSize - 1
@@ -96,13 +104,14 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 		return out, nil
 	}
 	collect := func(_ context.Context, s fanout, rows []receipt) (fanout, error) {
-		expected := (s.Members + shardSize - 1) / shardSize
+		expected := shardCount(s.Members)
 		if len(rows) != expected {
 			return s, errors.New("incomplete fan-out")
 		}
 		// Validate every joined child, including its expected range.
 		for i, r := range rows {
-			first := i*shardSize + 1
+			first := i * shardSize
+			first++
 			end := first + shardSize - 1
 			last := min(end, s.Members)
 			capacity := last - first + 1
