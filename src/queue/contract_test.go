@@ -41,6 +41,9 @@ func TestDurableStoreContract(t *testing.T) {
 			t.Run("concurrent claims and completion", func(t *testing.T) {
 				testClaimConcurrency(t, store)
 			})
+			t.Run("release unstarted lease", func(t *testing.T) {
+				testReleaseUnstarted(t, store)
+			})
 			t.Run("literal prefix and non-UTC scheduling", func(t *testing.T) {
 				testPrefixAndTime(t, store)
 			})
@@ -440,4 +443,42 @@ func testSQLTransactions(t *testing.T, store gormqueue.Store) {
 		return
 	}
 	t.Fatal("committed job is absent from the outbox")
+}
+
+func testReleaseUnstarted(t *testing.T, store contractStore) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	releaser, ok := store.(queue.LeaseReleaser)
+	if !ok {
+		t.Fatal("built-in store lacks release capability")
+	}
+	requireOK(t, store.Transact(ctx, func(tx queue.Transaction) error {
+		return store.Enqueue(ctx, tx, queue.Job{ID: "release-test", Kind: "release.run", Version: "1", Subject: "test", Payload: []byte("checkpoint"), ReadyAt: time.Now().UTC()})
+	}))
+	jobs, err := store.Claim(ctx, "release.run", "1", 1, time.Minute)
+	requireOK(t, err)
+	if len(jobs) != 1 {
+		t.Fatal(jobs)
+	}
+	first := jobs[0]
+	requireOK(t, releaser.ReleaseUnstarted(ctx, first))
+	if err := releaser.ReleaseUnstarted(ctx, first); !errors.Is(err, queue.ErrLeaseLost) {
+		t.Fatal("stale release", err)
+	}
+	jobs, err = store.Claim(ctx, "release.run", "1", 1, time.Minute)
+	requireOK(t, err)
+	if len(jobs) != 1 {
+		t.Fatal(jobs)
+	}
+	second := jobs[0]
+	if second.Fence <= first.Fence || second.Attempt != first.Attempt || second.Generation != first.Generation || string(second.Payload) != "checkpoint" {
+		t.Fatalf("release changed checkpoint or attempt: first=%+v second=%+v", first, second)
+	}
+	if err := releaser.ReleaseUnstarted(ctx, first); !errors.Is(err, queue.ErrLeaseLost) {
+		t.Fatal("old fence released new owner", err)
+	}
+	if err := store.Apply(ctx, first, queue.Transition{Complete: true}); !errors.Is(err, queue.ErrLeaseLost) {
+		t.Fatal("old fence committed", err)
+	}
+	requireOK(t, store.Apply(ctx, second, queue.Transition{Complete: true, Result: []byte("42")}))
 }

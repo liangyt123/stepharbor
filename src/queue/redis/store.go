@@ -341,6 +341,14 @@ func (s Store) update(ctx context.Context, op string, job queue.Job, req request
 	return err
 }
 
+func (s Store) ReleaseUnstarted(ctx context.Context, job queue.Job) error {
+	err := s.update(ctx, "release_unstarted", job, request{})
+	if err == nil {
+		s.Wakeup.Notify()
+	}
+	return err
+}
+
 func (s Store) Retry(ctx context.Context, job queue.Job, readyAt time.Time, cause error) error {
 	if cause == nil || readyAt.IsZero() {
 		return errors.New("queue redis: retry requires a ready time and cause")

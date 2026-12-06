@@ -122,3 +122,5 @@ Optional cache capabilities live in [plugins/cache](plugins/cache/README.md). Co
 ### Graceful service shutdown
 
 Use `app.Shutdown(shutdownCtx)` while the context passed to `Start` is still alive. It rejects new handle calls, stops new claims and lets already claimed execution windows persist with leases and managed components alive. Unclaimed jobs and durable waits remain in storage. Deadline expiry falls back to `Close`; cancellation-cooperative handlers are required. `Close` retains immediate-stop semantics, and crashed or unacknowledged leases recover through expiry and fencing. This is not a promise to finish an entire workflow tree before shutdown.
+
+Unstarted acknowledged leases may be returned through the optional `queue.LeaseReleaser` contract. Built-in SQL and Redis adapters preserve checkpoints and invalidate the old fence; an unsupported adapter or failed release falls back to expiry. An interrupted handler or ambiguous persistence is never released through this path.

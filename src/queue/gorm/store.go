@@ -479,6 +479,42 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 	})
 }
 
+// ReleaseUnstarted preserves the checkpoint and undoes only the claim's
+// attempt increment. A stale or expired lease cannot release a newer claim.
+func (s Store) ReleaseUnstarted(ctx context.Context, job queue.Job) (err error) {
+	if s.DB == nil || job.ID == "" || job.Fence == 0 {
+		return errors.New("queue gorm: invalid release")
+	}
+	t, err := s.names()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err == nil {
+			s.Wakeup.Notify()
+		}
+	}()
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		result := tx.Table(t.Jobs).Where("id = ? AND state = ? AND fence = ? AND lease_until > ? AND attempt > 0", job.ID, "running", job.Fence, now).
+			Updates(map[string]any{"state": "ready", "ready_at": now, "lease_until": nil, "fence": gorm.Expr("fence + 1"), "attempt": gorm.Expr("attempt - 1")})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return queue.ErrLeaseLost
+		}
+		if s.EnableOutbox {
+			var row jobRow
+			if err := tx.Table(t.Jobs).Select("kind, version").Where("id = ?", job.ID).Take(&row).Error; err != nil {
+				return err
+			}
+			return tx.Table(t.Outbox).Create(&outboxRow{JobID: job.ID, Kind: row.Kind, Version: row.Version, AvailableAt: now}).Error
+		}
+		return nil
+	})
+}
+
 func (s Store) Retry(ctx context.Context, job queue.Job, ready time.Time, cause error) error {
 	if cause == nil {
 		return errors.New("queue gorm: retry cause is required")

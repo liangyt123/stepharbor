@@ -371,7 +371,14 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 				defer active.Done()
 				defer func() { finished <- struct{}{} }()
 				if w.cfg.Resources != nil {
-					w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) { w.processManaged(scoped, job, applier, leases) })
+					started := false
+					w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) {
+						started = true
+						w.processManaged(scoped, job, applier, leases)
+					})
+					if !started {
+						w.releaseUnstarted(executionCtx, job)
+					}
 				} else {
 					w.processManaged(executionCtx, job, applier, leases)
 				}
@@ -400,6 +407,10 @@ func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *app
 	}
 	for step := 1; ; step++ {
 		if ctx.Err() != nil {
+			// The initial claim or acknowledged continuation has not
+			// entered its next handler. No persistence is in flight for
+			// this fence.
+			w.releaseUnstarted(ctx, job)
 			return
 		}
 		if step > 1 && !time.Now().Before(job.LeaseUntil) {
@@ -414,6 +425,21 @@ func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *app
 			return
 		}
 		job = *next
+	}
+}
+
+func (w *Worker) releaseUnstarted(ctx context.Context, job queue.Job) {
+	store, ok := w.cfg.Store.(queue.LeaseReleaser)
+	if !ok || job.Fence == 0 {
+		return
+	}
+	cleanup, cancel := context.WithTimeout(scheduler.WithScope(context.WithoutCancel(ctx), nil), time.Second)
+	defer cancel()
+	err := w.cfg.Resources.Database(cleanup, func() error {
+		return store.ReleaseUnstarted(cleanup, job)
+	})
+	if err != nil && !errors.Is(err, queue.ErrLeaseLost) {
+		w.report(fmt.Errorf("worker: release unstarted job %s: %w", job.ID, err))
 	}
 }
 

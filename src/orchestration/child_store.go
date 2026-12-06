@@ -23,6 +23,16 @@ type childQueue interface {
 	Failed(context.Context, string, string, string, int) ([]queue.Job, error)
 }
 
+// Forward only the explicitly nonterminal release operation. It must not
+// create a child receipt or alter the join membership.
+func (s ChildStore) ReleaseUnstarted(ctx context.Context, j queue.Job) error {
+	return s.base.ReleaseUnstarted(ctx, j)
+}
+
+func (s RedisChildStore) ReleaseUnstarted(ctx context.Context, j queue.Job) error {
+	return s.base.ReleaseUnstarted(ctx, j)
+}
+
 var ErrChildReplay = errors.New("orchestration: terminal child replay requires a new group")
 
 // Terminal receipt history is immutable. A replay creates a new group.
