@@ -2,6 +2,7 @@ package stepharbor
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
@@ -100,12 +101,26 @@ func SQLite(path string) Storage {
 		conn.SetMaxOpenConns(1)
 		b, err := SQL(gormqueue.Store{DB: db}, "application").open(ctx)
 		if err != nil {
-			_ = conn.Close()
-			return backend{}, err
+			return backend{}, errors.Join(err, closeOwnedSQLite(conn))
 		}
-		b.close = conn.Close
+		b.close = func() error { return closeOwnedSQLite(conn) }
 		return b, nil
 	}}
+}
+
+// closeOwnedSQLite is called only after the application's workers and
+// handle operations have joined, or during failed initialization. SQLite
+// owns a single-connection pool. database/sql may still be rolling back
+// a cancelled transaction in its own goroutine after GORM has returned
+// ErrTxDone; DB.Close closes idle connections but does not join that
+// rollback. Acquire the sole connection to wait for rollback and any
+// discarded driver's Close, then return it and close the pool.
+func closeOwnedSQLite(db *sql.DB) error {
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		return errors.Join(err, db.Close())
+	}
+	return errors.Join(conn.Close(), db.Close())
 }
 
 // SQL borrows an existing GORM adapter (SQLite, PostgreSQL or MySQL).

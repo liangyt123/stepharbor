@@ -1,0 +1,1 @@
+{"operation":"submit","capability":"sum","run_id":"diamond-001","nodes":[{"id":"a","input":1},{"id":"b","input":2,"depends_on":["a"]},{"id":"c","input":3,"depends_on":["a"]},{"id":"d","input":4,"depends_on":["b","c"]}]}

@@ -10,6 +10,10 @@ Run static graphs, asynchronous callbacks, dynamic dependency graphs (DAGs), fan
 
 [Architecture](ARCHITECTURE.md) · [Guide](GUIDE.md) · [Extensions](docs/EXTENSIONS.md) · [Examples](examples/README.md) · [Validation](examples/SCENARIOS.md) · [Performance](examples/PERFORMANCE.md)
 
+## AI integration
+
+Use the [Agent Skill](skills/stepharbor/SKILL.md) to build with StepHarbor, or connect a running local service via CLI and MCP. Registered typed capabilities share the same durable runtime; the bundled service provides a task and DAG demonstration. See [setup, tools and optional Ollama evaluation](docs/AI-INTEGRATION.md).
+
 ## Core capabilities
 
 - **Typed workflows:** generic Go state, declared branches, durable checkpoints, and asynchronous waits.

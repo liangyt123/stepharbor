@@ -1,0 +1,20 @@
+# Operator reference
+
+A local service must already be running, configured by its operator. Obtain its loopback address and token through an approved secret mechanism, not a chat transcript. Never echo the token or put it in request files.
+
+CLI: stepharbor call request.json (or stdin). Request fields: operation, capability, run_id, input, nodes, reason. Each node has id, input and optional depends_on. Operations: list, describe, validate, submit, create, append, seal, status, result, cancel. First list capabilities, then describe the selected name. Validate checks a proposed new graph without persisting it; append rechecks existing topology in storage. Submit seals immediately; create opens a graph. Result is nonblocking and returns not_ready until sealed and terminal. Inspect response.error.code and response.data, not just exit status.
+
+Example request:
+```json
+{"operation":"submit","capability":"sum","run_id":"diamond-001","nodes":[{"id":"a","input":1},{"id":"b","input":2,"depends_on":["a"]},{"id":"c","input":3,"depends_on":["a"]},{"id":"d","input":4,"depends_on":["b","c"]}]}
+```
+
+The bundled sum capability is a demonstration, not an arbitrary computation executor. Other capabilities must be registered by application developers.
+
+## MCP
+
+If the stdio adapter is configured, prefer list_workflows, describe_workflow, validate_graph, submit_workflow, create_graph, append_nodes, seal_graph, get_status, get_result and cancel_run. They map to the same service operations. Inspect both isError and structured content. The adapter is a client of the running local service, not a scheduler.
+
+For ordinary Task/Workflow/Search/Tree/FanOut capabilities use input instead of nodes, and MCP validate_input / submit_run. Use the same status, result, cancel tools. Describe returns kind and allowed operations; never assume every capability is a DAG. A successful ordinary result has data.value.
+
+The local installer in scripts/install-ai.sh creates a private token file and wrappers. Use the generated client-specific configuration fragments after review; do not overwrite an existing client configuration. Keep the independently launched service running.

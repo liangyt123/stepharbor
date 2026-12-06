@@ -1,0 +1,37 @@
+name: AI MCP
+on:
+  pull_request:
+    paths: ['plugins/mcp/**', 'src/service/**', 'go.mod', 'go.sum', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', 'skills/stepharbor/**', '.github/workflows/ai-mcp.yml']
+  push:
+    branches: [main]
+    paths: ['plugins/mcp/**', 'src/service/**', 'go.mod', 'go.sum', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', 'skills/stepharbor/**', '.github/workflows/ai-mcp.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: plugins/mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: plugins/mcp/go.mod
+          cache-dependency-path: plugins/mcp/go.sum
+      - name: Formatting
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - name: Resolve and verify module metadata
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+      - name: SDK protocol tests
+        run: go test -race -count=1 ./...
+      - name: Build
+        run: go build ./...
+      - name: Installed CLI and MCP end-to-end
+        working-directory: .
+        run: bash .github/scripts/ai-smoke.sh

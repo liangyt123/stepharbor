@@ -69,6 +69,9 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 	return &GraphHandle[Q, R]{app: a, store: store, plan: p, limits: limits}, nil
 }
 
+// Limits returns the immutable admission limits of this binding.
+func (h *GraphHandle[Q, R]) Limits() dag.Limits { return h.limits }
+
 // RunID is stable for the same binding name, version, and logical ID.
 func (h *GraphHandle[Q, R]) RunID(id string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q:%q:%q", h.plan.Name(), h.plan.Version(), id))))
