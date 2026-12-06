@@ -46,15 +46,29 @@ cd stepharbor
 go run ./examples/quickstart
 ```
 
-工作流可直接执行，也可使用持久队列启动 Worker。
+### 持久任务
 
-```go
-w, err := plan.NewWorker(store, events, worker.Config{
-    Concurrency: 8,
-})
+```sh
+go run ./examples/quickstart/task
 ```
 
-以上是装配片段；完整可运行代码见示例。默认 Auto 在符合条件的负载下保守探测持久化策略，不保证全局最优。
+业务代码只需绑定任务并提交输入。以下片段省略错误检查；[完整可运行程序](examples/quickstart/task/main.go)包含所有检查。
+
+```go
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.SQLite("app.db"),
+    Workers: 4,
+})
+defer app.Close()
+task, err := stepharbor.BindTask(app, "double", "1",
+    func(ctx context.Context, n int) (int, error) {
+        return n * 2, nil
+    })
+err = app.Start(ctx)
+result, err := task.Run(ctx, "job-001", 21) // 42
+```
+
+参见[应用 API 指南](docs/APPLICATION.zh-CN.md)。现有底层 API 保持不变；Application 复用 Engine、Workflow 与 Search。
 
 ## 示例
 

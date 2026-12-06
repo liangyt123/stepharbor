@@ -1,0 +1,48 @@
+# 应用 API
+
+[English](APPLICATION.md) · [首页](../README.zh-CN.md)
+
+根包 `stepharbor` 负责应用装配，并非第二套执行引擎。它创建普通 Workflow Worker，共享现有 Engine 的资源协调器。
+
+## 生命周期
+
+1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` 初始化存储，此上下文限定初始化过程。
+2. 启动前使用 BindTask、Bind 或 BindSearch 注册全部计划。
+3. Start(lifetimeCtx) 启动 Worker；上下文控制整个应用运行周期。
+4. 使用类型化句柄提交任务并等待持久结果。
+5. Close() 停止 Worker，等待进行中的句柄调用，再关闭自有存储；启动失败也应调用。不要在 Worker 处理函数或错误回调中调用 Close。
+
+运行[最小程序](../examples/quickstart/task/main.go)：
+
+```sh
+go run ./examples/quickstart/task
+```
+
+## 类型化句柄
+
+| 注册函数 | 输入 | 返回结果 |
+|---|---|---|
+| BindTask | 类型化函数的输入 | 函数结果 |
+| Bind | 已有 Workflow 的状态 | Plan 结果 |
+| BindSearch | 领域搜索状态、策略与子计划 | 完整 search.State（含终止状态） |
+
+Submit 持久提交初始检查点，Await 读取持久结果，Run 依次执行二者。二者并非同一事务。重复 ID 由存储拒绝；提交结果不确定时，应对账或等待原 ID，而不是随意换 ID。Handle.JobID 返回由流程名、版本及逻辑 ID 确定的稳定物理 ID。兼容检查点应保持版本稳定。此入口生成的 ID 不会自动定位旧接口直接提交的原始 ID。
+
+Await 沿用 Plan.AwaitResult 语义：没有结果的缺失或失败任务等待至调用方超时。取消等待不等同取消持久任务，必要时使用底层恢复与取消接口。任务可能重放，外部副作用须幂等，不保证外部执行恰好一次。
+
+## 存储与边界
+
+- SQLite(path)：应用拥有本地文件连接；需要 CGO 和 C 编译器。
+- SQL(gormqueue.Store, prefix)：借用 GORM 连接，使用稳定、独立的汇聚表前缀；支持 SQLite、PostgreSQL、MySQL。
+- Redis(redisqueue.Store)：借用单实例 Redis 客户端及稳定前缀，需配置持久化和 noeviction。
+
+SQL 统一初始化队列表与汇聚表。Close 不关闭借入连接。此入口不配置 Outbox 通知或自定义 Worker 性能策略；高级场景继续使用 Engine 和底层适配器。
+
+Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 增加一个父协调 Worker，并非全局并发限制；Resources 控制共享资源许可。BindSearch 自动注册 Join-aware 子 Worker，当前版本不要将同一子计划重复注册到其他流程。Search 限制与终止状态仍由业务策略处理。
+
+## 示例
+
+- [自动化测试](../examples/automated-testing/README.zh-CN.md)：通过应用接口绑定测试矩阵。
+- [新闻分析](../examples/market-intelligence/README.zh-CN.md)：通过应用接口绑定迭代搜索。
+
+现有底层接口继续保留。

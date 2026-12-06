@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"stepharbor"
 	"stepharbor/examples/internal/demoruntime"
 	"stepharbor/src/artifact"
 	"stepharbor/src/executor"
@@ -76,11 +77,6 @@ func runPipeline(ctx context.Context, p Pipeline) (search.State[Pipeline, Matrix
 	if err != nil {
 		return zero, "", err
 	}
-	runtime, closeDB, err := demoruntime.Open(ctx, dir)
-	if err != nil {
-		return zero, dir, err
-	}
-	defer closeDB()
 	blobs, err := artifact.NewFilesystem(filepath.Join(dir, "artifacts"), 1<<20)
 	if err != nil {
 		return zero, dir, err
@@ -99,12 +95,20 @@ func runPipeline(ctx context.Context, p Pipeline) (search.State[Pipeline, Matrix
 	if err != nil {
 		return zero, dir, err
 	}
-	limits := search.Limits{MaxRounds: len(p.Stages) * 2, MaxPerRound: 64, MaxCandidates: len(p.Stages) * 128, RoundTimeout: 15 * time.Second}
-	parent, err := search.Build("test-pipeline", "1", limits, MatrixStrategy(), child, runtime.Join)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 4, OnError: func(err error) { log.Print(err) }})
 	if err != nil {
 		return zero, dir, err
 	}
-	result, err := demoruntime.Run(ctx, runtime, parent, child, "release", search.State[Pipeline, MatrixCase]{Data: p}, 4)
+	defer app.Close()
+	limits := search.Limits{MaxRounds: len(p.Stages) * 2, MaxPerRound: 64, MaxCandidates: len(p.Stages) * 128, RoundTimeout: 15 * time.Second}
+	pipeline, err := stepharbor.BindSearch(app, "test-pipeline", "1", limits, MatrixStrategy(), child)
+	if err != nil {
+		return zero, dir, err
+	}
+	if err := app.Start(ctx); err != nil {
+		return zero, dir, err
+	}
+	result, err := pipeline.Run(ctx, "release", p)
 	return result, dir, err
 }
 

@@ -39,3 +39,7 @@ go run ./examples/quickstart
 
 直接调用 Plan.Execute，不演示持久化 Worker。
 
+
+## 持久任务入门
+
+运行 `go run ./examples/quickstart/task`，输出 `Result: 42`。此入口使用公开的 Application API，与本目录原有的纯 Go 分支示例不同；详见[应用指南](../../docs/APPLICATION.zh-CN.md)。

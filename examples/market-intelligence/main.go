@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
+	"stepharbor"
 	"stepharbor/src/search"
 )
 
@@ -25,11 +26,11 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	runtime, closeDB, err := demoruntime.Open(ctx, dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 3})
 	if err != nil {
 		return err
 	}
-	defer closeDB()
+	defer app.Close()
 	catalog, initial := demoCatalog()
 	fmt.Println("Synthetic news: memory supply cut")
 	fmt.Println("Decision time:", initial.AsOf.Format(time.RFC3339))
@@ -38,11 +39,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	parent, err := search.Build("market", "1", search.Limits{MaxRounds: 3, MaxPerRound: 3, MaxCandidates: 9, RoundTimeout: 20 * time.Second}, catalog.Strategy(), child, runtime.Join)
+	handle, err := stepharbor.BindSearch(app, "market", "1", search.Limits{MaxRounds: 3, MaxPerRound: 3, MaxCandidates: 9, RoundTimeout: 20 * time.Second}, catalog.Strategy(), child)
 	if err != nil {
 		return err
 	}
-	report, err := demoruntime.Run(ctx, runtime, parent, child, "market", search.State[Report, Hypothesis]{Data: initial}, 3)
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	report, err := handle.Run(ctx, "market", initial)
 	if err != nil {
 		return err
 	}

@@ -46,15 +46,29 @@ cd stepharbor
 go run ./examples/quickstart
 ```
 
-A plan can execute directly or be connected to a durable queue and worker.
+### Durable task
 
-```go
-w, err := plan.NewWorker(store, events, worker.Config{
-    Concurrency: 8,
-})
+```sh
+go run ./examples/quickstart/task
 ```
 
-This is an assembly snippet; see the examples for complete programs. Auto conservatively explores persistence routes for eligible workloads; it does not guarantee a global optimum.
+Bind a typed task and submit its input. Error checks are omitted below; the [complete runnable program](examples/quickstart/task/main.go) includes them.
+
+```go
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.SQLite("app.db"),
+    Workers: 4,
+})
+defer app.Close()
+task, err := stepharbor.BindTask(app, "double", "1",
+    func(ctx context.Context, n int) (int, error) {
+        return n * 2, nil
+    })
+err = app.Start(ctx)
+result, err := task.Run(ctx, "job-001", 21) // 42
+```
+
+See the [application API guide](docs/APPLICATION.md). Existing lower-level APIs are unchanged; the application facade reuses Engine, Workflow and Search.
 
 ## Examples
 
