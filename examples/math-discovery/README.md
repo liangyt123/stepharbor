@@ -24,8 +24,8 @@ For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the O
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| -model | phi4-mini-reasoning | Local model |
-| -decision-model | empty | Optional local ranking model; offline mode always uses rules |
+| -model | qwen3.5:4b-q4_K_M | Shared local reasoning model |
+| -decision-model | same as -model | Candidate ranking; explicit empty uses rules; offline always uses rules |
 | -db | math-discovery.db | SQLite workflow storage |
 | -id | math-demo-002 | Logical run ID |
 | -rounds | 3 | 1–32 generate/verify rounds |
@@ -216,3 +216,35 @@ sh examples/math-discovery/scripts/run.sh online dag-002 --resume
 ```
 
 DAG run identity differs from the previous adaptive Search identity. Use fresh IDs for new experiments. To resume a pre-DAG run, call the original Go command with the original parameters and add `-legacy-search` (or `-resume` as appropriate). A failed graph node blocks dependent nodes; the CLI reports graph failure instead of claiming convergence. The caller's deadline limits observation; it does not promise cancellation of external inference. The present graph expands through evidence joins, not arbitrary multi-directional mathematical hypothesis merging. No framework-core changes are made by this example.
+
+## Single-model deployment (default)
+
+The shared default is defined in `models.json`: `qwen3.5:4b-q4_K_M`.
+The online launcher downloads only this one model if absent. It reuses that
+same model for deep generation (thinking enabled) and candidate ranking
+(thinking disabled); these are two modes of one general-purpose model,
+not a dedicated one-pass System One network. A short keep-alive between
+generation and ranking reduces model reloads; ranking requests release it.
+For Qwen3.5 the generation context is limited to 4096 tokens and the
+generation limit to 2048 tokens. The actual memory use must be verified
+locally.
+
+```sh
+sh examples/math-discovery/scripts/run.sh online qwen-001
+```
+
+If nomic-embed-text is already installed, the launcher reuses it and
+starts Qdrant. If it is absent, the launcher skips vector memory and
+Qdrant without pulling another model. SQLite durable checkpoints and
+within-run evidence feedback remain available. Set
+`MATH_DISCOVERY_SHARED_MEMORY=off` to disable vector memory explicitly,
+or `required` to require the existing embedding model (fails without
+downloading it). Keep the same memory setting and model on resume.
+The default online profile does not download a separate small ranking
+model or dedicated System One model. Explicit copilot and jev profiles
+still require their own optional dependencies; use online for the
+one-download constraint. No comparison run is started automatically.
+
+To override the single model, set `MATH_DISCOVERY_MODEL` before launch
+or edit models.json. Earlier examples showing explicit old model names
+are optional compatibility examples, not setup requirements.

@@ -129,6 +129,13 @@ func evaluate(_ context.Context, s State) (State, error) {
 
 func generate(ctx context.Context, model string, previous State, feedback bool) (State, error) {
 	request := map[string]any{"model": model, "stream": false, "format": "json", "keep_alive": 0, "options": map[string]any{"num_ctx": 2048, "num_predict": 1024}, "prompt": "Return a JSON object with Candidates, an array of at most 8 pairs of integer polynomial coefficient arrays Left and Right in ascending degree. Use degree at most 8 and coefficients between -1000 and 1000. Include both equal and unequal examples. No code."}
+	requestTimeout := 90 * time.Second
+	if isQwen35(model) {
+		request["think"] = true
+		request["keep_alive"] = "2m"
+		request["options"] = map[string]any{"num_ctx": 4096, "num_predict": 2048}
+		requestTimeout = 180 * time.Second
+	}
 	if previous.ActiveGoal != "" {
 		request["prompt"] = request["prompt"].(string) + "\nResearch target: " + goalDescription(previous.ActiveGoal) + ". Generate comparisons that exercise this target. Do not assert a proof or novelty."
 	}
@@ -148,7 +155,7 @@ func generate(ctx context.Context, model string, previous State, feedback bool) 
 		return State{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: requestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return State{}, err
@@ -207,8 +214,8 @@ func buildPlanWithDecision(rounds int, model string, offline, feedback bool, dec
 }
 
 func run() error {
-	model := flag.String("model", "phi4-mini-reasoning", "local Ollama model")
-	decisionModel := flag.String("decision-model", "", "optional local Ollama candidate-ranking model; empty uses rules")
+	model := flag.String("model", configuredModel(), "local Ollama model")
+	decisionModel := flag.String("decision-model", "", "candidate-ranking model; omitted reuses model, explicit empty uses rules")
 	db := flag.String("db", "math-discovery.db", "SQLite checkpoint database")
 	id := flag.String("id", "math-demo-002", "durable workflow ID; use a new ID for a new run")
 	offline := flag.Bool("offline", false, "use deterministic fixture without Ollama")
@@ -225,6 +232,15 @@ func run() error {
 	goals := flag.Bool("research-goals", false, "enable bounded polynomial coverage goals and early convergence")
 	jev := flag.Bool("jev", false, "use local JevAny typed decisions for adaptive research goals")
 	flag.Parse()
+	decisionExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "decision-model" {
+			decisionExplicit = true
+		}
+	})
+	if !decisionExplicit {
+		*decisionModel = *model
+	}
 	if *timeout <= 0 {
 		return fmt.Errorf("timeout must be positive")
 	}

@@ -18,7 +18,10 @@ EXAMPLE = Path(__file__).resolve().parents[1]
 ROOT = EXAMPLE.parents[1]
 OUT = EXAMPLE / "results"
 PROFILES = ("online", "offline", "lean", "copilot", "jev")
-MODELS = ("phi4-mini-reasoning", "qwen2.5:0.5b", "nomic-embed-text")
+DEFAULT_MODEL = json.loads((EXAMPLE / "models.json").read_text(encoding="utf-8"))["model"]
+MODEL_ENV = "MATH_DISCOVERY_MODEL"
+MEMORY_ENV = "MATH_DISCOVERY_SHARED_MEMORY"
+EMBEDDING_MODEL = "nomic-embed-text"
 WINDOWS = os.name == "nt"
 WSL = not WINDOWS and ("microsoft" in platform.release().lower() or "WSL_DISTRO_NAME" in os.environ)
 OLLAMA = "MATH_DISCOVERY_OLLAMA_URL"
@@ -155,6 +158,10 @@ def pull_model(url, binary, env, model):
             raise RuntimeError("Ollama pull failed: " + str(result))
 
 
+def selected_model(env):
+    return env.get(MODEL_ENV, "").strip() or DEFAULT_MODEL
+
+
 def prepare_ollama(env, gateway):
     candidates = service_candidates(env, OLLAMA, 11434, gateway)
     binary = ollama_command()
@@ -191,15 +198,27 @@ def prepare_ollama(env, gateway):
         raise RuntimeError("Cannot reach Ollama at " + ", ".join(candidates) + "." + hint)
     env[OLLAMA] = url
     log("Ollama: " + url + (" using " + binary if binary else " (HTTP)"))
+    model = selected_model(env)
+    env[MODEL_ENV] = model
     models = installed_models(url)
-    for model in MODELS:
-        if model_name(model) not in models:
-            pull_model(url, binary, env, model)
-        else:
-            log("Model already installed: " + model)
-    missing = {model_name(m) for m in MODELS} - installed_models(url)
-    if missing:
-        raise RuntimeError("Models not visible on selected Ollama: " + ", ".join(sorted(missing)))
+    if model_name(model) not in models:
+        pull_model(url, binary, env, model)
+        models = installed_models(url)
+    else:
+        log("Model already installed: " + model)
+    if model_name(model) not in models:
+        raise RuntimeError("Model not visible on selected Ollama: " + model)
+    # Never download a second model automatically. Reuse existing embedding
+    # weights only; the ordinary research workflow works without Qdrant.
+    memory = env.get(MEMORY_ENV, "auto").strip().lower()
+    if memory not in ("auto", "off", "required"):
+        raise RuntimeError(MEMORY_ENV + " must be auto, off or required")
+    available = model_name(EMBEDDING_MODEL) in models
+    if memory == "required" and not available:
+        raise RuntimeError("Shared memory requested but nomic-embed-text is not installed; no extra model was downloaded.")
+    env[MEMORY_ENV] = "required" if available and memory != "off" else "off"
+    if env[MEMORY_ENV] == "off":
+        log("Shared vector memory disabled; no extra model download. SQLite research state remains enabled.")
 
 
 def prepare_qdrant(env, gateway):
@@ -271,7 +290,8 @@ def prepare(mode, env):
         return
     gateway = windows_gateway()
     prepare_ollama(env, gateway)
-    prepare_qdrant(env, gateway)
+    if env[MEMORY_ENV] == "required":
+        prepare_qdrant(env, gateway)
     if mode in ("lean", "copilot"):
         prepare_lean(env, mode)
     if mode == "jev":
@@ -282,14 +302,17 @@ def prepare(mode, env):
         env[JEV] = url
 
 
-def run_args(mode, run_id, resume):
+def run_args(mode, run_id, resume, env=None):
+    env = env if env is not None else {}
+    model = selected_model(env)
     args = ["go", "run", "./examples/math-discovery", "-adaptive", "-research-goals",
             "-rounds", "10", "-max-candidates", "32", "-timeout", "90m",
-            "-id", run_id, "-db", OUT / "research.db"]
+            "-id", run_id, "-db", OUT / "research.db", "-model", model, "-decision-model", model]
     if mode == "offline":
         args += ["-offline"]
     else:
-        args += ["-shared-memory", "-decision-model", "qwen2.5:0.5b"]
+        if env.get(MEMORY_ENV) == "required":
+            args += ["-shared-memory"]
         if mode == "lean":
             args += ["-lean-project", EXAMPLE / "lean"]
         elif mode == "copilot":
@@ -308,7 +331,7 @@ def run(mode, run_id, resume, env):
     try:
         with tempfile.NamedTemporaryFile(dir=OUT, prefix=".report.", delete=False) as output:
             temp = Path(output.name)
-            execute(run_args(mode, run_id, resume), env=env, stdout=output)
+            execute(run_args(mode, run_id, resume, env), env=env, stdout=output)
         execute([sys.executable, EXAMPLE / "tools" / "check_report.py", temp], env=env)
         temp.replace(target)
         print("Report: " + str(target))

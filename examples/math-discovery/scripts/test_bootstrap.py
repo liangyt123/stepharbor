@@ -36,7 +36,7 @@ class BootstrapTest(unittest.TestCase):
             qdrant.assert_not_called()
 
     def test_skip_installed_models(self):
-        models = {bootstrap.model_name(m) for m in bootstrap.MODELS}
+        models = {bootstrap.model_name(bootstrap.DEFAULT_MODEL), bootstrap.model_name(bootstrap.EMBEDDING_MODEL)}
         env = {}
         with patch.object(bootstrap, "first_ready", return_value="http://127.0.0.1:11434"), \
                 patch.object(bootstrap, "ollama_command", return_value="ollama.exe"), \
@@ -45,9 +45,23 @@ class BootstrapTest(unittest.TestCase):
             bootstrap.prepare_ollama(env, None)
             pull.assert_not_called()
         self.assertEqual(env[bootstrap.OLLAMA], "http://127.0.0.1:11434")
+        self.assertEqual(env[bootstrap.MEMORY_ENV], "required")
+
+    def test_only_one_model_download(self):
+        env = {}
+        with patch.object(bootstrap, "first_ready", return_value="http://127.0.0.1:11434"), \
+                patch.object(bootstrap, "ollama_command", return_value="ollama.exe"), \
+                patch.object(bootstrap, "installed_models", side_effect=[set(), {bootstrap.model_name(bootstrap.DEFAULT_MODEL)}]), \
+                patch.object(bootstrap, "pull_model") as pull:
+            bootstrap.prepare_ollama(env, None)
+            pull.assert_called_once_with("http://127.0.0.1:11434", "ollama.exe", env, bootstrap.DEFAULT_MODEL)
+        self.assertEqual(env[bootstrap.MEMORY_ENV], "off")
+        args = bootstrap.run_args("online", "abc", False, env)
+        self.assertNotIn("-shared-memory", args)
+        self.assertEqual(args[args.index("-model") + 1], args[args.index("-decision-model") + 1])
 
     def test_resume_args(self):
-        args = bootstrap.run_args("copilot", "abc", True)
+        args = bootstrap.run_args("copilot", "abc", True, {bootstrap.MEMORY_ENV: "required"})
         self.assertIn("-resume", args)
         self.assertIn("-lean-search", args)
         self.assertIn("-shared-memory", args)
