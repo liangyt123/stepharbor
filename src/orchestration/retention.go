@@ -67,6 +67,16 @@ func (s *SQL) ReleaseGroup(ctx context.Context, g Group) (bool, error) {
 		if count != int64(row.Expected) {
 			return errors.New("orchestration: inconsistent terminal membership")
 		}
+		// Release from leaves upward. A terminal child can still own groups
+		// with active descendants after an early join decision.
+		var descendants int64
+		members := tx.Table(s.children).Select("id").Where("group_id = ?", g.ID)
+		if err := tx.Table(s.groups).Where("parent_id IN (?)", members).Count(&descendants).Error; err != nil {
+			return err
+		}
+		if descendants != 0 {
+			return ErrGroupBusy
+		}
 		result := tx.Table(s.children).Where("group_id = ?", g.ID).Delete(&childRow{})
 		if result.Error != nil {
 			return result.Error
