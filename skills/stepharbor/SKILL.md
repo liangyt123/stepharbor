@@ -1,6 +1,6 @@
 ---
 name: stepharbor
-description: Build, inspect or operate durable Go workflows, task trees, bounded search and dependency DAGs using StepHarbor. Use when choosing an orchestration model, implementing a Go application with retries or checkpoints, or calling a configured StepHarbor capability through the local operator service.
+description: Build, inspect or operate durable Go workflows, task trees, bounded search and dependency DAGs using StepHarbor. Use when choosing an orchestration model, implementing a Go application with retries or checkpoints, or calling a configured StepHarbor capability through the local operator service or configured MCP adapter.
 ---
 
 # StepHarbor

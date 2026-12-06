@@ -14,59 +14,21 @@ import (
 
 	"stepharbor"
 	"stepharbor/src/dag"
+	"stepharbor/src/service/wire"
 )
 
-const MaxRequest = 1 << 20
-const MaxResponse = 8 << 20
+const MaxRequest = wire.MaxRequest
+const MaxResponse = wire.MaxResponse
 
-type Node struct {
-	ID        string          `json:"id"`
-	Input     json.RawMessage `json:"input"`
-	DependsOn []string        `json:"depends_on,omitempty"`
-}
+type Node = wire.Node
+type Request = wire.Request
+type Descriptor = wire.Descriptor
+type Fault = wire.Fault
+type Response = wire.Response
 
-type Request struct {
-	Operation  string `json:"operation"`
-	Capability string `json:"capability,omitempty"`
-	RunID      string `json:"run_id,omitempty"`
-	Nodes      []Node `json:"nodes,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-}
+func Failure(code, message string) Response { return wire.Failure(code, message) }
 
-type Descriptor struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Kind        string          `json:"kind"`
-	InputSchema json.RawMessage `json:"input_schema"`
-	MaxNodes    int             `json:"max_nodes"`
-	MaxParallel int             `json:"max_parallel"`
-}
-
-type Fault struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
-type Response struct {
-	Data  any    `json:"data,omitempty"`
-	Error *Fault `json:"error,omitempty"`
-}
-
-func Failure(code, message string) Response {
-	return Response{Error: &Fault{Code: code, Message: message}}
-}
-
-func Decode(r io.Reader, dst any) error {
-	d := json.NewDecoder(r)
-	d.DisallowUnknownFields()
-	if err := d.Decode(dst); err != nil {
-		return err
-	}
-	if d.Decode(new(any)) != io.EOF {
-		return errors.New("service: trailing JSON")
-	}
-	return nil
-}
+func Decode(r io.Reader, dst any) error { return wire.Decode(r, dst) }
 
 type capability struct {
 	descriptor Descriptor

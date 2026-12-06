@@ -10,3 +10,7 @@ Example request:
 ```
 
 The bundled sum capability is a demonstration, not an arbitrary computation executor. Other capabilities must be registered by application developers.
+
+## MCP
+
+If the stdio adapter is configured, prefer list_workflows, describe_workflow, validate_graph, submit_workflow, create_graph, append_nodes, seal_graph, get_status, get_result and cancel_run. They map to the same service operations. Inspect both isError and structured content. The adapter is a client of the running local service, not a scheduler.
