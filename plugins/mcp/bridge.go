@@ -21,20 +21,22 @@ type caller interface {
 func newServer(client caller) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "stepharbor", Version: "0.1.0"}, nil)
 	for _, op := range []struct {
-		name, description, operation   string
-		capability, run, nodes, reason bool
-		readOnly                       bool
+		name, description, operation         string
+		capability, run, nodes, input, reason bool
+		readOnly                              bool
 	}{
 		{name: "list_workflows", description: "List registered capabilities and schemas.", operation: "list", readOnly: true},
 		{name: "describe_workflow", description: "Describe one registered capability.", operation: "describe", capability: true, readOnly: true},
 		{name: "validate_graph", description: "Validate a new graph without submitting it.", operation: "validate", capability: true, nodes: true, readOnly: true},
 		{name: "submit_workflow", description: "Submit a sealed graph. Reconcile the same run ID after ambiguous responses.", operation: "submit", capability: true, run: true, nodes: true},
+		{name: "validate_input", description: "Validate typed input for a registered ordinary capability.", operation: "validate", capability: true, input: true, readOnly: true},
+		{name: "submit_run", description: "Submit registered Task, Workflow, Search, Tree or FanOut input.", operation: "submit", capability: true, run: true, input: true},
 		{name: "create_graph", description: "Create an open append-only graph.", operation: "create", capability: true, run: true, nodes: true},
 		{name: "append_nodes", description: "Append distinct nodes depending only on earlier declarations.", operation: "append", capability: true, run: true, nodes: true},
 		{name: "seal_graph", description: "Seal topology; no further append is allowed.", operation: "seal", capability: true, run: true},
-		{name: "get_status", description: "Inspect persisted graph state without waiting.", operation: "status", capability: true, run: true, readOnly: true},
-		{name: "get_result", description: "Read terminal graph values. Inspect individual node statuses; not_ready means query status later.", operation: "result", capability: true, run: true, readOnly: true},
-		{name: "cancel_run", description: "Cancel the graph only with operator authorization. Does not undo external effects.", operation: "cancel", capability: true, run: true, reason: true},
+		{name: "get_status", description: "Inspect persisted run state without waiting.", operation: "status", capability: true, run: true, readOnly: true},
+		{name: "get_result", description: "Read terminal results. For graphs inspect individual node statuses; not_ready means query status later.", operation: "result", capability: true, run: true, readOnly: true},
+		{name: "cancel_run", description: "Cancel the run only with operator authorization. Does not undo external effects.", operation: "cancel", capability: true, run: true, reason: true},
 	} {
 		properties := map[string]any{}
 		required := []string{}
@@ -54,6 +56,9 @@ func newServer(client caller) *mcp.Server {
 				"type": "object", "additionalProperties": false, "required": []string{"id", "input"},
 				"properties": map[string]any{"id": id, "input": map[string]any{}, "depends_on": map[string]any{"type": "array", "uniqueItems": true, "maxItems": 1000, "items": id}},
 			}})
+		}
+		if op.input {
+			add("input", map[string]any{})
 		}
 		if op.reason {
 			add("reason", map[string]any{"type": "string", "minLength": 1, "maxLength": 2048})

@@ -1,6 +1,6 @@
 # AI integration (local operator preview)
 
-Skill, CLI and MCP adapters share one local execution service. The service wraps registered typed GraphHandles; no second task store or scheduler is created. A long-running service owns the worker lifecycle; callers may disconnect without cancelling accepted jobs.
+Skill, CLI and MCP adapters share one local execution service. The service wraps registered typed Handles and GraphHandles; no second task store or scheduler is created. A long-running service owns the worker lifecycle; callers may disconnect without cancelling accepted jobs.
 
 ## Run
 
@@ -24,7 +24,7 @@ printf '%s' '{"operation":"result","capability":"sum","run_id":"diamond-001"}' |
 
 The result is available when sealed and terminal; inspect node states. On success d = 11. Reusing the ID returns already_exists. A request can fail after commit; reconcile the same ID. Result does not hold a worker or block waiting. The service is intentionally loopback-only, with one bearer token, bounded JSON requests and responses, and no arbitrary code execution. It is not a multi-tenant gateway.
 
-Application developers register existing typed GraphHandles using service.RegisterGraph with an explicit input validator, descriptor schema and admission limits. The authoritative graph store still validates topology and budgets transactionally. JSON schema describes the input; Go decoding and the registered validator enforce it. This preview registers DAGs only; other typed handles are subsequent work. The CLI is a thin transport, not a code generator.
+Application developers register existing typed GraphHandles using service.RegisterGraph with an explicit input validator, descriptor schema and admission limits. The authoritative graph store still validates topology and budgets transactionally. JSON schema describes the input; Go decoding and the registered validator enforce it. RegisterHandle adapts existing Task, Workflow, Search, Tree and FanOut handles with one typed input. The descriptor lists supported operations. The bundled service exposes sum (DAG) and double (Task); other capabilities require explicit application registration. The CLI is a thin transport, not a code generator.
 
 Copy the complete skills/stepharbor directory to the skill directory supported by the chosen coding agent. Installation is explicit, never a remote shell pipe. The skill references the actual repository and operator contract.
 
@@ -36,4 +36,14 @@ Build the isolated MCP module with Go 1.25+ (the core remains Go 1.24):
 (cd plugins/mcp && go build -o ../../stepharbor-mcp .)
 ```
 
-Keep the local service running. Configure an MCP client to launch the absolute path to stepharbor-mcp using stdio and securely supply STEPHARBOR_TOKEN and optional STEPHARBOR_URL in its environment. Do not place the token in shared client configuration. The adapter forwards ten named tools to the same operator service; it does not own workers or execute arbitrary code. Closing MCP leaves accepted graph work with the service. Remote MCP HTTP and multi-tenant authorization are not enabled.
+Keep the local service running. Configure an MCP client to launch the absolute path to stepharbor-mcp using stdio and securely supply STEPHARBOR_TOKEN and optional STEPHARBOR_URL in its environment. Do not place the token in shared client configuration. The adapter forwards twelve named tools to the same operator service; it does not own workers or execute arbitrary code. Closing MCP leaves accepted graph work with the service. Remote MCP HTTP and multi-tenant authorization are not enabled.
+
+## Ordinary capabilities
+
+Use input instead of nodes for Task, Workflow, Search, Tree and FanOut. Use MCP validate_input / submit_run, then get_status / get_result / cancel_run. For example:
+
+```json
+{"operation":"submit","capability":"double","run_id":"double-001","input":21}
+```
+
+A successful result has data.value = 42. Failed or cancelled runs return structured faults; status includes the durable job metadata. Registration does not expose arbitrary code or a standalone retry endpoint. Search convergence remains a domain result, not merely a completed queue job.

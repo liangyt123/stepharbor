@@ -14,6 +14,7 @@ import (
 
 	"stepharbor"
 	"stepharbor/src/dag"
+	"stepharbor/src/queue"
 	"stepharbor/src/service/wire"
 )
 
@@ -49,7 +50,7 @@ func (r *Registry) Call(ctx context.Context, req Request) Response {
 	if req.Operation == "list" {
 		items := make([]Descriptor, 0, len(r.items))
 		for _, c := range r.items {
-			items = append(items, c.descriptor)
+			items = append(items, cloneDescriptor(c.descriptor))
 		}
 		r.mu.RUnlock()
 		sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
@@ -61,7 +62,7 @@ func (r *Registry) Call(ctx context.Context, req Request) Response {
 		return Failure("unknown_capability", "capability is not registered")
 	}
 	if req.Operation == "describe" {
-		return Response{Data: c.descriptor}
+		return Response{Data: cloneDescriptor(c.descriptor)}
 	}
 	if !dag.ValidID(req.RunID) && req.Operation != "validate" {
 		return Failure("invalid_request", "run_id must be 1-128 lower-case ASCII letters, digits, underscores or hyphens")
@@ -69,24 +70,61 @@ func (r *Registry) Call(ctx context.Context, req Request) Response {
 	return c.call(ctx, req)
 }
 
+func cloneDescriptor(d Descriptor) Descriptor {
+	d.InputSchema = bytes.Clone(d.InputSchema)
+	d.Operations = append([]string(nil), d.Operations...)
+	return d
+}
+
+func validDescriptor(d Descriptor) bool {
+	if !dag.ValidID(d.Name) || d.Description == "" || len(d.Description) > 4096 || !json.Valid(d.InputSchema) || len(d.InputSchema) > 16384 {
+		return false
+	}
+	var schema map[string]any
+	return json.Unmarshal(d.InputSchema, &schema) == nil && schema != nil
+}
+
+func (r *Registry) register(c capability) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.items == nil {
+		r.items = make(map[string]capability)
+	}
+	if _, exists := r.items[c.descriptor.Name]; exists {
+		return errors.New("service: duplicate capability")
+	}
+	r.items[c.descriptor.Name] = c
+	return nil
+}
+
+func decodeInput[Q any](raw json.RawMessage, validate func(Q) error) (Q, bool) {
+	var input Q
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || Decode(bytes.NewReader(raw), &input) != nil || validate(input) != nil {
+		return input, false
+	}
+	return input, true
+}
+
 // RegisterGraph adapts an existing typed GraphHandle. InputSchema documents
-// the input; the strict Go decoder and validate callback enforce it. The
-// descriptor limits are an admission ceiling, not a replacement for the
-// GraphHandle's authoritative durable limits.
+// the input; the strict Go decoder and validate callback enforce it.
+// Descriptor limits must match the authoritative durable binding limits.
 func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.GraphHandle[Q, R], validate func(Q) error) error {
-	if registry == nil || h == nil || validate == nil || !dag.ValidID(d.Name) || d.Description == "" || len(d.Description) > 4096 || !json.Valid(d.InputSchema) || len(d.InputSchema) > 16384 {
+	if registry == nil || h == nil || validate == nil || !validDescriptor(d) {
 		return errors.New("service: invalid registration")
 	}
 	if err := (dag.GraphSpec{ID: "validate", MaxNodes: d.MaxNodes, MaxParallel: d.MaxParallel}).Validate(); err != nil {
 		return err
 	}
-	var schema map[string]any
-	if err := json.Unmarshal(d.InputSchema, &schema); err != nil || schema == nil {
-		return errors.New("service: input schema must be an object")
+	if limits := h.Limits(); d.MaxNodes != limits.MaxNodes || d.MaxParallel != limits.MaxParallel {
+		return errors.New("service: descriptor limits must match graph binding")
 	}
 	d.Kind = "dag"
-	d.InputSchema = bytes.Clone(d.InputSchema)
+	d.Operations = []string{"validate", "submit", "create", "append", "seal", "status", "result", "cancel"}
+	d = cloneDescriptor(d)
 	c := capability{descriptor: d, call: func(ctx context.Context, req Request) Response {
+		if len(req.Input) != 0 {
+			return Failure("invalid_request", "graph capabilities require nodes, not input")
+		}
 		switch req.Operation {
 		case "validate", "submit", "create", "append":
 			seen := map[string]bool{}
@@ -117,8 +155,8 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 					}
 					parents[p] = true
 				}
-				var input Q
-				if len(n.Input) == 0 || bytes.Equal(bytes.TrimSpace(n.Input), []byte("null")) || Decode(bytes.NewReader(n.Input), &input) != nil || validate(input) != nil {
+				input, ok := decodeInput(n.Input, validate)
+				if !ok {
 					return Failure("invalid_input", fmt.Sprintf("node %q has invalid input", n.ID))
 				}
 				seen[n.ID] = true
@@ -170,21 +208,19 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 		}
 		return Response{Data: map[string]any{"accepted": true, "run_id": req.RunID}}
 	}}
-	registry.mu.Lock()
-	defer registry.mu.Unlock()
-	if _, exists := registry.items[d.Name]; exists {
-		return errors.New("service: duplicate capability")
-	}
-	registry.items[d.Name] = c
-	return nil
+	return registry.register(c)
 }
 
 func graphError(err error) Response {
 	switch {
 	case errors.Is(err, dag.ErrGraphExists):
 		return Failure("already_exists", "reconcile the existing run_id")
-	case errors.Is(err, dag.ErrGraphAbsent):
+	case errors.Is(err, queue.ErrJobNotFound), errors.Is(err, dag.ErrGraphAbsent):
 		return Failure("not_found", "graph not found")
+	case errors.Is(err, queue.ErrJobFailed):
+		return Failure("job_failed", "execution failed; inspect status")
+	case errors.Is(err, queue.ErrJobCancelled):
+		return Failure("job_cancelled", "execution cancelled; inspect status")
 	case errors.Is(err, dag.ErrGraphSealed):
 		return Failure("graph_sealed", "graph is sealed")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

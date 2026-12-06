@@ -54,7 +54,7 @@ func TestMCPBridge(t *testing.T) {
 	}
 	defer cs.Close()
 	tools, err := cs.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 10 {
+	if err != nil || len(tools.Tools) != 12 {
 		t.Fatalf("list tools: %v, %v", tools, err)
 	}
 	call := func(name string, args map[string]any, failed bool) *mcp.CallToolResult {
@@ -74,6 +74,10 @@ func TestMCPBridge(t *testing.T) {
 	}
 	call("submit_workflow", map[string]any{"capability": "sum", "run_id": "graph", "nodes": []any{map[string]any{"id": "a", "input": 1}}}, false)
 	if req := <-calls; req.Operation != "submit" || req.RunID != "graph" || len(req.Nodes) != 1 {
+		t.Fatal(req)
+	}
+	call("submit_run", map[string]any{"capability": "double", "run_id": "task", "input": 21}, false)
+	if req := <-calls; req.Operation != "submit" || req.RunID != "task" || string(req.Input) != "21" {
 		t.Fatal(req)
 	}
 	call("cancel_run", map[string]any{"capability": "sum", "run_id": "graph", "reason": "operator requested"}, true)

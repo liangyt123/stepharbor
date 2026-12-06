@@ -24,11 +24,12 @@ type Node struct {
 }
 
 type Request struct {
-	Operation  string `json:"operation"`
-	Capability string `json:"capability,omitempty"`
-	RunID      string `json:"run_id,omitempty"`
-	Nodes      []Node `json:"nodes,omitempty"`
-	Reason     string `json:"reason,omitempty"`
+	Operation  string          `json:"operation"`
+	Capability string          `json:"capability,omitempty"`
+	RunID      string          `json:"run_id,omitempty"`
+	Input      json.RawMessage `json:"input,omitempty"`
+	Nodes      []Node          `json:"nodes,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
 }
 
 type Descriptor struct {
@@ -36,8 +37,9 @@ type Descriptor struct {
 	Description string          `json:"description"`
 	Kind        string          `json:"kind"`
 	InputSchema json.RawMessage `json:"input_schema"`
-	MaxNodes    int             `json:"max_nodes"`
-	MaxParallel int             `json:"max_parallel"`
+	MaxNodes    int             `json:"max_nodes,omitempty"`
+	MaxParallel int             `json:"max_parallel,omitempty"`
+	Operations  []string        `json:"operations"`
 }
 
 type Fault struct {

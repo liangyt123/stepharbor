@@ -1,5 +1,5 @@
 // stepharbor is a local operator CLI. The serve command registers only a
-// bounded demonstration graph; applications can register their own plans.
+// bounded demonstration graph and task; applications register their own plans.
 package main
 
 import (
@@ -134,6 +134,23 @@ func serve(ctx context.Context, addr, db, token string) error {
 		return nil
 	})
 	if err != nil {
+		return err
+	}
+	double, err := stepharbor.BindTask(app, "agent-double", "1", func(_ context.Context, n int64) (int64, error) {
+		return n * 2, nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := service.RegisterHandle(registry, service.Descriptor{
+		Name: "double", Kind: "task", Description: "Demonstration: double a bounded integer.",
+		InputSchema: json.RawMessage(`{"type":"integer","minimum":-1000000,"maximum":1000000}`),
+	}, double, func(n int64) error {
+		if n < -1000000 || n > 1000000 {
+			return errors.New("input outside numeric bound")
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	handler, err := service.Handler(registry, token)
