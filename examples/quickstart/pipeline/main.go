@@ -31,9 +31,9 @@ func run() error {
 	}
 	defer os.RemoveAll(dir)
 	// Declare the ordered transformations: trim whitespace, then add a greeting.
-	plan, err := workflow.Linear("greeting", "1", func(s string) string { return s },
-		workflow.LinearStep[string]{Name: "normalize", Run: func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }},
-		workflow.LinearStep[string]{Name: "greet", Run: func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }},
+	plan, err := workflow.Flow("greeting", "1", func(s string) string { return s },
+		workflow.Transform("normalize", func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }),
+		workflow.Transform("greet", func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }),
 	)
 	if err != nil {
 		return err
