@@ -9,9 +9,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/src/matching"
+	"stepharbor/plugins/matching"
 	"stepharbor/src/queue"
-	"stepharbor/src/rank"
+	"stepharbor/plugins/rank"
 	"stepharbor/src/workflow"
 )
 

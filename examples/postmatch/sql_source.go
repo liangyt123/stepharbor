@@ -6,7 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/matching"
+	"stepharbor/plugins/matching"
 )
 
 type personaRow struct {

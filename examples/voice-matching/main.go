@@ -8,8 +8,8 @@ import (
 	"log"
 	"slices"
 
-	"stepharbor/src/matching"
-	"stepharbor/src/rank"
+	"stepharbor/plugins/matching"
+	"stepharbor/plugins/rank"
 )
 
 type speaker struct {

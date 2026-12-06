@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"time"
 
-	"stepharbor/src/artifact"
+	"stepharbor/plugins/artifact"
 )
 
 var (

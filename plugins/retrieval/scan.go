@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync"
 
-	"stepharbor/src/rank"
+	"stepharbor/plugins/rank"
 	"stepharbor/src/workflow"
 )
 

@@ -13,11 +13,11 @@ import (
 	"gorm.io/gorm/clause"
 
 	"stepharbor/plugins/cache"
-	"stepharbor/src/matching"
+	"stepharbor/plugins/matching"
 	"stepharbor/src/operation"
 	"stepharbor/src/queue"
-	"stepharbor/src/rank"
-	"stepharbor/src/retrieval"
+	"stepharbor/plugins/rank"
+	"stepharbor/plugins/retrieval"
 	"stepharbor/src/workflow"
 )
 

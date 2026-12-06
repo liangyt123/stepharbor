@@ -1,6 +1,6 @@
 package matching
 
-import "stepharbor/src/rank"
+import "stepharbor/plugins/rank"
 
 // OverlapCount returns the number of values in a also present in b.
 func OverlapCount[T comparable](a, b []T) int {
