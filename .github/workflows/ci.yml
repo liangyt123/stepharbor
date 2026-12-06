@@ -64,7 +64,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          go test -run '^    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+          go test -run '^$' -bench . -benchmem -benchtime=100ms ./plugins/cache/... ./src/batch | tee cache-benchmark.txt
+          cat cache-benchmark.txt >> "$GITHUB_STEP_SUMMARY"
+
+  demos:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     name: demo (${{ matrix.demo }})
     runs-on: ubuntu-latest
     timeout-minutes: 5
