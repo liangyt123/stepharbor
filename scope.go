@@ -24,12 +24,10 @@ func WithApp(ctx context.Context, cfg Config, body func(*App) error) (err error)
 	return body(app)
 }
 
-// RunTask is the scoped one-shot entry point for a single durable function.
-// Reuse a bound task for repeated submissions or a long-running service.
-// The caller still supplies a stable version, logical ID and storage.
-func RunTask[Q, R any](ctx context.Context, cfg Config, name, version, id string, input Q, fn func(context.Context, Q) (R, error)) (result R, err error) {
+// runScoped is the single lifecycle path for one-shot execution.
+func runScoped[Q, R any](ctx context.Context, cfg Config, bind func(*App) (*Handle[Q, R], error), id string, input Q) (result R, err error) {
 	err = WithApp(ctx, cfg, func(app *App) error {
-		h, err := BindTask(app, name, version, fn)
+		h, err := bind(app)
 		if err != nil {
 			return err
 		}
@@ -42,35 +40,24 @@ func RunTask[Q, R any](ctx context.Context, cfg Config, name, version, id string
 	return result, err
 }
 
-// RunFlow executes an already validated plan in a scoped application. Keep
-// a bound handle instead for a service accepting many requests.
-func RunFlow[S, R any](ctx context.Context, cfg Config, plan *workflow.Plan[S, R], id string, input S) (result R, err error) {
-	err = WithApp(ctx, cfg, func(app *App) error {
-		h, err := Bind(app, plan)
-		if err != nil {
-			return err
-		}
-		if err := app.Start(ctx); err != nil {
-			return err
-		}
-		result, err = h.Run(ctx, id, input)
-		return err
-	})
-	return result, err
+// RunTask executes one durable function with scoped application ownership.
+// Reuse a bound handle for long-running services.
+func RunTask[Q, R any](ctx context.Context, cfg Config, name, version, id string, input Q, fn func(context.Context, Q) (R, error)) (R, error) {
+	return runScoped(ctx, cfg, func(app *App) (*Handle[Q, R], error) {
+		return BindTask(app, name, version, fn)
+	}, id, input)
+}
+
+// RunFlow executes an already validated plan in a scoped application.
+func RunFlow[S, R any](ctx context.Context, cfg Config, plan *workflow.Plan[S, R], id string, input S) (R, error) {
+	return runScoped(ctx, cfg, func(app *App) (*Handle[S, R], error) {
+		return Bind(app, plan)
+	}, id, input)
 }
 
 // RunSearch executes a bounded iterative computation in a scoped runtime.
-func RunSearch[S, C, R any](ctx context.Context, cfg Config, name, version string, limits search.Limits, strategy search.Strategy[S, C, R], child *workflow.Plan[C, R], id string, input S) (result search.State[S, C], err error) {
-	err = WithApp(ctx, cfg, func(app *App) error {
-		h, err := BindSearch(app, name, version, limits, strategy, child)
-		if err != nil {
-			return err
-		}
-		if err := app.Start(ctx); err != nil {
-			return err
-		}
-		result, err = h.Run(ctx, id, input)
-		return err
-	})
-	return result, err
+func RunSearch[S, C, R any](ctx context.Context, cfg Config, name, version string, limits search.Limits, strategy search.Strategy[S, C, R], child *workflow.Plan[C, R], id string, input S) (search.State[S, C], error) {
+	return runScoped(ctx, cfg, func(app *App) (*Handle[S, search.State[S, C]], error) {
+		return BindSearch(app, name, version, limits, strategy, child)
+	}, id, input)
 }
