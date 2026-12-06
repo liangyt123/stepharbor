@@ -13,7 +13,6 @@ import (
 
 	"stepharbor"
 	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/search"
 )
 
 // Exercise a real runtime across the shard boundary, including a partial shard.
@@ -84,7 +83,7 @@ func TestGroupChatReplayAndHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			report, err := h.Run(ctx, id, fanout{Message: metadata(m), Members: 501})
-			if err != nil || report.Status != search.Converged || report.Data.Online != 250 || report.Data.Shards != 2 {
+			if err != nil || !report.Completed || report.Data.Online != 250 || report.Data.Shards != 2 {
 				t.Fatalf("fan-out: %+v, %v", report, err)
 			}
 		}()
