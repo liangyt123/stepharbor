@@ -7,10 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
+	"stepharbor"
 	"stepharbor/src/batch"
 	"stepharbor/src/operation"
-	"stepharbor/src/queue"
 	"stepharbor/src/resource"
 	"stepharbor/src/workflow"
 )
@@ -22,21 +21,15 @@ type record struct {
 	Valid bool
 }
 
-type etlStore interface {
-	queue.Store
-	queue.Events
-	queue.ResultReader
-}
-
 type summary struct {
 	Total, Valid, Sum int
 	Batches           int64
 	Elapsed           time.Duration
 }
 
-// Process bounded windows with the existing Operation and Worker. The
-// source generates deterministic input; the sink verifies every result.
-func runETL(ctx context.Context, store etlStore, phases []int, onPhase func(int, time.Duration)) (summary, error) {
+// Process bounded windows with the existing Operation and Application.
+// The source generates deterministic input; the sink verifies every result.
+func runETL(ctx context.Context, storage stepharbor.Storage, phases []int, onPhase func(int, time.Duration)) (summary, error) {
 	var result summary
 	mem, err := resource.NewBudget(8 * 1024)
 	if err != nil {
@@ -72,32 +65,38 @@ func runETL(ctx context.Context, store etlStore, phases []int, onPhase func(int,
 	if err != nil {
 		return result, err
 	}
-	w, err := p.NewWorker(store, store, demoruntime.Config(8))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 8})
 	if err != nil {
 		return result, err
 	}
-	stop := demoruntime.Start(ctx, w)
-	defer stop()
+	defer app.Close()
+	handle, err := stepharbor.Bind(app, p)
+	if err != nil {
+		return result, err
+	}
+	if err := app.Start(ctx); err != nil {
+		return result, err
+	}
 	start := time.Now()
 	for _, size := range phases {
 		phaseStart := time.Now()
 		for offset := 0; offset < size; {
 			count := min(16, size-offset)
+			items := make([]stepharbor.Submission[record], 0, count)
 			for j := 0; j < count; j++ {
 				id := result.Total + j
 				raw := fmt.Sprintf(" %d ", id)
 				if id%7 == 0 {
 					raw = "invalid"
 				}
-				if err := store.Transact(ctx, func(tx queue.Transaction) error {
-					return p.Enqueue(ctx, store, tx, fmt.Sprint(id), "etl", record{ID: id, Raw: raw}, time.Now())
-				}); err != nil {
-					return result, err
-				}
+				items = append(items, stepharbor.Submission[record]{ID: fmt.Sprint(id), Input: record{ID: id, Raw: raw}})
+			}
+			if err := handle.SubmitBatch(ctx, items); err != nil {
+				return result, err
 			}
 			for j := 0; j < count; j++ {
 				id := result.Total + j
-				r, err := p.AwaitResult(ctx, store, fmt.Sprint(id), 0)
+				r, err := handle.Await(ctx, fmt.Sprint(id))
 				if err != nil {
 					return result, err
 				}

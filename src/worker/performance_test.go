@@ -14,40 +14,8 @@ func (continuationModeStore) SupportsContinuation() bool { return true }
 func (continuationModeStore) Advance(context.Context, queue.Job, queue.Transition, time.Duration) (queue.Job, error) {
 	return queue.Job{}, nil
 }
-func TestPersistenceModeDefaultsAndOverrides(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		store      queue.Store
-		mode       PersistenceMode
-		size, want int
-		fail       bool
-	}{
-		{"continuation-auto", continuationModeStore{}, PersistenceAuto, 0, 1, false},
-		{"non-continuation-auto", &laneStore{}, PersistenceAuto, 0, 8, false},
-		{"explicit-batch", continuationModeStore{}, PersistenceAuto, 4, 4, false},
-		{"batch-mode", continuationModeStore{}, PersistenceBatching, 0, 8, false},
-		{"direct-mode", &laneStore{}, PersistenceDirect, 0, 1, false},
-		{"conflict", &laneStore{}, PersistenceDirect, 4, 0, true},
-		{"invalid", &laneStore{}, "unknown", 0, 0, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			w, err := New(Config{Store: tc.store, Kind: "test", Version: "1", Concurrency: 8, PersistenceMode: tc.mode, ApplyBatch: tc.size, Handler: func(context.Context, queue.Job) (queue.Transition, error) {
-				return queue.Transition{Complete: true}, nil
-			}})
-			if tc.fail {
-				if err == nil {
-					t.Fatal("expected validation error")
-				}
-				return
-			}
-			if err != nil || w.cfg.ApplyBatch != tc.want {
-				t.Fatalf("worker=%+v err=%v want=%d", w, err, tc.want)
-			}
-		})
-	}
-}
 
-func TestPerformanceProfilesAndLegacyTuning(t *testing.T) {
+func TestPerformanceProfilesAndAdvancedTuning(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		store queue.Store
@@ -61,15 +29,15 @@ func TestPerformanceProfilesAndLegacyTuning(t *testing.T) {
 		{"latency", &laneStore{}, Config{Performance: Latency}, 1, false},
 		{"throughput", continuationModeStore{}, Config{Performance: Throughput}, 8, false},
 		{"throughput-advanced", continuationModeStore{}, Config{Performance: Throughput, ApplyBatch: 4}, 4, false},
-		{"legacy-batch-size", continuationModeStore{}, Config{ApplyBatch: 4}, 4, false},
-		{"legacy-delay", continuationModeStore{}, Config{ApplyDelay: time.Millisecond}, 8, false},
-		{"legacy-adaptive", continuationModeStore{}, Config{AdaptiveApply: true}, 8, false},
-		{"legacy-shards", continuationModeStore{}, Config{PersistenceShards: 2}, 8, false},
-		{"legacy-disable-advance", continuationModeStore{}, Config{DisableBatchAdvance: true}, 8, false},
+		{"advanced-batch-size", continuationModeStore{}, Config{ApplyBatch: 4}, 4, false},
+		{"advanced-delay", continuationModeStore{}, Config{ApplyDelay: time.Millisecond}, 8, false},
+		{"advanced-adaptive", continuationModeStore{}, Config{AdaptiveApply: true}, 8, false},
+		{"advanced-shards", continuationModeStore{}, Config{PersistenceShards: 2}, 8, false},
+		{"advanced-disable-advance", continuationModeStore{}, Config{DisableBatchAdvance: true}, 8, false},
 		{"latency-size-conflict", &laneStore{}, Config{Performance: Latency, ApplyBatch: 4}, 0, true},
+		{"latency-negative-size", &laneStore{}, Config{Performance: Latency, ApplyBatch: -1}, 0, true},
 		{"latency-shards-conflict", &laneStore{}, Config{Performance: Latency, PersistenceShards: 2}, 0, true},
 		{"throughput-disabled", &laneStore{}, Config{Performance: Throughput, ApplyBatch: 1}, 0, true},
-		{"mixed-entries", &laneStore{}, Config{Performance: Auto, PersistenceMode: PersistenceBatching}, 0, true},
 		{"unknown", &laneStore{}, Config{Performance: "unknown"}, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,7 +72,11 @@ func TestAutomaticPersistenceOnlyWithoutOverrides(t *testing.T) {
 		{Config{ApplyBatch: 4}, false},
 		{Config{ApplyDelay: time.Millisecond}, false},
 		{Config{AdaptiveApply: true}, false},
-		{Config{PersistenceMode: PersistenceBatching}, false},
+		{Config{AdaptiveAdvance: true}, false},
+		{Config{DisableBatchAdvance: true}, false},
+		{Config{DisableBatchEffects: true}, false},
+		{Config{PersistenceShards: 2}, false},
+		{Config{PersistenceShards: 1}, true},
 	} {
 		cfg := tc.cfg
 		cfg.Store = &laneStore{}

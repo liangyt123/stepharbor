@@ -1,0 +1,194 @@
+// Package stepharbor provides a typed application entry point over the
+// existing Engine, durable workflow plans and queue adapters.
+package stepharbor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"stepharbor/src/engine"
+	"stepharbor/src/scheduler"
+	"stepharbor/src/worker"
+)
+
+var ErrNotRunning = errors.New("stepharbor: application is not running")
+
+// Config controls application assembly. Worker concurrency is per registered
+// plan, not a global concurrency limit; use Resources for shared permits.
+type Config struct {
+	Storage     Storage
+	Workers     int
+	Performance worker.PerformanceProfile
+	Resources   scheduler.ResourceConfig
+	OnError     func(error)
+}
+
+// App owns one Engine lifecycle. Bind plans before Start; Close is idempotent
+// and joins workers and in-flight handle calls before releasing owned storage.
+type App struct {
+	mu                     sync.Mutex
+	cfg                    Config
+	backend                backend
+	engine                 *engine.Engine
+	registered             map[string]bool
+	started, closed        bool
+	ctx                    context.Context
+	cancel                 context.CancelFunc
+	ready, done, closeDone chan struct{}
+	ops                    sync.WaitGroup
+	runErr, closeErr       error
+}
+
+// Open initializes storage but does not start workers. ctx bounds setup only.
+func Open(ctx context.Context, cfg Config) (*App, error) {
+	if ctx == nil || cfg.Storage.open == nil || cfg.Workers < 0 || cfg.Workers > 1000 {
+		return nil, errors.New("stepharbor: invalid application configuration")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cfg.Workers == 0 {
+		cfg.Workers = 4
+	}
+	b, err := cfg.Storage.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &App{
+		cfg:        cfg,
+		backend:    b,
+		engine:     engine.New(engine.Config{Resources: cfg.Resources}),
+		registered: make(map[string]bool),
+		ready:      make(chan struct{}),
+		done:       make(chan struct{}),
+		closeDone:  make(chan struct{}),
+	}, nil
+}
+
+type registration struct {
+	name   string
+	worker *worker.Worker
+}
+
+func (a *App) register(items ...registration) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.started || a.closed {
+		return errors.New("stepharbor: bind before Start")
+	}
+	seen := make(map[string]bool, len(items))
+	opts := make([]engine.Option, 0, len(items))
+	for _, item := range items {
+		if a.registered[item.name] || seen[item.name] {
+			return fmt.Errorf("stepharbor: duplicate workflow %q", item.name)
+		}
+		seen[item.name] = true
+		opts = append(opts, engine.WithWorker(item.name, item.worker))
+	}
+	if err := a.engine.Use(opts...); err != nil {
+		return err
+	}
+	for name := range seen {
+		a.registered[name] = true
+	}
+	return nil
+}
+
+func (a *App) workerConfig(n int) worker.Config {
+	return worker.Config{Concurrency: n, Performance: a.cfg.Performance, Resources: a.engine.Resources(), OnError: a.cfg.OnError}
+}
+
+// Start launches the registered workers through Engine. It returns after
+// lifecycle startup, not after any particular job is claimed. ctx controls
+// the entire running lifetime. Start may only succeed once.
+func (a *App) Start(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("stepharbor: context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	if a.started || a.closed || len(a.registered) == 0 {
+		a.mu.Unlock()
+		return errors.New("stepharbor: Start requires a fresh application with registered workflows")
+	}
+	if err := a.engine.Use(engine.WithService("tree-cancellation-recovery", func(ctx context.Context) { a.backend.tree.RunTreeRecovery(ctx, a.cfg.OnError) }, nil), engine.WithService("application-ready", func(ctx context.Context) { close(a.ready); <-ctx.Done() }, nil)); err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	a.ctx, a.cancel = context.WithCancel(ctx)
+	a.started = true
+	go func() {
+		defer close(a.done)
+		defer a.cancel()
+		a.runErr = a.engine.Run(a.ctx)
+	}()
+	a.mu.Unlock()
+	select {
+	case <-a.ready:
+		return a.ctx.Err()
+	case <-a.done:
+		if a.runErr != nil {
+			return a.runErr
+		}
+		return ErrNotRunning
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// begin prevents storage shutdown during a handle call and cancels local
+// waiting on application shutdown. It never cancels a persisted job.
+func (a *App) begin(ctx context.Context) (context.Context, func(), error) {
+	if ctx == nil {
+		return nil, nil, errors.New("stepharbor: context is required")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.started || a.closed || a.ctx.Err() != nil {
+		return nil, nil, ErrNotRunning
+	}
+	select {
+	case <-a.ready:
+	default:
+		return nil, nil, ErrNotRunning
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	a.ops.Add(1)
+	op, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(a.ctx, cancel)
+	return op, func() { stop(); cancel(); a.ops.Done() }, nil
+}
+
+// Close stops the Engine, joins active handle calls and closes owned storage.
+// It does not remove persisted jobs. Call Close even if Start fails.
+func (a *App) Close() error {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		<-a.closeDone
+		return a.closeErr
+	}
+	a.closed = true
+	started := a.started
+	if started {
+		a.cancel()
+	}
+	a.mu.Unlock()
+	if started {
+		<-a.done
+	}
+	a.ops.Wait()
+	var storageErr error
+	if a.backend.close != nil {
+		storageErr = a.backend.close()
+	}
+	a.closeErr = errors.Join(a.runErr, storageErr)
+	close(a.closeDone)
+	return a.closeErr
+}

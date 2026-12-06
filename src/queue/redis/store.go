@@ -22,7 +22,6 @@ var (
 	ErrInvalidKeyType    = errors.New("queue redis: unexpected key type")
 	ErrJobExists         = errors.New("queue redis: job already exists")
 	ErrJobMissing        = errors.New("queue redis: job does not exist")
-	ErrJobNotFailed      = errors.New("queue redis: job is not failed")
 	ErrResultMissing     = errors.New("queue redis: result does not exist")
 	ErrEventConflict     = errors.New("queue redis: callback payload conflicts with the stored event")
 	ErrEventClosed       = errors.New("queue redis: job no longer accepts callbacks")
@@ -181,7 +180,9 @@ func storeError(op string, err error) error {
 	case "SH_JOB_MISSING":
 		return ErrJobMissing
 	case "SH_JOB_NOT_FAILED":
-		return ErrJobNotFailed
+		return queue.ErrJobNotFailed
+	case "SH_TREE_NOT_ACTIVE":
+		return queue.ErrJobNotActive
 	case "SH_RESULT_MISSING":
 		return ErrResultMissing
 	}

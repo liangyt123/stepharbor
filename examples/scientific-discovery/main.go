@@ -8,14 +8,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
-
+	"stepharbor"
 	"stepharbor/examples/internal/demoruntime"
 	"stepharbor/src/artifact"
 	"stepharbor/src/budget"
 	"stepharbor/src/executor"
+	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/search"
 )
 
@@ -32,22 +30,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	runtime, closeDB, err := demoruntime.Open(ctx, dir)
+	// The application and budget share the workflow database, borrowed by App.
+	workflowDB, closeDB, err := demoruntime.OpenSQLite(filepath.Join(dir, "workflow.db"))
 	if err != nil {
 		return err
 	}
 	defer closeDB()
 	// Separate provider ledger: the runner owns execution idempotency.
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "experiments.db")+"?_busy_timeout=5000&_journal_mode=WAL"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, closeProvider, err := demoruntime.OpenSQLite(filepath.Join(dir, "experiments.db"))
 	if err != nil {
 		return err
 	}
-	conn, err := db.DB()
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	conn.SetMaxOpenConns(1)
+	defer closeProvider()
 	if err := db.AutoMigrate(&executionRow{}); err != nil {
 		return err
 	}
@@ -64,7 +58,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	ledger, err := budget.NewSQL(runtime.Base.DB, "research")
+	ledger, err := budget.NewSQL(workflowDB, "research")
 	if err != nil {
 		return err
 	}
@@ -82,12 +76,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	parent, err := search.Build("multiround", "1", search.Limits{MaxRounds: 4, MaxPerRound: 5, MaxCandidates: count, RoundTimeout: time.Minute}, researchStrategy(), child, runtime.Join)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: workflowDB}, "demo"), Workers: 4})
 	if err != nil {
 		return err
 	}
-	initial := search.State[investigation, hypothesis]{Data: investigation{Ledger: "research", Deadline: time.Now().UTC().Add(2 * time.Minute)}}
-	report, err := demoruntime.Run(ctx, runtime, parent, child, "research", initial, 4)
+	defer app.Close()
+	handle, err := stepharbor.BindSearch(app, "multiround", "1", search.Limits{MaxRounds: 4, MaxPerRound: 5, MaxCandidates: count, RoundTimeout: time.Minute}, researchStrategy(), child)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	initial := investigation{Ledger: "research", Deadline: time.Now().UTC().Add(2 * time.Minute)}
+	report, err := handle.Run(ctx, "research", initial)
 	if err != nil {
 		return err
 	}

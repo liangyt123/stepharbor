@@ -26,7 +26,11 @@ type discussion struct {
 	Approved bool
 }
 
-func plans(backend search.JoinBackend) (*workflow.Plan[search.State[discussion, proposal], search.State[discussion, proposal]], *workflow.Plan[proposal, verdict], error) {
+func reviewLimits() search.Limits {
+	return search.Limits{MaxRounds: 2, MaxPerRound: 2, MaxCandidates: 4, RoundTimeout: 20 * time.Second}
+}
+
+func reviewSetup() (search.Strategy[discussion, proposal, verdict], *workflow.Plan[proposal, verdict], error) {
 	child, err := workflow.Build(workflow.Spec[proposal, verdict]{Name: "agent-role", Version: "1", Start: "review", Result: func(p proposal) verdict { return p.Result }, Steps: map[string]workflow.Step[proposal]{"review": {Run: func(_ context.Context, _ workflow.StepContext, p proposal) (workflow.Outcome[proposal], error) {
 		required := map[string]string{"correctness": "tests", "risk": "rollback"}
 		term, ok := required[p.Role]
@@ -40,7 +44,7 @@ func plans(backend search.JoinBackend) (*workflow.Plan[search.State[discussion, 
 		return workflow.Complete(p), nil
 	}}}})
 	if err != nil {
-		return nil, nil, err
+		return search.Strategy[discussion, proposal, verdict]{}, nil, err
 	}
 	strategy := search.Strategy[discussion, proposal, verdict]{
 		Generate: func(_ context.Context, s discussion, limit int) ([]proposal, error) {
@@ -70,6 +74,5 @@ func plans(backend search.JoinBackend) (*workflow.Plan[search.State[discussion, 
 		},
 		Stop: func(s discussion) bool { return s.Approved },
 	}
-	p, err := search.Build("collaboration", "1", search.Limits{MaxRounds: 2, MaxPerRound: 2, MaxCandidates: 4, RoundTimeout: 20 * time.Second}, strategy, child, backend)
-	return p, child, err
+	return strategy, child, nil
 }

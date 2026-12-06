@@ -118,7 +118,7 @@ w, err := plan.NewWorker(store, events, worker.Config{
 | Latency | Direct persistence, avoiding coalescing delay. |
 | Throughput | Bounded batches where supported; direct fallback otherwise. |
 
-Profiles do not change fencing, retries, leases or ordinary effect atomicity. Explicit BatchEffect/GroupedEffect may share rollback; Auto does not automatically opt ordinary effects into a shared transaction. Advanced tuning includes ClaimBatch, ApplyBatch, ApplyDelay, AdaptiveApply, AdaptiveAdvance, PersistenceShards, DisableBatchAdvance, DisableBatchEffects, PollMin and MaxLocalSteps. Explicit overrides keep their intent; do not combine deprecated PersistenceMode with Performance. Incompatible options are rejected.
+Profiles do not change fencing, retries, leases or ordinary effect atomicity. Explicit BatchEffect/GroupedEffect may share rollback; Auto does not automatically opt ordinary effects into a shared transaction. Advanced tuning includes ClaimBatch, ApplyBatch, ApplyDelay, AdaptiveApply, AdaptiveAdvance, PersistenceShards, DisableBatchAdvance, DisableBatchEffects, PollMin and MaxLocalSteps. Explicit overrides keep their intent; Performance is the sole profile entry point. Incompatible options are rejected.
 
 ### Standalone Redis
 
@@ -205,7 +205,7 @@ plan, err := workflow.Build(workflow.Spec[State, Result]{
 if err != nil { return err }
 
 if err := runtimeEngine.Use(
-    engine.WithOperation("understand", op),
+    engine.WithManaged("understand", op),
     engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{
         Concurrency: 12, ClaimBatch: 12, Lease: 30 * time.Second, Timeout: 20 * time.Second,
         Recovery: recovery.Policy{MaxAttempts: 5, BaseDelay: time.Second, MaxDelay: time.Minute},
@@ -228,7 +228,7 @@ modelOp, err := httpkit.JSONOperation[ModelInput, ModelOutput](
     modelClient, "understand-model", "/understand", 3*time.Second, nil,
 )
 if err != nil { return err }
-// Use workflow.OperationStep and register modelOp with engine.WithOperation.
+// Use workflow.OperationStep and register modelOp with engine.WithManaged.
 ```
 
 NewJSONClient shares network permits and closes idle connections on shutdown. JSONOperation connects a typed HTTP operation to a workflow; the application provides endpoints and input/output mapping.

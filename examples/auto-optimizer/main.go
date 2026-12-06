@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
+	"stepharbor"
 	"stepharbor/src/search"
 )
 
@@ -25,18 +26,26 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	runtime, closeDB, err := demoruntime.Open(ctx, dir)
+	// Run one measurement child at a time to avoid competing trials.
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
 	if err != nil {
 		return err
 	}
-	defer closeDB()
+	defer app.Close()
 	fmt.Println("Objective: maximize measured throughput of a fixed 48-job SQLite workload")
 	fmt.Println("Explore profiles -> refine worker concurrency -> select measured winner")
-	p, child, err := plans(runtime.Join)
+	strategy, child, err := tuningSetup()
 	if err != nil {
 		return err
 	}
-	report, err := demoruntime.Run(ctx, runtime, p, child, "optimizer", search.State[tuning, trial]{}, 1)
+	handle, err := stepharbor.BindSearch(app, "optimize", "1", tuningLimits(), strategy, child)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	report, err := handle.Run(ctx, "optimizer", tuning{})
 	if err != nil {
 		return err
 	}

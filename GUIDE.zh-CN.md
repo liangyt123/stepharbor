@@ -134,9 +134,8 @@ Auto 以同 Runner A/B 实验选择的策略启动，并对无 Effect、非 Wait
 高级调优时才需要 `ClaimBatch`、`ApplyBatch`、`ApplyDelay`、
 `AdaptiveApply`、`AdaptiveAdvance`、`PersistenceShards`、
 `DisableBatchAdvance`、`DisableBatchEffects`、`PollMin`、
-`MaxLocalSteps`。旧字段保持源码兼容；显式设置合批参数时 Auto
-会保留该调优意图。已有 `PersistenceMode` 标记为 deprecated，
-迁移时用 Auto / Latency / Throughput 替代，不要同时配置两套入口。
+`MaxLocalSteps`。显式设置合批参数时 Auto 会保留该调优意图。
+`Performance` 是唯一的性能模式入口，可选择 Auto / Latency / Throughput。
 显式冲突（例如 Latency + ApplyBatch=8、Throughput + ApplyBatch=1）
 在构造 Worker 时返回错误。可靠性相关配置不属于性能预设。
 
@@ -233,7 +232,7 @@ plan, err := workflow.Build(workflow.Spec[State, Result]{
 if err != nil { return err }
 
 if err := runtimeEngine.Use(
-    engine.WithOperation("understand", op),
+    engine.WithManaged("understand", op),
     engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{
         Concurrency: 12, ClaimBatch: 12, Lease: 30 * time.Second, Timeout: 20 * time.Second,
         Recovery: recovery.Policy{MaxAttempts: 5, BaseDelay: time.Second, MaxDelay: time.Minute},
@@ -258,7 +257,7 @@ modelOp, err := httpkit.JSONOperation[ModelInput, ModelOutput](
     modelClient, "understand-model", "/understand", 3*time.Second, nil,
 )
 if err != nil { return err }
-// 在流程中使用 workflow.OperationStep，并通过 engine.WithOperation 注册 modelOp。
+// 在流程中使用 workflow.OperationStep，并通过 engine.WithManaged 注册 modelOp。
 ```
 
 因此 HTTP 请求本身也走 `Engine → Operation → Workflow` 的框架执行路径，统一受 Operation timeout/观测和 Engine network slots 管理；应用只提供 endpoint、输入输出类型及状态映射。

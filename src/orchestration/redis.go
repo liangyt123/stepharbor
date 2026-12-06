@@ -84,3 +84,39 @@ func (s RedisChildStore) EventWithDeadline(ctx context.Context, id, key string, 
 }
 
 var _ queue.DeadlineEvents = RedisChildStore{}
+
+func (s Redis) listTreeGroups(ctx context.Context, parent, after string) ([]treeGroup, error) {
+	rows, err := s.Base.TreeGroups(ctx, parent, after, treePageSize)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]treeGroup, len(rows))
+	for i, row := range rows {
+		out[i] = treeGroup{ID: row.ID, Expected: row.Expected}
+	}
+	return out, nil
+}
+
+var _ treeGroups = Redis{}
+var _ treeGroups = (*SQL)(nil)
+
+func (s Redis) beginTreeCancellation(ctx context.Context, id, kind, version, reason string) (treeCancellation, error) {
+	row, err := s.Base.BeginTreeCancellation(ctx, id, kind, version, reason)
+	return treeCancellation{ID: row.ID, Reason: row.Reason, Finished: row.Finished}, err
+}
+
+func (s Redis) finishTreeCancellation(ctx context.Context, id string) error {
+	return s.Base.FinishTreeCancellation(ctx, id)
+}
+
+func (s Redis) pendingTreeCancellations(ctx context.Context, after string) ([]treeCancellation, error) {
+	rows, err := s.Base.PendingTreeCancellations(ctx, after, treePageSize)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]treeCancellation, len(rows))
+	for i, row := range rows {
+		out[i] = treeCancellation{ID: row.ID, Reason: row.Reason, Finished: row.Finished}
+	}
+	return out, nil
+}

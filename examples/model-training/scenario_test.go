@@ -67,6 +67,9 @@ func TestModelTrainingScenario(t *testing.T) {
 	for _, e := range remote.executions {
 		pending = append(pending, e)
 	}
+	deliver := func(ctx context.Context, req request) error {
+		return f.Base.Transact(ctx, func(tx queue.Transaction) error { return f.Base.EmitEvent(ctx, tx, req.Job, req.Key, []byte("ready")) })
+	}
 	for _, e := range pending {
 		wg.Add(1)
 		go func(e execution) {
@@ -84,7 +87,7 @@ func TestModelTrainingScenario(t *testing.T) {
 				case <-ctx.Done():
 					return ctx.Err()
 				}
-				return finishTraining(ctx, f.Base, remote, blobs, e)
+				return finishTraining(ctx, deliver, remote, blobs, e)
 			}()
 			errs <- err
 		}(e)

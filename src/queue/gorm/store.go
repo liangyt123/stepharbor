@@ -21,7 +21,6 @@ var (
 	ErrEventClosed   = errors.New("queue gorm: workflow is terminal")
 	ErrEventConflict = errors.New("queue gorm: event payload conflicts with prior delivery")
 	ErrEventLate     = errors.New("queue gorm: event arrived after its deadline")
-	ErrJobNotFailed  = errors.New("queue gorm: job is not failed")
 )
 
 var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
@@ -674,7 +673,7 @@ func (s Store) ReplayFailed(ctx context.Context, kind, version, jobID string, re
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return ErrJobNotFailed
+			return queue.ErrJobNotFailed
 		}
 		s.Wakeup.Notify()
 		return nil
@@ -687,7 +686,7 @@ func (s Store) ReplayFailed(ctx context.Context, kind, version, jobID string, re
 			Where(kindClause, kindArg)
 		if err := query.Take(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrJobNotFailed
+				return queue.ErrJobNotFailed
 			}
 			return err
 		}

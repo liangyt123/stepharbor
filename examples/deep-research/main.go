@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
+	"stepharbor"
 )
 
 func main() {
@@ -24,21 +25,24 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	runtime, closeDB, err := demoruntime.Open(ctx, dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
 	if err != nil {
 		return err
 	}
-	defer closeDB()
+	defer app.Close()
 	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
 	fmt.Println("  Availability -> failure modes / recovery")
 	fmt.Println("  Operations   -> monitoring / capacity")
-	root, node, err := plans(runtime.Join)
+	handle, err := stepharbor.BindTree(app, plans)
 	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
 		return err
 	}
 	// Even a single recursive worker can finish the tree: durable waits
 	// release execution capacity instead of blocking the worker.
-	report, err := demoruntime.Run(ctx, runtime, root, node, "root", question{Path: "q", Depth: 2}, 1)
+	report, err := handle.Run(ctx, "root", question{Path: "q", Depth: 2})
 	if err != nil {
 		return err
 	}

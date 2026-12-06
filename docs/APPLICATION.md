@@ -1,0 +1,102 @@
+# Application API
+
+[简体中文](APPLICATION.zh-CN.md) · [Home](../README.md)
+
+The root package `stepharbor` provides application assembly, not a second execution engine. It constructs ordinary workflow workers sharing the existing Engine resource coordinator.
+
+## Lifecycle
+
+1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` initializes storage. Its context bounds setup.
+2. Bind all plans with `BindTask`, `Bind`, `BindSearch` or `BindTree` before starting.
+3. `Start(lifetimeCtx)` starts registered workers. This context governs the application lifetime, not just startup.
+4. Submit work and await persisted results using typed handles.
+5. `Close()` stops workers and active handle calls before closing owned storage. Call even if startup fails; do not call it from a worker handler or its error callback.
+
+Run the [minimal program](../examples/quickstart/task/main.go):
+
+```sh
+go run ./examples/quickstart/task
+```
+
+## Typed handles
+
+| Function | Input | Result |
+|---|---|---|
+| BindTask | Typed function | Function result |
+| Bind | Existing Workflow plan state | Plan result |
+| BindSearch | Domain search state, strategy and child plan | Complete search.State, including status |
+| BindTree | Root and recursive child plans built against the application join backend | Root plan result |
+
+Handle.Submit commits the initial checkpoint; Await reads persisted results; Run combines them. Submit and Await are separate operations. Duplicate IDs are rejected by the store; after an ambiguous submission, reconcile or await the existing ID rather than changing it. The stable physical ID from Handle.JobID is scoped to the workflow name, version and logical ID. Keep versions stable for compatible persisted checkpoints. New application IDs do not address legacy jobs enqueued with raw IDs.
+
+Status returns durable metadata: state, last error, attempts and replay count. Await and Plan.AwaitResult share terminal-state handling. SQL and Redis return queue.ErrJobNotFound, queue.ErrJobFailed, queue.ErrJobCancelled or queue.ErrResultUnavailable directly; only active jobs continue waiting. The successful result path does not perform an additional status read. Third-party result-only readers have no terminal inspection capability.
+
+Retry is restricted to single-step BindTask handles and uses existing failed-job replay. It requires a failed terminal state and preserves input and logical identity. Complex workflows and Search return ErrReplayUnsupported to protect immutable child receipts and recovery semantics. Serialize operator replay requests; reconcile ambiguous responses with Status. Cancelling a wait does not cancel the persisted job; group cancellation remains available through orchestration. Handlers must tolerate replay; external effects must be idempotent.
+
+## Batch submission, callbacks and cancellation
+
+```go
+err := handle.SubmitBatch(ctx, []stepharbor.Submission[Order]{
+    {ID: "order-001", Input: first},
+    {ID: "order-002", Input: second},
+})
+```
+
+Each batch accepts 1 to 128 items. Validate IDs and encode inputs before committing a single transaction; duplicate IDs or storage errors reject the whole batch. SQL uses multi-row inserts, Redis uses existing transaction staging and atomic commit. The bound limits item count, not the byte size of an arbitrary individual input.
+
+`handle.Signal(ctx, logicalID, callbackKey, payload)` delivers to the existing durable inbox. Use the key issued by the workflow. Repeated identical deliveries, conflicts and expiry follow the adapter contract. External callers cannot send internal join: notifications. Authentication and provider identity verification remain the application's responsibility.
+
+`Handle.Cancel(ctx, logicalID, reason)` fences standalone tasks and cascades cancellation through retained descendant groups for complex workflows. The durable cancellation intent is resumed by the application's recovery service after interruption. Repeated cancellation preserves the original reason. Completed roots cannot be cancelled; failed complex roots retain their failure while descendants are cancelled. Cancellation cannot undo external effects or guarantee immediate interruption of a running function. Cancelled tasks cannot be replayed; use a new logical ID for a new execution.
+
+## Recursive workflows
+
+`BindTree(app, plans)` accepts a function that builds the root and recursive child plans using the application's JoinReader. The two plan names must be distinct. The child worker uses join-aware storage and may spawn its own plan. Search and Tree share registration logic. Domain code owns depth, budgets, termination and idempotency.
+
+See [deep research](../examples/deep-research/README.md).
+
+## Linear workflows
+
+For a fixed sequence of state transformations, build an ordinary Plan without manually declaring graph edges:
+
+```go
+plan, err := workflow.Linear("order", "1", func(s Order) Order { return s },
+    workflow.LinearStep[Order]{Name: "validate", Run: validate},
+    workflow.LinearStep[Order]{Name: "prepare", Run: prepare},
+)
+handle, err := stepharbor.Bind(app, plan)
+```
+
+Both validate and prepare have signature `func(context.Context, Order) (Order, error)`. Error checks are omitted in this fragment; start the app after binding, then submit through the handle. Linear converts ordered steps into the existing Spec without inferring replay-safe inlining. Use Spec for branching, callbacks and transactional effects. Handlers must tolerate replay.
+
+Run the [complete example](../examples/quickstart/pipeline/main.go):
+
+```sh
+go run ./examples/quickstart/pipeline
+```
+
+## Storage and limits
+
+- SQLite(path): owned local file connection; requires CGO and a C compiler.
+- SQL(gormqueue.Store, prefix): borrowed GORM connection, with a stable dedicated join prefix. Supports SQLite, PostgreSQL and MySQL.
+- Redis(redisqueue.Store): borrowed standalone Redis client with a stable prefix. Configure persistence and noeviction.
+
+SQL initializes ordinary queue and join tables together. Borrowed connections remain open after App.Close. Config.Performance uses the existing Worker Auto, Latency and Throughput profiles; Auto is the default. For outbox notifications and advanced worker overrides, use Engine and the adapter APIs.
+
+Workers defaults to four per normal or child plan, plus one coordinator per search or tree. It is not a global worker limit; Resources configures shared resource permits. BindSearch constructs and registers its own join-aware child worker; avoid sharing that child registration with unrelated plans in this version. Search limits and termination checks still belong to the domain strategy.
+
+## Examples
+
+- [Automated testing](../examples/automated-testing/README.md): application-bound matrix pipeline.
+- [Market intelligence](../examples/market-intelligence/README.md): application-bound iterative search.
+
+- [Multi-agent collaboration](../examples/multi-agent/README.md): shared review strategy bound through BindSearch.
+- [Auto optimizer](../examples/auto-optimizer/README.md): application-level search with explicit worker profiles inside measurement trials.
+- [Scientific discovery](../examples/scientific-discovery/README.md): borrowed SQL connection with domain budgets and a separate execution ledger.
+
+- [Deep research](../examples/deep-research/README.md): recursive plans registered with BindTree.
+- [Model training](../examples/model-training/README.md): batch submission, Signal and explicit resource admission.
+- [Streaming ETL](../examples/streaming-etl/README.md): bounded atomic submission windows and batched Operations.
+
+Independent measurement trials, native transactions and advanced control can still use lower-level APIs.
+
+Use the root application API for ordinary business code; lower-level interfaces are for custom adapters, native transactions and controlled performance experiments.

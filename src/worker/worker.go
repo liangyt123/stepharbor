@@ -53,8 +53,6 @@ type Config struct {
 	PollMin       time.Duration // defaults to min(2ms, Poll)
 	MaxLocalSteps int           // defaults to 4; 1 disables durable continuation
 
-	// Deprecated: use Performance; retained for existing callers.
-	PersistenceMode PersistenceMode
 	// Advanced overrides for controlled tuning and diagnostics.
 	ApplyBatch          int           // explicit 1 disables batching
 	ApplyDelay          time.Duration // defaults to 500 microseconds
@@ -142,6 +140,9 @@ func New(cfg Config) (*Worker, error) {
 // Run starts the configured worker loops and returns after cancellation and
 // all currently executing handlers have stopped.
 func (w *Worker) Run(ctx context.Context) {
+	// A worker owns its execution scopes. Preserve the caller's cancellation
+	// and other values, but never inherit a goroutine-local CPU permit.
+	ctx = scheduler.WithScope(ctx, nil)
 	var workers sync.WaitGroup
 	if w.cfg.Outbox != nil {
 		workers.Add(1)
@@ -386,6 +387,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 		}
 	}
 	persisted := false
+	terminalFailure := false
 	defer func() {
 		err := finishRenewal()
 		cancelLease()
@@ -460,6 +462,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 					decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
 					if decision.Fail {
 						err = w.cfg.Store.Fail(persistCtx, job, runErr)
+						terminalFailure = err == nil
 					} else {
 						err = w.cfg.Store.Retry(persistCtx, job, decision.RetryAt, runErr)
 					}
@@ -487,6 +490,9 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	ticket.finish(time.Now(), persisted, ctx.Err() != nil)
 	if err != nil && !persisted && ctx.Err() == nil {
 		w.report(fmt.Errorf("worker: persist job %s: %w", job.ID, err))
+	}
+	if terminalFailure {
+		w.report(fmt.Errorf("worker: job %s (%s@%s) failed after attempt %d: %w", job.ID, job.Kind, job.Version, job.Attempt, runErr))
 	}
 	return next
 }

@@ -41,8 +41,8 @@ type ChildResult = queue.ChildReceipt
 // transaction; Results returns immutable results in spawn order only after
 // all children have reached a terminal state. WaitAll counts failures too.
 type Store interface {
+	JoinReader
 	Spawn(queue.Transaction, Group, []queue.Job) error
-	Results(context.Context, Group) ([]ChildResult, error)
 }
 
 // SpawnEffect deliberately does not capture a handler context. Worker
@@ -56,7 +56,7 @@ func SpawnEffect(store Store, g Group, children []queue.Job) func(queue.Transact
 // effects or recursively cancel descendant groups.
 type Scope struct{ Group Group }
 type ScopeStore interface {
-	Results(context.Context, Group) ([]ChildResult, error)
+	JoinReader
 	Cancel(context.Context, Group, string) (int, error)
 }
 

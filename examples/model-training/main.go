@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
+	"stepharbor"
 	"stepharbor/src/artifact"
 	"stepharbor/src/resource"
 )
@@ -27,11 +27,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	runtime, closeDB, err := demoruntime.Open(ctx, dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2})
 	if err != nil {
 		return err
 	}
-	defer closeDB()
+	defer app.Close()
 	blobs, err := artifact.NewFilesystem(filepath.Join(dir, "artifacts"), 1<<20)
 	if err != nil {
 		return err
@@ -47,19 +47,28 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	w, err := p.NewWorker(runtime.Base, runtime.Base, demoruntime.Config(2))
+	handle, err := stepharbor.Bind(app, p)
 	if err != nil {
 		return err
 	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
 	fmt.Println("Training: four synthetic configurations; estimated capacity 8 GiB (no real GPU)")
+	items := make([]stepharbor.Submission[trainingState], 0, len(configs))
 	for _, c := range configs {
 		fmt.Printf("Submit model %s: rate=%d, estimated memory=4 GiB\n", c.ID, c.Rate)
-		if err := demoruntime.Submit(ctx, runtime, p, c.ID, trainingState{Config: c, Deadline: time.Now().UTC().Add(time.Minute)}); err != nil {
-			return err
-		}
+		items = append(items, stepharbor.Submission[trainingState]{ID: c.ID, Input: trainingState{Config: c, Deadline: time.Now().UTC().Add(time.Minute)}})
 	}
-	stop := demoruntime.Start(ctx, w)
-	defer stop()
+	if err := handle.SubmitBatch(ctx, items); err != nil {
+		return err
+	}
+	deliver := func(ctx context.Context, req request) error {
+		if req.Job != handle.JobID(req.Config.ID) {
+			return fmt.Errorf("unexpected callback job identity")
+		}
+		return handle.Signal(ctx, req.Config.ID, req.Key, []byte("ready"))
+	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	errs := make(chan error, len(configs))
@@ -78,7 +87,7 @@ func run() error {
 					}
 					defer free()
 					fmt.Println("Admitted model:", e.Request.Config.ID)
-					return finishTraining(ctx, runtime.Base, remote, blobs, e)
+					return finishTraining(ctx, deliver, remote, blobs, e)
 				}()
 			}(e)
 		}
@@ -91,7 +100,7 @@ func run() error {
 	}
 	best, bestLoss := "", int(^uint(0)>>1)
 	for _, c := range configs {
-		result, err := p.AwaitResult(ctx, runtime.Base, c.ID, 0)
+		result, err := handle.Await(ctx, c.ID)
 		if err != nil {
 			return err
 		}

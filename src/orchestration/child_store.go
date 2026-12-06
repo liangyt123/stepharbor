@@ -18,6 +18,7 @@ type childQueue interface {
 	queue.ReadySource
 	queue.ResultSource
 	queue.ResultReader
+	queue.JobInspector
 	queue.Events
 	Failed(context.Context, string, string, string, int) ([]queue.Job, error)
 }

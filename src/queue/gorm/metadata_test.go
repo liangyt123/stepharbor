@@ -79,13 +79,13 @@ func TestLargeCheckpointMetadataOperations(t *testing.T) {
 				if err := s.Fail(ctx, job, errors.New("simulated")); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.ReplayFailed(ctx, "wrong.*", "1", id, time.Now()); !errors.Is(err, ErrJobNotFailed) {
+				if err := s.ReplayFailed(ctx, "wrong.*", "1", id, time.Now()); !errors.Is(err, queue.ErrJobNotFailed) {
 					t.Fatal(err)
 				}
 				if err := s.ReplayFailed(ctx, "metadata.*", "1", id, time.Now()); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.ReplayFailed(ctx, "metadata.*", "1", id, time.Now()); !errors.Is(err, ErrJobNotFailed) {
+				if err := s.ReplayFailed(ctx, "metadata.*", "1", id, time.Now()); !errors.Is(err, queue.ErrJobNotFailed) {
 					t.Fatal(err)
 				}
 				jobs, err = s.Claim(ctx, "metadata.*", "1", 1, time.Minute)
