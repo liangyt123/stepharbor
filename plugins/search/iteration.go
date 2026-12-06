@@ -88,12 +88,9 @@ func IterationPlan[S, C, R, Seed any](name, version string, spec Iteration[S, C,
 					return t, fmt.Errorf("search: invalid round state")
 				}
 				limit := min(spec.Limits.MaxPerRound, spec.Limits.MaxCandidates-issued)
-				out.Branches, err = spec.Strategy.Generate(ctx, s, limit)
+				out.Branches, err = spec.Strategy.Candidates(ctx, s, limit)
 				if err != nil {
 					return t, err
-				}
-				if len(out.Branches) > limit {
-					return t, fmt.Errorf("search: candidate limit exceeded")
 				}
 				if len(out.Branches) == 0 {
 					s = spec.Complete(s, issued, core.NoCandidates)
@@ -136,15 +133,7 @@ func IterationPlan[S, C, R, Seed any](name, version string, spec Iteration[S, C,
 				issued += len(rows)
 				round, _, _ := spec.Progress(s)
 				s = spec.Complete(s, issued, "")
-				var status core.Status
-				switch {
-				case spec.Strategy.Stop(s):
-					status = core.Converged
-				case round >= spec.Limits.MaxRounds:
-					status = core.RoundLimit
-				case issued >= spec.Limits.MaxCandidates:
-					status = core.CandidateLimit
-				}
+				_, status := spec.Limits.Next(round, issued, spec.Strategy.Stop(s))
 				s = spec.Complete(s, issued, status)
 				out.State = &s
 			default:

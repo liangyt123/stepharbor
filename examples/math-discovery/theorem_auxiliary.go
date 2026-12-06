@@ -241,13 +241,20 @@ func checkAuxiliary(ctx context.Context, proposal AuxiliaryProposal, counterexam
 	if witness := findArithmeticCounterexample(proposal); counterexamples && witness != nil {
 		proof = counterexampleReceipt(source, witness)
 	} else {
-		proof = check(ctx, source, proposal.Recipe)
+		return checkedProof(ctx, source, proposal.Recipe, check)
 	}
+	return proof, ctx.Err()
+}
+
+// checkedProof is the single receipt boundary for formal proof execution.
+// A backend must return evidence for exactly the source it was asked to check.
+func checkedProof(ctx context.Context, source, recipe string, check theoremChecker) (FormalProof, error) {
+	proof := check(ctx, source, recipe)
 	if err := ctx.Err(); err != nil {
 		return FormalProof{}, err
 	}
 	if proof.Source != source || proof.SourceSHA256 != sourceDigest(source) {
-		return FormalProof{}, fmt.Errorf("invalid auxiliary proof receipt")
+		return FormalProof{}, fmt.Errorf("invalid proof receipt")
 	}
 	return proof, nil
 }

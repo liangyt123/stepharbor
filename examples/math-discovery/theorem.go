@@ -272,8 +272,8 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 				if err != nil {
 					return t, err
 				}
-				proof := check(ctx, source, t.Input.Recipe)
-				if err := ctx.Err(); err != nil {
+				proof, err := checkedProof(ctx, source, t.Input.Recipe, check)
+				if err != nil {
 					return t, err
 				}
 				out.Attempt = &theoremAttempt{Recipe: t.Input.Recipe, Target: t.Input.Target, NodeID: t.ID, ContinuationOf: t.Input.ContinuationOf, Proof: proof}
@@ -302,8 +302,8 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 					if err != nil {
 						return t, err
 					}
-					proof = check(ctx, source, "use-auxiliary")
-					if err := ctx.Err(); err != nil {
+					proof, err = checkedProof(ctx, source, "use-auxiliary", check)
+					if err != nil {
 						return t, err
 					}
 				}
@@ -351,8 +351,8 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 				if err != nil {
 					return t, err
 				}
-				proof := check(ctx, source, "compose")
-				if err := ctx.Err(); err != nil {
+				proof, err := checkedProof(ctx, source, "compose", check)
+				if err != nil {
 					return t, err
 				}
 				out.Composition = &proof
@@ -420,7 +420,7 @@ func executeTheorem(ctx context.Context, db, id, model, statement string, rounds
 	}
 	identity := "offline-fixture"
 	check := func(_ context.Context, source, _ string) FormalProof {
-		return FormalProof{Status: "error", Backend: "offline-fixture", Source: source, SourceSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(source))), Diagnostic: "offline fixture: Lean not executed"}
+		return FormalProof{Status: "error", Backend: "offline-fixture", Source: source, SourceSHA256: sourceDigest(source), Diagnostic: "offline fixture: Lean not executed"}
 	}
 	if !offline {
 		identity = prover.identity

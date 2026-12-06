@@ -63,6 +63,31 @@ type Strategy[S, C, R any] struct {
 	Stop     func(S) bool
 }
 
+// Next returns the terminal status or the maximum candidates for the next
+// round. Callers own the checkpoint and must supply valid counters.
+func (l Limits) Next(round, issued int, converged bool) (int, Status) {
+	switch {
+	case converged:
+		return 0, Converged
+	case round >= l.MaxRounds:
+		return 0, RoundLimit
+	case issued >= l.MaxCandidates:
+		return 0, CandidateLimit
+	default:
+		return min(l.MaxPerRound, l.MaxCandidates-issued), ""
+	}
+}
+
+// Candidates enforces the same bounded generation contract for joined
+// workflows and native DAG rounds. NoCandidates is a normal empty result.
+func (s Strategy[S, C, R]) Candidates(ctx context.Context, state S, limit int) ([]C, error) {
+	candidates, err := s.Generate(ctx, state, limit)
+	if err == nil && len(candidates) > limit {
+		return nil, errors.New("search: candidate limit exceeded")
+	}
+	return candidates, err
+}
+
 // Build creates a parent workflow around an arbitrary child workflow.
 // The child may execute multiple durable steps or external async operations.
 // Child workers must use the backend's join-aware ChildStore. No worker is
@@ -148,22 +173,13 @@ func build[S, C, R any](name, version string, limits Limits, strategy Strategy[S
 		if len(s.Pending) != 0 {
 			return zero, errors.New("search: pending candidates without wait")
 		}
-		if strategy.Stop(s.Data) {
-			return finish(s, Converged), nil
+		limit, status := limits.Next(s.Round, s.Issued, strategy.Stop(s.Data))
+		if status != "" {
+			return finish(s, status), nil
 		}
-		if s.Round >= limits.MaxRounds {
-			return finish(s, RoundLimit), nil
-		}
-		if s.Issued >= limits.MaxCandidates {
-			return finish(s, CandidateLimit), nil
-		}
-		limit := min(limits.MaxPerRound, limits.MaxCandidates-s.Issued)
-		candidates, err := strategy.Generate(ctx, s.Data, limit)
+		candidates, err := strategy.Candidates(ctx, s.Data, limit)
 		if err != nil {
 			return zero, err
-		}
-		if len(candidates) > limit {
-			return zero, errors.New("search: candidate limit exceeded")
 		}
 		if len(candidates) == 0 {
 			return finish(s, NoCandidates), nil
