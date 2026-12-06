@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	ristrettostore "stepharbor/src/cache/ristretto"
+	ristrettostore "stepharbor/plugins/cache/ristretto"
 	"stepharbor/src/scheduler"
 )
 

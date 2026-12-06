@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"stepharbor/src/cache"
+	"stepharbor/plugins/cache"
 	"stepharbor/src/operation"
 )
 

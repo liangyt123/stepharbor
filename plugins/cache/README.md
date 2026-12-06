@@ -1,6 +1,6 @@
 # Cache plugin
 
-VersionedVectors assembles Ristretto, SWR, shared Batch and Operation execution, negative entries, and resource admission. It is not another cache implementation.
+Import `stepharbor/plugins/cache/vectors` (package `cacheplugin`). VersionedVectors assembles Ristretto, SWR, shared Batch and Operation execution, negative entries, and resource admission. It is not another cache implementation.
 
 ```go
 loader, err := cacheplugin.VersionedVectors(
@@ -12,4 +12,4 @@ Supply a function with signature func(context.Context, int, []string) (map[strin
 
 The plugin defaults to a one-minute soft TTL and a five-minute hard TTL. The explicit byte budget estimates vector payload cost, not total process memory. Register the returned loader using engine.WithManaged or App.Manage. Stop foreground users before Close; Close also joins refresh workers. Fresh hits bypass resource admission; foreground and background loads share the supplied database coordinator. A nil coordinator disables the extra lane for unscoped callers.
 
-See the Postmatch example for complete assembly. The underlying src/cache packages are still available when custom TTL, cost or key policies are needed.
+See the Postmatch example for complete assembly. The lower-level packages in this plugin are available when custom TTL, cost or key policies are needed.

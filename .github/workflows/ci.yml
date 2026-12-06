@@ -34,6 +34,16 @@ jobs:
             gofmt -d .
             exit 1
           fi
+      - name: Plugin dependency boundary
+        run: |
+          if git grep -n 'stepharbor/plugins/' -- 'src/*.go' 'src/**/*.go' '*.go' ':!plugins/**' ':!examples/**' ':!internal/**'; then
+            echo "Core must not import plugins"
+            exit 1
+          fi
+          if git grep -n 'stepharbor/src/cache' -- '*.go'; then
+            echo "Obsolete cache import"
+            exit 1
+          fi
       - name: Vet
         run: go vet ./...
       - name: Fast unit tests (no external services)
@@ -49,7 +59,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Cache and shared execution race checks
-        run: go test -race -count=1 -timeout=2m ./src/cache/... ./src/batch ./src/operation ./plugins/...
+        run: go test -race -count=1 -timeout=2m ./src/batch ./src/operation ./plugins/...
       - name: Cache benchmark
         shell: bash
         run: |
@@ -826,7 +836,7 @@ jobs:
           path: |
             load.txt
             load.jsonl
- -benchmem -count=3 -benchtime=200ms ./src/cache | tee cache-bench.txt
+ -benchmem -count=3 -benchtime=200ms ./plugins/cache | tee cache-bench.txt
           cat cache-bench.txt >> "$GITHUB_STEP_SUMMARY"
 
   demos:

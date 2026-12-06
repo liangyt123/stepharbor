@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"stepharbor/src/cache"
+	"stepharbor/plugins/cache"
 
 	"github.com/redis/go-redis/v9"
 )

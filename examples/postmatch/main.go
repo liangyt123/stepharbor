@@ -18,7 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	cacheplugin "stepharbor/plugins/cache"
+	cacheplugin "stepharbor/plugins/cache/vectors"
 	"stepharbor/src/engine"
 	"stepharbor/src/httpkit"
 	"stepharbor/src/lifecycle"

@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/src/cache"
+	"stepharbor/plugins/cache"
 	"stepharbor/src/matching"
 	"stepharbor/src/operation"
 	"stepharbor/src/queue"
