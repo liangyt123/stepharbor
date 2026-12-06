@@ -12,6 +12,7 @@ import (
 
 	"stepharbor"
 	"stepharbor/plugins/llm/ollama"
+	searchpolicy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
 	"stepharbor/src/workflow"
 )
@@ -142,11 +143,6 @@ func executeTopic(ctx context.Context, db, id, model, topic string, rounds int, 
 	if strings.TrimSpace(topic) == "" || utf8.RuneCountInString(topic) > 1000 || rounds < 1 || rounds > 8 {
 		return TopicReport{}, fmt.Errorf("topic must contain 1–1000 characters, rounds 1–8")
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
-	if err != nil {
-		return TopicReport{}, err
-	}
-	defer app.Close()
 	type input struct {
 		Question topicInput
 		Output   topicOutput
@@ -162,24 +158,16 @@ func executeTopic(ctx context.Context, db, id, model, topic string, rounds int, 
 		return TopicReport{}, err
 	}
 	version := fmt.Sprintf("1-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%t", topic, model, rounds, offline))))
-	graph, err := stepharbor.BindDAG(app, "math-topic", version, dag.Limits{MaxNodes: 5 * rounds, MaxParallel: 1}, plan)
-	if err != nil {
-		return TopicReport{}, err
-	}
-	if err := app.Start(ctx); err != nil {
-		return TopicReport{}, err
-	}
 	specs := topicNodes(topic, rounds)
 	nodes := make([]dag.Node[input], 0, len(specs))
 	for _, n := range specs {
 		nodes = append(nodes, dag.Node[input]{ID: n.ID, Input: input{Question: n.Input}, DependsOn: n.DependsOn})
 	}
-	if !resume {
-		if err := graph.Submit(ctx, id, nodes); err != nil {
-			return TopicReport{}, err
-		}
-	}
-	result, err := graph.Await(ctx, id)
+	result, err := searchpolicy.RunGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1},
+		searchpolicy.GraphRun[input]{
+			Name: "math-topic", Version: version, ID: id, Resume: resume,
+			Limits: dag.Limits{MaxNodes: 5 * rounds, MaxParallel: 1}, Nodes: nodes,
+		}, plan)
 	if err != nil {
 		return TopicReport{}, err
 	}

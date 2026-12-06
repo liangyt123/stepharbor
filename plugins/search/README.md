@@ -16,3 +16,5 @@ ranking primitives.
 `NewHistory` indexes a caller's durable state snapshot and reports branch visits, repeated fingerprints, direct stagnation and bounded ancestor recurrence. Only caller-observed states enter duplicate tracking. Fingerprints are caller-defined and may be heuristic; scoring and pruning decisions remain application-owned.
 
 `AppendOnce` reconciles deterministic checkpointed DAG expansion IDs (including ambiguous acknowledgments); `AwaitTerminal` seals exhausted node-owned graphs before returning their real result. Neither establishes payload equivalence nor replaces graph execution. Never use the automatic sealing helper with external producers.
+
+`RunGraph` and `RunExpandingGraph` assemble one local application, bind the existing durable node plan, start, submit/create or resume, observe and close. The latter accepts a factory that captures the bound graph handle for checkpointed expansion. No new execution engine is created; callers retain binding versions, node identities, domain plans and report projection.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"stepharbor"
+	searchpolicy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
 	"stepharbor/src/workflow"
 )
@@ -143,11 +144,6 @@ func executeDiscovery(ctx context.Context, db, id, model, topic string, rounds i
 }
 
 func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, rounds int, offline, resume bool, identity string, propose conjectureProposer, check theoremChecker) (DiscoveryReport, error) {
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
-	if err != nil {
-		return DiscoveryReport{}, err
-	}
-	defer app.Close()
 	plan, err := workflow.Flow("discovery-node", "2", func(t discoveryTask) discoveryOutput { return t.Input.Output },
 		workflow.Transform("investigate", func(ctx context.Context, t discoveryTask) (discoveryTask, error) {
 			var out discoveryOutput
@@ -216,19 +212,11 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 		return DiscoveryReport{}, err
 	}
 	version := "2-" + sourceDigest(fmt.Sprintf("%q/%q/%d/%t/%q", topic, model, rounds, offline, identity))
-	graph, err := stepharbor.BindDAG(app, "math-discovery-loop", version, dag.Limits{MaxNodes: 2 * rounds, MaxParallel: 1}, plan)
-	if err != nil {
-		return DiscoveryReport{}, err
-	}
-	if err := app.Start(ctx); err != nil {
-		return DiscoveryReport{}, err
-	}
-	if !resume {
-		if err := graph.Submit(ctx, id, discoveryNodes(rounds)); err != nil {
-			return DiscoveryReport{}, err
-		}
-	}
-	result, err := graph.Await(ctx, id)
+	result, err := searchpolicy.RunGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1},
+		searchpolicy.GraphRun[discoveryInput]{
+			Name: "math-discovery-loop", Version: version, ID: id, Resume: resume,
+			Limits: dag.Limits{MaxNodes: 2 * rounds, MaxParallel: 1}, Nodes: discoveryNodes(rounds),
+		}, plan)
 	if err != nil {
 		return DiscoveryReport{}, err
 	}

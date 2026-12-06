@@ -479,30 +479,15 @@ func executeTheoremWithChecker(ctx context.Context, db, id, model, statement str
 }
 
 func executeTheoremWithMemory(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, identity string, check theoremChecker, synthesize bool, memory []ProofMemoryEntry) (TheoremReport, error) {
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1})
-	if err != nil {
-		return TheoremReport{}, err
-	}
-	defer app.Close()
-	var graph *theoremGraph
-	plan, err := theoremPlan(statement, model, rounds, budget, offline, synthesize, check, &graph)
-	if err != nil {
-		return TheoremReport{}, err
-	}
 	version := fmt.Sprintf("10-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
-	graph, err = stepharbor.BindDAG(app, "math-theorem", version, dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1}, plan)
-	if err != nil {
-		return TheoremReport{}, err
-	}
-	if err := app.Start(ctx); err != nil {
-		return TheoremReport{}, err
-	}
-	if !resume {
-		if err := graph.Create(ctx, id, []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1, Memory: memory}}}); err != nil {
-			return TheoremReport{}, err
-		}
-	}
-	result, err := searchpolicy.AwaitTerminal(ctx, graph, id)
+	result, err := searchpolicy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1},
+		searchpolicy.GraphRun[theoremInput]{
+			Name: "math-theorem", Version: version, ID: id, Resume: resume,
+			Limits: dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1},
+			Nodes: []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1, Memory: memory}}},
+		}, func(graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
+			return theoremPlan(statement, model, rounds, budget, offline, synthesize, check, graph)
+		})
 	if err != nil {
 		return TheoremReport{}, err
 	}

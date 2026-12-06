@@ -212,37 +212,20 @@ func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds,
 	if offline && prover == nil {
 		workers = 2
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: workers})
-	if err != nil {
-		return State{}, err
-	}
-	defer app.Close()
 	strategy := adaptiveStrategyWithGoals(model, decisionModel, offline, feedback, policy)
-	var graph *researchGraph
-	child, err := researchGraphPlan(strategy, rounds, budget, prover, &graph)
-	if err != nil {
-		return State{}, err
-	}
 	proofIdentity := ""
 	if prover != nil {
 		proofIdentity = prover.identity
 	}
 	version := fmt.Sprintf("1-%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%q/%q/%t/%t/%t/%t/%q", rounds, budget, model, decisionModel, offline, feedback, policy.enabled, policy.jev, proofIdentity))))
-	graph, err = stepharbor.BindDAG(app, "math-research-dag", version, dag.Limits{
-		MaxNodes: budget + 2*rounds, MaxParallel: workers,
-	}, child)
-	if err != nil {
-		return State{}, err
-	}
-	if err := app.Start(ctx); err != nil {
-		return State{}, err
-	}
-	if !resume {
-		if err := graph.Create(ctx, id, []dag.Node[graphInput]{{ID: planID(1), Input: graphInput{Kind: "plan", Round: 1, Seed: shared}}}); err != nil {
-			return State{}, err
-		}
-	}
-	result, err := searchpolicy.AwaitTerminal(ctx, graph, id)
+	result, err := searchpolicy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: workers},
+		searchpolicy.GraphRun[graphInput]{
+			Name: "math-research-dag", Version: version, ID: id, Resume: resume,
+			Limits: dag.Limits{MaxNodes: budget + 2*rounds, MaxParallel: workers},
+			Nodes: []dag.Node[graphInput]{{ID: planID(1), Input: graphInput{Kind: "plan", Round: 1, Seed: shared}}},
+		}, func(graph **researchGraph) (*workflow.Plan[graphTask, graphOutput], error) {
+			return researchGraphPlan(strategy, rounds, budget, prover, graph)
+		})
 	if err != nil {
 		return State{}, err
 	}

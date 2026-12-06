@@ -105,3 +105,5 @@ Check success and error propagation, permanent errors, duplicate callbacks, reso
 `plugins/search.NewHistory` supplies reusable typed history observations (visits, predecessor, repeated fingerprint, stagnation, ancestor recurrence) without owning persistence or interpreting domain equivalence.
 
 `plugins/search.AppendOnce` and `AwaitTerminal` consolidate node-owned DAG expansion reconciliation and terminal observation, using the existing graph handle. Stable checkpointed IDs are required; external producers must not use automatic sealing.
+
+`plugins/search.RunGraph` and `RunExpandingGraph` consolidate single-run DAG application assembly and resume for sealed and node-owned expanding graphs, reusing `stepharbor.Open`, `BindDAG` and the existing graph handle.

@@ -105,3 +105,5 @@ go test -race ./...
 `plugins/search.NewHistory` 提供泛型历史状态观察（访问次数、前驱、重复指纹、停滞、祖先循环），不维护持久化状态，也不擅自判定领域等价。
 
 `plugins/search.AppendOnce` 与 `AwaitTerminal` 复用现有 DAG Handle，收敛节点自身负责的确定性扩展对账和终态观察。必须使用稳定的检查点 ID；存在外部生产者的图不得自动封闭。
+
+`plugins/search.RunGraph` 与 `RunExpandingGraph` 收敛封闭图和节点自扩展图的单次应用装配与恢复，复用 `stepharbor.Open`、`BindDAG` 和既有图句柄。
