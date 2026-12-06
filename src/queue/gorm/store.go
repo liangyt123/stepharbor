@@ -21,7 +21,7 @@ var (
 	ErrEventClosed   = errors.New("queue gorm: workflow is terminal")
 	ErrEventConflict = errors.New("queue gorm: event payload conflicts with prior delivery")
 	ErrEventLate     = errors.New("queue gorm: event arrived after its deadline")
-	ErrJobNotFailed  = errors.New("queue gorm: job is not failed")
+	ErrJobNotFailed  = queue.ErrJobNotFailed
 )
 
 var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
