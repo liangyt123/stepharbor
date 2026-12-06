@@ -1,0 +1,222 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="开发者文档 | StepHarbor"><title>开发者文档 · StepHarbor</title><link rel="stylesheet" href="style.css"></head><body><header><nav aria-label="Navigation"><a class="brand" href="zh.html"><span>Step</span>Harbor</a><div class="links"><a href="zh.html">首页</a><a href="docs-zh.html">文档中心</a><a href="performance-zh.html">性能评估</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs.html">English</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>从这里开始构建</h1><p>选择计算模式，阅读真实 Go 代码，并查阅源码文档。</p></div><section id="quickstart"><h2>快速开始</h2><p>Go 1.24+；SQLite 示例需要 CGO 和 C 编译器。从克隆后的模块根目录运行。</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
+cd stepharbor
+go run ./examples/quickstart/task</code></pre></div><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="api"><h2>四种应用接入方式</h2><p>切换查看可运行示例的完整入口源码。Search 和 Tree 还依赖同目录其他 Go 文件，请在完整仓库中运行。</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — 持久化任务</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"stepharbor"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-task-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	task, err := stepharbor.BindTask(app, "double", "1", func(_ context.Context, n int) (int, error) { return n * 2, nil })
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	result, err := task.Run(ctx, "job-001", 21)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Result: %d\n", result)
+	return nil
+}
+</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — 线性工作流</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"stepharbor"
+	"stepharbor/src/workflow"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-pipeline-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	plan, err := workflow.Linear("greeting", "1", func(s string) string { return s },
+		workflow.LinearStep[string]{Name: "normalize", Run: func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }},
+		workflow.LinearStep[string]{Name: "greet", Run: func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }},
+	)
+	if err != nil {
+		return err
+	}
+	greeting, err := stepharbor.Bind(app, plan)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	result, err := greeting.Run(ctx, "greeting-001", " StepHarbor ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(result)
+	return nil
+}
+</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — 迭代搜索</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/main.go</div><pre tabindex="0"><code>package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"stepharbor"
+	"stepharbor/src/search"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-agents-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	initial := discussion{Draft: "release plan"}
+	fmt.Println("Proposal:", initial.Draft)
+	fmt.Println("Reviewers: correctness and risk (rule-based simulated agents)")
+	strategy, child, err := reviewSetup()
+	if err != nil {
+		return err
+	}
+	handle, err := stepharbor.BindSearch(app, "collaboration", "1", reviewLimits(), strategy, child)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	report, err := handle.Run(ctx, "review", initial)
+	if err != nil {
+		return err
+	}
+	for _, feedback := range report.Data.Feedback {
+		fmt.Println("Requested change:", feedback)
+	}
+	fmt.Println("Revised proposal:", report.Data.Draft)
+	fmt.Printf("Rounds: %d; reviews: %d\n", report.Round, report.Issued)
+	fmt.Printf("Consensus: %t\n", report.Status == search.Converged &amp;&amp; report.Data.Approved)
+	if report.Status != search.Converged || !report.Data.Approved {
+		return fmt.Errorf("review did not reach consensus: %s", report.Status)
+	}
+	return nil
+}
+</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — 递归任务树</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/deep-research/main.go</div><pre tabindex="0"><code>package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"stepharbor"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "stepharbor-research-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 1})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	fmt.Println("Question: How should a service improve reliability? (synthetic research)")
+	fmt.Println("  Availability -&gt; failure modes / recovery")
+	fmt.Println("  Operations   -&gt; monitoring / capacity")
+	handle, err := stepharbor.BindTree(app, plans)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	// Even a single recursive worker can finish the tree: durable waits
+	// release execution capacity instead of blocking the worker.
+	report, err := handle.Run(ctx, "root", question{Path: "q", Depth: 2})
+	if err != nil {
+		return err
+	}
+	topics := map[string]string{"qaa": "failure modes", "qab": "recovery", "qba": "monitoring", "qbb": "capacity"}
+	fmt.Println("Research report (illustrative leaf topics, not retrieved evidence):")
+	for _, leaf := range report.Leaves {
+		fmt.Printf("  %s: %s\n", leaf, topics[leaf])
+	}
+	fmt.Printf("Research complete: %d leaves\n", len(report.Leaves))
+	return nil
+}
+</code></pre></div><p><code>go run ./examples/deep-research</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/main.go">GitHub 源码 ↗</a></p></div></details></div></section><section><h2>文档索引</h2><div class="grid"><article class="card"><div class="num">01</div><h3>快速入门</h3><p>克隆仓库并运行最小示例。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/README.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">02</div><h3>应用 API</h3><p>初始化、绑定、启动、提交、等待与关闭。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">03</div><h3>开发指南</h3><p>工作流构建与运行时原语。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/GUIDE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">04</div><h3>架构设计</h3><p>分层、统一运行时与持久化契约。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/ARCHITECTURE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">05</div><h3>持久化机制</h3><p>围栏、批处理与持久化续跑。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/PERSISTENCE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">06</div><h3>任务树生命周期</h3><p>取消意图与恢复边界。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/TREE-LIFECYCLE.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">07</div><h3>业务示例</h3><p>16 种可运行计算模式。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/README.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">08</div><h3>测试验证</h3><p>临时测试后端、Race 与场景验证。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/SCENARIOS.zh-CN.md">阅读原始文档 ↗</a></article><article class="card"><div class="num">09</div><h3>性能报告</h3><p>历史性能分析与已验证记录。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/examples/PERFORMANCE.zh-CN.md">阅读原始文档 ↗</a></article></div></section></main><footer><span>StepHarbor · Go workflow orchestration</span><a href="https://github.com/liangyt123/stepharbor">GitHub / liangyt123/stepharbor</a></footer></body></html>

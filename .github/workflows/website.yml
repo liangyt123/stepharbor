@@ -32,15 +32,16 @@ jobs:
                   if 'id' in attrs:
                       assert attrs['id'] not in self.ids, attrs['id']
                       self.ids.add(attrs['id'])
-                  if 'href' in attrs:
-                      self.links.append(attrs['href'])
+                  for attr in ('href', 'src'):
+                      if attr in attrs:
+                          self.links.append(attrs[attr])
           root = Path('website')
           pages = {}
           for file in root.glob('*.html'):
               page = Page()
               page.feed(file.read_text(encoding='utf-8'))
               pages[file.name] = page
-          assert set(pages) == {'index.html', 'zh.html'}
+          assert {'index.html', 'zh.html', 'docs.html', 'docs-zh.html', 'performance.html', 'performance-zh.html'} <= set(pages)
           prefix = 'https://github.com/liangyt123/stepharbor/blob/main/'
           for name, page in pages.items():
               for link in page.links:
@@ -52,7 +53,7 @@ jobs:
                       assert (root / dest).is_file(), (name, link)
                       if target.fragment:
                           assert target.fragment in pages[dest].ids, (name, link)
-          print('Both language pages and repository links validated.')
+          print(f'{len(pages)} HTML pages, assets and repository links validated.')
           PY
 
   deploy:
