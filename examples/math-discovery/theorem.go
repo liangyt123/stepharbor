@@ -20,21 +20,21 @@ import (
 // This deliberately bounded adapter never executes model-generated Lean.
 // Users select a trusted theorem statement; the model chooses fixed recipes.
 var proofRecipes = map[string]string{
-	"ring":             "ring",
-	"omega":            "omega",
-	"norm_num":         "norm_num",
-	"simp":             "simp",
-	"exact_search":     "exact?",
-	"aesop":            "aesop",
-	"intro_omega":      "intros; omega",
-	"intro_ring":       "intros; ring",
-	"intro_simp":       "intros; simp",
-	"intro_aesop":      "intros; aesop",
-	"intro_exact":      "intros; exact?",
-	"nlinarith":        "nlinarith",
-	"linarith":         "linarith",
-	"intro_nlinarith":  "intros; nlinarith",
-	"intro_linarith":   "intros; linarith",
+	"ring":            "ring",
+	"omega":           "omega",
+	"norm_num":        "norm_num",
+	"simp":            "simp",
+	"exact_search":    "exact?",
+	"aesop":           "aesop",
+	"intro_omega":     "intros; omega",
+	"intro_ring":      "intros; ring",
+	"intro_simp":      "intros; simp",
+	"intro_aesop":     "intros; aesop",
+	"intro_exact":     "intros; exact?",
+	"nlinarith":       "nlinarith",
+	"linarith":        "linarith",
+	"intro_nlinarith": "intros; nlinarith",
+	"intro_linarith":  "intros; linarith",
 }
 
 var recipeOrder = []string{

@@ -171,6 +171,36 @@ func (p *leanProver) runProof(ctx context.Context, source, verdict, backend stri
 		result.Diagnostic = proofCtx.Err().Error()
 		return result
 	}
+	if strings.Contains(source, "#print axioms research_goal") {
+		if err := checkResearchAxioms(string(output)); err != nil {
+			result.Diagnostic = err.Error()
+			return result
+		}
+	}
 	result.Status = verdict
 	return result
+}
+
+// The fixed source asks Lean to report every transitive axiom used by the
+// theorem. Reject unknown axioms and fail closed if the receipt is missing.
+func checkResearchAxioms(output string) error {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "'research_goal' does not depend on any axioms" {
+			return nil
+		}
+		const prefix = "'research_goal' depends on axioms: ["
+		if !strings.HasPrefix(line, prefix) || !strings.HasSuffix(line, "]") {
+			continue
+		}
+		for _, axiom := range strings.Split(strings.TrimSuffix(strings.TrimPrefix(line, prefix), "]"), ",") {
+			switch strings.TrimSpace(axiom) {
+			case "propext", "Classical.choice", "Quot.sound":
+			default:
+				return fmt.Errorf("unexpected proof axiom %q", axiom)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("missing Lean axiom receipt")
 }
