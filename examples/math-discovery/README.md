@@ -390,3 +390,6 @@ proof constraint is not captured by the theorem statement. Unsupported
 questions produce an explanation rather than an executable candidate.
 This is human-reviewed autoformalization, not automatic equivalence
 checking or a proof of Fermat's Last Theorem.
+
+### Cross-theorem auxiliary knowledge (v8)
+Verified real Mathlib auxiliary proposals are indexed in SQLite by environment, canonical proposal hash, statement and originating goal. A new unsplit goal retrieves up to four candidates using a bounded domain/operator overlap scan (at most 128 records). After an ordinary failed attempt, the highest-ranked remembered proposal is preferred over generating a new one. Both its independent recheck and application to the new goal consume the normal budget; a failed recheck prevents use. The root DAG snapshots the memory, and the report records the selected memory ID. No stored executable code is run. This is lexical retrieval, not semantic similarity or guaranteed usefulness. Use a fresh ID for v8.

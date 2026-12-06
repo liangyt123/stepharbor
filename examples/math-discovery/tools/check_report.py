@@ -199,6 +199,11 @@ def check_theorem(report):
         auxiliary = a.get("Auxiliary")
         if auxiliary:
             require(not target and not predecessor and a["Recipe"].startswith("auxiliary:"), "invalid auxiliary attempt")
+            memory_id = auxiliary.get("MemoryID", "")
+            if memory_id:
+                matches = [m["Auxiliary"] for m in (report.get("Memory") or [])
+                           if m.get("Auxiliary") and m["Auxiliary"]["ID"] == memory_id and m["Proved"]]
+                require(len(matches) == 1 and matches[0]["Proposal"] == auxiliary["Proposal"], "unknown remembered auxiliary")
             lemma = auxiliary["Proof"]
             lemma_node = auxiliary["NodeID"]
             require(lemma_node in graph_by_id and lemma_node in (graph_by_id[node_id].get("DependsOn") or []), "missing auxiliary dependency")

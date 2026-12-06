@@ -120,6 +120,7 @@ type theoremChoice struct {
 	Target         string
 	ContinuationOf string
 	Auxiliary      *AuxiliaryProposal
+	MemoryID       string
 }
 
 type theoremOutput struct {
@@ -142,6 +143,7 @@ type theoremInput struct {
 	Result         theoremOutput
 	Auxiliary      *AuxiliaryProposal
 	Memory         []ProofMemoryEntry
+	MemoryID       string
 }
 
 type theoremTask = dag.Task[theoremInput, theoremOutput]
@@ -259,7 +261,7 @@ func appendTheorem(ctx context.Context, graph *theoremGraph, id string, nodes []
 type theoremChecker func(context.Context, string, string) FormalProof
 
 func theoremPlan(statement, model string, rounds, budget int, offline, synthesize bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
-	return workflow.Flow("theorem-node", "7", func(t theoremTask) theoremOutput { return t.Input.Result },
+	return workflow.Flow("theorem-node", "8", func(t theoremTask) theoremOutput { return t.Input.Result },
 		workflow.Transform("investigate", func(ctx context.Context, t theoremTask) (theoremTask, error) {
 			out := theoremOutput{}
 			for _, parent := range t.Parents {
@@ -274,12 +276,16 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 				}
 				width := min(3, budget-proofBudgetUsed(out.Attempts))
 				if synthesize && !offline && width >= 2 && len(theoremTargets(statement)) == 1 && shouldProposeAuxiliary(out.Attempts) {
-					proposal, err := proposeAuxiliary(ctx, model, statement, out.Attempts)
-					if err != nil {
-						return t, err
+					proposal, memoryID := rememberedAuxiliary(out.Memory)
+					if proposal == nil {
+						var err error
+						proposal, err = proposeAuxiliary(ctx, model, statement, out.Attempts)
+						if err != nil {
+							return t, err
+						}
 					}
 					if proposal != nil {
-						out.Choices = append(out.Choices, theoremChoice{Recipe: auxiliaryRecipe(*proposal), Auxiliary: proposal})
+						out.Choices = append(out.Choices, theoremChoice{Recipe: auxiliaryRecipe(*proposal), Auxiliary: proposal, MemoryID: memoryID})
 						// Reserve both the independent lemma check and the goal check.
 						width -= 2
 					}
@@ -321,7 +327,7 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 				if err := ctx.Err(); err != nil {
 					return t, err
 				}
-				out.Auxiliary = &AuxiliaryReceipt{Proposal: *t.Input.Auxiliary, NodeID: t.ID, Proof: proof}
+				out.Auxiliary = &AuxiliaryReceipt{Proposal: *t.Input.Auxiliary, NodeID: t.ID, Proof: proof, MemoryID: t.Input.MemoryID}
 			case "use-auxiliary":
 				var receipt *AuxiliaryReceipt
 				for _, parent := range t.Parents {
@@ -329,7 +335,7 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 						receipt = parent.Value.Auxiliary
 					}
 				}
-				if receipt == nil || t.Input.Auxiliary == nil || receipt.Proposal != *t.Input.Auxiliary || auxiliaryRecipe(receipt.Proposal) != t.Input.Recipe {
+				if receipt == nil || t.Input.Auxiliary == nil || receipt.Proposal != *t.Input.Auxiliary || receipt.MemoryID != t.Input.MemoryID || auxiliaryRecipe(receipt.Proposal) != t.Input.Recipe {
 					return t, fmt.Errorf("invalid auxiliary dependency")
 				}
 				proof := FormalProof{Status: "error", Backend: "not-run", Diagnostic: "auxiliary lemma not verified", SourceSHA256: sourceDigest("")}
@@ -417,8 +423,8 @@ func theoremPlan(statement, model string, rounds, budget int, offline, synthesiz
 					if choice.Auxiliary != nil {
 						lemmaID := id + "-lemma"
 						nodes = append(nodes,
-							dag.Node[theoremInput]{ID: lemmaID, Input: theoremInput{Role: "auxiliary", Round: t.Input.Round, Auxiliary: choice.Auxiliary}, DependsOn: parents},
-							dag.Node[theoremInput]{ID: id, Input: theoremInput{Role: "use-auxiliary", Round: t.Input.Round, Recipe: choice.Recipe, Auxiliary: choice.Auxiliary}, DependsOn: []string{t.ID, lemmaID}},
+							dag.Node[theoremInput]{ID: lemmaID, Input: theoremInput{Role: "auxiliary", Round: t.Input.Round, Auxiliary: choice.Auxiliary, MemoryID: choice.MemoryID}, DependsOn: parents},
+							dag.Node[theoremInput]{ID: id, Input: theoremInput{Role: "use-auxiliary", Round: t.Input.Round, Recipe: choice.Recipe, Auxiliary: choice.Auxiliary, MemoryID: choice.MemoryID}, DependsOn: []string{t.ID, lemmaID}},
 						)
 						deps = append(deps, id)
 						continue
@@ -530,7 +536,7 @@ func executeTheoremWithMemory(ctx context.Context, db, id, model, statement stri
 	if err != nil {
 		return TheoremReport{}, err
 	}
-	version := fmt.Sprintf("7-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
+	version := fmt.Sprintf("8-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
 	graph, err = stepharbor.BindDAG(app, "math-theorem", version, dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1}, plan)
 	if err != nil {
 		return TheoremReport{}, err

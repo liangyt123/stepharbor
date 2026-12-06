@@ -15,6 +15,7 @@ type ProofMemoryEntry struct {
 	Recipe     string
 	Proved     bool
 	Diagnostic string
+	Auxiliary  *RememberedAuxiliary
 }
 
 const memorySchema = `CREATE TABLE IF NOT EXISTS math_proof_memory (
@@ -37,6 +38,10 @@ func openProofMemory(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, err
 	}
 	if _, err := db.ExecContext(ctx, memorySchema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.ExecContext(ctx, auxiliaryMemorySchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -77,7 +82,11 @@ func loadProofMemory(ctx context.Context, path, identity, statement string) ([]P
 			return nil, err
 		}
 	}
-	return out, nil
+	auxiliaries, err := loadAuxiliaryMemory(ctx, db, identity, statement)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, auxiliaries...), nil
 }
 
 func saveProofMemory(ctx context.Context, path, identity string, report TheoremReport) error {
@@ -95,7 +104,13 @@ func saveProofMemory(ctx context.Context, path, identity string, report TheoremR
 	}
 	defer tx.Rollback()
 	for _, a := range report.Attempts {
-		if a.Auxiliary != nil || a.Proof.Backend != "Mathlib" || (a.Proof.Status != "proved" && a.Proof.Status != "error") {
+		if a.Auxiliary != nil {
+			if err := saveAuxiliaryMemory(ctx, tx, identity, report.Statement, *a.Auxiliary); err != nil {
+				return err
+			}
+			continue
+		}
+		if a.Proof.Backend != "Mathlib" || (a.Proof.Status != "proved" && a.Proof.Status != "error") {
 			continue
 		}
 		goal, err := theoremTarget(report.Statement, a.Target)
@@ -118,7 +133,7 @@ func saveProofMemory(ctx context.Context, path, identity string, report TheoremR
 func memoryForGoal(memory []ProofMemoryEntry, statement string) []ProofMemoryEntry {
 	var out []ProofMemoryEntry
 	for _, entry := range memory {
-		if entry.Statement == statement {
+		if entry.Auxiliary == nil && entry.Statement == statement {
 			out = append(out, entry)
 		}
 	}

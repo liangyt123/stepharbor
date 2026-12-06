@@ -29,6 +29,7 @@ type AuxiliaryReceipt struct {
 	Proposal AuxiliaryProposal
 	NodeID   string
 	Proof    FormalProof
+	MemoryID string
 }
 
 func proofBudgetUsed(attempts []theoremAttempt) int {
