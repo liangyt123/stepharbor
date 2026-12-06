@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"unicode/utf8"
 
 	"stepharbor/src/queue"
 )
@@ -19,6 +20,7 @@ type Store interface {
 	Create(context.Context, GraphSpec, []NodeSpec) error
 	Append(context.Context, string, []NodeSpec) error
 	Seal(context.Context, string) error
+	Cancel(context.Context, string, string) error
 	Snapshot(context.Context, string) (GraphSnapshot, error)
 	Parents(context.Context, string, string) ([]ParentRef, error)
 	WorkerStore() queue.Store
@@ -116,6 +118,13 @@ func ValidateNodes(run string, nodes []NodeSpec) error {
 			}
 			parents[p] = true
 		}
+	}
+	return nil
+}
+
+func ValidateCancel(run, reason string) error {
+	if !ValidID(run) || reason == "" || len(reason) > 2048 || !utf8.ValidString(reason) {
+		return errors.New("dag: invalid cancellation")
 	}
 	return nil
 }

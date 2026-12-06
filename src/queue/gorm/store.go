@@ -689,6 +689,9 @@ func (s Store) Failed(ctx context.Context, kind, version, afterID string, limit 
 // attempt count resets, replay count and fence advance, and the outbox wakeup
 // is committed atomically with the state change.
 func (s Store) ReplayFailed(ctx context.Context, kind, version, jobID string, readyAt time.Time) error {
+	if strings.HasPrefix(jobID, "dag:") {
+		return queue.ErrJobNotFailed
+	}
 	if s.DB == nil || kind == "" || version == "" || jobID == "" || readyAt.IsZero() {
 		return errors.New("queue gorm: invalid failed-job replay")
 	}

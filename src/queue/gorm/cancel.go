@@ -16,7 +16,7 @@ var _ queue.TaskCanceller = Store{}
 // CancelTask only accepts standalone task identities. Joined work must use
 // the orchestration adapter so that terminal receipts remain consistent.
 func (s Store) CancelTask(ctx context.Context, kind, version, id, reason string) error {
-	if s.DB == nil || id == "" || len(id) > 128 || strings.HasPrefix(id, "child:") || kind == "" || strings.HasSuffix(kind, ".*") || version == "" || reason == "" || len(reason) > 2048 {
+	if s.DB == nil || id == "" || len(id) > 128 || strings.HasPrefix(id, "child:") || strings.HasPrefix(id, "dag:") || kind == "" || strings.HasSuffix(kind, ".*") || version == "" || reason == "" || len(reason) > 2048 {
 		return errors.New("queue gorm: invalid standalone cancellation")
 	}
 	tables, err := s.names()

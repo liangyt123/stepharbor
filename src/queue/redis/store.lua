@@ -361,6 +361,37 @@ if op=='dag_seal' or op=='dag_snapshot' or op=='dag_parents' then
     return cjson.encode({ID=g.id,MaxNodes=g.max_nodes,MaxParallel=g.max_parallel,Sealed=g.sealed,InFlight=g.in_flight,Terminal=g.terminal,Nodes=nodes})
 end
 
+if op=='dag_cancel' then
+    local g=dagRead(dagRuns,arg.run)
+    if not g then return redis.error_reply('SH_DAG_ABSENT') end
+    local ids=redis.call('ZRANGE',dagOrder(g.id),0,-1)
+    if #ids~=g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
+    local active,terminal=0,0
+    for _,id in ipairs(ids) do
+        local n=graphNode(id)
+        if not n or n.run~=g.id then return redis.error_reply('SH_DAG_INCONSISTENT') end
+        if n.status=='pending' or n.status=='queued' then
+            if n.status=='queued' then
+                local job=read(id)
+                if not job or (job.state~='ready' and job.state~='running') then return redis.error_reply('SH_DAG_INCONSISTENT') end
+                cancelJob(job,arg.reason)
+                active=active+1
+            else
+                stage(dagJobs,'hash','HDEL',id)
+                stage(dagReady(g.id),'zset','ZREM',id)
+            end
+            n.status,n.error,n.job='cancelled',arg.reason,nil
+            graphSave(n)
+        else
+            terminal=terminal+1
+        end
+    end
+    if active~=g.in_flight or terminal~=g.terminal then return redis.error_reply('SH_DAG_INCONSISTENT') end
+    g.sealed,g.in_flight,g.terminal=true,0,g.count
+    dagWrite(dagRuns,g.id,g)
+    return flush() or 'OK'
+end
+
 local cancellations = root .. ':tree:cancellations'
 local pendingCancellations = root .. ':tree:pending'
 

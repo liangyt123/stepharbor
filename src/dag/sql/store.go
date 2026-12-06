@@ -15,6 +15,7 @@ import (
 
 	"stepharbor/src/codec"
 	"stepharbor/src/dag"
+	"stepharbor/src/dag/model"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 )
@@ -439,3 +440,78 @@ func (w workerStore) ReleaseUnstarted(ctx context.Context, job queue.Job) error 
 }
 
 func (w workerStore) OutboxEnabled() bool { return w.graph.base.OutboxEnabled() }
+
+var errGraphChanged = errors.New("dag sql: concurrent graph admission changed cancellation set")
+
+// Cancel fences all admitted jobs before locking the graph row, matching
+// the terminal writer's queue-job -> run lock ordering. If an append or
+// completion admitted another node in the interim, roll back everything
+// and retry using a fresh snapshot. No partial cancellation can commit.
+func (s *Store) Cancel(ctx context.Context, id, reason string) error {
+	if err := model.ValidateCancel(id, reason); err != nil {
+		return err
+	}
+	for attempt := 0; attempt < 8; attempt++ {
+		snap, err := s.Snapshot(ctx, id)
+		if err != nil {
+			return err
+		}
+		if snap.Done() {
+			return nil
+		}
+		ids := make([]string, 0, snap.InFlight)
+		for _, n := range snap.Nodes {
+			if n.Status == dag.Queued {
+				ids = append(ids, n.JobID)
+			}
+		}
+		var fenced []string
+		err = s.base.Transact(ctx, func(transaction queue.Transaction) error {
+			tx := transaction.(*gorm.DB)
+			if len(ids) > 0 {
+				fenced, err = s.base.CancelJobsInTransaction(tx, ids, reason)
+				if err != nil {
+					return err
+				}
+			}
+			run, err := s.lockRun(tx, id)
+			if err != nil {
+				return err
+			}
+			var active []nodeRow
+			if err := tx.Table(s.nodes).Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("run_id = ? AND status = ?", id, dag.Queued).Find(&active).Error; err != nil {
+				return err
+			}
+			if len(active) != len(fenced) || len(active) != run.InFlight {
+				return errGraphChanged
+			}
+			seen := make(map[string]bool, len(fenced))
+			for _, job := range fenced {
+				seen[job] = true
+			}
+			for _, node := range active {
+				if !seen[node.ID] {
+					return errGraphChanged
+				}
+			}
+			result := tx.Table(s.nodes).Where("run_id = ? AND status IN ?", id, []dag.Status{dag.Pending, dag.Queued}).Updates(map[string]any{"status": dag.Cancelled, "error": reason, "job": nil})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != int64(run.Count-run.Terminal) {
+				return errors.New("dag sql: invalid cancellation counters")
+			}
+			return tx.Table(s.runs).Where("id = ?", id).Updates(map[string]any{"sealed": true, "in_flight": 0, "terminal": run.Count}).Error
+		})
+		if errors.Is(err, errGraphChanged) {
+			continue
+		}
+		if err == nil {
+			for _, job := range fenced {
+				s.base.Wakeup.NotifyResult(job)
+			}
+		}
+		return err
+	}
+	return errGraphChanged
+}

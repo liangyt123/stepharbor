@@ -36,6 +36,7 @@ type graphRequest struct {
 	MaxParallel int          `json:"max_parallel,omitempty"`
 	Sealed      bool         `json:"sealed,omitempty"`
 	Node        string       `json:"node,omitempty"`
+	Reason      string       `json:"reason,omitempty"`
 	Nodes       []graphInput `json:"nodes,omitempty"`
 	payloads    [][]byte
 }
@@ -190,4 +191,15 @@ func (w graphWorker) ReleaseUnstarted(ctx context.Context, job queue.Job) error 
 
 func (w graphWorker) RenewBatch(ctx context.Context, jobs []queue.Job, lease time.Duration) []error {
 	return w.base.RenewBatch(ctx, jobs, lease)
+}
+
+func (s *GraphStore) Cancel(ctx context.Context, run, reason string) error {
+	if err := model.ValidateCancel(run, reason); err != nil {
+		return err
+	}
+	_, err := s.graphRun(ctx, "dag_cancel", graphRequest{Run: run, Reason: reason})
+	if err == nil {
+		s.base.Wakeup.Notify()
+	}
+	return err
 }

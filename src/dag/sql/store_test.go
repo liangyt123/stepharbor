@@ -176,6 +176,31 @@ func TestIndependentDAG(t *testing.T) {
 				t.Fatal(snap)
 			}
 
+			// Cancelling queued and unadmitted nodes is one fenced operation.
+			run = "cancel"
+			spec = dag.GraphSpec{ID: run, MaxNodes: 4, MaxParallel: 2}
+			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a"), node(run, "b"), node(run, "c", "a"), node(run, "d", "b")}))
+			initial = claim(2)
+			a = byID(initial, dag.JobID(run, "a"))
+			b = byID(initial, dag.JobID(run, "b"))
+			finish(a)
+			c = byID(claim(1), dag.JobID(run, "c"))
+			must(s.Cancel(ctx, run, "stop"))
+			must(s.Cancel(ctx, run, "ignored"))
+			for _, job := range []queue.Job{b, c} {
+				if err := s.WorkerStore().Apply(ctx, job, queue.Transition{Complete: true, Result: []byte("42")}); !errors.Is(err, queue.ErrLeaseLost) {
+					t.Fatalf("stale completion after cancel: %v", err)
+				}
+			}
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if !snap.Done() || snap.InFlight != 0 || snap.Nodes[0].Status != dag.Succeeded || snap.Nodes[1].Status != dag.Cancelled || snap.Nodes[2].Status != dag.Cancelled || snap.Nodes[3].Status != dag.Cancelled || snap.Nodes[1].Error != "stop" {
+				t.Fatal(snap)
+			}
+			if jobs := claim(1); len(jobs) != 0 {
+				t.Fatal("cancelled work still ready")
+			}
+
 			run = "failure"
 			spec = dag.GraphSpec{ID: run, MaxNodes: 5, MaxParallel: 2, Sealed: true}
 			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a"), node(run, "b"), node(run, "c", "a", "b"), node(run, "d", "c"), node(run, "e", "b")}))
