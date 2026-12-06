@@ -123,7 +123,7 @@ def check(report):
             branches = [n["ID"] for n in nodes if n["Round"] == i]
             for branch_id in branches:
                 expected[branch_id] = [plan_id]
-            expected[join_id] = [plan_id] + previous + branches
+            expected[join_id] = [plan_id] + branches
         if report["SearchStatus"] == "no_candidates":
             i = report["Rounds"] + 1
             expected[f"r{i:02d}-plan"] = [f"r{i-1:02d}-join"] if i > 1 else []

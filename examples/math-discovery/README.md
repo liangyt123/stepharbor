@@ -426,4 +426,4 @@ Set `MATH_DISCOVERY_LEAN_SESSION=1` when running formal theorem mode to reuse Le
 
 Proof and auxiliary memory now use the reusable `plugins/knowledge` catalog. Only the catalog is used; obsolete experimental math tables are not migrated or deleted.
 
-Ordinary adaptive DAG search now uses the existing `src/search.Strategy` via `plugins/search.IterationPlan`. New adaptive tasks always use DAG. Experimental checkpoints from older versions are unsupported; use a new run ID. The non-adaptive fixed benchmark and specialized theorem DAG retain their distinct semantics.
+Ordinary adaptive DAG search now uses the existing `src/search.Strategy` via `plugins/search.IterationPlan`; theorem research uses the same typed iteration with multi-node candidate branches and optional final composition. Both use the same plan/join implementation, carry candidate data only in the plan, and share `src/search.Strategy`. Use a new run ID (adaptive v2, theorem v11); old experimental checkpoints are unsupported. The fixed benchmark remains distinct.

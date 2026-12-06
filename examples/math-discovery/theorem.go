@@ -12,6 +12,7 @@ import (
 	"stepharbor/plugins/llm/ollama"
 	searchpolicy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
+	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
 
@@ -121,30 +122,22 @@ type theoremChoice struct {
 	MemoryID       string
 }
 
-type theoremOutput struct {
-	Choices     []theoremChoice
-	Attempt     *theoremAttempt
+type theoremState struct {
+	Round       int
 	Attempts    []theoremAttempt
 	Status      string
-	Parents     []string
 	Composition *FormalProof
-	Auxiliary   *AuxiliaryReceipt
 	Memory      []ProofMemoryEntry
 	Pruning     ProofPruningStats
 }
 
-type theoremInput struct {
-	Role           string
-	Round          int
-	Recipe         string
-	Target         string
-	ContinuationOf string
-	Result         theoremOutput
-	Auxiliary      *AuxiliaryProposal
-	Memory         []ProofMemoryEntry
-	MemoryID       string
+type theoremReceipt struct {
+	Attempt   *theoremAttempt
+	Auxiliary *AuxiliaryReceipt
 }
 
+type theoremInput = searchpolicy.IterationInput[theoremState, theoremChoice, theoremReceipt]
+type theoremOutput = searchpolicy.IterationOutput[theoremState, theoremChoice, theoremReceipt]
 type theoremTask = dag.Task[theoremInput, theoremOutput]
 type theoremGraph = stepharbor.GraphHandle[theoremInput, theoremOutput]
 
@@ -222,189 +215,161 @@ func theoremJoinID(round int) string { return fmt.Sprintf("r%02d-join", round) }
 type theoremChecker func(context.Context, string, string) FormalProof
 
 func theoremPlan(statement, model string, rounds, budget int, offline, synthesize bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
-	return workflow.Flow("theorem-node", "10", func(t theoremTask) theoremOutput { return t.Input.Result },
-		workflow.Transform("investigate", func(ctx context.Context, t theoremTask) (theoremTask, error) {
-			out := theoremOutput{}
-			for _, parent := range t.Parents {
-				out.Parents = append(out.Parents, parent.ID)
-			}
-			switch t.Input.Role {
-			case "plan":
-				out.Memory = t.Input.Memory
-				if len(t.Parents) > 0 {
-					out.Attempts = t.Parents[0].Value.Attempts
-					out.Memory = t.Parents[0].Value.Memory
-				}
-				width := min(3, budget-proofBudgetUsed(out.Attempts))
-				if synthesize && !offline && width >= 2 && len(theoremTargets(statement)) == 1 && shouldProposeAuxiliary(out.Attempts) {
-					proposal, memoryID := rememberedAuxiliary(out.Memory)
+	return searchpolicy.IterationPlan("theorem-node", "11", searchpolicy.Iteration[theoremState, theoremChoice, theoremReceipt]{
+		Strategy: search.Strategy[*theoremState, theoremChoice, theoremReceipt]{
+			Generate: func(ctx context.Context, s *theoremState, width int) ([]theoremChoice, error) {
+				var choices []theoremChoice
+				if synthesize && !offline && width >= 2 && len(theoremTargets(statement)) == 1 && shouldProposeAuxiliary(s.Attempts) {
+					proposal, memoryID := rememberedAuxiliary(s.Memory)
 					if proposal == nil {
 						var err error
-						proposal, err = proposeAuxiliary(ctx, model, statement, out.Attempts)
+						proposal, err = proposeAuxiliary(ctx, model, statement, s.Attempts)
 						if err != nil {
-							return t, err
+							return nil, err
 						}
 					}
 					if proposal != nil {
-						out.Choices = append(out.Choices, theoremChoice{Recipe: auxiliaryRecipe(*proposal), Auxiliary: proposal, MemoryID: memoryID})
-						// Reserve both the independent lemma check and the goal check.
+						choices = append(choices, theoremChoice{Recipe: auxiliaryRecipe(*proposal), Auxiliary: proposal, MemoryID: memoryID})
 						width -= 2
 					}
 				}
-				choices, err := chooseTheoremChoicesRanked(ctx, model, statement, out.Attempts, width, offline, &out.Pruning, out.Memory...)
-				if err != nil {
-					return t, err
+				normal, err := chooseTheoremChoicesRanked(ctx, model, statement, s.Attempts, width, offline, &s.Pruning, s.Memory...)
+				return append(choices, normal...), err
+			},
+			Update: func(_ context.Context, s *theoremState, rows []search.Evaluation[theoremChoice, theoremReceipt]) (*theoremState, error) {
+				for _, row := range rows {
+					if row.Value.Attempt == nil {
+						return nil, fmt.Errorf("missing proof receipt")
+					}
+					a := *row.Value.Attempt
+					s.Attempts = append(s.Attempts, a)
+					if a.Target == "" && a.Proof.Status == "proved" && !offline {
+						s.Status = "proved"
+					}
 				}
-				out.Choices = append(out.Choices, choices...)
-				if len(out.Choices) == 0 {
-					out.Status = "unproved"
+				if !offline && readyToCompose(statement, s.Attempts) {
+					return s, nil
 				}
+				if s.Status == "" && (proofBudgetUsed(s.Attempts) >= budget || (len(s.Attempts) > 0 && s.Round >= rounds)) {
+					s.Status = "unproved"
+				}
+				return s, nil
+			},
+			Stop: func(s *theoremState) bool { return s.Status != "" },
+		},
+		Width: func(s *theoremState, round int) int {
+			s.Round = round
+			return min(3, budget-proofBudgetUsed(s.Attempts))
+		},
+		Empty: func(s *theoremState) { s.Status = "unproved" },
+		Verify: func(ctx context.Context, t theoremTask, c theoremChoice) (theoremReceipt, error) {
+			var out theoremReceipt
+			switch t.Input.Role {
 			case "attempt":
-				if err := validateContinuation(t); err != nil {
-					return t, err
+				if err := validateContinuation(t, c); err != nil {
+					return out, err
 				}
-				target, err := theoremTarget(statement, t.Input.Target)
+				target, err := theoremTarget(statement, c.Target)
 				if err != nil {
-					return t, err
+					return out, err
 				}
-				source, err := proofSource(target, t.Input.Recipe)
+				source, err := proofSource(target, c.Recipe)
 				if err != nil {
-					return t, err
+					return out, err
 				}
-				proof, err := checkedProof(ctx, source, t.Input.Recipe, check)
+				proof, err := checkedProof(ctx, source, c.Recipe, check)
 				if err != nil {
-					return t, err
+					return out, err
 				}
-				out.Attempt = &theoremAttempt{Recipe: t.Input.Recipe, Target: t.Input.Target, NodeID: t.ID, ContinuationOf: t.Input.ContinuationOf, Proof: proof}
+				out.Attempt = &theoremAttempt{Recipe: c.Recipe, Target: c.Target, NodeID: t.ID, ContinuationOf: c.ContinuationOf, Proof: proof}
 			case "auxiliary":
-				if t.Input.Auxiliary == nil {
-					return t, fmt.Errorf("missing auxiliary proposal")
+				if c.Auxiliary == nil {
+					return out, fmt.Errorf("missing auxiliary proposal")
 				}
-				proof, err := checkAuxiliary(ctx, *t.Input.Auxiliary, !offline, check)
+				proof, err := checkAuxiliary(ctx, *c.Auxiliary, !offline, check)
 				if err != nil {
-					return t, err
+					return out, err
 				}
-				out.Auxiliary = &AuxiliaryReceipt{Proposal: *t.Input.Auxiliary, NodeID: t.ID, Proof: proof, MemoryID: t.Input.MemoryID}
+				out.Auxiliary = &AuxiliaryReceipt{Proposal: *c.Auxiliary, NodeID: t.ID, Proof: proof, MemoryID: c.MemoryID}
 			case "use-auxiliary":
 				var receipt *AuxiliaryReceipt
 				for _, parent := range t.Parents {
-					if parent.Value.Auxiliary != nil && parent.Value.Auxiliary.NodeID == parent.ID {
-						receipt = parent.Value.Auxiliary
+					if v := parent.Value.Receipt; v != nil && v.Auxiliary != nil && v.Auxiliary.NodeID == parent.ID {
+						receipt = v.Auxiliary
 					}
 				}
-				if receipt == nil || t.Input.Auxiliary == nil || receipt.Proposal != *t.Input.Auxiliary || receipt.MemoryID != t.Input.MemoryID || auxiliaryRecipe(receipt.Proposal) != t.Input.Recipe {
-					return t, fmt.Errorf("invalid auxiliary dependency")
+				if receipt == nil || c.Auxiliary == nil || receipt.Proposal != *c.Auxiliary || receipt.MemoryID != c.MemoryID || auxiliaryRecipe(receipt.Proposal) != c.Recipe {
+					return out, fmt.Errorf("invalid auxiliary dependency")
 				}
 				proof := FormalProof{Status: "error", Backend: "not-run", Diagnostic: "auxiliary lemma not verified", SourceSHA256: sourceDigest("")}
 				if receipt.Proof.Status == "proved" && !offline {
 					source, err := auxiliaryGoalSource(statement, *receipt)
 					if err != nil {
-						return t, err
+						return out, err
 					}
 					proof, err = checkedProof(ctx, source, "use-auxiliary", check)
 					if err != nil {
-						return t, err
+						return out, err
 					}
 				}
-				out.Attempt = &theoremAttempt{Recipe: t.Input.Recipe, NodeID: t.ID, Proof: proof, Auxiliary: receipt}
-			case "join":
-				if len(t.Parents) < 2 {
-					return t, fmt.Errorf("missing proof attempts")
-				}
-				out.Attempts = append(out.Attempts, t.Parents[0].Value.Attempts...)
-				out.Memory = t.Parents[0].Value.Memory
-				for _, parent := range t.Parents[1:] {
-					if parent.Value.Attempt == nil {
-						return t, fmt.Errorf("missing proof receipt")
-					}
-					a := *parent.Value.Attempt
-					out.Attempts = append(out.Attempts, a)
-					if a.Target == "" && a.Proof.Status == "proved" && !offline {
-						out.Status = "proved"
-					}
-				}
-				if !offline && readyToCompose(statement, out.Attempts) {
-					break
-				}
-				if out.Status == "" && (t.Input.Round >= rounds || proofBudgetUsed(out.Attempts) >= budget) {
-					out.Status = "unproved"
-				}
-			case "compose":
-				if len(t.Parents) != 1+len(theoremTargets(statement)) {
-					return t, fmt.Errorf("missing composition dependencies")
-				}
-				var receipts []*theoremAttempt
-				for _, parent := range t.Parents {
-					if parent.Value.Attempt == nil {
-						out.Attempts = parent.Value.Attempts
-						out.Memory = parent.Value.Memory
-						continue
-					}
-					a := parent.Value.Attempt
-					if a.NodeID != parent.ID {
-						return t, fmt.Errorf("lemma receipt node mismatch")
-					}
-					receipts = append(receipts, a)
-				}
-				source, err := compositionSource(statement, receipts...)
-				if err != nil {
-					return t, err
-				}
-				proof, err := checkedProof(ctx, source, "compose", check)
-				if err != nil {
-					return t, err
-				}
-				out.Composition = &proof
-				out.Status = "unproved"
-				if !offline && proof.Status == "proved" {
-					out.Status = "proved"
-				}
+				out.Attempt = &theoremAttempt{Recipe: c.Recipe, NodeID: t.ID, Proof: proof, Auxiliary: receipt}
 			default:
-				return t, fmt.Errorf("invalid theorem node role")
+				return out, fmt.Errorf("invalid proof role")
 			}
-			t.Input.Result = out
-			return t, nil
-		}),
-		searchpolicy.ExpansionStage("expand", graph, func(t theoremTask) searchpolicy.ExpansionDecision[theoremInput] {
-			out := t.Input.Result
-			if out.Status != "" {
-				return searchpolicy.ExpansionDecision[theoremInput]{Seal: true}
-			}
-			switch t.Input.Role {
-			case "plan":
-				round := t.Input.Round
-				nodes := searchpolicy.JoinBranches(dag.Node[theoremInput]{
-					ID: theoremJoinID(round), Input: theoremInput{Role: "join", Round: round}, DependsOn: []string{t.ID},
-				}, out.Choices, func(i int, choice theoremChoice) []dag.Node[theoremInput] {
-					id := fmt.Sprintf("r%02d-proof-%d", round, i+1)
-					parents := []string{t.ID}
-					if choice.Auxiliary != nil {
-						lemmaID := id + "-lemma"
-						return []dag.Node[theoremInput]{
-							{ID: lemmaID, Input: theoremInput{Role: "auxiliary", Round: round, Auxiliary: choice.Auxiliary, MemoryID: choice.MemoryID}, DependsOn: parents},
-							{ID: id, Input: theoremInput{Role: "use-auxiliary", Round: round, Recipe: choice.Recipe, Auxiliary: choice.Auxiliary, MemoryID: choice.MemoryID}, DependsOn: []string{t.ID, lemmaID}},
-						}
-					}
-					if choice.ContinuationOf != "" {
-						parents = append(parents, choice.ContinuationOf)
-					}
-					return []dag.Node[theoremInput]{{ID: id, Input: theoremInput{Role: "attempt", Round: round, Recipe: choice.Recipe, Target: choice.Target, ContinuationOf: choice.ContinuationOf}, DependsOn: parents}}
-				})
-				return searchpolicy.ExpansionDecision[theoremInput]{Nodes: nodes}
-			case "join":
-				if !offline && readyToCompose(statement, out.Attempts) {
-					deps := []string{t.ID}
-					for _, receipt := range verifiedTargets(statement, out.Attempts) {
-						deps = append(deps, receipt.NodeID)
-					}
-					return searchpolicy.ExpansionDecision[theoremInput]{Nodes: []dag.Node[theoremInput]{{ID: "compose", Input: theoremInput{Role: "compose", Round: t.Input.Round}, DependsOn: deps}}}
+			return out, nil
+		},
+		Branch: func(round, i int, c theoremChoice) []dag.Node[theoremInput] {
+			id, plan := fmt.Sprintf("r%02d-proof-%d", round, i+1), theoremPlanID(round)
+			parents := []string{plan}
+			if c.Auxiliary != nil {
+				lemma := id + "-lemma"
+				return []dag.Node[theoremInput]{
+					{ID: lemma, Input: theoremInput{Role: "auxiliary", Round: round, Index: i}, DependsOn: parents},
+					{ID: id, Input: theoremInput{Role: "use-auxiliary", Round: round, Index: i}, DependsOn: []string{plan, lemma}},
 				}
-				next := t.Input.Round + 1
-				return searchpolicy.ExpansionDecision[theoremInput]{Nodes: []dag.Node[theoremInput]{{ID: theoremPlanID(next), Input: theoremInput{Role: "plan", Round: next}, DependsOn: []string{t.ID}}}}
-			default:
-				return searchpolicy.ExpansionDecision[theoremInput]{}
 			}
-		}))
+			if c.ContinuationOf != "" {
+				parents = append(parents, c.ContinuationOf)
+			}
+			return []dag.Node[theoremInput]{{ID: id, Input: theoremInput{Role: "attempt", Round: round, Index: i}, DependsOn: parents}}
+		},
+		Final: func(round int, s *theoremState) *dag.Node[theoremInput] {
+			if offline || !readyToCompose(statement, s.Attempts) {
+				return nil
+			}
+			deps := []string{theoremJoinID(round)}
+			for _, receipt := range verifiedTargets(statement, s.Attempts) {
+				deps = append(deps, receipt.NodeID)
+			}
+			return &dag.Node[theoremInput]{ID: "compose", Input: theoremInput{Role: "final", Round: round}, DependsOn: deps}
+		},
+		Finish: func(ctx context.Context, t theoremTask, s *theoremState) error {
+			if len(t.Parents) != 1+len(theoremTargets(statement)) {
+				return fmt.Errorf("missing composition dependencies")
+			}
+			var receipts []*theoremAttempt
+			for _, parent := range t.Parents[1:] {
+				v := parent.Value.Receipt
+				if v == nil || v.Attempt == nil || v.Attempt.NodeID != parent.ID {
+					return fmt.Errorf("lemma receipt node mismatch")
+				}
+				receipts = append(receipts, v.Attempt)
+			}
+			source, err := compositionSource(statement, receipts...)
+			if err != nil {
+				return err
+			}
+			proof, err := checkedProof(ctx, source, "compose", check)
+			if err != nil {
+				return err
+			}
+			s.Composition, s.Status = &proof, "unproved"
+			if !offline && proof.Status == "proved" {
+				s.Status = "proved"
+			}
+			return nil
+		},
+	}, graph)
 }
 
 func executeTheorem(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, prover *leanProver) (TheoremReport, error) {
@@ -471,12 +436,12 @@ func executeTheoremWithChecker(ctx context.Context, db, id, model, statement str
 }
 
 func executeTheoremWithMemory(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, identity string, check theoremChecker, synthesize bool, memory []ProofMemoryEntry) (TheoremReport, error) {
-	version := "10-" + sourceDigest(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))
+	version := "11-" + sourceDigest(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))
 	result, err := searchpolicy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1},
 		searchpolicy.GraphRun[theoremInput]{
 			Name: "math-theorem", Version: version, ID: id, Resume: resume,
 			Limits: dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1},
-			Nodes:  []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1, Memory: memory}}},
+			Nodes:  []dag.Node[theoremInput]{{ID: theoremPlanID(1), Input: theoremInput{Role: "plan", Round: 1, Seed: &theoremState{Memory: memory}}}},
 		}, func(graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
 			return theoremPlan(statement, model, rounds, budget, offline, synthesize, check, graph)
 		})
@@ -485,13 +450,12 @@ func executeTheoremWithMemory(ctx context.Context, db, id, model, statement stri
 	}
 	report := TheoremReport{Kind: "theorem-research", Statement: statement, Model: model, Offline: offline, Lemmas: theoremLemmas(statement), Targets: theoremTargets(statement)}
 	topology, final, err := projectGraph(result, func(v theoremOutput) []string { return v.Parents }, func(_ string, v theoremOutput) bool {
-		report.Pruning.add(v.Pruning)
-		return v.Status != ""
+		return v.State != nil && v.State.Status != ""
 	})
 	if err != nil {
 		return TheoremReport{}, err
 	}
 	report.GraphNodes = topology
-	report.ProofStatus, report.Attempts, report.Composition, report.Memory = final.Status, final.Attempts, final.Composition, final.Memory
+	report.ProofStatus, report.Attempts, report.Composition, report.Memory, report.Pruning = final.State.Status, final.State.Attempts, final.State.Composition, final.State.Memory, final.State.Pruning
 	return report, nil
 }

@@ -26,7 +26,7 @@ func TestResearchDAGCoverageAndResume(t *testing.T) {
 	}
 	if !reflect.DeepEqual(s.GraphNodes[2].DependsOn, []string{"r01-plan", "r01-b01"}) ||
 		!reflect.DeepEqual(s.GraphNodes[3].DependsOn, []string{"r01-join"}) ||
-		!reflect.DeepEqual(s.GraphNodes[5].DependsOn, []string{"r02-plan", "r01-join", "r02-b01"}) {
+		!reflect.DeepEqual(s.GraphNodes[5].DependsOn, []string{"r02-plan", "r02-b01"}) {
 		t.Fatalf("unexpected DAG dependencies: %+v", s.GraphNodes)
 	}
 	for _, n := range s.GraphNodes {

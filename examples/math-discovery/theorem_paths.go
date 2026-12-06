@@ -131,24 +131,24 @@ func rankedAvailableRecipes(previous []theoremAttempt, offline bool) ([]string, 
 
 // An extension may only consume the actual failed predecessor on the
 // same target. The parent is a real native DAG dependency, not just a hint.
-func validateContinuation(t theoremTask) error {
-	recipe := t.Input.Recipe
+func validateContinuation(t theoremTask, c theoremChoice) error {
+	recipe := c.Recipe
 	if _, err := recipeTactics(recipe); err != nil {
 		return err
 	}
 	i := strings.LastIndex(recipe, "/")
 	if i < 0 {
-		if t.Input.ContinuationOf != "" {
+		if c.ContinuationOf != "" {
 			return fmt.Errorf("initial path has unexpected predecessor")
 		}
 		return nil
 	}
 	for _, p := range t.Parents {
-		if p.ID != t.Input.ContinuationOf || p.Value.Attempt == nil {
+		if p.ID != c.ContinuationOf || p.Value.Receipt == nil || p.Value.Receipt.Attempt == nil {
 			continue
 		}
-		a := p.Value.Attempt
-		if a.NodeID == p.ID && a.Target == t.Input.Target && a.Recipe == recipe[:i] && canContinue(*a) && allowsPremise(*a, recipe[i+1:]) {
+		a := p.Value.Receipt.Attempt
+		if a.NodeID == p.ID && a.Target == c.Target && a.Recipe == recipe[:i] && canContinue(*a) && allowsPremise(*a, recipe[i+1:]) {
 			return nil
 		}
 	}

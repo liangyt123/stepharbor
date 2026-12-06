@@ -10,66 +10,58 @@ import (
 	"stepharbor/src/workflow"
 )
 
-// IterationInput and IterationOutput retain the checkpoint layout used by
-// the original research DAG. Seed is only needed for the first round.
-type IterationInput[S, C, R, Seed any] struct {
-	Kind   string
+// IterationInput contains only a role, candidate index and the initial
+// state. Candidate data comes from the durable plan parent, never from
+// duplicated copies attached to each branch node.
+type IterationInput[S, C, R any] struct {
+	Role   string
 	Round  int
 	Index  int
-	Seed   Seed
+	Seed   *S
 	Result IterationOutput[S, C, R]
 }
 
 type IterationOutput[S, C, R any] struct {
 	Parents    []string
-	Branches   []C
-	Comparison *R
 	State      *S
+	Candidates []C
+	Receipt    *R
 }
 
-// Iteration supplies domain projections, not another search strategy.
-// Generate, Update and Stop come directly from src/search.Strategy.
-type Iteration[S, C, R, Seed any] struct {
-	Strategy    core.Strategy[S, C, R]
-	Limits      core.Limits
-	Initial     func(Seed) S
-	Progress    func(S) (round, issued int, status core.Status)
-	Complete    func(S, int, core.Status) S
-	CandidateID func(C) string
-	Verify      func(context.Context, C) (R, error)
+// Iteration uses the existing Strategy contract. Generate receives a
+// private state pointer and may record planning metadata before returning
+// candidates. Update consumes the ordered tail receipts. Width owns domain
+// cost accounting (one candidate may need several graph nodes).
+type Iteration[S, C, R any] struct {
+	Strategy core.Strategy[*S, C, R]
+	Width    func(*S, int) int
+	Empty    func(*S)
+	Verify   func(context.Context, dag.Task[IterationInput[S, C, R], IterationOutput[S, C, R]], C) (R, error)
+	Branch   func(round, index int, candidate C) []dag.Node[IterationInput[S, C, R]]
+	Final    func(round int, state *S) *dag.Node[IterationInput[S, C, R]]
+	Finish   func(context.Context, dag.Task[IterationInput[S, C, R], IterationOutput[S, C, R]], *S) error
 }
 
 func roundID(round int, role string) string { return fmt.Sprintf("r%02d-%s", round, role) }
 
-// IterationPlan implements plan/verify/join once over the existing DAG
-// handle. Role dispatch is internal; applications supply business callbacks.
-// A failed DAG node blocks dependents, unlike the legacy joined workflow
-// which can deliver failed evaluations to Update.
-func IterationPlan[S, C, R, Seed any](name, version string, spec Iteration[S, C, R, Seed], graph **stepharbor.GraphHandle[IterationInput[S, C, R, Seed], IterationOutput[S, C, R]]) (*workflow.Plan[dag.Task[IterationInput[S, C, R, Seed], IterationOutput[S, C, R]], IterationOutput[S, C, R]], error) {
-	type input = IterationInput[S, C, R, Seed]
+// IterationPlan owns the generic plan/verify/join loop, including arbitrary
+// ordered candidate subgraphs and optional domain finalization. Branch
+// builders must be deterministic in round/index/candidate, with the plan
+// parent first for each candidate node and its required output at the tail.
+// A failed runtime node blocks dependents; mathematical failure is a receipt.
+func IterationPlan[S, C, R any](name, version string, spec Iteration[S, C, R], graph **stepharbor.GraphHandle[IterationInput[S, C, R], IterationOutput[S, C, R]]) (*workflow.Plan[dag.Task[IterationInput[S, C, R], IterationOutput[S, C, R]], IterationOutput[S, C, R]], error) {
+	type input = IterationInput[S, C, R]
 	type output = IterationOutput[S, C, R]
 	type task = dag.Task[input, output]
-	if spec.Initial == nil || spec.Progress == nil || spec.Complete == nil || spec.CandidateID == nil || spec.Verify == nil || spec.Strategy.Generate == nil || spec.Strategy.Update == nil || spec.Strategy.Stop == nil || spec.Limits.MaxRounds < 1 || spec.Limits.MaxPerRound < 1 || spec.Limits.MaxCandidates < 1 {
+	if spec.Width == nil || spec.Empty == nil || spec.Verify == nil || spec.Branch == nil || spec.Strategy.Generate == nil || spec.Strategy.Update == nil || spec.Strategy.Stop == nil || (spec.Final == nil) != (spec.Finish == nil) {
 		return nil, fmt.Errorf("search: invalid iteration")
 	}
-	parent := func(t task, id string) (output, error) {
-		for _, p := range t.Parents {
-			if p.ID == id {
-				return p.Value, nil
-			}
+	stateFrom := func(t task) (*S, error) {
+		if len(t.Parents) == 0 || t.Parents[0].Value.State == nil {
+			return nil, fmt.Errorf("search: missing state parent")
 		}
-		return output{}, fmt.Errorf("search: missing parent %s", id)
-	}
-	previous := func(t task) (S, error) {
-		if t.Input.Round == 1 {
-			return spec.Initial(t.Input.Seed), nil
-		}
-		p, err := parent(t, roundID(t.Input.Round-1, "join"))
-		if err != nil || p.State == nil {
-			var zero S
-			return zero, fmt.Errorf("search: missing previous state")
-		}
-		return *p.State, nil
+		state := *t.Parents[0].Value.State
+		return &state, nil
 	}
 	return workflow.Flow(name, version, func(t task) output { return t.Input.Result },
 		workflow.Transform("research", func(ctx context.Context, t task) (task, error) {
@@ -77,67 +69,99 @@ func IterationPlan[S, C, R, Seed any](name, version string, spec Iteration[S, C,
 			for _, p := range t.Parents {
 				out.Parents = append(out.Parents, p.ID)
 			}
-			switch t.Input.Kind {
+			round := t.Input.Round
+			switch t.Input.Role {
 			case "plan":
-				s, err := previous(t)
-				if err != nil {
-					return t, err
-				}
-				round, issued, _ := spec.Progress(s)
-				if round+1 != t.Input.Round || issued < 0 || issued > spec.Limits.MaxCandidates {
-					return t, fmt.Errorf("search: invalid round state")
-				}
-				limit := min(spec.Limits.MaxPerRound, spec.Limits.MaxCandidates-issued)
-				out.Branches, err = spec.Strategy.Candidates(ctx, s, limit)
-				if err != nil {
-					return t, err
-				}
-				if len(out.Branches) == 0 {
-					s = spec.Complete(s, issued, core.NoCandidates)
-					out.State = &s
-				}
-			case "verify", "join":
-				p, err := parent(t, roundID(t.Input.Round, "plan"))
-				if err != nil {
-					return t, err
-				}
-				if t.Input.Kind == "verify" {
-					i := t.Input.Index
-					if i < 0 || i >= len(p.Branches) || spec.CandidateID(p.Branches[i]) != t.ID {
-						return t, fmt.Errorf("search: candidate identity mismatch")
-					}
-					value, err := spec.Verify(ctx, p.Branches[i])
+				var s *S
+				if round == 1 && len(t.Parents) == 0 && t.Input.Seed != nil {
+					state := *t.Input.Seed
+					s = &state
+				} else {
+					var err error
+					s, err = stateFrom(t)
 					if err != nil {
 						return t, err
 					}
-					out.Comparison = &value
-					break
 				}
-				s, err := previous(t)
-				if err != nil {
-					return t, err
+				limit := spec.Width(s, round)
+				if limit < 0 {
+					return t, fmt.Errorf("search: invalid candidate budget")
 				}
-				_, issued, _ := spec.Progress(s)
-				rows := make([]core.Evaluation[C, R], len(p.Branches))
-				for i, c := range p.Branches {
-					v, err := parent(t, spec.CandidateID(c))
-					if err != nil || v.Comparison == nil {
-						return t, fmt.Errorf("search: missing candidate result %s", spec.CandidateID(c))
+				var err error
+				if limit > 0 {
+					out.Candidates, err = spec.Strategy.Candidates(ctx, s, limit)
+					if err != nil {
+						return t, err
 					}
-					rows[i] = core.Evaluation[C, R]{Candidate: c, Value: *v.Comparison, Index: i}
 				}
-				s, err = spec.Strategy.Update(ctx, s, rows)
+				if len(out.Candidates) == 0 {
+					spec.Empty(s)
+					if !spec.Strategy.Stop(s) {
+						return t, fmt.Errorf("search: empty round must terminate")
+					}
+				}
+				out.State = s
+			case "join":
+				s, err := stateFrom(t)
 				if err != nil {
 					return t, err
 				}
-				issued += len(rows)
-				round, _, _ := spec.Progress(s)
-				s = spec.Complete(s, issued, "")
-				_, status := spec.Limits.Next(round, issued, spec.Strategy.Stop(s))
-				s = spec.Complete(s, issued, status)
-				out.State = &s
+				if t.Parents[0].ID != roundID(round, "plan") {
+					return t, fmt.Errorf("search: wrong plan parent")
+				}
+				candidates := t.Parents[0].Value.Candidates
+				if len(t.Parents) != len(candidates)+1 {
+					return t, fmt.Errorf("search: incomplete candidate results")
+				}
+				rows := make([]core.Evaluation[C, R], len(candidates))
+				for i, c := range candidates {
+					branch := spec.Branch(round, i, c)
+					p := t.Parents[i+1]
+					if len(branch) == 0 || p.ID != branch[len(branch)-1].ID || p.Value.Receipt == nil {
+						return t, fmt.Errorf("search: missing candidate tail receipt")
+					}
+					rows[i] = core.Evaluation[C, R]{Candidate: c, Value: *p.Value.Receipt, Index: i}
+				}
+				out.State, err = spec.Strategy.Update(ctx, s, rows)
+				if err != nil {
+					return t, err
+				}
+				if out.State == nil {
+					return t, fmt.Errorf("search: missing updated state")
+				}
+			case "final":
+				s, err := stateFrom(t)
+				if err != nil || spec.Finish == nil {
+					return t, fmt.Errorf("search: invalid finalization")
+				}
+				if err := spec.Finish(ctx, t, s); err != nil {
+					return t, err
+				}
+				if !spec.Strategy.Stop(s) {
+					return t, fmt.Errorf("search: finalization must terminate")
+				}
+				out.State = s
 			default:
-				return t, fmt.Errorf("search: unknown iteration role")
+				i := t.Input.Index
+				if len(t.Parents) == 0 || t.Parents[0].ID != roundID(round, "plan") || i < 0 || i >= len(t.Parents[0].Value.Candidates) {
+					return t, fmt.Errorf("search: invalid candidate parent/index")
+				}
+				c := t.Parents[0].Value.Candidates[i]
+				declared := false
+				for _, n := range spec.Branch(round, i, c) {
+					if n.ID == t.ID && n.Input.Role == t.Input.Role {
+						declared = true
+						break
+					}
+				}
+				if !declared {
+					return t, fmt.Errorf("search: undeclared candidate node")
+				}
+				receipt, err := spec.Verify(ctx, t, c)
+				if err != nil {
+					return t, err
+				}
+				out.Receipt = &receipt
 			}
 			t.Input.Result = out
 			return t, ctx.Err()
@@ -145,22 +169,21 @@ func IterationPlan[S, C, R, Seed any](name, version string, spec Iteration[S, C,
 		ExpansionStage("expand", graph, func(t task) ExpansionDecision[input] {
 			r := t.Input.Round
 			out := t.Input.Result
-			if out.State != nil {
-				if _, _, status := spec.Progress(*out.State); status != "" {
-					return ExpansionDecision[input]{Seal: true}
-				}
+			if out.State != nil && spec.Strategy.Stop(out.State) {
+				return ExpansionDecision[input]{Seal: true}
 			}
-			switch t.Input.Kind {
+			switch t.Input.Role {
 			case "plan":
-				deps := []string{t.ID}
-				if r > 1 {
-					deps = append(deps, roundID(r-1, "join"))
-				}
-				return ExpansionDecision[input]{Nodes: JoinBranches(dag.Node[input]{ID: roundID(r, "join"), Input: input{Kind: "join", Round: r, Seed: t.Input.Seed}, DependsOn: deps}, out.Branches, func(i int, c C) []dag.Node[input] {
-					return []dag.Node[input]{{ID: spec.CandidateID(c), Input: input{Kind: "verify", Round: r, Index: i}, DependsOn: []string{t.ID}}}
+				return ExpansionDecision[input]{Nodes: JoinBranches(dag.Node[input]{ID: roundID(r, "join"), Input: input{Role: "join", Round: r}, DependsOn: []string{t.ID}}, out.Candidates, func(i int, c C) []dag.Node[input] {
+					return spec.Branch(r, i, c)
 				})}
 			case "join":
-				return ExpansionDecision[input]{Nodes: []dag.Node[input]{{ID: roundID(r+1, "plan"), Input: input{Kind: "plan", Round: r + 1}, DependsOn: []string{t.ID}}}}
+				if spec.Final != nil {
+					if node := spec.Final(r, out.State); node != nil {
+						return ExpansionDecision[input]{Nodes: []dag.Node[input]{*node}}
+					}
+				}
+				return ExpansionDecision[input]{Nodes: []dag.Node[input]{{ID: roundID(r+1, "plan"), Input: input{Role: "plan", Round: r + 1}, DependsOn: []string{t.ID}}}}
 			default:
 				return ExpansionDecision[input]{}
 			}

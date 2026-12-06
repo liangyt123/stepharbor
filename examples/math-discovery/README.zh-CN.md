@@ -118,4 +118,4 @@ sh examples/math-discovery/scripts/run.sh discover-offline explore-demo --topic 
 
 证明及辅助引理记忆迁移至通用 `plugins/knowledge`。仅使用新目录，不迁移或删除旧实验表。
 
-普通自适应 DAG 通过 `plugins/search.IterationPlan` 复用既有 `src/search.Strategy`；新自适应任务统一走 DAG，不兼容旧实验检查点，请使用新的运行 ID。非自适应固定基准与特殊定理 DAG 保留各自语义。
+普通自适应搜索与定理证明均通过 `plugins/search.IterationPlan` 复用 `src/search.Strategy`。候选仅保存在规划节点，统一 plan/join、子图分支和可选最终组合。自适应 v2、定理 v11 使用新 ID，不兼容旧实验检查点。固定基准保留独立语义。
