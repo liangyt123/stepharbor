@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
 
@@ -46,6 +47,22 @@ func RunTask[Q, R any](ctx context.Context, cfg Config, name, version, id string
 func RunFlow[S, R any](ctx context.Context, cfg Config, plan *workflow.Plan[S, R], id string, input S) (result R, err error) {
 	err = WithApp(ctx, cfg, func(app *App) error {
 		h, err := Bind(app, plan)
+		if err != nil {
+			return err
+		}
+		if err := app.Start(ctx); err != nil {
+			return err
+		}
+		result, err = h.Run(ctx, id, input)
+		return err
+	})
+	return result, err
+}
+
+// RunSearch executes a bounded iterative computation in a scoped runtime.
+func RunSearch[S, C, R any](ctx context.Context, cfg Config, name, version string, limits search.Limits, strategy search.Strategy[S, C, R], child *workflow.Plan[C, R], id string, input S) (result search.State[S, C], err error) {
+	err = WithApp(ctx, cfg, func(app *App) error {
+		h, err := BindSearch(app, name, version, limits, strategy, child)
 		if err != nil {
 			return err
 		}
