@@ -1,5 +1,20 @@
 package main
 
+import (
+	"fmt"
+
+	"stepharbor/src/dag"
+)
+
+// DAGNodeReport exposes the actual dependency IDs delivered by BindDAG.
+// ResearchNodes remains the domain evidence/lineage projection.
+type DAGNodeReport struct {
+	ID        string
+	DependsOn []string
+	Status    dag.Status
+}
+
+
 type Report struct {
 	Model            string
 	Offline          bool
@@ -61,4 +76,29 @@ func summarize(s State, model string, offline, feedback bool) Report {
 		r.Total.Invalid += h.Invalid
 	}
 	return r
+}
+
+// projectGraph is shared by the research reports. Failed nodes, missing
+// values and ambiguous terminal states are never published as a result.
+func projectGraph[R any](result dag.Result[R], parents func(R) []string, terminal func(string, R) bool) ([]DAGNodeReport, R, error) {
+	var final R
+	var topology []DAGNodeReport
+	found := false
+	for _, n := range result.Nodes {
+		v, ok := result.Values[n.ID]
+		if n.Status != dag.Succeeded || !ok {
+			return nil, final, fmt.Errorf("research node %s %s: %s", n.ID, n.Status, n.Error)
+		}
+		topology = append(topology, DAGNodeReport{ID: n.ID, DependsOn: parents(v), Status: n.Status})
+		if terminal(n.ID, v) {
+			if found {
+				return nil, final, fmt.Errorf("multiple terminal research states")
+			}
+			final, found = v, true
+		}
+	}
+	if !found {
+		return nil, final, fmt.Errorf("missing terminal research state")
+	}
+	return topology, final, nil
 }

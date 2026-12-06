@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -159,7 +158,7 @@ func buildPlanWithDecision(rounds int, model string, offline, feedback bool, dec
 			workflow.Transform(fmt.Sprintf("verify-%02d", i), evaluate),
 		)
 	}
-	version := fmt.Sprintf("8-%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%t/%t/%q/%q", rounds, offline, feedback, model, decisionModel))))
+	version := "8-" + sourceDigest(fmt.Sprintf("%d/%t/%t/%q/%q", rounds, offline, feedback, model, decisionModel))
 	return workflow.Flow("math-discovery", version, func(s State) State { return s }, stages...)
 }
 

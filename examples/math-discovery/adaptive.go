@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"time"
 
@@ -234,17 +233,17 @@ func resumeLegacySearch(ctx context.Context, db, id string, resume bool, rounds,
 	if err != nil {
 		return State{}, err
 	}
-	version := fmt.Sprintf("1-%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%t/%t/%q/%q", rounds, maxCandidates, offline, feedback, model, decisionModel))))
+	version := "1-" + sourceDigest(fmt.Sprintf("%d/%d/%t/%t/%q/%q", rounds, maxCandidates, offline, feedback, model, decisionModel))
 	roundTimeout := time.Minute
 	if prover != nil {
-		version = fmt.Sprintf("2-lean-%x", sha256.Sum256([]byte(version+"/"+prover.identity)))
+		version = "2-lean-" + sourceDigest(version+"/"+prover.identity)
 		roundTimeout = 4 * time.Minute
 		if prover.search {
 			roundTimeout = 8 * time.Minute
 		}
 	}
 	if policy.enabled {
-		version = fmt.Sprintf("3-goals-%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%t", version, policy.jev))))
+		version = "3-goals-" + sourceDigest(fmt.Sprintf("%s/%t", version, policy.jev))
 	}
 	h, err := stepharbor.BindSearch(app, "math-adaptive", version, search.Limits{
 		MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: maxCandidates, RoundTimeout: roundTimeout,

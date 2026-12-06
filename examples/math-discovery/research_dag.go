@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 
 	"stepharbor"
@@ -11,14 +10,6 @@ import (
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
-
-// DAGNodeReport exposes the actual dependency IDs delivered by BindDAG.
-// ResearchNodes remains the domain evidence/lineage projection.
-type DAGNodeReport struct {
-	ID        string
-	DependsOn []string
-	Status    dag.Status
-}
 
 type graphOutput = searchpolicy.IterationOutput[State, branch, comparison]
 type graphInput = searchpolicy.IterationInput[State, branch, comparison, []EvidenceRecord]
@@ -38,7 +29,7 @@ func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds,
 	if prover != nil {
 		proofIdentity = prover.identity
 	}
-	version := fmt.Sprintf("1-%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%q/%q/%t/%t/%t/%t/%q", rounds, budget, model, decisionModel, offline, feedback, policy.enabled, policy.jev, proofIdentity))))
+	version := "1-" + sourceDigest(fmt.Sprintf("%d/%d/%q/%q/%t/%t/%t/%t/%q", rounds, budget, model, decisionModel, offline, feedback, policy.enabled, policy.jev, proofIdentity))
 	result, err := searchpolicy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: workers},
 		searchpolicy.GraphRun[graphInput]{
 			Name: "math-research-dag", Version: version, ID: id, Resume: resume,
@@ -63,24 +54,12 @@ func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds,
 	if err != nil {
 		return State{}, err
 	}
-	var final *State
-	var topology []DAGNodeReport
-	for _, node := range result.Nodes {
-		if node.Status != dag.Succeeded {
-			return State{}, fmt.Errorf("research DAG node %s %s: %s", node.ID, node.Status, node.Error)
-		}
-		value := result.Values[node.ID]
-		topology = append(topology, DAGNodeReport{ID: node.ID, DependsOn: value.Parents, Status: node.Status})
-		if value.State != nil && value.State.SearchStatus != "" {
-			if final != nil {
-				return State{}, fmt.Errorf("research DAG: multiple terminal states")
-			}
-			final = value.State
-		}
+	topology, final, err := projectGraph(result, func(v graphOutput) []string { return v.Parents }, func(_ string, v graphOutput) bool {
+		return v.State != nil && v.State.SearchStatus != ""
+	})
+	if err != nil {
+		return State{}, err
 	}
-	if final == nil {
-		return State{}, fmt.Errorf("research DAG: no terminal research state")
-	}
-	final.GraphNodes = topology
-	return *final, nil
+	final.State.GraphNodes = topology
+	return *final.State, nil
 }

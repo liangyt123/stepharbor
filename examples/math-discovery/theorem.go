@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -472,7 +471,7 @@ func executeTheoremWithChecker(ctx context.Context, db, id, model, statement str
 }
 
 func executeTheoremWithMemory(ctx context.Context, db, id, model, statement string, rounds, budget int, offline, resume bool, identity string, check theoremChecker, synthesize bool, memory []ProofMemoryEntry) (TheoremReport, error) {
-	version := fmt.Sprintf("10-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))))
+	version := "10-" + sourceDigest(fmt.Sprintf("%q/%q/%d/%d/%t/%q/%t", statement, model, rounds, budget, offline, identity, synthesize))
 	result, err := searchpolicy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 1},
 		searchpolicy.GraphRun[theoremInput]{
 			Name: "math-theorem", Version: version, ID: id, Resume: resume,
@@ -485,25 +484,14 @@ func executeTheoremWithMemory(ctx context.Context, db, id, model, statement stri
 		return TheoremReport{}, err
 	}
 	report := TheoremReport{Kind: "theorem-research", Statement: statement, Model: model, Offline: offline, Lemmas: theoremLemmas(statement), Targets: theoremTargets(statement)}
-	for _, node := range result.Nodes {
-		if node.Status != dag.Succeeded {
-			return TheoremReport{}, fmt.Errorf("theorem node %s %s: %s", node.ID, node.Status, node.Error)
-		}
-		value := result.Values[node.ID]
-		report.Pruning.add(value.Pruning)
-		report.GraphNodes = append(report.GraphNodes, DAGNodeReport{ID: node.ID, DependsOn: value.Parents, Status: node.Status})
-		if value.Status != "" {
-			if report.ProofStatus != "" {
-				return TheoremReport{}, fmt.Errorf("multiple terminal theorem states")
-			}
-			report.ProofStatus = value.Status
-			report.Attempts = value.Attempts
-			report.Composition = value.Composition
-			report.Memory = value.Memory
-		}
+	topology, final, err := projectGraph(result, func(v theoremOutput) []string { return v.Parents }, func(_ string, v theoremOutput) bool {
+		report.Pruning.add(v.Pruning)
+		return v.Status != ""
+	})
+	if err != nil {
+		return TheoremReport{}, err
 	}
-	if report.ProofStatus == "" {
-		return TheoremReport{}, fmt.Errorf("missing terminal theorem state")
-	}
+	report.GraphNodes = topology
+	report.ProofStatus, report.Attempts, report.Composition, report.Memory = final.Status, final.Attempts, final.Composition, final.Memory
 	return report, nil
 }

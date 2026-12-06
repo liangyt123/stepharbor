@@ -212,16 +212,13 @@ func executeDiscoveryWith(ctx context.Context, db, id, model, topic string, roun
 		return DiscoveryReport{}, err
 	}
 	report := DiscoveryReport{Kind: "autonomous-discovery", Topic: topic, Model: model, Offline: offline, Rounds: rounds, Novelty: "not-assessed"}
-	for _, n := range result.Nodes {
-		if n.Status != dag.Succeeded {
-			return DiscoveryReport{}, fmt.Errorf("discovery node %s %s: %s", n.ID, n.Status, n.Error)
-		}
-		v := result.Values[n.ID]
-		report.GraphNodes = append(report.GraphNodes, DAGNodeReport{ID: n.ID, DependsOn: v.Parents, Status: n.Status})
-		if n.ID == fmt.Sprintf("r%02d-verify", rounds) {
-			report.Findings = v.History
-		}
+	topology, final, err := projectGraph(result, func(v discoveryOutput) []string { return v.Parents }, func(id string, _ discoveryOutput) bool {
+		return id == fmt.Sprintf("r%02d-verify", rounds)
+	})
+	if err != nil {
+		return DiscoveryReport{}, err
 	}
+	report.GraphNodes, report.Findings = topology, final.History
 	if len(report.Findings) != rounds || len(report.GraphNodes) != 2*rounds {
 		return DiscoveryReport{}, fmt.Errorf("incomplete discovery report")
 	}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -143,7 +142,7 @@ func executeTopic(ctx context.Context, db, id, model, topic string, rounds int, 
 	if err != nil {
 		return TopicReport{}, err
 	}
-	version := fmt.Sprintf("1-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%t", topic, model, rounds, offline))))
+	version := "1-" + sourceDigest(fmt.Sprintf("%q/%q/%d/%t", topic, model, rounds, offline))
 	specs := topicNodes(topic, rounds)
 	nodes := make([]dag.Node[input], 0, len(specs))
 	for _, n := range specs {
