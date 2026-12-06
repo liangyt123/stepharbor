@@ -214,6 +214,10 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 			return nil, fmt.Errorf("workflow: async step %q cannot be replay-safe inline", name)
 		}
 		step.Next = append([]string(nil), step.Next...)
+		if step.Async != nil {
+			async := *step.Async
+			step.Async = &async
+		}
 		steps[name] = step
 	}
 	if _, ok := steps[spec.Start]; !ok {

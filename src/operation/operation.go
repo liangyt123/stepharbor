@@ -55,6 +55,8 @@ func New[Q, R any](cfg Config[Q, R]) (*Operation[Q, R], error) {
 		return nil, errors.New("operation: name and handler are required; batching needs config and batch handler")
 	}
 	if cfg.Batch != nil {
+		batchConfig := *cfg.Batch
+		cfg.Batch = &batchConfig
 		if err := cfg.Batch.Validate(); err != nil {
 			return nil, err
 		}

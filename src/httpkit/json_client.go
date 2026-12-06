@@ -44,18 +44,28 @@ type JSONClient struct{ config JSONConfig }
 
 // JSONOperation turns a fixed JSON endpoint into a lifecycle-managed typed
 // Operation, ready to register with Engine and reference from a Workflow step.
-func JSONOperation[Q, R any](client *JSONClient, name, path string, timeout time.Duration, observe func(operation.Observation)) (*operation.Operation[Q, R], error) {
+// Configure may customize execution policy, but not the endpoint handler or batching.
+// Resource policies must not reacquire the network permit owned by CallJSON.
+func JSONOperation[Q, R any](client *JSONClient, name, path string, timeout time.Duration, observe func(operation.Observation), configure ...func(*operation.Config[Q, R])) (*operation.Operation[Q, R], error) {
 	if client == nil || name == "" || path == "" {
 		return nil, errors.New("httpkit: client, operation name, and endpoint path are required")
 	}
-	return operation.New(operation.Config[Q, R]{
-		Name: name, Timeout: timeout, Observe: observe,
-		Handle: func(ctx context.Context, input Q) (R, error) {
-			var output R
-			err := client.CallJSON(ctx, path, input, &output)
-			return output, err
-		},
-	})
+	cfg := operation.Config[Q, R]{Name: name, Timeout: timeout, Observe: observe}
+	for _, apply := range configure {
+		if apply == nil {
+			return nil, errors.New("httpkit: nil operation configuration")
+		}
+		apply(&cfg)
+	}
+	if cfg.Name != name || cfg.Handle != nil || cfg.Batch != nil || cfg.HandleMany != nil {
+		return nil, errors.New("httpkit: JSON operation owns its name and single-request handler")
+	}
+	cfg.Handle = func(ctx context.Context, input Q) (R, error) {
+		var output R
+		err := client.CallJSON(ctx, path, input, &output)
+		return output, err
+	}
+	return operation.New(cfg)
 }
 
 func NewJSONClient(config JSONConfig) (*JSONClient, error) {
@@ -68,6 +78,9 @@ func NewJSONClient(config JSONConfig) (*JSONClient, error) {
 	}
 	if config.MaxResponseBytes < 1 || config.MaxResponseBytes > 64<<20 {
 		return nil, errors.New("httpkit: response limit must be between 1 byte and 64 MiB")
+	}
+	if config.Timeout < 0 {
+		return nil, errors.New("httpkit: timeout must not be negative")
 	}
 	if config.Client == nil {
 		timeout := config.Timeout
@@ -98,6 +111,11 @@ func (c *JSONClient) Close() { c.config.Client.CloseIdleConnections() }
 func (c *JSONClient) CallJSON(ctx context.Context, path string, input, output any) error {
 	if c == nil || c.config.Client == nil {
 		return errors.New("httpkit: client is required")
+	}
+	if c.config.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.config.Timeout)
+		defer cancel()
 	}
 	endpoint, err := url.JoinPath(c.config.BaseURL, path)
 	if err != nil {
