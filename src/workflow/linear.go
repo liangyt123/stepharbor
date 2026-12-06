@@ -13,6 +13,7 @@ type LinearStep[S any] struct {
 }
 
 // Linear builds an ordinary durable Plan from an ordered list of steps.
+// Deprecated: use Flow with Transform stages for new code.
 // Every step is a checkpoint boundary by default; no replay-safe inlining
 // is inferred. The caller must provide stable names and a version.
 func Linear[S, R any](name, version string, result func(S) R, steps ...LinearStep[S]) (*Plan[S, R], error) {
@@ -24,14 +25,7 @@ func Linear[S, R any](name, version string, result func(S) R, steps ...LinearSte
 		if step.Run == nil {
 			return nil, fmt.Errorf("workflow: linear step %q requires a handler", step.Name)
 		}
-		run := step.Run
-		stages = append(stages, Do(step.Name, func(ctx context.Context, state S) (Outcome[S], error) {
-			state, err := run(ctx, state)
-			if err != nil {
-				return Outcome[S]{}, err
-			}
-			return Continue(state), nil
-		}))
+		stages = append(stages, Transform(step.Name, step.Run))
 	}
 	return Flow(name, version, result, stages...)
 }
