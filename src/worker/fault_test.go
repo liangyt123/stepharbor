@@ -13,7 +13,7 @@ import (
 type faultStore struct {
 	queue.Store
 	renewErr, applyErr, retryErr, failErr error
-	applies, retries, failures          int
+	applies, retries, failures            int
 }
 
 func (s *faultStore) Renew(context.Context, queue.Job, time.Duration) error {
