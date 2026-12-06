@@ -68,7 +68,7 @@ err = app.Start(ctx)
 result, err := task.Run(ctx, "job-001", 21) // 42
 ```
 
-参见[应用 API 指南](docs/APPLICATION.zh-CN.md)。现有底层 API 保持不变；Application 复用 Engine、Workflow 与 Search。
+参见[应用 API 指南](docs/APPLICATION.zh-CN.md)。Application 复用 Engine、Workflow 与 Search；普通业务优先使用应用 API，底层接口用于自定义集成。
 
 ## 示例
 

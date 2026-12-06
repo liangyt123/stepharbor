@@ -70,14 +70,9 @@ func (p Policy) Decide(attempt int, cause error, now time.Time) Decision {
 
 // Manager provides an operator-facing failed-job page and replay operation.
 type Manager struct {
-	Store   FailedJobStore
+	Store   queue.RecoveryStore
 	Kind    string
 	Version string
-}
-
-type FailedJobStore interface {
-	Failed(context.Context, string, string, string, int) ([]queue.Job, error)
-	ReplayFailed(context.Context, string, string, string, time.Time) error
 }
 
 func (m Manager) Failed(ctx context.Context, afterID string, limit int) ([]queue.Job, error) {
