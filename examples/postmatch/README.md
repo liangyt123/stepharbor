@@ -21,7 +21,7 @@ flowchart TD
   F --> G
 ```
 
-**Reusable packages:** workflow, matching, retrieval, rank, cache, operation, queue.
+**Reusable packages:** workflow, matching, retrieval, rank, similarity, cache, operation, queue.
 
 ## Run
 

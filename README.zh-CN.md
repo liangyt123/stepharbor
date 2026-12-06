@@ -22,7 +22,7 @@
 
 ```mermaid
 flowchart TD
-  A["应用策略"] --> B["search · matching · retrieval · rank"]
+  A["应用策略"] --> B["search · matching · retrieval"]
   A --> C["workflow"]
   B --> C --> D["worker · recovery"]
   B --> H["orchestration"]

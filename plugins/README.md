@@ -6,5 +6,5 @@ Plugins are optional, statically imported Go packages that compose the StepHarbo
 
 Application code supplies domain data and policy. Plugins own reusable configuration and assembly. The lower-level packages under src remain available for advanced integrations.
 
-- `matching`, `retrieval`, `rank`: typed candidate retrieval, ranking, and matching composition.
+- `matching`, `retrieval`: typed candidate retrieval and matching composition. Generic ranking and similarity live in core `src/rank` and `src/similarity`.
 - [Executor](executor/README.md) and `artifact`: external execution contracts and immutable artifacts.

@@ -29,7 +29,7 @@ Supply a bounded context and handle err. This fragment belongs inside a function
 | Recursive tree | RunTree | [Deep research](examples/deep-research/README.md) |
 | One parallel round | FanOut + Handle | [Group chat](examples/group-chat/README.md) |
 | Long-running service, multiple plans | Open / Bind / Start / Close | [Payment](examples/payment/README.md) |
-| Stateless computation | matching, retrieval, rank | [Voice matching](examples/voice-matching/README.md) |
+| Stateless computation | plugins/matching, plugins/retrieval, src/rank, src/similarity | [Voice matching](examples/voice-matching/README.md) |
 
 Start with the [Application API](docs/APPLICATION.md). Ordinary ordered flows need no manually declared Steps map:
 
@@ -98,7 +98,7 @@ if err != nil { return err }
 top, err := strategy.TopK(ctx, query, 20)
 ```
 
-retrieval.TopKStep adapts a strategy to a typed workflow step using a state-to-query projection and a result mapping. Implement retrieval.ShardedSource with stable cursors and domain-defined filters/scores. Total scan cost still depends on catalog size and shard count. matching composes retrieval and reranking; rank provides reusable Top-K.
+retrieval.TopKStep adapts a strategy to a typed workflow step using a state-to-query projection and a result mapping. Implement retrieval.ShardedSource with stable cursors and domain-defined filters/scores. Total scan cost still depends on catalog size and shard count. matching composes retrieval and reranking; `src/rank` provides reusable Top-K and `src/similarity` provides mathematical scoring primitives.
 
 ## 3. Advanced: native transactions and durable workers
 
@@ -317,7 +317,7 @@ Run from the module root. With CGO, SQLite tests execute locally. Set disposable
 ```sh
 go test -shuffle=on -count=5 ./...
 go test -race ./...
-go test ./plugins/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
+go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ```
 
 For the paced Redis load test, set STEPHARBOR_LOAD_TEST=1 and STEPHARBOR_REDIS_TEST_ADDR, then run:

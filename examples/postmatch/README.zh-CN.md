@@ -25,7 +25,7 @@ flowchart TD
   N4 --> N5
 ```
 
-**复用模块：** workflow, matching, retrieval, rank, cache, operation, queue.
+**复用模块：** workflow, matching, retrieval, rank, similarity, cache, operation, queue.
 
 ## 运行
 

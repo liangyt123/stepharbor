@@ -22,7 +22,7 @@ Run static graphs, asynchronous callbacks, dynamic fan-out, iterative search, an
 
 ```mermaid
 flowchart TD
-  A["Application policies"] --> B["search · matching · retrieval · rank"]
+  A["Application policies"] --> B["search · matching · retrieval"]
   A --> C["workflow"]
   B --> C --> D["worker · recovery"]
   B --> H["orchestration"]

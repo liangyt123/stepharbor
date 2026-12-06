@@ -29,7 +29,7 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 | 递归任务树 | RunTree | [深度研究](examples/deep-research/README.zh-CN.md) |
 | 一轮并行分发 | FanOut + Handle | [群聊](examples/group-chat/README.zh-CN.md) |
 | 长期服务及多个工作流 | Open / Bind / Start / Close | [支付](examples/payment/README.zh-CN.md) |
-| 无状态计算 | matching、retrieval、rank | [语音匹配](examples/voice-matching/README.zh-CN.md) |
+| 无状态计算 | plugins/matching、plugins/retrieval、src/rank、src/similarity | [语音匹配](examples/voice-matching/README.zh-CN.md) |
 
 先阅读 [Application API](docs/APPLICATION.zh-CN.md)。普通顺序流程不需要自己构建 Steps map：
 
@@ -329,7 +329,7 @@ worker, err := plan.NewWorker(store, store, worker.Config{
 - `resource`：按预计内存用量为任务分配预算。
 - `recovery`：定义重试与退避，查询和重放失败任务。
 - `cache`：typed SWR、请求合并、read-through 和 Redis/Ristretto 适配器。
-- `matching`、`retrieval`、`rank`：分别负责编排检索与重排、分页扫描与粗筛、通用 Top-K。
+- `plugins/matching`、`plugins/retrieval`：编排检索与重排、分页扫描与粗筛。核心层 `src/rank`、`src/similarity` 提供通用 Top-K、向量与集合评分。
 - `codec`：类型化状态、结果、向量与版本化记录编码。
 - `orchestration`：动态 Spawn/Join、提前决策、直接取消与显式 Group 回收。
 - `search`：基于同一 Workflow 的泛型 Generate/Update/Stop。
@@ -359,7 +359,7 @@ worker, err := plan.NewWorker(store, store, worker.Config{
 ```sh
 go test -shuffle=on -count=5 ./...
 go test -race ./...
-go test ./plugins/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
+go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 ```
 
 ## 持久化记录编码

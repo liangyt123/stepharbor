@@ -15,7 +15,7 @@ flowchart TB
   end
   subgraph COMP["Composition"]
     M["matching"]
-    R["retrieval + rank"]
+    R["retrieval"]
     S["search"]
     O["orchestration"]
     M --> R
@@ -27,6 +27,9 @@ flowchart TB
     P["Auto / Latency / Throughput"]
     SC["scheduler + resource"]
     OP["operation + batch"]
+    ALG["rank + similarity"]
+    M --> ALG
+    R --> ALG
     W --> WK --> P
     WK --> SC
     W -. optional .-> OP
@@ -65,7 +68,8 @@ flowchart TB
 | queue/gorm, queue/redis | Authoritative checkpoints, events, results |
 | orchestration | Spawn/Join, direct cancellation and group release |
 | search | Bounded Generate/Update/Stop |
-| matching, retrieval, rank | Candidate pipelines, pagination and TopK |
+| plugins/matching, plugins/retrieval | Candidate pipelines and paged retrieval |
+| src/rank, src/similarity | Generic TopK, filtering, vector and collection scoring |
 | scheduler, resource | Instantaneous capacity and estimated memory |
 | budget | Cumulative durable accounting |
 | executor, artifact | External execution and content references |
@@ -142,4 +146,4 @@ See [persistence internals](docs/PERSISTENCE.md) for continuation, fencing, batc
 
 `plugins/cache` owns cache policies, SWR, Ristretto/Redis adapters and vector-cache assembly. It depends on core Batch, Operation, Scheduler and Lifecycle; core must not import plugins.
 
-Matching, retrieval, ranking, external execution and artifact storage are optional plugins under `plugins/matching`, `plugins/retrieval`, `plugins/rank`, `plugins/executor`, and `plugins/artifact`.
+Matching, retrieval, external execution and artifact storage are optional plugins under `plugins/matching`, `plugins/retrieval`, `plugins/executor`, and `plugins/artifact`. Generic ranking and similarity primitives belong to `src/rank` and `src/similarity`. Matching retains compatibility wrappers for its former mathematical helpers.

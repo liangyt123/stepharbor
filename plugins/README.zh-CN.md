@@ -4,5 +4,5 @@
 
 - [缓存插件](cache/README.md)：SWR、多级缓存、Ristretto、Redis 和版本化向量缓存。
 
-- `matching`、`retrieval`、`rank`：候选召回、精排与匹配。
+- `matching`、`retrieval`：候选召回、精排与匹配组合。通用排序和相似度计算位于核心层 `src/rank`、`src/similarity`。
 - [Executor](executor/README.zh-CN.md) 与 `artifact`：外部执行协议和不可变产物。
