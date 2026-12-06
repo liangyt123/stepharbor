@@ -116,7 +116,7 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 			last := min(end, s.Members)
 			capacity := last - first + 1
 			if r.First != first || r.Last != last || r.Online < 0 || r.Online > capacity {
-			return s, fmt.Errorf("invalid shard receipt %d", i)
+				return s, fmt.Errorf("invalid shard receipt %d", i)
 			}
 			s.Online += r.Online
 		}

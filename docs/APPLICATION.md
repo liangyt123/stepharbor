@@ -59,14 +59,14 @@ See [deep research](../examples/deep-research/README.md).
 For a fixed sequence of state transformations, build an ordinary Plan without manually declaring graph edges:
 
 ```go
-plan, err := workflow.Linear("order", "1", func(s Order) Order { return s },
-    workflow.LinearStep[Order]{Name: "validate", Run: validate},
-    workflow.LinearStep[Order]{Name: "prepare", Run: prepare},
+plan, err := workflow.Flow("order", "1", func(s Order) Order { return s },
+    workflow.Transform("validate", validate),
+    workflow.Transform("prepare", prepare),
 )
 handle, err := stepharbor.Bind(app, plan)
 ```
 
-Both validate and prepare have signature `func(context.Context, Order) (Order, error)`. Error checks are omitted in this fragment; start the app after binding, then submit through the handle. Linear converts ordered steps into the existing Spec without inferring replay-safe inlining. Use Spec for branching, callbacks and transactional effects. Handlers must tolerate replay.
+Both validate and prepare have signature `func(context.Context, Order) (Order, error)`. Error checks are omitted in this fragment; start the app after binding, then submit through the handle. Flow converts stages into the existing Spec without inferring replay-safe inlining. Transform handles state changes, Do handles explicit outcomes and transactional effects, Await handles callbacks. Use Spec for arbitrary branching. Handlers must tolerate replay.
 
 Run the [complete example](../examples/quickstart/pipeline/main.go):
 
@@ -109,4 +109,16 @@ Use the root application API for ordinary business code; lower-level interfaces 
 
 Standalone programs can execute one durable function with `RunTask(ctx, cfg, name, version, id, input, fn)`, closing the application on exit. Long-running services should explicitly Open, Bind, Start and Close; do not open one app per request. WithApp owns scoped cleanup and preserves close errors; its body still binds before starting.
 
-`FanOut(app, name, version, maxItems, timeout, split, child, collect)` expresses a bounded parallel round. Split produces child inputs; collect receives successful results in original order. Empty or oversized splits and failed or cancelled children prevent collection. It reuses Search's durable spawn/join mechanism and completes directly on success without another round checkpoint. Timeout remains search.TimedOut and does not imply external effects stopped. See [group chat](../examples/group-chat/README.md).
+`FanOut(app, name, version, maxItems, timeout, split, child, collect)` expresses a bounded parallel round. Split produces child inputs; collect receives successful results in original order. Empty or oversized splits and failed or cancelled children prevent collection. It reuses Search's durable spawn/join mechanism and completes directly on success without another round checkpoint. FanOutResult.TimedOut reports timeout and does not imply external effects stopped. See [group chat](../examples/group-chat/README.md).
+
+## Extension contracts
+
+Global Config.Middleware wraps per-plan middleware configured through ConfigureWorker. WorkerInfo identifies the plan and role. Middleware must preserve job identity and durable boundaries; it must not replay external side effects independently. Observations describe attempts rather than committed transactions. Limit rejects excess work with a transient error that can exhaust the retry budget.
+
+App.Use and App.Manage register lifecycle components before Start. Components must honor cancellation; opened components close in reverse order on startup failure. Do not synchronously close the owning App from a component callback.
+
+CustomStorage accepts an initialized StorageAdapter. Base, Child, Join and Tree must share one transaction domain and preserve fencing, atomic spawning, event and receipt consistency. Optional Close transfers resource ownership to App. Interface conformance alone is not durability certification; third-party implementations require their own failure-recovery and transactional tests.
+
+recovery.Permanent(err) preserves the cause and prevents automatic retry. CPU, network, database and live-job permits remain under the shared scheduler.
+
+Ordinary PRs run fast CI; add the full-ci label or dispatch CI for complete validation. Dispatch Performance separately. Before release, verify full tests, race checks, performance results and documentation against the same revision.

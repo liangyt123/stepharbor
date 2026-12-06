@@ -59,14 +59,14 @@ err := handle.SubmitBatch(ctx, []stepharbor.Submission[Order]{
 对于固定顺序的状态转换，可以直接构建普通 Plan，无需手动声明步骤图：
 
 ```go
-plan, err := workflow.Linear("order", "1", func(s Order) Order { return s },
-    workflow.LinearStep[Order]{Name: "validate", Run: validate},
-    workflow.LinearStep[Order]{Name: "prepare", Run: prepare},
+plan, err := workflow.Flow("order", "1", func(s Order) Order { return s },
+    workflow.Transform("validate", validate),
+    workflow.Transform("prepare", prepare),
 )
 handle, err := stepharbor.Bind(app, plan)
 ```
 
-其中 validate 和 prepare 的签名均为 `func(context.Context, Order) (Order, error)`。片段省略错误检查；绑定后调用 Start，再通过句柄提交任务。Linear 仅将顺序步骤转换为原有 Spec，不自动推断可安全重放的内联步骤。分支、回调和事务效果仍使用 Spec。步骤可能在故障后重放，业务处理必须满足相应幂等要求。
+其中 validate 和 prepare 的签名均为 `func(context.Context, Order) (Order, error)`。片段省略错误检查；绑定后调用 Start，再通过句柄提交任务。Flow 将阶段转换为原有 Spec，不自动推断安全重放的内联步骤。Transform 处理状态转换，Do 处理显式结果及事务效果，Await 处理回调。任意分支仍使用 Spec。步骤可能在故障后重放，业务处理必须满足相应幂等要求。
 
 运行[完整示例](../examples/quickstart/pipeline/main.go)：
 
@@ -109,4 +109,16 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 
 独立程序可通过 `RunTask(ctx, cfg, name, version, id, input, fn)` 执行单个持久化任务，自动关闭应用。长期运行的服务继续显式 Open、Bind、Start、Close；不要为每个请求重新创建应用。WithApp 管理作用域内的关闭并保留关闭错误，回调内仍需先绑定再启动。
 
-`FanOut(app, name, version, maxItems, timeout, split, child, collect)` 表达一次有界并行分发。split 产生子任务输入，collect 按原顺序接收成功结果；空分片、超限、失败或取消的子任务阻止汇聚。复用原有 Search 的持久化派生与汇聚实现，成功时直接完成，不额外推进轮次检查点。超时结果仍为 search.TimedOut，并不意味着外部副作用已停止。见 [群聊](../examples/group-chat/README.zh-CN.md)。
+`FanOut(app, name, version, maxItems, timeout, split, child, collect)` 表达一次有界并行分发。split 产生子任务输入，collect 按原顺序接收成功结果；空分片、超限、失败或取消的子任务阻止汇聚。复用原有 Search 的持久化派生与汇聚实现，成功时直接完成，不额外推进轮次检查点。FanOutResult.TimedOut 表示超时，并不意味着外部副作用已停止。见 [群聊](../examples/group-chat/README.zh-CN.md)。
+
+## 扩展契约
+
+全局 `Config.Middleware` 在工作流专属中间件外层执行；`ConfigureWorker` 按 WorkerInfo 的角色和身份调整执行策略。中间件必须保持任务身份与持久化边界，不能自行重放已执行的外部副作用。观察器记录的是执行尝试，不是已提交事务。Limit 超限返回临时错误，可能耗尽重试预算。
+
+`App.Use` 与 `App.Manage` 在启动前注册生命周期组件。组件应响应上下文取消；启动失败时，已打开的组件逆序释放。不得在组件回调中同步关闭自身所在 App。
+
+`CustomStorage` 接收已初始化的 StorageAdapter。Base、Child、Join、Tree 必须共享同一事务域，保证租约围栏、原子派生、事件及收据一致性。可选 Close 表示资源所有权转交给 App。接口满足不等于一致性认证；第三方实现需另行验证故障恢复和事务语义。
+
+`recovery.Permanent(err)` 保留原始错误并禁止自动重试。CPU、网络、数据库及 Live Permit 仍由统一调度器管理。
+
+日常 PR 执行快速 CI；添加 full-ci 标签或手动运行 CI 进行完整验收；Performance 单独手动执行。发布前检查对应提交的完整测试、Race、性能结果与文档一致性。
