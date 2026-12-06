@@ -1,0 +1,80 @@
+name: Website
+on:
+  pull_request:
+    paths: ['website/**', '.github/workflows/website.yml']
+  push:
+    branches: [main]
+    paths: ['website/**', '.github/workflows/website.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate local links and repository documentation targets
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import urlparse
+          class Page(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.ids = set()
+                  self.links = []
+              def handle_starttag(self, tag, attrs):
+                  attrs = dict(attrs)
+                  if 'id' in attrs:
+                      assert attrs['id'] not in self.ids, attrs['id']
+                      self.ids.add(attrs['id'])
+                  if 'href' in attrs:
+                      self.links.append(attrs['href'])
+          root = Path('website')
+          pages = {}
+          for file in root.glob('*.html'):
+              page = Page()
+              page.feed(file.read_text(encoding='utf-8'))
+              pages[file.name] = page
+          assert set(pages) == {'index.html', 'zh.html'}
+          prefix = 'https://github.com/liangyt123/stepharbor/blob/main/'
+          for name, page in pages.items():
+              for link in page.links:
+                  if link.startswith(prefix):
+                      assert Path(link[len(prefix):]).is_file(), (name, link)
+                  elif not urlparse(link).scheme:
+                      target = urlparse(link)
+                      dest = target.path or name
+                      assert (root / dest).is_file(), (name, link)
+                      if target.fragment:
+                          assert target.fragment in pages[dest].ids, (name, link)
+          print('Both language pages and repository links validated.')
+          PY
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website
+      - uses: actions/deploy-pages@v4
+        id: deployment
