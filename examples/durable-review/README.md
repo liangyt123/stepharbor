@@ -88,3 +88,5 @@ The worker stores checkpoints, callback events, and results in Redis. The named 
 Lifecycle Group supervises the durable worker and callback HTTP service. Enqueue and result remain independent processes with unchanged task IDs.
 
 For a new database, complete schema initialization in one process before starting additional CLI commands or workers. Do not run automatic migrations concurrently. Production deployments should perform DDL in a separate migration step.
+
+The serve path uses Engine to register the workflow and HTTP service with shared resources and lifecycle management. Low-level submission and callback APIs intentionally preserve raw job IDs and existing cross-process storage compatibility.

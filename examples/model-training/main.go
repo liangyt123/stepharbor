@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"stepharbor"
@@ -85,40 +84,8 @@ func run() error {
 		}
 		return handle.Signal(ctx, req.Config.ID, req.Key, []byte("ready"))
 	}
-	// Cancel outstanding simulator work before joining on early return.
-	workCtx, stopWork := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	defer func() {
-		stopWork()
-		wg.Wait()
-	}()
-	errs := make(chan error, len(configs))
-	for range configs {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case e := <-remote.submitted:
-			wg.Add(1)
-			go func(e execution) {
-				defer wg.Done()
-				errs <- func() error {
-					// Acquire a resource permit before completing simulated training.
-					free, err := capacity.Acquire(workCtx, e.Request.Config.Memory)
-					if err != nil {
-						return err
-					}
-					defer free()
-					fmt.Println("Admitted model:", e.Request.Config.ID)
-					return finishTraining(workCtx, deliver, remote, blobs, e)
-				}()
-			}(e)
-		}
-	}
-	wg.Wait()
-	for range configs {
-		if err := <-errs; err != nil {
-			return err
-		}
+	if err := simulateTraining(ctx, remote, blobs, capacity, len(configs), deliver); err != nil {
+		return err
 	}
 	best, bestLoss := "", int(^uint(0)>>1)
 	for _, c := range configs {

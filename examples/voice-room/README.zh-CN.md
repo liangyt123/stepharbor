@@ -72,3 +72,5 @@ curl -fsS "$base/speakers/lin/points"
 ## 运行时与退出契约
 
 Lifecycle Group 统一监督 Worker 与 HTTP 服务；服务异常触发取消，所有组件退出后再关闭数据库。
+
+服务入口通过 Engine 注册工作流和 HTTP 服务。会话准入保留底层事务：配对、座位预留和任务入队必须使用原有任务 ID 原子提交。

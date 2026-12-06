@@ -1,4 +1,3 @@
-// Voice room demonstrates recommendation, matching, and durable room sessions.
 // Serve recommendation and matching endpoints with durable room-join sessions.
 package main
 
@@ -15,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"stepharbor/src/engine"
 	"stepharbor/src/httpkit"
 	"stepharbor/src/lifecycle"
 	gormqueue "stepharbor/src/queue/gorm"
@@ -53,9 +53,11 @@ func openApp(ctx context.Context, path string, joinTimeout time.Duration) (*appl
 
 func (a *application) newWorker() (*worker.Worker, error) {
 	// Create a worker over the persisted room-session plan.
-	return a.plan.NewWorker(a.store, a.store, worker.Config{
-		Poll: 40 * time.Millisecond, OnError: func(err error) { log.Print(err) },
-	})
+	return a.plan.NewWorker(a.store, a.store, roomWorkerConfig())
+}
+
+func roomWorkerConfig() worker.Config {
+	return worker.Config{Poll: 40 * time.Millisecond, OnError: func(err error) { log.Print(err) }}
 }
 
 func run() error {
@@ -71,24 +73,20 @@ func run() error {
 	}
 	defer closeDB()
 	// Start a background worker alongside the HTTP application.
-	w, err := a.newWorker()
-	if err != nil {
-		return err
-	}
-	var services lifecycle.Group
-	if err := services.AddService("room-worker", w.Run, nil); err != nil {
-		return err
-	}
+	app := engine.New(engine.Config{})
 	const addr = "127.0.0.1:8091"
-	if err := services.Add("http-api", func(context.Context) (lifecycle.Runner, func(), error) {
-		return func(ctx context.Context) error {
-			log.Printf("voice room listening on http://%s", addr)
-			return httpkit.Serve(ctx, addr, a.routes())
-		}, nil, nil
-	}); err != nil {
+	if err := app.Use(
+		engine.WithWorkflow("room-worker", a.plan, a.store, a.store, roomWorkerConfig()),
+		engine.WithComponent("http-api", func(context.Context) (lifecycle.Runner, func(), error) {
+			return func(ctx context.Context) error {
+				log.Printf("voice room listening on http://%s", addr)
+				return httpkit.Serve(ctx, addr, a.routes())
+			}, nil, nil
+		}),
+	); err != nil {
 		return err
 	}
-	err = services.Run(ctx)
+	err = app.Run(ctx)
 	if errors.Is(err, context.Canceled) {
 		return nil
 	}

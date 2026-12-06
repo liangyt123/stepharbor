@@ -26,22 +26,23 @@ Run from the repository root (Go 1.24+, CGO and a C compiler for SQLite):
 
 ```sh
 go run ./examples/automated-testing
+go run ./examples/automated-testing -transient
 go run ./examples/automated-testing -regression
 go run ./examples/automated-testing -outage
 ```
 
-The default run succeeds. The other commands demonstrate a blocked release and return nonzero. The CLI prints attempts, stage summaries and an evidence directory. Expected successful summary:
+The default run succeeds without fault injection. The transient demo also succeeds after one retry. Regression and outage demonstrate a blocked release and return nonzero. The CLI prints attempts, stage summaries and an evidence directory. Expected successful summary:
 
 ```text
 Pipeline: commit-001 (simulated runner)
 unit         8/8 passed
 integration  4/4 passed
 e2e          2/2 passed
-Rounds: 4; attempts: 15; search status: converged
+Rounds: 3; attempts: 14; search status: converged
 Release: APPROVED
 ```
 
-The environments and stage names are demonstration labels; the actual checks parse integers. The default run injects one initial Linux infrastructure failure and retries only that case. Assertions block subsequent stages; persistent infrastructure failure blocks release after one retry. SQLite checkpoints and artifacts are retained in the printed temporary directory; remove it after inspection.
+The environments and stage names are demonstration labels; the actual checks parse integers. The optional `-transient` run injects one initial Linux infrastructure failure and retries only that case (4 rounds, 15 attempts). Assertions block subsequent stages; persistent infrastructure failure blocks release after one retry. SQLite checkpoints and artifacts are retained in the printed temporary directory; remove it after inspection.
 
 ## Reading order
 

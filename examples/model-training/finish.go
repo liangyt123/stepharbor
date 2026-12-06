@@ -30,10 +30,5 @@ func finishTraining(ctx context.Context, deliver func(context.Context, request) 
 	if err := remote.complete(e.Spec.ID, reportRef); err != nil {
 		return err
 	}
-	for range 2 {
-		if err := deliver(ctx, req); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deliver(ctx, req)
 }

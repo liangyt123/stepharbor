@@ -21,16 +21,17 @@ import (
 func main() {
 	regression := flag.Bool("regression", false, "introduce a failing assertion")
 	outage := flag.Bool("outage", false, "introduce a persistent infrastructure failure")
+	transient := flag.Bool("transient", false, "introduce a recoverable infrastructure failure")
 	flag.Parse()
-	if *regression && *outage {
-		log.Fatal("choose either -regression or -outage")
+	if (*regression && *outage) || (*transient && (*regression || *outage)) {
+		log.Fatal("choose at most one of -regression, -outage or -transient")
 	}
 	// Set a deadline for the demo's lifetime and its work.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
 	// Describe the release stages, test cases, environments and injected failures.
-	pipeline := demoPipeline(*regression, *outage)
+	pipeline := demoPipeline(*regression, *outage, *transient)
 	report, dir, err := runPipeline(ctx, pipeline)
 	if err != nil {
 		log.Fatal(err)
@@ -43,7 +44,7 @@ func main() {
 	}
 }
 
-func demoPipeline(regression, outage bool) Pipeline {
+func demoPipeline(regression, outage, transient bool) Pipeline {
 	// Declare stage dependencies and the test matrix as ordinary domain data.
 	p := Pipeline{
 		Revision: "commit-001",
@@ -51,7 +52,7 @@ func demoPipeline(regression, outage bool) Pipeline {
 		Stages: []Stage{
 			{Name: "unit", Environments: []string{"linux", "windows"}, RetryInfrastructure: true, Cases: []TestCase{
 				{ID: "basic", Input: "1", Want: 1},
-				{ID: "transient", Input: "2", Want: 2},
+				{ID: "positive", Input: "2", Want: 2},
 				{ID: "negative", Input: "-3", Want: -3},
 				{ID: "zero", Input: "0", Want: 0},
 			}},
@@ -69,6 +70,8 @@ func demoPipeline(regression, outage bool) Pipeline {
 	}
 	if outage {
 		p.Stages[0].Cases[1].ID = "unavailable"
+	} else if transient {
+		p.Stages[0].Cases[1].ID = "transient"
 	}
 	return p
 }

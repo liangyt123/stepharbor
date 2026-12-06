@@ -68,7 +68,13 @@ func TestModelTrainingScenario(t *testing.T) {
 		pending = append(pending, e)
 	}
 	deliver := func(ctx context.Context, req request) error {
-		return f.Base.Transact(ctx, func(tx queue.Transaction) error { return f.Base.EmitEvent(ctx, tx, req.Job, req.Key, []byte("ready")) })
+		// Deliberate duplicate delivery belongs to the scenario test.
+		for range 2 {
+			if err := f.Base.Transact(ctx, func(tx queue.Transaction) error { return f.Base.EmitEvent(ctx, tx, req.Job, req.Key, []byte("ready")) }); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	for _, e := range pending {
 		wg.Add(1)

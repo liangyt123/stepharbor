@@ -26,22 +26,23 @@ flowchart TD
 
 ```sh
 go run ./examples/automated-testing
+go run ./examples/automated-testing -transient
 go run ./examples/automated-testing -regression
 go run ./examples/automated-testing -outage
 ```
 
-默认成功。后两条演示拒绝发布并返回非零退出码。输出包括各测试尝试、阶段汇总及证据目录。预期成功摘要：
+默认无故障注入并成功；`-transient` 复测一次后成功，后两条演示拒绝发布并返回非零退出码。输出包括各测试尝试、阶段汇总及证据目录。预期成功摘要：
 
 ```text
 Pipeline: commit-001 (simulated runner)
 unit         8/8 passed
 integration  4/4 passed
 e2e          2/2 passed
-Rounds: 4; attempts: 15; search status: converged
+Rounds: 3; attempts: 14; search status: converged
 Release: APPROVED
 ```
 
-环境与测试阶段均为演示标签；实际检查是整数解析。默认首轮注入一次 Linux 基础设施故障，只重试该用例。失败断言阻止后续阶段；持续故障复测一次后拒绝放行。SQLite 检查点和产物保存在输出所示的临时目录，查看后可自行删除。
+环境与测试阶段均为演示标签；实际检查是整数解析。可选 `-transient` 首轮注入一次 Linux 基础设施故障，只重试该用例（4 轮、15 次尝试）。失败断言阻止后续阶段；持续故障复测一次后拒绝放行。SQLite 检查点和产物保存在输出所示的临时目录，查看后可自行删除。
 
 ## 阅读顺序
 
