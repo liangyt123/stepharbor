@@ -30,7 +30,7 @@ For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the O
 | -rounds | 3 | 1–32 generate/verify rounds |
 | -timeout | 10m | Context deadline |
 | -offline | false | Deterministic fixtures |
-| -feedback | true | Include prior round counts in prompt |
+| -feedback | true | Include curated references and prior round counts in prompt |
 
 Use fresh IDs for independent runs. Do not assume reusing an ID resumes a run: the underlying submission API rejects duplicate IDs. Durable state is retained in SQLite; the CLI does not yet provide an explicit resume command. Cancellation of the CLI wait is not equivalent to durable cancellation.
 
@@ -38,8 +38,8 @@ Use fresh IDs for independent runs. Do not assume reusing an ID resumes a run: t
 
 Each round has two declared durable stages: Generate → Verify. The model returns at most eight structured pairs of coefficient arrays. Exact comparison verifies equality over integers; symmetric pairs and trailing zeros are normalized for deduplication across rounds in the same workflow. No model-generated code is executed.
 
-The JSON result contains the latest round counts, the round number, candidate keys and per-round History. In three-round offline mode the expected totals are 1 accepted, 3 rejected, 2 duplicates and 0 invalid. Offline fixtures are deterministic and do not demonstrate learning.
+The JSON report contains model settings, cumulative counts, round count, unique candidate count, per-round History and Evidence. Evidence includes a normalized key for valid candidates and the first differing coefficient for rejected identities. In three-round offline mode the expected totals are 1 accepted, 3 rejected, 2 duplicates and 0 invalid. Offline fixtures are deterministic and do not demonstrate learning.
 
 ## Limitations
 
-Equal coefficient vectors do not establish novelty. Feedback consists of counts only. Shared memory across independent runs, retrieval, formal proof and model-based ranking are not yet implemented. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
+Equal coefficient vectors do not establish novelty. Feedback includes counts and up to three references from a five-entry curated public polynomial corpus. Shared memory across independent runs, formal proof and model-based ranking are not yet implemented. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
