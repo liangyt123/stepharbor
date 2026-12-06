@@ -26,7 +26,9 @@ func openProofMemory(ctx context.Context, path string) (*knowledge.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := store.Migrate(ctx, "math-memory-v1", migrateMathMemory); err != nil {
+	if err := store.Migrate(ctx, "math-memory-v1", func(tx *sql.Tx) error {
+		return migrateMathMemory(ctx, tx)
+	}); err != nil {
 		store.Close()
 		return nil, err
 	}
