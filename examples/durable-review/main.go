@@ -1,3 +1,4 @@
+// Demonstrate a durable human-approval wait across separate processes.
 package main
 
 import (
@@ -39,22 +40,26 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Open a persistent backend shared by the server and CLI commands.
 	store, closeStore, err := openStore(ctx)
 	if err != nil {
 		return err
 	}
 	defer closeStore()
 
+	// Describe an asynchronous step with start, event and timeout handlers.
 	plan, err := workflow.Build(workflow.Spec[string, string]{
 		Name: "review", Version: "1", Start: "review",
 		Steps: map[string]workflow.Step[string]{
 			"review": {Async: &workflow.Async[string]{
 				Timeout: 2 * time.Minute,
 				Start: func(_ context.Context, step workflow.StepContext, _ string, key string) error {
+					// Expose the callback key needed to deliver the approval decision.
 					log.Printf("review requested for %s, callback key %s", step.JobID, key)
 					return nil
 				},
 				OnEvent: func(_ context.Context, _ workflow.StepContext, _ string, payload []byte) (workflow.Outcome[string], error) {
+					// Decode the external approval event and choose a terminal result.
 					var event struct{ Approved bool }
 					if err := json.Unmarshal(payload, &event); err != nil {
 						return workflow.Outcome[string]{}, err
@@ -65,6 +70,7 @@ func run() error {
 					return workflow.Complete("rejected"), nil
 				},
 				OnTimeout: func(context.Context, workflow.StepContext, string) (workflow.Outcome[string], error) {
+					// Finish explicitly if approval does not arrive before the deadline.
 					return workflow.Complete("timed out"), nil
 				},
 			}},
@@ -76,10 +82,12 @@ func run() error {
 	}
 
 	switch args[0] {
+	// Persist the review request without waiting for approval.
 	case "enqueue":
 		return store.Transact(ctx, func(tx queue.Transaction) error {
 			return plan.Enqueue(ctx, store, tx, args[1], "demo", "pending", time.Now().UTC())
 		})
+	// Retrieve the terminal result from storage.
 	case "result":
 		result, err := plan.LoadResult(ctx, store, args[1])
 		if err != nil {
@@ -87,6 +95,7 @@ func run() error {
 		}
 		fmt.Println(result)
 		return nil
+	// Run the durable worker and HTTP callback service.
 	case "serve":
 		worker, err := plan.NewWorker(store, store, worker.Config{
 			Concurrency: 1, ClaimBatch: 1, Poll: 100 * time.Millisecond,

@@ -1,4 +1,5 @@
 // Room recommendation uses a cheap catalog score before loading live signals.
+// Recall inexpensive catalog candidates, then rerank only the shortlist using live availability.
 package main
 
 import (
@@ -26,6 +27,7 @@ type liveStatus struct {
 }
 
 func main() {
+	// Use a small in-memory catalog; a real adapter could page through external data.
 	source := retrieval.MemorySource[query, room]{
 		Items: []room{
 			{"Go Lounge", "en", "go", 1},
@@ -36,6 +38,7 @@ func main() {
 		},
 		Shard: func(_ query, r room) string { return r.Topic },
 	}
+	// Simulate costly live signals separately from catalog metadata.
 	live := map[string]liveStatus{
 		"Go Lounge":   {OpenSeats: 0, LatencyMS: 20},
 		"Go Clinic":   {OpenSeats: 2, LatencyMS: 90},
@@ -47,6 +50,7 @@ func main() {
 		}
 		return a.Score > b.Score
 	}
+	// Define domain eligibility, cheap scoring and deterministic tie-breaking.
 	strategy, err := retrieval.NewStrategy(source, retrieval.ScanConfig[query, room]{
 		PageSize: 2,
 		Eligible: func(_ context.Context, q query, r room) (bool, error) {
@@ -60,9 +64,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Keep only the top three catalog candidates before checking live signals.
 	retrieveCandidates := func(ctx context.Context, q query) ([]retrieval.Scored[room], error) {
 		return strategy.TopK(ctx, q, 3)
 	}
+	// Reject full rooms and penalize latency; select the best two remaining candidates.
 	rerankCandidates := func(_ context.Context, _ query, rooms []retrieval.Scored[room]) ([]retrieval.Scored[room], error) {
 		return rank.Select(nil, rooms, 2, func(r retrieval.Scored[room]) (retrieval.Scored[room], bool) {
 			status, ok := live[r.Value.Name]
@@ -74,6 +80,7 @@ func main() {
 		}, better), nil
 	}
 
+	// Compose retrieval and ranking; no durable task worker is needed here.
 	matches, err := matching.NewRanker(retrieveCandidates, rerankCandidates).
 		Match(context.Background(), query{Language: "en", Topic: "go"})
 	if err != nil {
