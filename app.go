@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"stepharbor/src/engine"
+	"stepharbor/src/lifecycle"
 	"stepharbor/src/scheduler"
 	"stepharbor/src/worker"
 )
@@ -74,6 +75,34 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 type registration struct {
 	name   string
 	worker *worker.Worker
+}
+
+// Use registers lifecycle components before Start. Components open before
+// workers execute, close in reverse order, and propagate runner errors.
+// Names are isolated from internal worker registrations.
+func (a *App) Use(name string, component lifecycle.Component) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.started || a.closed || name == "" || component == nil {
+		return errors.New("stepharbor: valid component required before Start")
+	}
+	key := "extension:" + name
+	if a.registered[key] {
+		return fmt.Errorf("stepharbor: duplicate component %q", name)
+	}
+	if err := a.engine.Use(engine.WithComponent(key, component)); err != nil {
+		return err
+	}
+	a.registered[key] = true
+	return nil
+}
+
+// Manage registers a lifecycle-aware operation or service before Start.
+func (a *App) Manage(name string, component lifecycle.Managed) error {
+	if component == nil {
+		return errors.New("stepharbor: managed component is required")
+	}
+	return a.Use(name, lifecycle.Manage(component))
 }
 
 func (a *App) register(items ...registration) error {

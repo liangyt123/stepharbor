@@ -17,6 +17,11 @@ import (
 
 type Handler func(context.Context, queue.Job) (queue.Transition, error)
 
+// Middleware wraps one durable handler invocation, including retries and
+// callback resumes. It must not alter job identity or bypass persistence.
+// A replay-safe fused sequence is one invocation, not one per logical step.
+type Middleware func(Handler) Handler
+
 type Observation struct {
 	Kind     string
 	Duration time.Duration
@@ -31,6 +36,8 @@ type Config struct {
 	Kind      string
 	Version   string
 	Handler   Handler
+	// Middleware wraps execution attempts in declaration order.
+	Middleware []Middleware
 	// LocalHandler creates a private sequential handler for one acknowledged
 	// continuation window. It is never shared across claims or goroutines.
 	LocalHandler func() Handler
@@ -133,6 +140,28 @@ func New(cfg Config) (*Worker, error) {
 	cfg.Recovery = cfg.Recovery.Normalized()
 	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.ClaimBatch < 1 || cfg.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
 		return nil, errors.New("worker: invalid worker limits")
+	}
+	for _, middleware := range cfg.Middleware {
+		if middleware == nil {
+			return nil, errors.New("worker: nil middleware")
+		}
+	}
+	wrap := func(handler Handler) Handler {
+		for i := len(cfg.Middleware) - 1; i >= 0; i-- {
+			handler = cfg.Middleware[i](handler)
+			if handler == nil {
+				return nil
+			}
+		}
+		return handler
+	}
+	cfg.Middleware = append([]Middleware(nil), cfg.Middleware...)
+	cfg.Handler = wrap(cfg.Handler)
+	if cfg.Handler == nil {
+		return nil, errors.New("worker: middleware returned nil handler")
+	}
+	if local := cfg.LocalHandler; local != nil && len(cfg.Middleware) != 0 {
+		cfg.LocalHandler = func() Handler { return wrap(local()) }
 	}
 	return &Worker{cfg: cfg, autoPersistence: autoPersistence}, nil
 }
