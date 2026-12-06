@@ -1,31 +1,45 @@
 # Mathematical discovery example
 
-A deliberately bounded mathematical verification benchmark using StepHarbor durable workflows and a local Ollama model. It evaluates integer polynomial identities, not cryptographic security.
+A bounded public mathematical verification benchmark using StepHarbor durable workflows and local Ollama inference. It evaluates integer polynomial identities, not cryptographic security.
 
-## Run from the repository root
+## Requirements and launch
 
-Requires Go 1.24+, CGO and a C compiler for SQLite. Install Ollama separately and start its local server before running online mode.
+Go 1.24+, CGO and a C compiler for SQLite. Offline mode requires no Ollama. Install Ollama separately for online mode and start its local server.
 
 Windows: `powershell -File examples/math-discovery/scripts/setup.ps1`
 
 Linux: `sh examples/math-discovery/scripts/setup.sh`
 
-Then:
+Run from repository root:
 
 ```sh
-go run ./examples/math-discovery -model phi4-mini-reasoning -id math-local-001
-go run ./examples/math-discovery -offline -id math-offline-001
 go test ./examples/math-discovery
+go run ./examples/math-discovery -offline -rounds 3 -id offline-001
+go run ./examples/math-discovery -model phi4-mini-reasoning -rounds 8 -timeout 20m -id local-001
 ```
 
-For a 6 GB GPU configure the Ollama **server** with OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 before starting it. The client requests a 2048-token context and at most 1024 generated tokens. Actual GPU usage depends on the installed model and server.
+For a 6 GB GPU set OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1 in the Ollama server environment before starting the server. The client requests a 2048-token context and at most 1024 generated tokens. Actual GPU usage depends on the installed model and server.
 
-## Workflow
+## Flags
 
-Generate → Verify. StepHarbor Flow and RunFlow own durable execution; SQLite stores checkpoints. The model returns at most eight structured pairs of coefficient arrays. Exact comparison verifies equality over integers; symmetric pairs and trailing zeros are normalized for deduplication within one run. The output contains accepted, rejected, duplicate and invalid counts. The model cannot submit executable code. Offline mode supplies two fixed test candidates.
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| -model | phi4-mini-reasoning | Local model |
+| -db | math-discovery.db | SQLite workflow storage |
+| -id | math-demo-002 | Logical run ID |
+| -rounds | 3 | 1–32 generate/verify rounds |
+| -timeout | 10m | Context deadline |
+| -offline | false | Deterministic fixtures |
+| -feedback | true | Include prior round counts in prompt |
 
-Use a fresh workflow ID for each independent experiment; retain the database and ID when inspecting an existing run. A run has a two-minute context deadline.
+Use fresh IDs for independent runs. Do not assume reusing an ID resumes a run: the underlying submission API rejects duplicate IDs. Durable state is retained in SQLite; the CLI does not yet provide an explicit resume command. Cancellation of the CLI wait is not equivalent to durable cancellation.
+
+## Workflow and output
+
+Each round has two declared durable stages: Generate → Verify. The model returns at most eight structured pairs of coefficient arrays. Exact comparison verifies equality over integers; symmetric pairs and trailing zeros are normalized for deduplication across rounds in the same workflow. No model-generated code is executed.
+
+The JSON result contains the latest round counts, the round number, candidate keys and per-round History. In three-round offline mode the expected totals are 1 accepted, 3 rejected, 2 duplicates and 0 invalid. Offline fixtures are deterministic and do not demonstrate learning.
 
 ## Limitations
 
-The initial implementation is a single-round benchmark, not an autonomous discovery system. Equal coefficient vectors do not establish novelty. Multi-round memory, retrieval, formal proof, model-based ranking and equal-budget experiments remain future work. No claims about actual cryptographic weaknesses are made. GPU usage and end-to-end online behavior require local validation.
+Equal coefficient vectors do not establish novelty. Feedback consists of counts only. Shared memory across independent runs, retrieval, formal proof and model-based ranking are not yet implemented. This example does not investigate real cryptographic systems or reproduce undisclosed attacks. Online inference and GPU usage require local validation.
