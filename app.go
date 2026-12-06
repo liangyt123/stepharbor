@@ -28,6 +28,8 @@ type Config struct {
 	// during binding, before workers start. The shared runtime owns the store,
 	// handler, identity and resource controller; the callback must not replace them.
 	ConfigureWorker func(WorkerInfo, *worker.Config) error
+	// Middleware wraps all bound plans, outside plan-specific middleware.
+	Middleware []worker.Middleware
 }
 
 // App owns one Engine lifecycle. Bind plans before Start; Close is idempotent
@@ -57,6 +59,12 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if cfg.Workers == 0 {
 		cfg.Workers = 4
 	}
+	for _, m := range cfg.Middleware {
+		if m == nil {
+			return nil, errors.New("stepharbor: nil application middleware")
+		}
+	}
+	cfg.Middleware = append([]worker.Middleware(nil), cfg.Middleware...)
 	b, err := cfg.Storage.open(ctx)
 	if err != nil {
 		return nil, err
@@ -152,6 +160,9 @@ func (a *App) workerConfig(info WorkerInfo, n int) (worker.Config, error) {
 	}
 	if cfg.Store != nil || cfg.Handler != nil || cfg.LocalHandler != nil || cfg.Resources != nil || cfg.Kind != "" || cfg.Version != "" {
 		return worker.Config{}, errors.New("stepharbor: worker identity, storage, handlers and resources are runtime-owned")
+	}
+	if len(a.cfg.Middleware) != 0 {
+		cfg.Middleware = append(append([]worker.Middleware(nil), a.cfg.Middleware...), cfg.Middleware...)
 	}
 	cfg.Resources = a.engine.Resources()
 	return cfg, nil
