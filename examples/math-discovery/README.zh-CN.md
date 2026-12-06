@@ -112,3 +112,6 @@ sh examples/math-discovery/scripts/run.sh discover-offline explore-demo --topic 
 
 ### 自适应前沿与预算分配（theorem v10）
 延伸束宽从固定三条改为 2–6 条（候选不足时更少），根据竞争分支、显示停滞和祖先状态重复扩大；排除动作耗尽的前驱，对已多次探索的前驱降权，候选过多时保留一个较少访问的探索名额。各前驱后继交错生成，避免单一分支占满 36 条延伸候选。全局验证预算、每轮验证上限和深度限制不变。新增耗尽前驱、祖先重复、入选前驱、峰值束宽、候选与实际选择数及规划次数；独立报告校验检查计数一致性。显示重复仍仅为启发式，不是精确状态等价。theorem v10 请使用新 ID。
+
+### 实验性持久 Lean 诊断会话
+形式化证明模式设置 `MATH_DISCOVERY_LEAN_SESSION=1`，通过 Lean 原生语言服务器复用同一版本化文档的失败诊断和定理检索。严格匹配文档及版本，只有明确的未解决目标可作为失败回执；超时、协议异常、其他错误/警告或候选成功时回退原独立进程。任何成功证明仍必须通过独立 Lean 内核及公理验证。会话仅在单次运行内存活，退出清理，不跨进程恢复；启用/关闭使用新 ID，恢复保持相同设置。当前默认关闭，真实 Mathlib 实测后再考虑默认启用。不下载新模型或引入额外服务。可用 `MATH_DISCOVERY_LEAN_TEST_PROJECT=examples/math-discovery/lean go test ./examples/math-discovery -run '^TestLeanSessionRealLean$' -count=1 -v` 验证。仍非可序列化的内部证明状态 API。

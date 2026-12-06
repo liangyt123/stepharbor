@@ -510,7 +510,22 @@ func executeTheorem(ctx context.Context, db, id, model, statement string, rounds
 	}
 	if !offline {
 		identity = prover.identity
+		var session *leanDiagnosticSession
+		if os.Getenv("MATH_DISCOVERY_LEAN_SESSION") == "1" {
+			// The execution mode affects durable receipts. Resume requires
+			// the same setting, even when the advisory session falls back.
+			identity += "/lsp-diagnostics-v1"
+			session = startLeanDiagnosticSession(ctx, prover)
+			if session != nil {
+				defer session.close()
+			}
+		}
 		check = func(ctx context.Context, source, _ string) FormalProof {
+			if session != nil {
+				if hint, ok := session.failedProof(ctx, source); ok {
+					return hint
+				}
+			}
 			proof := prover.runProof(ctx, source, "proved", "Mathlib", 60*time.Second)
 			if proof.Status == "error" && len(proof.RemainingGoals) > 0 && ctx.Err() == nil {
 				proof.Premises = prover.findPremises(ctx, source)

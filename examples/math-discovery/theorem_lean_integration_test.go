@@ -89,3 +89,40 @@ func TestMathlibPremisesRealLean(t *testing.T) {
 		t.Fatalf("named theorem application failed: %s", proof.Diagnostic)
 	}
 }
+
+func TestLeanSessionRealLean(t *testing.T) {
+	project := os.Getenv("MATH_DISCOVERY_LEAN_TEST_PROJECT")
+	if project == "" {
+		t.Skip("set MATH_DISCOVERY_LEAN_TEST_PROJECT to a prepared Lean/Mathlib project")
+	}
+	prover, err := openLeanProver(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	session := startLeanDiagnosticSession(ctx, prover)
+	if session == nil {
+		t.Fatal("Lean server unavailable")
+	}
+	defer session.close()
+	statement := "∀ n : ℕ, n + 0 = n"
+	failed, err := proofSource(statement, "intro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := session.failedProof(ctx, failed)
+	if !ok || p.Status != "error" || len(p.RemainingGoals) == 0 {
+		t.Fatalf("no reusable failed-state diagnostics: %+v", p)
+	}
+	solved, err := proofSource(statement, "intro_simp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := session.failedProof(ctx, solved); ok {
+		t.Fatal("stale failed state contaminated new document version")
+	}
+	if p := prover.runProof(ctx, solved, "proved", "Mathlib", 60*time.Second); p.Status != "proved" {
+		t.Fatalf("standalone recheck failed: %s", p.Diagnostic)
+	}
+}
