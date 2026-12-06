@@ -1,0 +1,84 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	"stepharbor/plugins/lean"
+)
+
+func main() {
+	if err := cli(); err != nil {
+		log.Fatal(err)
+	}
+}
+func cli() error {
+	var c Config
+	flag.StringVar(&c.DB, "db", "math-temp.db", "SQLite database")
+	flag.StringVar(&c.ID, "id", "temp-001", "run ID")
+	flag.StringVar(&c.Model, "model", "openbmb/minicpm5-2b", "installed local model")
+	flag.StringVar(&c.Endpoint, "endpoint", "http://127.0.0.1:11434/api/generate", "local Ollama generate endpoint")
+	flag.StringVar(&c.Topic, "topic", "", "public arithmetic discovery topic")
+	flag.IntVar(&c.Rounds, "rounds", 3, "rounds")
+	flag.IntVar(&c.Budget, "budget", 9, "candidate budget")
+	flag.BoolVar(&c.Offline, "offline", false, "fixture; never certifies proof")
+	flag.BoolVar(&c.Resume, "resume", false, "resume existing run")
+	file := flag.String("theorem-file", "", "human-reviewed single Lean proposition")
+	projectPath := flag.String("lean-project", "examples/math-discovery/lean", "prepared Mathlib project")
+	timeout := flag.Duration("timeout", 60*time.Minute, "run deadline")
+	flag.Parse()
+	if *file != "" {
+		f, err := os.Open(*file)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		raw, err := io.ReadAll(io.LimitReader(f, 4097))
+		if err != nil {
+			return err
+		}
+		if len(raw) > 4096 {
+			return fmt.Errorf("theorem too long")
+		}
+		c.Statement = strings.TrimSpace(string(raw))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	var project *lean.Project
+	identity := "offline"
+	if !c.Offline {
+		var err error
+		project, err = lean.OpenProject(*projectPath)
+		if err != nil {
+			return err
+		}
+		identity = project.Identity
+	}
+	result, err := run(ctx, c, identity, ollamaProposer(c), verify(project, c.Offline))
+	if err != nil {
+		return err
+	}
+	state, err := final(result)
+	if err != nil {
+		return err
+	}
+	// Search termination and proof status are deliberately separate. A finite
+	// search exhausted without a proof is not a disproof or novelty claim.
+	proofStatus := "unverified"
+	if c.Statement != "" && state.Status == "proved" {
+		proofStatus = "proved"
+	}
+	return json.NewEncoder(os.Stdout).Encode(struct {
+		State                State
+		ProofStatus, Novelty string
+		Offline              bool
+		Graph                any
+	}{state, proofStatus, "not-assessed", c.Offline, result.GraphSnapshot})
+}
