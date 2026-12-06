@@ -8,10 +8,11 @@ type Report struct {
  Total RoundResult
  UniqueCandidates int
  History []RoundResult
+ Evidence []EvidenceRecord
 }
 
 func summarize(s State, model string, offline, feedback bool) Report {
- r:=Report{Model:model,Offline:offline,Feedback:feedback,Rounds:s.Round,UniqueCandidates:len(s.Seen),History:s.History}
+ r:=Report{Model:model,Offline:offline,Feedback:feedback,Rounds:s.Round,UniqueCandidates:len(s.Seen),History:s.History,Evidence:s.Evidence}
  for _, h:=range s.History {
   r.Total.Accepted+=h.Accepted
   r.Total.Rejected+=h.Rejected
