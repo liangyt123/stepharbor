@@ -19,26 +19,19 @@ func Linear[S, R any](name, version string, result func(S) R, steps ...LinearSte
 	if len(steps) == 0 {
 		return nil, fmt.Errorf("workflow: linear plan requires steps")
 	}
-	graph := make(map[string]Step[S], len(steps))
-	for i, step := range steps {
+	stages := make([]Stage[S], 0, len(steps))
+	for _, step := range steps {
 		if step.Run == nil {
 			return nil, fmt.Errorf("workflow: linear step %q requires a handler", step.Name)
 		}
-		if _, exists := graph[step.Name]; exists {
-			return nil, fmt.Errorf("workflow: duplicate linear step %q", step.Name)
-		}
-		var next []string
-		if i+1 < len(steps) {
-			next = []string{steps[i+1].Name}
-		}
 		run := step.Run
-		graph[step.Name] = Step[S]{Next: next, Run: func(ctx context.Context, _ StepContext, state S) (Outcome[S], error) {
+		stages = append(stages, Do(step.Name, func(ctx context.Context, state S) (Outcome[S], error) {
 			state, err := run(ctx, state)
 			if err != nil {
 				return Outcome[S]{}, err
 			}
 			return Continue(state), nil
-		}}
+		}))
 	}
-	return Build(Spec[S, R]{Name: name, Version: version, Start: steps[0].Name, Steps: graph, Result: result})
+	return Flow(name, version, result, stages...)
 }
