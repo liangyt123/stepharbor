@@ -12,10 +12,11 @@ var continuationActions = []string{
 }
 
 var primitiveTactics = map[string]string{
-	"intro":       "intro",
-	"constructor": "constructor",
-	"assumption":  "assumption",
-	"rfl":         "rfl",
+	"intro":          "intro",
+	"constructor":    "constructor",
+	"assumption":     "assumption",
+	"rfl":            "rfl",
+	"premise_search": "skip",
 }
 
 const maxProofSteps = 4
@@ -35,6 +36,9 @@ func recipeTactics(recipe string) (string, error) {
 		if tactic == "" {
 			tactic = primitiveTactics[step]
 		}
+		if tactic == "" && i > 0 {
+			tactic = premiseTactic(step)
+		}
 		if tactic == "" {
 			return "", fmt.Errorf("unknown proof recipe %q", step)
 		}
@@ -44,6 +48,9 @@ func recipeTactics(recipe string) (string, error) {
 }
 
 func isContinuationAction(action string) bool {
+	if premiseTactic(action) != "" {
+		return true
+	}
 	for _, allowed := range continuationActions {
 		if action == allowed {
 			return true
@@ -68,7 +75,7 @@ func continuationParent(recipe string, previous []theoremAttempt) string {
 		return ""
 	}
 	for _, a := range previous {
-		if a.Recipe == recipe[:i] && canContinue(a) {
+		if a.Recipe == recipe[:i] && canContinue(a) && allowsPremise(a, recipe[i+1:]) {
 			return a.NodeID
 		}
 	}
@@ -95,7 +102,7 @@ func availableRecipes(previous []theoremAttempt, offline bool) []string {
 			if !canContinue(a) {
 				continue
 			}
-			for _, step := range continuationActions {
+			for _, step := range append(premiseActions(a), continuationActions...) {
 				add(a.Recipe + "/" + step)
 				if len(out) >= maxContinuationOptions {
 					break
@@ -107,7 +114,7 @@ func availableRecipes(previous []theoremAttempt, offline bool) []string {
 		add(name)
 	}
 	if !offline {
-		for _, name := range []string{"intro", "constructor", "assumption", "rfl"} {
+		for _, name := range []string{"intro", "constructor", "assumption", "rfl", "premise_search"} {
 			add(name)
 		}
 	}
@@ -133,7 +140,7 @@ func validateContinuation(t theoremTask) error {
 			continue
 		}
 		a := p.Value.Attempt
-		if a.NodeID == p.ID && a.Target == t.Input.Target && a.Recipe == recipe[:i] && canContinue(*a) {
+		if a.NodeID == p.ID && a.Target == t.Input.Target && a.Recipe == recipe[:i] && canContinue(*a) && allowsPremise(*a, recipe[i+1:]) {
 			return nil
 		}
 	}

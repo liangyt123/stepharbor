@@ -328,3 +328,18 @@ global candidate and round budgets still apply. Successful leaves
 replay their complete path during final composition. Offline fixtures
 retain the original deterministic strategy order; mocked tests exercise
 continuation separately. Use new IDs for the v4 theorem graph.
+
+### Local Mathlib premise selection (v5)
+
+When a real Lean attempt leaves goals, the verifier replays its trusted
+prefix and invokes Mathlib's local `find` tactic, with a 20-second probe
+deadline and bounded output. Up to eight parsed declaration names are
+saved in the failed receipt. The next planner can choose
+`intro/apply:Nat.add_zero` or an `exact:` action only if that name was
+returned by the actual predecessor on the same target. Root-qualified
+quoted names are rendered from a strict identifier grammar, not model
+code. The full proof is replayed and kernel/axiom checked. No network
+search, embedding index or additional model is required. Search misses
+fall back to existing proof actions. A retrieval probe never counts as
+a proof. The current implementation is a bounded local premise selector,
+not full semantic library retrieval. Use new IDs for v5.

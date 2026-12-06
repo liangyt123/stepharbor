@@ -5,6 +5,7 @@ certify novelty, model quality, or the correctness of the orchestration engine.
 """
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
 
@@ -175,9 +176,16 @@ def check_theorem(report):
         predecessor = a.get("ContinuationOf", "")
         if sep:
             require(len(a["Recipe"].split("/")) <= 4, "proof path too long")
-            require(action in ("simp", "omega", "ring", "norm_num", "assumption", "rfl", "intro", "constructor",
-                               "exact_search", "aesop", "linarith", "nlinarith"), "unsupported continuation action")
             old = prior_attempts.get(predecessor)
+            kind, colon, name = action.partition(":")
+            if colon:
+                require(kind in ("apply", "exact") and len(name) <= 160
+                        and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*", name)
+                        and old is not None and name in (old["Proof"].get("Premises") or [])[:8],
+                        "unretrieved or invalid premise")
+            else:
+                require(action in ("simp", "omega", "ring", "norm_num", "assumption", "rfl", "intro", "constructor",
+                                   "exact_search", "aesop", "linarith", "nlinarith"), "unsupported continuation action")
             require(old is not None and old["Recipe"] == prefix and old.get("Target", "") == target
                     and old["Proof"]["Status"] == "error" and old["Proof"].get("RemainingGoals"),
                     "invalid continuation receipt")

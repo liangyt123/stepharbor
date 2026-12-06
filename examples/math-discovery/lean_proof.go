@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -19,6 +20,7 @@ type FormalProof struct {
 	SourceSHA256   string
 	Diagnostic     string
 	RemainingGoals []string
+	Premises       []string
 	Backend        string
 	Search         *ProofAttempt
 }
@@ -159,7 +161,13 @@ func (p *leanProver) runProof(ctx context.Context, source, verdict, backend stri
 	defer cancel()
 	cmd := exec.CommandContext(proofCtx, p.lake, "env", "lean", "-DwarningAsError=true", path)
 	cmd.Dir = p.project
-	output, err := cmd.CombinedOutput()
+	var capture boundedLeanOutput
+	cmd.Stdout, cmd.Stderr = &capture, &capture
+	err = cmd.Run()
+	output := capture.Bytes()
+	if strings.Contains(source, "\n  find\n#print axioms research_goal") {
+		result.Premises = parseLeanPremises(string(output))
+	}
 	if err != nil {
 		if proofCtx.Err() != nil {
 			result.Diagnostic = proofCtx.Err().Error()
@@ -226,4 +234,17 @@ func remainingLeanGoals(output string) []string {
 		}
 	}
 	return goals
+}
+
+// Bound diagnostic capture even when Mathlib returns many matches.
+type boundedLeanOutput struct {
+	bytes.Buffer
+}
+
+func (b *boundedLeanOutput) Write(p []byte) (int, error) {
+	const limit = 64 << 10
+	if remaining := limit - b.Len(); remaining > 0 {
+		_, _ = b.Buffer.Write(p[:min(remaining, len(p))])
+	}
+	return len(p), nil
 }

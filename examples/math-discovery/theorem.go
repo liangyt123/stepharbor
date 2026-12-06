@@ -170,7 +170,7 @@ func chooseRecipes(ctx context.Context, model, statement string, previous []theo
 		if len(diagnostic) > 500 {
 			diagnostic = diagnostic[:500]
 		}
-		diagnostics = append(diagnostics, a.Recipe+": "+string(diagnostic)+"; Lean remaining goals: "+strings.Join(a.Proof.RemainingGoals, " | "))
+		diagnostics = append(diagnostics, a.Recipe+": "+string(diagnostic)+"; Lean remaining goals: "+strings.Join(a.Proof.RemainingGoals, " | ")+"; local Mathlib premises: "+strings.Join(a.Proof.Premises, ", "))
 	}
 	payload := map[string]any{
 		"model": model, "stream": false, "format": "json", "keep_alive": 0,
@@ -252,7 +252,7 @@ func appendTheorem(ctx context.Context, graph *theoremGraph, id string, nodes []
 type theoremChecker func(context.Context, string, string) FormalProof
 
 func theoremPlan(statement, model string, rounds, budget int, offline bool, check theoremChecker, graph **theoremGraph) (*workflow.Plan[theoremTask, theoremOutput], error) {
-	return workflow.Flow("theorem-node", "4", func(t theoremTask) theoremOutput { return t.Input.Result },
+	return workflow.Flow("theorem-node", "5", func(t theoremTask) theoremOutput { return t.Input.Result },
 		workflow.Transform("investigate", func(ctx context.Context, t theoremTask) (theoremTask, error) {
 			out := theoremOutput{}
 			for _, parent := range t.Parents {
@@ -421,7 +421,11 @@ func executeTheorem(ctx context.Context, db, id, model, statement string, rounds
 	if !offline {
 		identity = prover.identity
 		check = func(ctx context.Context, source, _ string) FormalProof {
-			return prover.runProof(ctx, source, "proved", "Mathlib", 60*time.Second)
+			proof := prover.runProof(ctx, source, "proved", "Mathlib", 60*time.Second)
+			if proof.Status == "error" && len(proof.RemainingGoals) > 0 && ctx.Err() == nil {
+				proof.Premises = prover.findPremises(ctx, source)
+			}
+			return proof
 		}
 	}
 	return executeTheoremWithChecker(ctx, db, id, model, statement, rounds, budget, offline, resume, identity, check)
@@ -440,7 +444,7 @@ func executeTheoremWithChecker(ctx context.Context, db, id, model, statement str
 	if err != nil {
 		return TheoremReport{}, err
 	}
-	version := fmt.Sprintf("4-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q", statement, model, rounds, budget, offline, identity))))
+	version := fmt.Sprintf("5-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%d/%d/%t/%q", statement, model, rounds, budget, offline, identity))))
 	graph, err = stepharbor.BindDAG(app, "math-theorem", version, dag.Limits{MaxNodes: budget + 2*rounds + 1, MaxParallel: 1}, plan)
 	if err != nil {
 		return TheoremReport{}, err
