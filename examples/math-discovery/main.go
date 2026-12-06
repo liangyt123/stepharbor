@@ -32,6 +32,7 @@ type State struct {
  Round int
  Seen map[string]bool
  History []RoundResult
+ Evidence []EvidenceRecord
 }
 type RoundResult struct {
  Accepted, Rejected, Duplicates, Invalid int
@@ -69,11 +70,12 @@ func evaluate(_ context.Context, s State) (State,error) {
  s.Accepted,s.Rejected,s.Duplicates,s.Invalid=0,0,0,0
  for _, c:=range s.Candidates {
   equal,valid:=verify(c)
-  if !valid { s.Invalid++; continue }
+  if !valid { s.Invalid++; s.Evidence=append(s.Evidence,EvidenceRecord{Round:s.Round+1,Status:"invalid"}); continue }
   key:=candidateKey(c)
-  if seen[key] { s.Duplicates++; continue }
+  if seen[key] { s.Duplicates++; s.Evidence=append(s.Evidence,EvidenceRecord{Round:s.Round+1,Key:key,Status:"duplicate"}); continue }
   seen[key]=true
   if equal { s.Accepted++ } else { s.Rejected++ }
+  s.Evidence=append(s.Evidence,recordEvidence(s.Round+1,key,c,equal))
  }
  s.Seen=seen
  s.Round++
@@ -123,7 +125,7 @@ func buildPlan(rounds int, model string, offline, feedback bool) (*workflow.Plan
    workflow.Transform(fmt.Sprintf("verify-%02d",i),evaluate),
   )
  }
- version:=fmt.Sprintf("3-r%d-offline%t-feedback%t",rounds,offline,feedback)
+ version:=fmt.Sprintf("4-r%d-offline%t-feedback%t",rounds,offline,feedback)
  return workflow.Flow("math-discovery",version,func(s State)State{return s},stages...)
 }
 
