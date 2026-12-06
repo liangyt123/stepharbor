@@ -90,6 +90,7 @@ result, err := task.Run(ctx, "job-001", 21) // 42
 | [多智能体](examples/multi-agent/README.zh-CN.md) | 审核与修订 | `go run ./examples/multi-agent` |
 | [模型训练](examples/model-training/README.zh-CN.md) | 异步资源准入 | `go run ./examples/model-training` |
 | [自动化测试](examples/automated-testing/README.zh-CN.md) | 测试矩阵与发布门禁 | `go run ./examples/automated-testing` |
+| [项目自验证](examples/self-ci/README.zh-CN.md) | 真实工程检查编排 | `go run ./examples/self-ci` |
 
 ## 验证
 
