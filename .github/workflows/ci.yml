@@ -155,9 +155,7 @@ jobs:
               go test -count=1 -run '^TestPaymentHTTP$' ./examples/payment
               ;;
             model-training)
-              go run ./examples/model-training > model-training.txt
-              cat model-training.txt
-              grep -F 'Best model: c; loss: 0' model-training.txt
+              go test -count=1 -run '^TestTrainingHTTP$' ./examples/model-training
               ;;
           esac
 

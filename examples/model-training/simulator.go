@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync"
 
 	"stepharbor/plugins/artifact"
@@ -50,6 +49,8 @@ func (p *provider) Submit(ctx context.Context, spec executor.Spec) (executor.Sta
 		case p.submitted <- e:
 		case <-ctx.Done():
 			return executor.Status{}, ctx.Err()
+		default:
+			return executor.Status{}, errors.New("training simulator queue full")
 		}
 	}
 	p.executions[spec.ID] = e
@@ -91,41 +92,41 @@ func (p *provider) complete(id string, ref artifact.Ref) error {
 	p.executions[id] = e
 	return nil
 }
-func simulateTraining(ctx context.Context, remote *provider, blobs artifact.Store, capacity *resource.Budget, count int, deliver func(context.Context, request) error) error {
-	// Cancel outstanding simulator work before joining on early return.
-	workCtx, stopWork := context.WithCancel(ctx)
+
+// Fixed workers consume a bounded queue for the lifetime of the service.
+// The provider is a local simulator; failures are logged and the workflow
+// retains its own timeout rather than inventing a successful callback.
+func startSimulator(ctx context.Context, remote *provider, blobs artifact.Store, capacity *resource.Budget, deliver func(context.Context, request) error, observe func(error)) func() {
+	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	defer func() {
-		stopWork()
-		wg.Wait()
-	}()
-	errs := make(chan error, count)
-	for range count {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case e := <-remote.submitted:
-			wg.Add(1)
-			go func(e execution) {
-				defer wg.Done()
-				errs <- func() error {
-					// Acquire a resource permit before completing simulated training.
-					free, err := capacity.Acquire(workCtx, e.Request.Config.Memory)
-					if err != nil {
-						return err
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case e := <-remote.submitted:
+					err := func() error {
+						work, stop := context.WithDeadline(ctx, e.Spec.Deadline)
+						defer stop()
+						free, err := capacity.Acquire(work, e.Request.Config.Memory)
+						if err != nil {
+							return err
+						}
+						defer free()
+						return finishTraining(work, deliver, remote, blobs, e)
+					}()
+					if err != nil && ctx.Err() == nil && observe != nil {
+						observe(err)
 					}
-					defer free()
-					fmt.Println("Admitted model:", e.Request.Config.ID)
-					return finishTraining(workCtx, deliver, remote, blobs, e)
-				}()
-			}(e)
-		}
+				}
+			}
+		}()
 	}
-	wg.Wait()
-	for range count {
-		if err := <-errs; err != nil {
-			return err
-		}
+	return func() {
+		cancel()
+		wg.Wait()
 	}
-	return nil
 }
