@@ -239,7 +239,7 @@ func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan
 			}
 			// The callback is only a wake-up hint; inspect the trusted
 			// executor rather than accepting a caller-supplied verdict.
-			status, err = runner.Inspect(ctx, id)
+			status, err = executor.InspectConfirmed(ctx, runner, id)
 		} else {
 			if !time.Now().Before(m.Deadline) {
 				return finish(Unresolved, "deadline elapsed before submit")
@@ -248,14 +248,11 @@ func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan
 			if e != nil {
 				return zero, e
 			}
-			status, err = runner.Submit(ctx, executor.Spec{ID: id, Kind: "regression-check", Parameter: string(raw), Deadline: m.Deadline})
+			status, err = executor.SubmitConfirmed(ctx, runner, executor.Spec{ID: id, Kind: "regression-check", Parameter: string(raw), Deadline: m.Deadline})
 		}
 		if err != nil {
 			return zero, err
 		} // queue retry uses the same execution ID
-		if err = status.Validate(id); err != nil {
-			return zero, err
-		}
 		if !status.State.Terminal() {
 			if info.HasEvent {
 				return finish(Unresolved, "callback did not resolve execution")
