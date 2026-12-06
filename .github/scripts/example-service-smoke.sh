@@ -52,8 +52,10 @@ case "$demo" in
     cat result.json
     ;;
   durable-review)
-    start serve
+    # Initialize the schema before starting the worker process; otherwise
+    # concurrent SQLite migrations can race on the first table creation.
     "$dir/demo" enqueue review-1
+    start serve
     retry grep -q 'review requested for review-1, callback key ' server.log
     key="$(sed -n 's/.*review requested for review-1, callback key //p' server.log | head -n1)"
     test -n "$key"
