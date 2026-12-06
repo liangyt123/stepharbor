@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -55,5 +57,32 @@ func TestExplorationResumeAndPowerCheck(t *testing.T) {
 	}
 	if _, err := checkPower(PowerExample{1, 1, 2, 33}); err == nil {
 		t.Fatal("unbounded experiment accepted")
+	}
+}
+
+func TestExplorationFailureIncludesCause(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := Config{DB: filepath.Join(t.TempDir(), "failed.db"), ID: "failed", Rounds: 1}
+	_, err := explore(ctx, c, "integer powers", func(context.Context, string) (explorationReply, error) {
+		return explorationReply{}, fmt.Errorf("unknown field task")
+	})
+	if err == nil || !strings.Contains(err.Error(), "r01-plan") || !strings.Contains(err.Error(), "unknown field task") {
+		t.Fatalf("missing failure cause: %v", err)
+	}
+}
+
+func TestExplorationReplyValidation(t *testing.T) {
+	for _, reply := range []explorationReply{
+		{},
+		{Text: strings.Repeat("x", 1501)},
+		{Text: "plan", Experiments: []PowerExample{{1, 2, 3, 33}}},
+	} {
+		if err := validateExplorationReply(reply); err == nil {
+			t.Fatalf("accepted invalid reply: %+v", reply)
+		}
+	}
+	if err := validateExplorationReply(explorationReply{Text: "plan", Experiments: []PowerExample{{3, 4, 5, 2}}}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -66,7 +66,7 @@ func cli() error {
 		}
 		if *exploreTopic != "" {
 			r, err := explore(ctx, c, *exploreTopic, func(ctx context.Context, prompt string) (explorationReply, error) {
-				return modelJSON[explorationReply](ctx, c, prompt)
+				return modelJSON[explorationReply](ctx, c, prompt, validateExplorationReply)
 			})
 			if err != nil {
 				return err
