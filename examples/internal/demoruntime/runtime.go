@@ -89,23 +89,3 @@ func Submit[S, R any](ctx context.Context, r *Runtime, plan *workflow.Plan[S, R]
 		return plan.Enqueue(ctx, r.Base, tx, id, "demo", state, time.Now())
 	})
 }
-
-// Run executes an ordinary typed parent plan and a join-aware child plan.
-// No alternative dispatcher, polling loop, or workflow state is introduced.
-func Run[S, R, C, V any](ctx context.Context, r *Runtime, parent *workflow.Plan[S, R], child *workflow.Plan[C, V], id string, state S, concurrency int) (R, error) {
-	var zero R
-	pw, err := parent.NewWorker(r.Base, r.Base, Config(1))
-	if err != nil {
-		return zero, err
-	}
-	cw, err := child.NewWorker(r.Join.ChildStore(), r.Base, Config(concurrency))
-	if err != nil {
-		return zero, err
-	}
-	if err := Submit(ctx, r, parent, id, state); err != nil {
-		return zero, err
-	}
-	stop := Start(ctx, pw, cw)
-	defer stop()
-	return parent.AwaitResult(ctx, r.Base, id, 0)
-}

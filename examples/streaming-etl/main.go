@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
+	"stepharbor"
 )
 
 func main() {
@@ -24,15 +25,10 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	runtime, closeDB, err := demoruntime.Open(ctx, dir)
-	if err != nil {
-		return err
-	}
-	defer closeDB()
 	fmt.Println("Source: 128 synthetic records in three phases")
 	fmt.Println("Extract -> clean -> double valid integers -> collect results")
 	fmt.Println("Outstanding window: 16; maximum batch: 8")
-	result, err := runETL(ctx, runtime.Base, []int{16, 96, 16}, func(n int, elapsed time.Duration) {
+	result, err := runETL(ctx, stepharbor.SQLite(filepath.Join(dir, "workflow.db")), []int{16, 96, 16}, func(n int, elapsed time.Duration) {
 		fmt.Printf("Phase: %d records in %s\n", n, elapsed.Round(time.Millisecond))
 	})
 	if err != nil {

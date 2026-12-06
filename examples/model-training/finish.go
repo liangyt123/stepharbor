@@ -7,17 +7,11 @@ import (
 	"fmt"
 
 	"stepharbor/src/artifact"
-	"stepharbor/src/queue"
 )
-
-type eventStore interface {
-	queue.Store
-	queue.Events
-}
 
 // Both the runnable simulator and integration test use the same completion
 // protocol. The event wakes a durable wait; it does not contain the verdict.
-func finishTraining(ctx context.Context, store eventStore, remote *provider, blobs artifact.Store, e execution) error {
+func finishTraining(ctx context.Context, deliver func(context.Context, request) error, remote *provider, blobs artifact.Store, e execution) error {
 	req := e.Request
 	payload := []byte(fmt.Sprintf("simulated checkpoint %s", req.Config.ID))
 	ref, err := blobs.Put(ctx, bytes.NewReader(payload), "application/octet-stream")
@@ -37,7 +31,7 @@ func finishTraining(ctx context.Context, store eventStore, remote *provider, blo
 		return err
 	}
 	for range 2 {
-		if err := store.Transact(ctx, func(tx queue.Transaction) error { return store.EmitEvent(ctx, tx, req.Job, req.Key, []byte("ready")) }); err != nil {
+		if err := deliver(ctx, req); err != nil {
 			return err
 		}
 	}
