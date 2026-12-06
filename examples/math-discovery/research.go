@@ -526,6 +526,6 @@ func ollamaProposer(c Config) proposer {
 	}
 }
 
-func modelJSON[T any](ctx context.Context, c Config, prompt string) (T, error) {
-	return ollama.GenerateJSON[T](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": "2m", "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}})
+func modelJSON[T any](ctx context.Context, c Config, prompt string, validators ...func(T) error) (T, error) {
+	return ollama.GenerateJSON[T](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20, Structured: true, Retries: 2}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": "2m", "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}}, validators...)
 }

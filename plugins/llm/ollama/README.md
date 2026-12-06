@@ -14,3 +14,17 @@ result, err := ollama.GenerateJSON[MyOutput](ctx,
 ```
 
 The adapter does not certify correctness or make model output safe to execute.
+
+Opt in to type-derived JSON Schema with `Structured: true` for plain
+acyclic DTOs, and `Retries: 2` for at most two corrections after malformed or
+invalid output. Use `schema:"required"` to mark required keys in the generated
+schema; the schema is generation guidance, not a substitute for Go validation.
+Optional typed validator callbacks run after decoding, within the same deadline.
+Strict unknown-field decoding remains the default; `AllowUnknownFields: true`
+is an explicit opt-out. Model-specific thinking options remain in the request
+map. Transport failures are not retried. Servers must support schema-valued
+Ollama format for structured mode; JSON-only mode remains available.
+
+Math discovery uses structured mode with two correction attempts and
+validates exploration replies before accepting them. Failed DAG nodes now
+include the persisted underlying error. Start a new run ID after a terminal failure.

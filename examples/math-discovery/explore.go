@@ -32,7 +32,7 @@ func checkPower(e PowerExample) (PowerCheck, error) {
 }
 
 type explorationReply struct {
-	Text        string
+	Text        string `schema:"required"`
 	Experiments []PowerExample
 }
 type Exploration struct {
@@ -51,6 +51,18 @@ type ExplorationReport struct {
 	Graph                             dag.GraphSnapshot
 	Values                            map[string]Exploration
 	Dependencies                      map[string][]string
+}
+
+func validateExplorationReply(reply explorationReply) error {
+	if strings.TrimSpace(reply.Text) == "" || !utf8.ValidString(reply.Text) || utf8.RuneCountInString(reply.Text) > 1500 || len(reply.Experiments) > 4 {
+		return fmt.Errorf("invalid exploration reply: expected nonempty Text up to 1500 characters and at most 4 Experiments")
+	}
+	for _, e := range reply.Experiments {
+		if _, err := checkPower(e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func explore(ctx context.Context, c Config, question string, ask func(context.Context, string) (explorationReply, error)) (ExplorationReport, error) {
@@ -74,8 +86,8 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 		if err != nil {
 			return t, err
 		}
-		if strings.TrimSpace(reply.Text) == "" || !utf8.ValidString(reply.Text) || utf8.RuneCountInString(reply.Text) > 1500 || len(reply.Experiments) > 4 {
-			return t, fmt.Errorf("invalid exploration reply")
+		if err := validateExplorationReply(reply); err != nil {
+			return t, err
 		}
 		t.Input.Result.Text = reply.Text
 		for _, e := range reply.Experiments {
@@ -100,7 +112,7 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 	}
 	for _, n := range result.Nodes {
 		if _, ok := result.Values[n.ID]; !ok || n.Status != dag.Succeeded {
-			return ExplorationReport{}, fmt.Errorf("exploration node %s: %s", n.ID, n.Status)
+			return ExplorationReport{}, fmt.Errorf("exploration node %s: %s: %s", n.ID, n.Status, n.Error)
 		}
 	}
 	dependencies := make(map[string][]string, len(nodes))
