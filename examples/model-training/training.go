@@ -136,14 +136,11 @@ func plan(remote executor.Executor, blobs artifact.Store) (*workflow.Plan[traini
 				if status.State != executor.Succeeded || len(status.Output) != 1 {
 					return zero, errors.New("training execution not confirmed")
 				}
-				reader, err := blobs.Open(ctx, status.Output[0])
+				result, err := artifact.ReadJSON[receipt](ctx, blobs, status.Output[0], 1<<20)
 				if err != nil {
 					return zero, err
 				}
-				defer reader.Close()
-				if err := json.NewDecoder(reader).Decode(&s.Result); err != nil {
-					return zero, err
-				}
+				s.Result = result
 				if s.Result.ID != s.Config.ID || s.Result.Output.Validate() != nil {
 					return zero, errors.New("invalid training receipt")
 				}

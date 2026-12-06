@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"time"
 
 	"stepharbor/plugins/artifact"
@@ -267,17 +266,11 @@ func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan
 			return finish(Unresolved, "runner did not produce a confirmed test report")
 		}
 		ref := status.Output[0]
-		reader, err := blobs.Open(ctx, ref)
+		evidence, err := artifact.ReadJSON[Evidence](ctx, blobs, ref, 16384)
 		if err != nil {
 			return zero, err
 		}
-		defer reader.Close()
-		raw, err := io.ReadAll(io.LimitReader(reader, 16385))
-		if err != nil {
-			return zero, err
-		}
-		var evidence Evidence
-		if len(raw) > 16384 || json.Unmarshal(raw, &evidence) != nil || evidence.ExecutionID != id || len(evidence.Detail) > 4096 {
+		if evidence.ExecutionID != id || len(evidence.Detail) > 4096 {
 			return zero, errors.New("autotest: invalid runner evidence")
 		}
 		switch evidence.Outcome {

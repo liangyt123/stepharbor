@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -135,13 +134,7 @@ func researchChild(ledger budget.Store, exec executor.Executor, blobs artifact.S
 			if status.State != executor.Succeeded || len(status.Output) != 1 {
 				return zero, fmt.Errorf("experiment %s", status.State)
 			}
-			reader, err := blobs.Open(ctx, status.Output[0])
-			if err != nil {
-				return zero, err
-			}
-			var report experimentReport
-			err = json.NewDecoder(reader).Decode(&report)
-			reader.Close()
+			report, err := artifact.ReadJSON[experimentReport](ctx, blobs, status.Output[0], 1<<20)
 			if err != nil {
 				return zero, err
 			}
