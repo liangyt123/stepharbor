@@ -16,3 +16,5 @@ The bundled sum capability is a demonstration, not an arbitrary computation exec
 If the stdio adapter is configured, prefer list_workflows, describe_workflow, validate_graph, submit_workflow, create_graph, append_nodes, seal_graph, get_status, get_result and cancel_run. They map to the same service operations. Inspect both isError and structured content. The adapter is a client of the running local service, not a scheduler.
 
 For ordinary Task/Workflow/Search/Tree/FanOut capabilities use input instead of nodes, and MCP validate_input / submit_run. Use the same status, result, cancel tools. Describe returns kind and allowed operations; never assume every capability is a DAG. A successful ordinary result has data.value.
+
+The local installer in scripts/install-ai.sh creates a private token file and wrappers. Use the generated client-specific configuration fragments after review; do not overwrite an existing client configuration. Keep the independently launched service running.

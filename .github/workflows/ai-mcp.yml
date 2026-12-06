@@ -1,17 +1,17 @@
 name: AI MCP
 on:
   pull_request:
-    paths: ['plugins/mcp/**', 'src/service/**', 'go.mod', 'go.sum', '.github/workflows/ai-mcp.yml']
+    paths: ['plugins/mcp/**', 'src/service/**', 'go.mod', 'go.sum', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', 'skills/stepharbor/**', '.github/workflows/ai-mcp.yml']
   push:
     branches: [main]
-    paths: ['plugins/mcp/**', 'src/service/**', 'go.mod', 'go.sum', '.github/workflows/ai-mcp.yml']
+    paths: ['plugins/mcp/**', 'src/service/**', 'go.mod', 'go.sum', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', 'skills/stepharbor/**', '.github/workflows/ai-mcp.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   mcp:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     defaults:
       run:
         working-directory: plugins/mcp
@@ -32,3 +32,6 @@ jobs:
         run: go test -race -count=1 ./...
       - name: Build
         run: go build ./...
+      - name: Installed CLI and MCP end-to-end
+        working-directory: .
+        run: bash .github/scripts/ai-smoke.sh

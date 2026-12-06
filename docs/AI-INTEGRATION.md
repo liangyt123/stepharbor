@@ -47,3 +47,16 @@ Use input instead of nodes for Task, Workflow, Search, Tree and FanOut. Use MCP 
 ```
 
 A successful result has data.value = 42. Failed or cancelled runs return structured faults; status includes the durable job metadata. Registration does not expose arbitrary code or a standalone retry endpoint. Search convergence remains a domain result, not merely a completed queue job.
+
+## Local installer
+
+Run from a trusted checked-out repository on a Unix-like host (Go 1.25+, a CGO C compiler, OpenSSL, Python 3):
+
+```sh
+bash scripts/install-ai.sh "$HOME/.local/share/stepharbor-ai"
+"$HOME/.local/share/stepharbor-ai/stepharbor" serve
+```
+
+The installer builds both binaries, copies the skill, generates an operator token in a private file and provides wrappers that read the same token without putting it in MCP configuration. It refuses an existing installation directory and does not alter AI client configuration or start a service. Review the generated mcp-config.example.json and codex-config.example.toml, merge the appropriate entry into the client configuration, and explicitly install the copied skill into the client's supported skill directory. No remote shell pipe is required. Keep the service running separately. Other users of the same OS account are within the trust domain.
+
+CI includes a real installed service and stdio SDK client smoke test, including a restarted MCP process, graph append/seal, duplicate ordinary task admission and CLI result reconciliation. This is a deterministic integration test, not an LLM reasoning benchmark.

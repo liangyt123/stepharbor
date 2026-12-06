@@ -21,7 +21,7 @@ type caller interface {
 func newServer(client caller) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "stepharbor", Version: "0.1.0"}, nil)
 	for _, op := range []struct {
-		name, description, operation         string
+		name, description, operation          string
 		capability, run, nodes, input, reason bool
 		readOnly                              bool
 	}{
