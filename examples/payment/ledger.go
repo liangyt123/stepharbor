@@ -5,7 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/queue"
+	"stepharbor"
 )
 
 // Amounts are integer minor units. This is a single-entry receipt journal,
@@ -18,11 +18,7 @@ type ledgerEntry struct {
 	Kind     string
 }
 
-var postReceipt = queue.NewEffectGroup(func(tx queue.Transaction, rows []ledgerEntry) error {
-	db, ok := tx.(*gorm.DB)
-	if !ok {
-		return errors.New("payment receipts require SQL transactions")
-	}
+var postReceipt = stepharbor.SQLEffect(func(db *gorm.DB, rows []ledgerEntry) error {
 	for _, row := range rows {
 		var old ledgerEntry
 		err := db.First(&old, "id = ?", row.ID).Error
