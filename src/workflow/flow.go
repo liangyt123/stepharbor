@@ -23,9 +23,9 @@ func Do[S any](name string, run func(context.Context, S) (Outcome[S], error)) St
 	return Stage[S]{name: name, step: step}
 }
 
-// Wait declares an asynchronous stage using the existing callback contract.
+// Await declares an asynchronous stage using the existing callback contract.
 // Handlers retain access to the issued key and step metadata.
-func Wait[S any](name string, async Async[S]) Stage[S] {
+func Await[S any](name string, async Async[S]) Stage[S] {
 	return Stage[S]{name: name, step: Step[S]{Async: &async}}
 }
 
