@@ -90,6 +90,7 @@ See the [application API guide](docs/APPLICATION.md). The application facade reu
 | [Multi-agent](examples/multi-agent/README.md) | Review and revision | `go run ./examples/multi-agent` |
 | [Model training](examples/model-training/README.md) | Async resource admission | `go run ./examples/model-training` |
 | [Automated testing](examples/automated-testing/README.md) | Test matrices and release gates | `go run ./examples/automated-testing` |
+| [Self-CI](examples/self-ci/README.md) | Real engineering check orchestration | `go run ./examples/self-ci` |
 
 ## Validation
 
