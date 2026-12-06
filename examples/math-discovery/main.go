@@ -43,14 +43,25 @@ func verify(c Candidate) (bool, bool) {
  return true,true
 }
 
+// candidateKey normalizes trailing zero coefficients and symmetric equality.
+func candidateKey(c Candidate) string {
+ normalize:=func(a []int64) string {
+  for len(a)>1 && a[len(a)-1]==0 { a=a[:len(a)-1] }
+  raw,_:=json.Marshal(a)
+  return string(raw)
+ }
+ a,b:=normalize(c.Left),normalize(c.Right)
+ if a>b { a,b=b,a }
+ return a+"="+b
+}
+
 func evaluate(_ context.Context, s State) (State,error) {
  seen:=map[string]bool{}
  s.Accepted,s.Rejected,s.Duplicates,s.Invalid=0,0,0,0
  for _, c:=range s.Candidates {
   equal,valid:=verify(c)
   if !valid { s.Invalid++; continue }
-  raw,_:=json.Marshal(c)
-  key:=string(raw)
+  key:=candidateKey(c)
   if seen[key] { s.Duplicates++; continue }
   seen[key]=true
   if equal { s.Accepted++ } else { s.Rejected++ }
@@ -68,11 +79,12 @@ func generate(ctx context.Context, model string) (State,error) {
  if res.StatusCode!=200{return State{},fmt.Errorf("ollama status %d",res.StatusCode)}
  var response struct{Response string}
  if err=json.NewDecoder(io.LimitReader(res.Body,1<<20)).Decode(&response);err!=nil{return State{},err}
- var s State
+ var payload struct { Candidates []Candidate }
  d:=json.NewDecoder(strings.NewReader(response.Response));d.DisallowUnknownFields()
- if err=d.Decode(&s);err!=nil{return State{},err}
- if len(s.Candidates)>8{return State{},fmt.Errorf("too many candidates")}
- return s,nil
+ if err=d.Decode(&payload);err!=nil{return State{},err}
+ if err=d.Decode(new(any));err!=io.EOF{return State{},fmt.Errorf("unexpected trailing JSON")}
+ if len(payload.Candidates)==0 || len(payload.Candidates)>8{return State{},fmt.Errorf("candidate count must be 1–8")}
+ return State{Candidates:payload.Candidates},nil
 }
 
 func run() error {
