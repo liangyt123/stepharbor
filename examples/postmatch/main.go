@@ -18,12 +18,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	ristrettostore "stepharbor/src/cache/ristretto"
+	cacheplugin "stepharbor/plugins/cache"
 	"stepharbor/src/engine"
 	"stepharbor/src/httpkit"
 	"stepharbor/src/lifecycle"
 	"stepharbor/src/metrics"
-	"stepharbor/src/operation"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/recovery"
@@ -117,21 +116,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Cache immutable, versioned memory vectors; absent rows are negative entries.
-	memoryCache, err := ristrettostore.NewScopedLoader(time.Minute, sqlMemoryLoader{db: db}.GetMany,
-		ristrettostore.Config[ristrettostore.ScopedKey[int, string], [][]float32]{
-			Key: func(k ristrettostore.ScopedKey[int, string]) string {
-				return fmt.Sprintf("%d:%s", k.Scope, k.Key)
-			},
-			Cost: func(v [][]float32) int64 {
-				cost := int64(1)
-				for _, vector := range v {
-					cost += int64(len(vector)) * 4
-				}
-				return cost
-			},
-			HardTTL: 5 * time.Minute, MaxCost: 32 << 20, NumCounters: 20000, BufferItems: 64,
-		}, ristrettostore.WithMissingZero(), ristrettostore.WithLoadResource(operation.DatabasePolicy()))
+	// Cache versioned memory vectors using the reusable cache plugin.
+	memoryCache, err := cacheplugin.VersionedVectors(engineApp.Resources(), 32<<20, sqlMemoryLoader{db: db}.GetMany)
 	if err != nil {
 		return err
 	}
