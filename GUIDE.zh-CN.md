@@ -134,9 +134,8 @@ Auto 以同 Runner A/B 实验选择的策略启动，并对无 Effect、非 Wait
 高级调优时才需要 `ClaimBatch`、`ApplyBatch`、`ApplyDelay`、
 `AdaptiveApply`、`AdaptiveAdvance`、`PersistenceShards`、
 `DisableBatchAdvance`、`DisableBatchEffects`、`PollMin`、
-`MaxLocalSteps`。旧字段保持源码兼容；显式设置合批参数时 Auto
-会保留该调优意图。`Performance` 是唯一的性能模式入口，
-迁移时用 Auto / Latency / Throughput 替代，不要同时配置两套入口。
+`MaxLocalSteps`。显式设置合批参数时 Auto 会保留该调优意图。
+`Performance` 是唯一的性能模式入口，可选择 Auto / Latency / Throughput。
 显式冲突（例如 Latency + ApplyBatch=8、Throughput + ApplyBatch=1）
 在构造 Worker 时返回错误。可靠性相关配置不属于性能预设。
 

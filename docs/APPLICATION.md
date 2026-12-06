@@ -46,7 +46,7 @@ Each batch accepts 1 to 128 items. Validate IDs and encode inputs before committ
 
 `handle.Signal(ctx, logicalID, callbackKey, payload)` delivers to the existing durable inbox. Use the key issued by the workflow. Repeated identical deliveries, conflicts and expiry follow the adapter contract. External callers cannot send internal join: notifications. Authentication and provider identity verification remain the application's responsibility.
 
-`handle.Cancel(ctx, logicalID, reason)` supports standalone single-step BindTask handles only. It atomically revokes the lease fence and writes a cancelled terminal state; repeating cancellation preserves the original reason. Completed and failed tasks cannot be cancelled. Cancellation does not undo prior external effects or guarantee immediate interruption of a running function. A cancelled task cannot be replayed with Retry. Use existing group cancellation for dynamic plans; cascading tree cancellation and recovery are not implemented.
+`handle.Cancel(ctx, logicalID, reason)` supports standalone single-step BindTask handles only. It atomically revokes the lease fence and writes a cancelled terminal state; repeating cancellation preserves the original reason. Completed and failed tasks cannot be cancelled. Cancellation does not undo prior external effects or guarantee immediate interruption of a running function. A cancelled task cannot be replayed with Retry. Use existing group cancellation for dynamic plans; cascading tree cancellation and recovery are not implemented; see the [tree lifecycle design](TREE-LIFECYCLE.md).
 
 ## Recursive workflows
 

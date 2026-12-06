@@ -46,7 +46,7 @@ err := handle.SubmitBatch(ctx, []stepharbor.Submission[Order]{
 
 `handle.Signal(ctx, logicalID, callbackKey, payload)` 向原有持久收件箱递交回调。使用执行计划签发的真实 key；相同 key 与相同内容可重复递交，冲突与过期遵循底层存储契约。禁止外部发送 join: 内部通知。认证与外部回调来源校验仍由业务负责。
 
-`handle.Cancel(ctx, logicalID, reason)` 仅支持 BindTask 的独立单步任务。原子撤销租约围栏、写入取消终态；重复取消不覆盖第一次原因。已经完成或失败的任务不能取消。取消不回滚已经发生的外部副作用，也不保证立即停止正在运行的函数。取消任务不能通过 Retry 恢复。复杂流程与递归树使用已有组取消接口；尚未提供跨树级联取消与恢复。
+`handle.Cancel(ctx, logicalID, reason)` 仅支持 BindTask 的独立单步任务。原子撤销租约围栏、写入取消终态；重复取消不覆盖第一次原因。已经完成或失败的任务不能取消。取消不回滚已经发生的外部副作用，也不保证立即停止正在运行的函数。取消任务不能通过 Retry 恢复。复杂流程与递归树使用已有组取消接口；尚未提供跨树级联取消与恢复；参见[任务树生命周期设计](TREE-LIFECYCLE.zh-CN.md)。
 
 ## 递归工作流
 
