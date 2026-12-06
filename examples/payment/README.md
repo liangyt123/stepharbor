@@ -1,59 +1,20 @@
-# Payment workflow
+# Payment service
 
 [简体中文](README.zh-CN.md)
 
-Learn durable payment orchestration using a simulated channel and fake money. No real payment credentials or funds are involved.
+Start the local fake-money service. Startup creates separate merchant and simulated channel databases; no charges or refunds are initiated automatically. PAYMENT_DIR selects persistent storage.
 
 ```sh
 go run ./examples/payment
-go run ./examples/payment -timeout-demo
+curl -fsS http://127.0.0.1:8094/payments -H 'Content-Type: application/json' -d '{"id":"p1","amount":10000,"currency":"USD"}'
+# Retry only when the simulated channel returns 404 (request not received yet).
+curl -fsS http://127.0.0.1:8094/demo/channel/p1/decision -H 'Content-Type: application/json' -d '{"status":"paid"}'
+curl -fsS http://127.0.0.1:8094/payments/p1
+curl -fsS http://127.0.0.1:8094/refunds -H 'Content-Type: application/json' -d '{"id":"r1","orderId":"p1","amount":2500}'
+curl -fsS http://127.0.0.1:8094/refunds/r1
 go test -v ./examples/payment
 ```
 
-Requires Go 1.24+, CGO and a C compiler.
+POST /reconciliations accepts an ID and orderId, and GET /reconciliations/{id} returns the result. It queries rather than charges. POST admission atomically stores request identity and the job, returns 202, and rejects conflicting retries. GET returns 202 while pending and 200 for terminal state. Channel decisions are immutable and persist separately; callbackAccepted=false requires checking the payment or reconciling. Amounts are USD minor units. The callback is a wake-up hint, not proof of settlement.
 
-## Flow
-
-```mermaid
-flowchart TD
-  A[Validate order] --> B[Idempotent channel submission]
-  B --> C[Durable wait]
-  C --> D[Callback or timeout]
-  D --> E[Inspect authoritative channel]
-  E -->|Paid| F[Atomic receipt and terminal checkpoint]
-  E -->|Pending| G[Unknown result]
-  G --> H[Separate reconciliation job]
-  H --> E
-  F --> I[Separate refund workflow]
-```
-
-Merchant and channel use separate SQLite files. Domain code owns amounts, identities, payment decisions and cumulative refund limits. StepHarbor provides durable waits, execution, recovery and atomic SQL receipt/terminal commits. A callback is only a wake-up hint; timeout is not a decline and never creates a fresh charge.
-
-## Read the code
-
-- `main.go`: bind three workflows, run normal payment and refunds; optional `-timeout-demo` demonstrates timeout reconciliation.
-- `payment.go`: validation, asynchronous wait, inspection and separate reconciliation.
-- `provider.go`: simulated channel, persistent idempotency, immutable decisions and refund cap.
-- `ledger.go`: unique receipts committed with terminal workflow state in one SQL transaction.
-- `refund.go`: independent refund workflow with stable refund ID.
-- `payment_test.go`: SQLite integration tests, restart, duplicate provider requests, repeated reconciliation and over-refund rejection.
-
-Expected output:
-
-```text
-Payment: paid
-Refund: 2500 minor units
-Refund: 7500 minor units
-Journal: 3 entries; net=0 minor units
-Payment demo complete
-```
-
-## Boundaries
-
-Educational demo, not production payment software. Amounts are integer USD minor units; the journal is single-entry receipts, not double-entry accounting. Reconciliation is explicitly submitted, not a scheduled sweep; unknown results can be queried again with a new reconciliation job ID. The mock channel serializes writes within one process; a real provider must enforce durable idempotency and concurrency constraints. Production needs order authorization, risk controls, signature verification, replay protection, scheduled reconciliation, audit, accounting and reliable notifications. A local transaction cannot undo external charges or refunds. Channel cancellation is distinct from workflow cancellation. Restart tests close and reopen the application; they do not inject abrupt process crashes.
-
-## Application contract
-
-The restart test uses a short lease to exercise recovery when an external payment request exists but its local wait checkpoint may not yet be committed. Production leases must cover normal execution; unknown outcomes are reconciled by querying, not charging again.
-
-The optional timeout demo retains the four-entry journal (net 5000 minor units); tests exercise both modes.
+HTTP tests exercise admission, duplicates, simulated channel callback, refund and reconciliation. Existing timeout and restart scenarios remain tests. This is loopback-only educational software with fake money, no authentication, real payment credentials or production accounting.

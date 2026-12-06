@@ -19,6 +19,12 @@ import (
 	"stepharbor/src/worker"
 )
 
+type agentStore interface {
+	queue.Store
+	queue.Events
+	queue.ResultReader
+}
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)

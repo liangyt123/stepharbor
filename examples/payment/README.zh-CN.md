@@ -1,59 +1,20 @@
-# 支付工作流
+# 支付服务
 
 [English](README.md)
 
-通过模拟支付渠道学习可靠的支付编排。不涉及真实资金、银行卡或支付凭证。
+启动本地模拟支付服务。初始化独立的商户与模拟渠道数据库，不主动扣款或退款。PAYMENT_DIR 指定持久化目录。
 
 ```sh
 go run ./examples/payment
-go run ./examples/payment -timeout-demo
+curl -fsS http://127.0.0.1:8094/payments -H 'Content-Type: application/json' -d '{"id":"p1","amount":10000,"currency":"USD"}'
+# 若模拟渠道尚未收到请求，返回 404 时可重试。
+curl -fsS http://127.0.0.1:8094/demo/channel/p1/decision -H 'Content-Type: application/json' -d '{"status":"paid"}'
+curl -fsS http://127.0.0.1:8094/payments/p1
+curl -fsS http://127.0.0.1:8094/refunds -H 'Content-Type: application/json' -d '{"id":"r1","orderId":"p1","amount":2500}'
+curl -fsS http://127.0.0.1:8094/refunds/r1
 go test -v ./examples/payment
 ```
 
-需要 Go 1.24+、CGO 和 C 编译器。
+POST /reconciliations 接收 ID 和 orderId，GET /reconciliations/{id} 查询结果，仅核对渠道而不重新扣款。提交时请求身份与任务原子入队，返回 202，冲突重试被拒绝。查询未完成返回 202，终态返回 200。渠道决定不可逆并独立持久化；callbackAccepted=false 时应查询结果或发起对账。金额使用美元最小货币单位。回调只负责唤醒，不代表结算成功。
 
-## 业务流程
-
-```mermaid
-flowchart TD
-  A[校验订单] --> B[幂等提交渠道]
-  B --> C[持久化等待]
-  C --> D[回调或超时]
-  D --> E[查询渠道真实状态]
-  E -->|已支付| F[事务提交账本与结果]
-  E -->|仍待支付| G[结果未知]
-  G --> H[独立对账任务]
-  H --> E
-  F --> I[独立退款工作流]
-```
-
-商户与模拟渠道分别使用 SQLite 文件。业务层定义金额、身份、支付状态和累计退款上限；StepHarbor 提供持久化等待、任务执行、恢复以及与 SQL 账本写入的原子终态提交。回调只是唤醒信号，不是支付成功的证明。超时不会直接判定失败或重新扣款。
-
-## 阅读顺序
-
-- `main.go`：创建数据库、绑定三个工作流，默认执行正常支付和退款；`-timeout-demo` 单独演示超时对账。
-- `payment.go`：校验、异步等待、查询及独立对账。
-- `provider.go`：模拟渠道、持久化幂等标识、不可逆终态和退款上限。
-- `ledger.go`：唯一收据、同一 SQL 事务内写入账本与工作流终态。
-- `refund.go`：独立退款任务，稳定退款 ID。
-- `payment_test.go`：真实 SQLite 集成测试，包括重启、重复渠道请求、重复对账及超额退款拒绝。
-
-预期输出：
-
-```text
-Payment: paid
-Refund: 2500 minor units
-Refund: 7500 minor units
-Journal: 3 entries; net=0 minor units
-Payment demo complete
-```
-
-## 边界
-
-这是教学示例，不是生产支付系统。金额使用 USD 最小货币单位整数。账本仅为单式收据日志，不是复式会计账本。对账由示例显式提交，不包含定时扫描；未知结果可用新的对账任务 ID 再查询。模拟渠道进程内串行化写入，真实渠道必须提供持久幂等和并发约束。生产系统还需要订单授权、风控、验签、防重放、对账调度、审计、独立账务与可靠通知。退款与扣款的外部副作用不能由本地事务撤销。取消渠道支付与取消工作流不是同一件事。重启测试是应用关闭后重新打开，不是强杀故障注入。
-
-## 应用契约
-
-重启测试使用短租约，验证外部支付请求已提交但本地等待检查点可能尚未提交时的恢复。生产环境租约需覆盖正常执行时间；超时未知状态通过独立对账任务查询，不重新扣款。
-
-可选超时演示保留四条账本记录（净额 5000 最小货币单位）；测试覆盖两种模式。
+HTTP 测试验证提交、重复请求、模拟渠道回调、退款和对账；原有超时和重启场景保留在测试中。仅本地模拟服务，无真实资金、生产鉴权或复式会计。
