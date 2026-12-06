@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"stepharbor/src/engine"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/worker"
@@ -72,12 +73,11 @@ func run() error {
 	switch {
 	// Start workers; persisted jobs survive the serving process.
 	case args[0] == "serve" && len(args) == 1:
-		w, err := plan.NewWorker(store, store, worker.Config{Concurrency: 4, Performance: worker.Throughput, Poll: 20 * time.Millisecond, OnError: func(err error) { log.Print(err) }})
-		if err != nil {
+		app := engine.New(engine.Config{})
+		if err := app.Use(engine.WithWorkflow("agent", plan, store, store, worker.Config{Concurrency: 4, Performance: worker.Throughput, Poll: 20 * time.Millisecond, OnError: func(err error) { log.Print(err) }})); err != nil {
 			return err
 		}
-		w.Run(ctx)
-		return nil
+		return app.Run(ctx)
 	// Persist the initial agent state and its turn budget.
 	case args[0] == "enqueue" && len(args) == 3:
 		return store.Transact(ctx, func(tx queue.Transaction) error {

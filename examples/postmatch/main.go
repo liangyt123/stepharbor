@@ -20,6 +20,7 @@ import (
 
 	"stepharbor/src/engine"
 	"stepharbor/src/httpkit"
+	"stepharbor/src/lifecycle"
 	"stepharbor/src/metrics"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
@@ -92,14 +93,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	defer understandClient.Close()
 	decideClient, err := newClient(decideURL)
 	if err != nil {
 		return err
 	}
+	defer decideClient.Close()
 	reviewClient, err := newClient(reviewURL)
 	if err != nil {
 		return err
 	}
+	defer reviewClient.Close()
 	stageMetrics := map[string]*metrics.Duration{"understand": {}, "decide": {}, "worker": {}}
 	// Define the external understanding operation and observe its duration.
 	understandOp, err := httpkit.JSONOperation[state, understanding](understandClient, "understanding", "/understand", 4*time.Second, metrics.ObserveOperation(stageMetrics["understand"]))
@@ -128,11 +132,11 @@ func run() error {
 			Recovery: recovery.Policy{MaxAttempts: 5, BaseDelay: time.Second, MaxDelay: time.Minute, Permanent: permanentError},
 			Observe:  metrics.ObserveWorker(stageMetrics["worker"]), OnError: func(err error) { log.Print(err) },
 		}),
-		engine.WithService("http-api", func(ctx context.Context) {
-			if err := httpkit.Serve(ctx, address, router); err != nil && ctx.Err() == nil {
-				log.Printf("http server: %v", err)
-			}
-		}, nil),
+		engine.WithComponent("http-api", func(context.Context) (lifecycle.Runner, func(), error) {
+			return func(ctx context.Context) error {
+				return httpkit.Serve(ctx, address, router)
+			}, nil, nil
+		}),
 	); err != nil {
 		return err
 	}

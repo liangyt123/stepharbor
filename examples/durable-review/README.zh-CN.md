@@ -71,3 +71,7 @@ export REVIEW_REDIS_PREFIX=durable-review
 ## 能力边界
 
 仅使用本地演示 token；生产环境需真实鉴权。
+
+## 运行时与退出契约
+
+Lifecycle Group 统一监督持久化 Worker 和回调 HTTP 服务；enqueue 与 result 仍可在独立进程执行，任务 ID 不变。

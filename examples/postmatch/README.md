@@ -82,3 +82,7 @@ Run with `POSTMATCH_DEMO` unset to connect to your own SQL catalog and providers
 Configure `UNDERSTAND_URL`, `DECIDE_URL`, and `REVIEW_URL`. These services expose `/understand`, `/decide`, and `/moderate/start`. The review service posts its result to `CALLBACK_URL` and sends `CALLBACK_TOKEN` in the `X-Callback-Token` header. The included API uses demo authentication.
 
 When upgrading an existing example database, stop old Postmatch workers before starting the new version. Startup updates unfinished `postmatch.recall` checkpoints to `postmatch.match` so those jobs remain resumable.
+
+## Runtime and shutdown contract
+
+Engine supervises model operations, workers and the HTTP service together. HTTP failures propagate to the runtime and cancel sibling components. Clients allocated during startup are also closed on return.

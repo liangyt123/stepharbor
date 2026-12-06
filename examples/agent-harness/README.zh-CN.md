@@ -62,3 +62,7 @@ STEPHARBOR_SCENARIO_LOAD=1 go test -v -run TestAgentHarnessScenario ./examples/a
 ## 能力边界
 
 模拟模型与工具；轮次限制不是 token 或资金预算。
+
+## 运行时与退出契约
+
+serve 通过 Engine 注册持久化工作流并使用统一资源协调器；enqueue、approve、result 仍是独立存储客户端，保留原始任务 ID 和跨进程协议。

@@ -70,3 +70,7 @@ The turn limit is not a token or spending limit.
 go test -v -run TestAgentHarnessScenario ./examples/agent-harness
 STEPHARBOR_SCENARIO_LOAD=1 go test -v -run TestAgentHarnessScenario ./examples/agent-harness
 ```
+
+## Runtime and shutdown contract
+
+The serve command registers the durable workflow with Engine and shares its resource coordinator. Enqueue, approve and result remain independent storage clients with unchanged task IDs and cross-process protocol.
