@@ -197,7 +197,7 @@ func run() error {
 	timeout := flag.Duration("timeout", 10*time.Minute, "wall-clock deadline")
 	resume := flag.Bool("resume", false, "await an existing run with identical configuration")
 	adaptive := flag.Bool("adaptive", false, "run bounded durable DAG research")
-	legacySearch := flag.Bool("legacy-search", false, "use previous BindSearch implementation for old run IDs")
+	legacySearch := flag.Bool("legacy-search", false, "resume pre-DAG BindSearch run (requires -resume)")
 	shared := flag.Bool("shared-memory", false, "retrieve and publish verified examples using local Qdrant and Ollama")
 	leanProject := flag.String("lean-project", "", "optional prepared Lean/Mathlib project for adaptive formal verification")
 	leanSearch := flag.Bool("lean-search", false, "try LeanCopilot/ReProver proof search before deterministic proof")
@@ -296,8 +296,8 @@ func run() error {
 	if *leanSearch && *leanProject == "" {
 		return fmt.Errorf("lean-search requires a prepared LeanCopilot project via lean-project")
 	}
-	if *legacySearch && !*adaptive {
-		return fmt.Errorf("legacy-search requires adaptive mode")
+	if *legacySearch && (!*adaptive || !*resume) {
+		return fmt.Errorf("legacy-search requires adaptive mode and -resume")
 	}
 	if (*goals || *jev) && !*adaptive {
 		return fmt.Errorf("research-goals and jev require adaptive mode")
@@ -333,7 +333,7 @@ func run() error {
 		}
 		execute := executeResearchDAG
 		if *legacySearch {
-			execute = executeAdaptiveConfigured
+			execute = resumeLegacySearch
 		}
 		result, err := execute(ctx, *db, *id, *resume, *rounds, *maxCandidates, *model, *decisionModel, *offline, *feedback, prover, goalPolicy{enabled: *goals || *jev, jev: *jev}, seed...)
 		if err != nil {

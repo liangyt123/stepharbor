@@ -94,10 +94,6 @@ func certifyComparison(ctx context.Context, c Candidate, value comparison, prove
 	return value
 }
 
-func branchChild() (*workflow.Plan[branch, comparison], error) {
-	return branchChildWithProof(nil)
-}
-
 func branchChildWithProof(prover *leanProver) (*workflow.Plan[branch, comparison], error) {
 	stages := []workflow.Stage[branch]{
 		workflow.Transform("verify", func(ctx context.Context, b branch) (branch, error) {
@@ -190,10 +186,6 @@ func collectBranches(_ context.Context, s State, rows []search.Evaluation[branch
 	return s, nil
 }
 
-func adaptiveStrategy(model, decisionModel string, offline, feedback bool) search.Strategy[State, branch, comparison] {
-	return adaptiveStrategyWithGoals(model, decisionModel, offline, feedback, goalPolicy{})
-}
-
 func adaptiveStrategyWithGoals(model, decisionModel string, offline, feedback bool, policy goalPolicy) search.Strategy[State, branch, comparison] {
 	return search.Strategy[State, branch, comparison]{
 		Generate: func(ctx context.Context, s State, limit int) ([]branch, error) {
@@ -248,15 +240,7 @@ func adaptiveStrategyWithGoals(model, decisionModel string, offline, feedback bo
 	}
 }
 
-func executeAdaptive(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, shared ...EvidenceRecord) (State, error) {
-	return executeAdaptiveWithProof(ctx, db, id, resume, rounds, maxCandidates, model, decisionModel, offline, feedback, nil, shared...)
-}
-
-func executeAdaptiveWithProof(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, shared ...EvidenceRecord) (State, error) {
-	return executeAdaptiveConfigured(ctx, db, id, resume, rounds, maxCandidates, model, decisionModel, offline, feedback, prover, goalPolicy{}, shared...)
-}
-
-func executeAdaptiveConfigured(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, policy goalPolicy, shared ...EvidenceRecord) (State, error) {
+func resumeLegacySearch(ctx context.Context, db, id string, resume bool, rounds, maxCandidates int, model, decisionModel string, offline, feedback bool, prover *leanProver, policy goalPolicy, shared ...EvidenceRecord) (State, error) {
 	if rounds < 1 || rounds > 32 || maxCandidates < 1 || maxCandidates > 256 {
 		return State{}, fmt.Errorf("adaptive rounds must be 1–32 and candidates 1–256")
 	}
@@ -291,9 +275,7 @@ func executeAdaptiveConfigured(ctx context.Context, db, id string, resume bool, 
 		return State{}, err
 	}
 	if !resume {
-		if err := h.Submit(ctx, id, State{SharedEvidence: shared}); err != nil {
-			return State{}, err
-		}
+		return State{}, fmt.Errorf("legacy search is resume-only")
 	}
 	result, err := h.Await(ctx, id)
 	if err != nil {

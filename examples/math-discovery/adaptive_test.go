@@ -29,7 +29,7 @@ func TestAdaptiveOfflineBudgetAndResume(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	db := filepath.Join(t.TempDir(), "adaptive.db")
-	s, err := executeAdaptive(ctx, db, "adaptive-test", false, 3, 3, "fixture", "", true, true)
+	s, err := executeResearchDAG(ctx, db, "adaptive-test", false, 3, 3, "fixture", "", true, true, nil, goalPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestAdaptiveOfflineBudgetAndResume(t *testing.T) {
 	if len(s.DecisionHistory) != 2 || len(s.DecisionSources) != 2 {
 		t.Fatalf("missing decisions: %+v", s)
 	}
-	restored, err := executeAdaptive(ctx, db, "adaptive-test", true, 3, 3, "fixture", "", true, true)
+	restored, err := executeResearchDAG(ctx, db, "adaptive-test", true, 3, 3, "fixture", "", true, true, nil, goalPolicy{})
 	if err != nil || restored.Issued != s.Issued || restored.SearchStatus != s.SearchStatus || len(restored.ResearchNodes) != len(s.ResearchNodes) {
 		t.Fatalf("resume=%+v err=%v", restored, err)
 	}

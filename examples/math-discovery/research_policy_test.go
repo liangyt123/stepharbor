@@ -15,7 +15,7 @@ func TestGoalCoverageAndResume(t *testing.T) {
 	defer cancel()
 	db := filepath.Join(t.TempDir(), "goals.db")
 	run := func(resume bool) (State, error) {
-		return executeAdaptiveConfigured(ctx, db, "goals", resume, 10, 16, "fixture", "", true, true, nil, goalPolicy{enabled: true})
+		return executeResearchDAG(ctx, db, "goals", resume, 10, 16, "fixture", "", true, true, nil, goalPolicy{enabled: true})
 	}
 	s, err := run(false)
 	if err != nil || s.SearchStatus != "converged" || s.Round != 6 || s.Issued != 6 || len(s.ResearchPlans) != 6 || len(missingGoals(s)) != 0 {

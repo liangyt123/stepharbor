@@ -24,3 +24,5 @@ ranking primitives.
 `Keys[K].Admit` provides local exact-key candidate deduplication, including multiple aliases, without partially registering a rejected candidate. Use it with existing bounded candidate selection; historical scope and semantic validity remain caller-owned.
 
 `JoinBranches` assembles ordered candidate subgraphs with a join depending on their designated tail nodes. The caller owns internal and external dependencies; each tail must cover the required branch outputs. `ExpansionStage` consumes a deterministic checkpoint projection and performs append/seal/no-op using the existing graph handle. No extra checkpoints are introduced beyond the explicit expansion stage.
+
+`IterationPlan` adapts the existing `src/search.Strategy` to native DAG rounds using typed state/candidate/result/seed. Callers define verification, candidate ID and state projections; the adapter owns plan/verify/join dispatch and ordered result collection. Failed DAG nodes block dependents; it is not a replacement for the legacy join workflow's failure-delivery semantics.

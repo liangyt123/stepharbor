@@ -20,171 +20,10 @@ type DAGNodeReport struct {
 	Status    dag.Status
 }
 
-type graphOutput struct {
-	Parents    []string
-	Branches   []branch
-	Comparison *comparison
-	State      *State
-}
-
-type graphInput struct {
-	Kind   string
-	Round  int
-	Index  int
-	Seed   []EvidenceRecord
-	Result graphOutput
-}
-
+type graphOutput = searchpolicy.IterationOutput[State, branch, comparison]
+type graphInput = searchpolicy.IterationInput[State, branch, comparison, []EvidenceRecord]
 type graphTask = dag.Task[graphInput, graphOutput]
 type researchGraph = stepharbor.GraphHandle[graphInput, graphOutput]
-
-func planID(round int) string { return fmt.Sprintf("r%02d-plan", round) }
-func joinID(round int) string { return fmt.Sprintf("r%02d-join", round) }
-
-func previousState(t graphTask) (State, error) {
-	if t.Input.Round == 1 {
-		return State{SharedEvidence: t.Input.Seed}, nil
-	}
-	for _, p := range t.Parents {
-		if p.ID == joinID(t.Input.Round-1) && p.Value.State != nil {
-			return *p.Value.State, nil
-		}
-	}
-	return State{}, fmt.Errorf("research DAG: previous round state missing")
-}
-
-func plannedBranches(t graphTask) ([]branch, error) {
-	for _, p := range t.Parents {
-		if p.ID == planID(t.Input.Round) {
-			return p.Value.Branches, nil
-		}
-	}
-	return nil, fmt.Errorf("research DAG: missing plan")
-}
-
-func researchStop(s State, strategy search.Strategy[State, branch, comparison], rounds, budget int) string {
-	switch {
-	case strategy.Stop(s):
-		return string(search.Converged)
-	case s.Round >= rounds:
-		return string(search.RoundLimit)
-	case s.Issued >= budget:
-		return string(search.CandidateLimit)
-	default:
-		return ""
-	}
-}
-
-func graphRoundNodes(t graphTask) []dag.Node[graphInput] {
-	branches := t.Input.Result.Branches
-	round := t.Input.Round
-	deps := []string{t.ID}
-	if round > 1 {
-		deps = append(deps, joinID(round-1))
-	}
-	return searchpolicy.JoinBranches(dag.Node[graphInput]{
-		ID: joinID(round), Input: graphInput{Kind: "join", Round: round, Seed: t.Input.Seed}, DependsOn: deps,
-	}, branches, func(i int, b branch) []dag.Node[graphInput] {
-		return []dag.Node[graphInput]{{ID: b.Node.ID, Input: graphInput{Kind: "verify", Round: round, Index: i}, DependsOn: []string{t.ID}}}
-	})
-}
-
-func researchGraphPlan(strategy search.Strategy[State, branch, comparison], rounds, budget int, prover *leanProver, graph **researchGraph) (*workflow.Plan[graphTask, graphOutput], error) {
-	// Compute a node result, then durably checkpoint it before expanding.
-	// No graph dependency or ready queue is maintained in application memory.
-	return workflow.Flow("math-research-node", "1", func(t graphTask) graphOutput { return t.Input.Result },
-		workflow.Transform("research", func(ctx context.Context, t graphTask) (graphTask, error) {
-			result := graphOutput{}
-			for _, p := range t.Parents {
-				result.Parents = append(result.Parents, p.ID)
-			}
-			switch t.Input.Kind {
-			case "plan":
-				s, err := previousState(t)
-				if err != nil {
-					return t, err
-				}
-				if s.Round+1 != t.Input.Round {
-					return t, fmt.Errorf("research DAG: wrong round")
-				}
-				limit := min(8, budget-s.Issued)
-				branches, err := strategy.Generate(ctx, s, limit)
-				if err != nil {
-					return t, err
-				}
-				if len(branches) > limit {
-					return t, fmt.Errorf("research DAG: candidate budget exceeded")
-				}
-				result.Branches = branches
-				if len(branches) == 0 {
-					s.SearchStatus = string(search.NoCandidates)
-					result.State = &s
-				}
-			case "verify":
-				branches, err := plannedBranches(t)
-				if err != nil {
-					return t, err
-				}
-				if t.Input.Index < 0 || t.Input.Index >= len(branches) || branches[t.Input.Index].Node.ID != t.ID {
-					return t, fmt.Errorf("research DAG: candidate identity mismatch")
-				}
-				c := branches[t.Input.Index].Node.Candidate
-				value := compareCandidate(ctx, c, prover)
-				result.Comparison = &value
-			case "join":
-				s, err := previousState(t)
-				if err != nil {
-					return t, err
-				}
-				branches, err := plannedBranches(t)
-				if err != nil {
-					return t, err
-				}
-				values := map[string]*comparison{}
-				for _, p := range t.Parents {
-					if p.Value.Comparison != nil {
-						values[p.ID] = p.Value.Comparison
-					}
-				}
-				rows := make([]search.Evaluation[branch, comparison], len(branches))
-				for i, b := range branches {
-					value := values[b.Node.ID]
-					if value == nil {
-						return t, fmt.Errorf("research DAG: missing candidate result %s", b.Node.ID)
-					}
-					rows[i] = search.Evaluation[branch, comparison]{Candidate: b, Value: *value, Index: i}
-				}
-				s, err = strategy.Update(ctx, s, rows)
-				if err != nil {
-					return t, err
-				}
-				s.Issued += len(rows)
-				s.SearchStatus = researchStop(s, strategy, rounds, budget)
-				result.State = &s
-			default:
-				return t, fmt.Errorf("research DAG: unknown node kind")
-			}
-			if err := ctx.Err(); err != nil {
-				return t, err
-			}
-			t.Input.Result = result
-			return t, nil
-		}),
-		searchpolicy.ExpansionStage("expand", graph, func(t graphTask) searchpolicy.ExpansionDecision[graphInput] {
-			if r := t.Input.Result; r.State != nil && r.State.SearchStatus != "" {
-				return searchpolicy.ExpansionDecision[graphInput]{Seal: true}
-			}
-			switch t.Input.Kind {
-			case "plan":
-				return searchpolicy.ExpansionDecision[graphInput]{Nodes: graphRoundNodes(t)}
-			case "join":
-				next := t.Input.Round + 1
-				return searchpolicy.ExpansionDecision[graphInput]{Nodes: []dag.Node[graphInput]{{ID: planID(next), Input: graphInput{Kind: "plan", Round: next}, DependsOn: []string{t.ID}}}}
-			default:
-				return searchpolicy.ExpansionDecision[graphInput]{}
-			}
-		}))
-}
 
 func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds, budget int, model, decisionModel string, offline, feedback bool, prover *leanProver, policy goalPolicy, shared ...EvidenceRecord) (State, error) {
 	if rounds < 1 || rounds > 32 || budget < 1 || budget > 256 {
@@ -204,9 +43,22 @@ func executeResearchDAG(ctx context.Context, db, id string, resume bool, rounds,
 		searchpolicy.GraphRun[graphInput]{
 			Name: "math-research-dag", Version: version, ID: id, Resume: resume,
 			Limits: dag.Limits{MaxNodes: budget + 2*rounds, MaxParallel: workers},
-			Nodes:  []dag.Node[graphInput]{{ID: planID(1), Input: graphInput{Kind: "plan", Round: 1, Seed: shared}}},
+			Nodes:  []dag.Node[graphInput]{{ID: "r01-plan", Input: graphInput{Kind: "plan", Round: 1, Seed: shared}}},
 		}, func(graph **researchGraph) (*workflow.Plan[graphTask, graphOutput], error) {
-			return researchGraphPlan(strategy, rounds, budget, prover, graph)
+			return searchpolicy.IterationPlan("math-research-node", "1", searchpolicy.Iteration[State, branch, comparison, []EvidenceRecord]{
+				Strategy: strategy,
+				Limits:   search.Limits{MaxRounds: rounds, MaxPerRound: 8, MaxCandidates: budget},
+				Initial:  func(seed []EvidenceRecord) State { return State{SharedEvidence: seed} },
+				Progress: func(s State) (int, int, search.Status) { return s.Round, s.Issued, search.Status(s.SearchStatus) },
+				Complete: func(s State, issued int, status search.Status) State {
+					s.Issued, s.SearchStatus = issued, string(status)
+					return s
+				},
+				CandidateID: func(b branch) string { return b.Node.ID },
+				Verify: func(ctx context.Context, b branch) (comparison, error) {
+					return compareCandidate(ctx, b.Node.Candidate, prover), ctx.Err()
+				},
+			}, graph)
 		})
 	if err != nil {
 		return State{}, err
