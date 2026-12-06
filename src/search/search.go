@@ -69,6 +69,16 @@ type Strategy[S, C, R any] struct {
 // occupied while the parent waits. The same backend transaction domain must
 // own the parent wait, children and join receipts.
 func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader) (*workflow.Plan[State[S, C], State[S, C]], error) {
+	return build(name, version, limits, strategy, child, backend, false)
+}
+
+// BuildFanOut uses the same durable round engine, finishing directly after a
+// successful join instead of advancing to another round checkpoint.
+func BuildFanOut[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader) (*workflow.Plan[State[S, C], State[S, C]], error) {
+	return build(name, version, limits, strategy, child, backend, true)
+}
+
+func build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader, singleRound bool) (*workflow.Plan[State[S, C], State[S, C]], error) {
 	if child == nil || backend == nil || strategy.Generate == nil || strategy.Update == nil || strategy.Stop == nil ||
 		limits.MaxRounds < 1 || limits.MaxPerRound < 1 || limits.MaxPerRound > orchestration.MaxChildren || limits.MaxCandidates < 1 || limits.RoundTimeout <= 0 {
 		return nil, errors.New("search: invalid strategy or limits")
@@ -128,6 +138,9 @@ func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S
 			s.Data = data
 			s.Round++
 			s.Pending = nil
+			if singleRound {
+				return finish(s, Converged), nil
+			}
 			// A durable Next boundary increments Generation before the next spawn.
 			// It prevents group identity reuse and checkpoints the updated state.
 			return workflow.GoTo(s, "round"), nil
