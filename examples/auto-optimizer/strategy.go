@@ -31,7 +31,11 @@ type tuning struct {
 	Trials []measurement
 }
 
-func plans(backend search.JoinBackend) (*workflow.Plan[search.State[tuning, trial], search.State[tuning, trial]], *workflow.Plan[trial, measurement], error) {
+func tuningLimits() search.Limits {
+	return search.Limits{MaxRounds: 2, MaxPerRound: 3, MaxCandidates: 5, RoundTimeout: time.Minute}
+}
+
+func tuningSetup() (search.Strategy[tuning, trial, measurement], *workflow.Plan[trial, measurement], error) {
 	child, err := workflow.Build(workflow.Spec[trial, measurement]{Name: "measure", Version: "1", Start: "run", Result: func(s trial) measurement { return s.Result }, Steps: map[string]workflow.Step[trial]{
 		"run": {Run: func(ctx context.Context, _ workflow.StepContext, s trial) (workflow.Outcome[trial], error) {
 			result, err := measure(ctx, s.Config)
@@ -43,7 +47,7 @@ func plans(backend search.JoinBackend) (*workflow.Plan[search.State[tuning, tria
 		}},
 	}})
 	if err != nil {
-		return nil, nil, err
+		return search.Strategy[tuning, trial, measurement]{}, nil, err
 	}
 	strategy := search.Strategy[tuning, trial, measurement]{
 		Generate: func(_ context.Context, s tuning, limit int) ([]trial, error) {
@@ -73,6 +77,5 @@ func plans(backend search.JoinBackend) (*workflow.Plan[search.State[tuning, tria
 		},
 		Stop: func(s tuning) bool { return s.Stage == 2 },
 	}
-	p, err := search.Build("optimize", "1", search.Limits{MaxRounds: 2, MaxPerRound: 3, MaxCandidates: 5, RoundTimeout: time.Minute}, strategy, child, backend)
-	return p, child, err
+	return strategy, child, nil
 }

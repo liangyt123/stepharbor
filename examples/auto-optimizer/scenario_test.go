@@ -15,7 +15,9 @@ func TestAutoOptimizerScenario(t *testing.T) {
 	f := exampletest.Open(t, ctx, "sqlite", "optimizer")
 	// Serialize measurement child execution (one trial at a time). A
 	// dedicated fixture makes each trial an independent real workflow burst.
-	p, child, err := plans(f.Join)
+	strategy, child, err := tuningSetup()
+	exampletest.Must(t, err)
+	p, err := search.Build("optimize", "1", tuningLimits(), strategy, child, f.Join)
 	exampletest.Must(t, err)
 	exampletest.Submit(t, ctx, f.Base, p, "optimizer", search.State[tuning, trial]{})
 	pw, err := p.NewWorker(f.Base, f.Base, exampletest.Config(t, 1))

@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
+	"stepharbor"
 	"stepharbor/src/search"
 )
 
@@ -25,19 +26,26 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	runtime, closeDB, err := demoruntime.Open(ctx, dir)
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2})
 	if err != nil {
 		return err
 	}
-	defer closeDB()
+	defer app.Close()
 	initial := discussion{Draft: "release plan"}
 	fmt.Println("Proposal:", initial.Draft)
 	fmt.Println("Reviewers: correctness and risk (rule-based simulated agents)")
-	p, child, err := plans(runtime.Join)
+	strategy, child, err := reviewSetup()
 	if err != nil {
 		return err
 	}
-	report, err := demoruntime.Run(ctx, runtime, p, child, "review", search.State[discussion, proposal]{Data: initial}, 2)
+	handle, err := stepharbor.BindSearch(app, "collaboration", "1", reviewLimits(), strategy, child)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	report, err := handle.Run(ctx, "review", initial)
 	if err != nil {
 		return err
 	}
