@@ -205,7 +205,7 @@ plan, err := workflow.Build(workflow.Spec[State, Result]{
 if err != nil { return err }
 
 if err := runtimeEngine.Use(
-    engine.WithOperation("understand", op),
+    engine.WithManaged("understand", op),
     engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{
         Concurrency: 12, ClaimBatch: 12, Lease: 30 * time.Second, Timeout: 20 * time.Second,
         Recovery: recovery.Policy{MaxAttempts: 5, BaseDelay: time.Second, MaxDelay: time.Minute},
@@ -228,7 +228,7 @@ modelOp, err := httpkit.JSONOperation[ModelInput, ModelOutput](
     modelClient, "understand-model", "/understand", 3*time.Second, nil,
 )
 if err != nil { return err }
-// Use workflow.OperationStep and register modelOp with engine.WithOperation.
+// Use workflow.OperationStep and register modelOp with engine.WithManaged.
 ```
 
 NewJSONClient shares network permits and closes idle connections on shutdown. JSONOperation connects a typed HTTP operation to a workflow; the application provides endpoints and input/output mapping.
