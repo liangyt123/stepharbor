@@ -14,10 +14,10 @@ import (
 
 	"stepharbor/plugins/cache"
 	"stepharbor/plugins/matching"
-	"stepharbor/src/operation"
-	"stepharbor/src/queue"
 	"stepharbor/plugins/rank"
 	"stepharbor/plugins/retrieval"
+	"stepharbor/src/operation"
+	"stepharbor/src/queue"
 	"stepharbor/src/workflow"
 )
 
