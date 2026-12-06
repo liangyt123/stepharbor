@@ -24,9 +24,7 @@ func normalizePersistence(cfg *Config) error {
 		if cfg.ApplyBatch != 0 {
 			return nil
 		}
-		tuned := cfg.ApplyDelay != 0 || cfg.AdaptiveApply || cfg.AdaptiveAdvance ||
-			cfg.DisableBatchAdvance || cfg.DisableBatchEffects || cfg.PersistenceShards > 1
-		if store, ok := cfg.Store.(queue.ContinuationStore); ok && store.SupportsContinuation() && !tuned {
+		if store, ok := cfg.Store.(queue.ContinuationStore); ok && store.SupportsContinuation() && !hasPersistenceOverrides(*cfg) {
 			cfg.ApplyBatch = 1
 		} else {
 			cfg.ApplyBatch = min(16, cfg.Concurrency)
@@ -53,11 +51,16 @@ func normalizePersistence(cfg *Config) error {
 // override advanced controls or explore stores with outbox dispatch semantics.
 func automaticPersistence(cfg Config) bool {
 	if (cfg.Performance != "" && cfg.Performance != Auto) ||
-		cfg.Concurrency < 2 || cfg.Outbox != nil || cfg.ApplyBatch != 0 || cfg.ApplyDelay != 0 ||
-		cfg.AdaptiveApply || cfg.AdaptiveAdvance || cfg.DisableBatchAdvance ||
-		cfg.DisableBatchEffects || cfg.PersistenceShards > 1 {
+		cfg.Concurrency < 2 || cfg.Outbox != nil || hasPersistenceOverrides(cfg) {
 		return false
 	}
 	_, ok := cfg.Store.(queue.BatchApplier)
 	return ok
+}
+
+// hasPersistenceOverrides is evaluated before default values are applied.
+func hasPersistenceOverrides(cfg Config) bool {
+	return cfg.ApplyBatch != 0 || cfg.ApplyDelay != 0 || cfg.AdaptiveApply ||
+		cfg.AdaptiveAdvance || cfg.DisableBatchAdvance || cfg.DisableBatchEffects ||
+		cfg.PersistenceShards > 1
 }
