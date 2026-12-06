@@ -23,6 +23,21 @@ func Do[S any](name string, run func(context.Context, S) (Outcome[S], error)) St
 	return Stage[S]{name: name, step: step}
 }
 
+// Transform declares a state transformation that advances to the next stage.
+// It uses the same durable boundary as Do, without explicit Outcome handling.
+func Transform[S any](name string, run func(context.Context, S) (S, error)) Stage[S] {
+	if run == nil {
+		return Do[S](name, nil)
+	}
+	return Do(name, func(ctx context.Context, s S) (Outcome[S], error) {
+		state, err := run(ctx, s)
+		if err != nil {
+			return Outcome[S]{}, err
+		}
+		return Continue(state), nil
+	})
+}
+
 // Await declares an asynchronous stage using the existing callback contract.
 // Handlers retain access to the issued key and step metadata.
 func Await[S any](name string, async Async[S]) Stage[S] {
