@@ -152,14 +152,35 @@ def check_theorem(report):
     require(1 <= len(attempts) <= 15, "invalid attempt count")
     recipes = set()
     proved = False
+    lemmas = report.get("Lemmas") or []
+    require(len(lemmas) in (0, 2), "invalid lemma list")
+    verified = {}
     for a in attempts:
-        require(a["Recipe"] not in recipes, "repeated recipe")
-        recipes.add(a["Recipe"])
+        target = a.get("Target", "")
+        key = (target, a["Recipe"])
+        require(key not in recipes, "repeated recipe for target")
+        recipes.add(key)
+        require(target in (("left", "right") if lemmas else ("",)), "invalid attempt target")
         p = a["Proof"]
         require(p["Status"] in ("proved", "error"), "invalid proof receipt")
         require(hashlib.sha256(p["Source"].encode()).hexdigest() == p["SourceSHA256"], "source hash mismatch")
-        require("theorem research_goal : (" + report["Statement"] + ") := by" in p["Source"], "changed proposition")
-        proved = proved or p["Status"] == "proved"
+        goal = lemmas[0 if target == "left" else 1] if lemmas else report["Statement"]
+        require("theorem research_goal : (" + goal + ") := by" in p["Source"], "changed proposition")
+        if p["Status"] == "proved":
+            if target:
+                verified[target] = a["NodeID"]
+            else:
+                proved = True
+    composition = report.get("Composition")
+    if composition:
+        require(len(lemmas) == 2 and set(verified) == {"left", "right"}, "missing verified lemmas")
+        require(composition["Status"] in ("proved", "error"), "invalid composition status")
+        require(hashlib.sha256(composition["Source"].encode()).hexdigest() == composition["SourceSHA256"], "composition hash mismatch")
+        require("theorem research_goal : (" + report["Statement"] + ") := by" in composition["Source"], "changed final proposition")
+        require("exact And.intro research_left research_right" in composition["Source"], "missing composition")
+        compose = next((n for n in report["GraphNodes"] if n["ID"] == "compose"), None)
+        require(compose is not None and all(v in compose["DependsOn"] for v in verified.values()), "missing composition dependencies")
+        proved = composition["Status"] == "proved"
     require((report["ProofStatus"] == "proved") == proved, "proof status mismatch")
     require(not report["Offline"] or not proved, "offline proof claim")
     seen = set()

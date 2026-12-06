@@ -39,3 +39,14 @@ sh examples/math-discovery/scripts/run.sh research proof-001 --theorem-file theo
 输入是用户确认的单行 Lean 命题，不是可执行 Lean 程序。系统自动准备 Mathlib，模型只选择预定义证明动作；DAG 追加实际候选、独立运行 Lean、汇聚结果并根据失败诊断继续搜索。证明成功或预算耗尽时停止。报告记录原命题、候选证明源码、哈希、验证结果和 DAG 依赖。离线测试不会声明证明成功。
 
 当前属于有限的整目标证明动作搜索，不支持任意引理生成、自动形式化或证明组合。仅允许 propext、Classical.choice、Quot.sound 三种标准公理；缺少公理报告或出现其他公理（包括 sorryAx）均判定验证失败。复杂定理（包括费马大定理）不应期待通过有限动作自动解决。请勿将不可信来源的命题文件当作可信输入。
+
+### 引理分解与证明组合
+
+对明确的外层合取命题 A ∧ B（带量词的子目标用括号包裹），系统自动分解为两个子目标、独立分配策略预算并记录 Lean 回执。只有两侧均验证成功，才追加依赖两个真实证明节点的组合节点，重放两侧证明并重新检查原命题。失败、篡改或缺失的回执不可组合。
+
+```sh
+printf '%s\n' '(∀ x : ℤ, x + 0 = x) ∧ (2 + 2 = 4)' > pair.txt
+sh examples/math-discovery/scripts/run.sh research pair-001 --theorem-file pair.txt
+```
+
+当前仅支持受限的结构分解，不代表任意引理生成或费马大定理级别的证明能力。v2 证明图请使用新 ID。

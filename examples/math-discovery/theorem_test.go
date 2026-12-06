@@ -47,3 +47,58 @@ func TestTheoremDAGOfflineBudgetResume(t *testing.T) {
 		t.Fatalf("resume mismatch: %v", err)
 	}
 }
+
+func TestConjunctionDecompositionAndReplay(t *testing.T) {
+	statement := "(∀ x : ℤ, x + 0 = x) ∧ (2 + 2 = 4)"
+	parts := splitConjunction(statement)
+	if len(parts) != 2 {
+		t.Fatalf("parts=%v", parts)
+	}
+	for _, s := range []string{"∀ x : ℤ, x = x ∧ x = x", "True → True ∧ True", "True ∧ True ∨ False"} {
+		if splitConjunction(s) != nil {
+			t.Fatalf("ambiguous split: %s", s)
+		}
+	}
+	receipt := func(target, node, recipe, goal string) *theoremAttempt {
+		source, err := proofSource(goal, recipe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &theoremAttempt{Target: target, NodeID: node, Recipe: recipe, Proof: FormalProof{Status: "proved", Source: source, SourceSHA256: sourceDigest(source)}}
+	}
+	left := receipt("left", "r01-proof-1", "intro_simp", parts[0])
+	right := receipt("right", "r01-proof-2", "norm_num", parts[1])
+	source, err := compositionSource(statement, left, right)
+	if err != nil || !strings.Contains(source, "theorem research_goal : ("+statement+")") || !strings.Contains(source, "And.intro research_left research_right") {
+		t.Fatalf("source=%s err=%v", source, err)
+	}
+	right.Proof.Status = "error"
+	if _, err := compositionSource(statement, left, right); err == nil {
+		t.Fatal("failed lemma accepted")
+	}
+	right.Proof.Status = "proved"
+	right.Proof.Source += " "
+	if _, err := compositionSource(statement, left, right); err == nil {
+		t.Fatal("altered receipt accepted")
+	}
+}
+
+func TestConjunctionDAGOffline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	db := filepath.Join(t.TempDir(), "conjunction.db")
+	r, err := executeTheorem(ctx, db, "pair", "fixture", "(True) ∧ (True)", 2, 4, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ProofStatus != "unproved" || len(r.Lemmas) != 2 || len(r.Attempts) != 4 || r.Composition != nil {
+		t.Fatalf("unexpected result: %+v", r)
+	}
+	targets := map[string]bool{}
+	for _, a := range r.Attempts {
+		targets[a.Target] = true
+	}
+	if !targets["left"] || !targets["right"] {
+		t.Fatalf("missing target: %+v", r.Attempts)
+	}
+}
