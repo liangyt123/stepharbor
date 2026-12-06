@@ -70,7 +70,7 @@ func TestGroupChatReplayAndHistory(t *testing.T) {
 	// Reopen the app between fan-outs, then deliberately use a new execution
 	// ID for the same message. The unique receipt identity prevents duplicates.
 	for _, id := range []string{"first", "replay"} {
-		app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "chat-test"), Workers: 2})
+		app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "chat_test"), Workers: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
