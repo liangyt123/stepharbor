@@ -1,0 +1,46 @@
+name: Math evidence pre-publication validation
+on:
+  push:
+    branches: [verify/math-evidence]
+permissions:
+  contents: read
+jobs:
+  format-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply candidate patch to disposable checkout
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          data = json.loads(pathlib.Path(".validation/math-integrations.json").read_text())
+          for name, content in data["files"].items():
+              p = pathlib.Path(name)
+              assert p.parts[:2] == ("examples", "math-discovery") and ".." not in p.parts
+              p.write_text(content, encoding="utf-8")
+          PY
+      - name: Format exact proposed Go files
+        run: |
+          go version
+          gofmt -w examples/math-discovery/*.go
+          test -z "$(gofmt -l examples/math-discovery/*.go)"
+          git diff --stat
+      - name: Emit verified formatting output
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          data = json.loads(pathlib.Path(".validation/math-integrations.json").read_text())
+          for name in data["files"]:
+              content = pathlib.Path(name).read_text(encoding="utf-8")
+              for i in range(0, len(content), 1800):
+                  print("MATH_FORMATTED " + json.dumps([name, i, content[i:i+1800]], ensure_ascii=True))
+          PY
+      - name: Focused tests
+        run: |
+          go test -race -count=1 -timeout=4m ./examples/math-discovery
+          python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
