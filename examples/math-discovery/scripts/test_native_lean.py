@@ -27,6 +27,9 @@ class NativeLeanTest(unittest.TestCase):
         self.assertNotIn("--privileged", args)
         self.assertNotIn("--mount", args)
         self.assertNotIn("-v", args)
+        self.assertNotIn("lake env", args[-1])
+        self.assertIn("/opt/math/lean-path", args[-1])
+        self.assertIn('"$prefix/bin/lean"', args[-1])
         for bad in ("latest", "image:tag", "sha256:bad"):
             with self.assertRaises(ValueError):
                 native.command(bad, "stepharbor-native-" + "b" * 32)

@@ -68,7 +68,9 @@ def command(image, name):
         "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
         "--env", "HOME=/tmp", "--workdir", "/opt/math",
         "--entrypoint", "/bin/sh", "-i", image, "-ec",
-        "cat > /tmp/Probe.lean; exec lake env lean -DwarningAsError=true /tmp/Probe.lean",
+        'export LEAN_PATH="$(cat /opt/math/lean-path)"; '
+        'prefix="$(cat /opt/math/lean-prefix)"; '
+        'cat > /tmp/Probe.lean; exec "$prefix/bin/lean" -DwarningAsError=true /tmp/Probe.lean',
     ]
 
 

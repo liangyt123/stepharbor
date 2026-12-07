@@ -8,3 +8,6 @@ ENV PATH=/opt/elan/bin:$PATH
 WORKDIR /opt/math
 COPY lean-toolchain lakefile.toml ./
 RUN elan toolchain install "$(cat lean-toolchain)" && lake update && lake exe cache get && chmod -R a+rX /opt/elan /opt/math
+# Resolve the dependency search path and real Lean executable while Lake may
+# still inspect or update its trusted project. Never invoke Lake at runtime.
+RUN lake env sh -ec 'printf "%s" "$LEAN_PATH" > /opt/math/lean-path; lean --print-prefix > /opt/math/lean-prefix' && test -s /opt/math/lean-path && test -s /opt/math/lean-prefix && chmod a+r /opt/math/lean-path /opt/math/lean-prefix
