@@ -68,6 +68,30 @@ def configure(args):
     return tunnel, hostname, path
 
 
+class ProofSmokeError(ValueError):
+    """An ordinary proof health check was inconclusive or its job failed.
+
+    Protocol/authentication failures, invalid evidence and native isolation
+    checks deliberately do not use this exception.
+    """
+
+
+def proof_diagnostic_cause(raw):
+    if not isinstance(raw, str) or not raw:
+        return "no diagnostic"
+    return next((label for marker, label in (
+        ("context deadline exceeded", "context deadline exceeded"),
+        ("context canceled", "context canceled"),
+        ("database is locked", "database is locked"),
+        ("lease lost", "lease lost"),
+        ("no such file or directory", "missing file"),
+        ("signal: killed", "backend killed"),
+        ("out of memory", "out of memory"),
+        ("missing or unapproved axiom receipt", "missing or unapproved axiom receipt"),
+        ("unsolved goals", "unsolved goals"),
+    ) if marker in raw.casefold()), "inspect persisted diagnostics locally")
+
+
 def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_checks=(), native_checks=()):
     if hostname and native_checks:
         raise ValueError("native advisory preflight is local only")
@@ -166,16 +190,7 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
                 details.append(f"attempt={attempt}")
             last = job.get("LastError")
             if isinstance(last, str) and last:
-                cause = next((label for marker, label in (
-                    ("context deadline exceeded", "context deadline exceeded"),
-                    ("context canceled", "context canceled"),
-                    ("database is locked", "database is locked"),
-                    ("lease lost", "lease lost"),
-                    ("no such file or directory", "missing file"),
-                    ("signal: killed", "backend killed"),
-                    ("out of memory", "out of memory"),
-                ) if marker in last.casefold()), "inspect persisted job LastError locally")
-                details.append("cause=" + cause)
+                details.append("cause=" + proof_diagnostic_cause(last))
         except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
             details.append("status unavailable")
         return " (" + "; ".join(details) + ")" if details else ""
@@ -188,9 +203,8 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
         body = call_tool("submit_run", dict(args, input=proof_input))
         if body.get("error") or (body.get("data") or {}).get("accepted") is not True:
             raise ValueError(f"MCP proof smoke submission failed for {capability}/{run_id}")
-        # One wall-clock startup budget per proof, independent of the 5s
-        # per-request transport timeout. The math worker allows 240s per
-        # attempt; retries never extend this deployment acceptance deadline.
+        # One bounded observation window per proof, independent of the
+        # transport timeout and the durable worker's own retry policy.
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
             body = call_tool("get_result", args)
@@ -199,10 +213,18 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
                 time.sleep(0.25)
                 continue
             if error:
-                raise ValueError(f"MCP proof smoke execution failed for {capability}/{run_id}"
-                                 + proof_failure_detail(args, error))
-            value = (body.get("data") or {}).get("value") or {}
+                failure = (ProofSmokeError if expected != "unverified"
+                           and isinstance(error, dict)
+                           and error.get("code") in ("job_failed", "job_cancelled")
+                           else ValueError)
+                raise failure(f"MCP proof smoke execution failed for {capability}/{run_id}"
+                              + proof_failure_detail(args, error))
+            value = (body.get("data") or {}).get("value")
+            if not isinstance(value, dict):
+                raise ValueError(f"MCP proof smoke invalid result for {capability}/{run_id}")
             receipt = value.get("Proof") or {}
+            if not isinstance(receipt, dict):
+                raise ValueError(f"MCP proof smoke invalid receipt for {capability}/{run_id}")
             if expected == "unverified":
                 native = value.get("Native") or {}
                 digest = hashlib.sha256(proof_input["Proposition"].encode("utf-8")).hexdigest()
@@ -214,12 +236,17 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
                          native.get("Polarity") != capability.removeprefix("math-") or
                          native.get("Recipe") != proof_input["Path"]))):
                     raise ValueError(f"MCP native advisory smoke mismatch {capability}/{run_id}")
+            elif (value.get("ProofStatus") == "unknown" and receipt.get("Status") == "unproved"
+                  and not receipt.get("Counterexample") and not value.get("Native")):
+                raise ProofSmokeError(f"MCP Lean proof smoke did not certify {capability}/{run_id}"
+                                      + " (cause=" + proof_diagnostic_cause(receipt.get("Diagnostic")) + ")")
             elif value.get("ProofStatus") != expected or receipt.get("Status") != "proved":
-                raise ValueError(f"MCP Lean proof smoke did not certify {capability}/{run_id}")
+                raise ValueError(f"MCP Lean proof smoke did not certify {capability}/{run_id}; inconsistent evidence")
             break
         else:
-            raise ValueError(f"MCP proof smoke timed out for {capability}/{run_id}"
-                             + proof_failure_detail(args))
+            failure = ProofSmokeError if expected != "unverified" else ValueError
+            raise failure(f"MCP proof smoke timed out for {capability}/{run_id}"
+                          + proof_failure_detail(args))
 
 
 def main():
