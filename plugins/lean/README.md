@@ -62,3 +62,9 @@ suite checks the actual non-root identity, effective capabilities, no-new-
 privileges flag, absence of the Docker socket and proxy variables, read-only
 project directory and absence of IPv4 routes. These are acceptance checks,
 not a claim that Docker provides complete isolation against every threat.
+
+The experimental native message adapter consumes Lean 4.24's plain
+informational output, with an exact marker prefix and one JSON object.
+Warnings and errors with location prefixes are not accepted as receipts.
+Both elaboration and proof paths reuse this decoder; successful parsing
+remains advisory, not independent evidence of proof correctness.

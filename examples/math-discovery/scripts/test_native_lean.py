@@ -46,17 +46,21 @@ class NativeLeanTest(unittest.TestCase):
             self.assertNotIn("private", repr(env))
 
     def test_advisory_not_proof(self):
-        raw = 'Probe.lean:1:1: info: STEPHARBOR_NATIVE {"Statement":"True"}'
-        result = native.advisory_result(raw, "True")
+        raw = 'STEPHARBOR_NATIVE {"Statement":"True"}'
+        result = native.advisory_result("other informational message\n" + raw + "\n", "True")
         self.assertEqual(result["ProofStatus"], "unverified")
         for bad in ("", raw + "\n" + raw,
-                    'info: STEPHARBOR_NATIVE {"Statement":"True","ProofStatus":"proved"}'):
+                    "Probe.lean:1:1: error: " + raw,
+                    "unrelated " + raw,
+                    "STEPHARBOR_NATIVE_CHECK " + native.json.dumps({"Statement": "True"}),
+                    'STEPHARBOR_NATIVE {"Statement":"True","ProofStatus":"proved"}',
+                    "STEPHARBOR_NATIVE {not-json}"):
             with self.assertRaises(ValueError):
                 native.advisory_result(bad, "True")
 
     def test_candidate_replay_is_not_certification(self):
         candidate = {"Statement": "True", "Proof": "True.intro", "Axioms": []}
-        raw = "info: STEPHARBOR_NATIVE_CHECK " + native.json.dumps(candidate)
+        raw = "STEPHARBOR_NATIVE_CHECK " + native.json.dumps(candidate)
         with patch.object(native, "execute", side_effect=[raw, raw]) as execute:
             result = native.attempt(IMAGE, "True", "prove", "simp")
             self.assertEqual(execute.call_count, 2)
@@ -65,12 +69,12 @@ class NativeLeanTest(unittest.TestCase):
             self.assertEqual(result["ProofStatus"], "unverified")
         changed = dict(candidate, Statement="False")
         with patch.object(native, "execute", side_effect=[
-            raw, "info: STEPHARBOR_NATIVE_CHECK " + native.json.dumps(changed)
+            raw, "STEPHARBOR_NATIVE_CHECK " + native.json.dumps(changed)
         ]):
             with self.assertRaisesRegex(ValueError, "mismatch"):
                 native.attempt(IMAGE, "True", "prove", "simp")
         with self.assertRaisesRegex(ValueError, "unapproved"):
-            native.proof_candidate("info: STEPHARBOR_NATIVE_CHECK " +
+            native.proof_candidate("STEPHARBOR_NATIVE_CHECK " +
                                    native.json.dumps(dict(candidate, Axioms=["sorryAx"])))
         with self.assertRaises(ValueError):
             native.check_source("True", "prove", "search", "sorry")

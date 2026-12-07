@@ -145,16 +145,20 @@ def execute_isolated(image, name, config, source, timeout):
                 raise RuntimeError("isolated container cleanup failed; inspect " + name)
 
 
-def advisory_result(raw, statement):
-    marker = "STEPHARBOR_NATIVE "
-    payloads = []
-    for line in raw.splitlines():
-        prefix, found, payload = line.partition(marker)
-        if found and (prefix.endswith(": info: ") or prefix == "info: "):
-            payloads.append(payload)
+def native_message(raw, marker):
+    # Lean 4.24 SerialMessage.toString emits informational data directly,
+    # without the location/severity prefix used for warnings and errors.
+    # Require an exact line prefix and a unique, valid JSON payload.
+    prefix = marker + " "
+    payloads = [line[len(prefix):] for line in raw.splitlines()
+                if line.startswith(prefix)]
     if len(payloads) != 1:
-        raise ValueError("missing or ambiguous advisory elaboration output")
-    data = json.loads(payloads[0])
+        raise ValueError("missing or ambiguous native Lean output: " + marker)
+    return json.loads(payloads[0])
+
+
+def advisory_result(raw, statement):
+    data = native_message(raw, "STEPHARBOR_NATIVE")
     if (not isinstance(data, dict) or set(data) != {"Statement"} or
             not isinstance(data["Statement"], str) or not data["Statement"].strip()):
         raise ValueError("invalid advisory elaboration output")
@@ -168,15 +172,7 @@ def probe(image, statement):
 
 
 def proof_candidate(raw):
-    marker = "STEPHARBOR_NATIVE_CHECK "
-    payloads = []
-    for line in raw.splitlines():
-        prefix, found, payload = line.partition(marker)
-        if found and (prefix.endswith(": info: ") or prefix == "info: "):
-            payloads.append(payload)
-    if len(payloads) != 1:
-        raise ValueError("missing or ambiguous native Lean proof output")
-    data = json.loads(payloads[0])
+    data = native_message(raw, "STEPHARBOR_NATIVE_CHECK")
     if not isinstance(data, dict) or set(data) != {"Statement", "Proof", "Axioms"}:
         raise ValueError("invalid native Lean proof output")
     term_literal(data["Statement"], MAX_PROOF)
