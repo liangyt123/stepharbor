@@ -1,0 +1,21 @@
+name: Plugin catalog preflight
+on:
+  push:
+    branches: [verify/plugin-catalog]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: python3 scripts/plugin_catalog.py --write && git diff --exit-code -- plugins/catalog.json
+      - run: python3 scripts/check-maintenance.py
+      - run: python3 scripts/test-plugin-catalog.py
+      - run: bash scripts/test-hooks.sh
+      - run: python3 scripts/test-agent-context.py

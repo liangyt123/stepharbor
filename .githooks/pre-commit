@@ -28,5 +28,5 @@ if (( failed )); then
   exit 1
 fi
 
-# Retirements are checked against the exact staged tree, never auto-edited.
+# Retirement and plugin catalogs are checked against the exact staged tree, never auto-edited.
 python3 scripts/check-maintenance.py

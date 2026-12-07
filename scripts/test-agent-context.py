@@ -34,6 +34,9 @@ class AgentContextTest(unittest.TestCase):
             self.assertEqual(output["hookEventName"], event)
             text = output["additionalContext"]
             self.assertNotIn("PRIVATE_PROMPT", text)
+            self.assertIn("plugins/catalog.json", text)
+            self.assertNotIn((ROOT / "skills/stepharbor/references/operator.md").read_text(), text)
+            self.assertNotIn((ROOT / "plugins/catalog.json").read_text(), text)
             parts = []
             for name in module.DOCUMENTS:
                 content = (ROOT / name).read_bytes().decode("utf-8")

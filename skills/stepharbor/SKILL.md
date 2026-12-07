@@ -18,7 +18,7 @@ Apply root AGENTS.md before every new development task or delegated task. In a l
 ## Required development sequence
 
 1. Identify domain inputs, rules, decisions, effects, results and invariants. Separate these from generic execution mechanics.
-2. Inventory relevant root APIs, core packages, plugins, tests and working examples before writing code. Map each requirement to an existing capability or a concrete framework gap. Verify signatures rather than inventing APIs.
+2. Inventory relevant root APIs and core packages. Discover plugins using `plugins/catalog.json` or `python3 scripts/plugin_catalog.py --find 'keywords'`; read only relevant manifests, READMEs, optional scoped SKILL.md, source and tests at the exact target ref. Map each requirement to an existing capability or a concrete framework gap. Verify signatures rather than inventing APIs.
 3. Choose the smallest sufficient execution model. Prefer the application facade, then existing plugins and core primitives. Pure synchronous business computations can remain plain Go functions.
 4. Implement by reuse and deletion: replace duplication with existing contracts and remove superseded paths, state fields, flags, adapters and dependencies. Do not copy example infrastructure.
 5. When a genuine gap exists, extend the closest existing contract. Put execution invariants in core, reusable policy/integration in an existing plugin, and business meaning in the application. A new public API or plugin needs a concrete independent purpose and a simpler caller, not merely a renamed helper.
@@ -33,6 +33,13 @@ Apply root AGENTS.md before every new development task or delegated task. In a l
 - Extend an existing plugin before adding another. A plugin must remove actual duplication or provide an independent integration boundary. Core must not depend on domain-specific plugins.
 - Unpublished experimental functionality has one evolving design. Delete superseded implementations, use new version/run IDs for incompatible experimental checkpoints, and do not retain compatibility or migration machinery unless explicitly required. Protect released contracts and real user data; never delete stored data simply to reduce code.
 - Preserve idempotency, transaction boundaries, cancellation, bounded work and actual verification. Do not trade correctness or safety for fewer lines.
+
+## Plugin maintenance and progressive discovery
+
+- Global guidance owns framework invariants; `plugins/catalog.json` is the generated discovery index, not a second specification. Each top-level plugin owns one small `capability.json` and a README. Subpackages and nested Go modules are discovered automatically.
+- Search the catalog before introducing new capability. Load the relevant plugin documentation and inspect the actual API/test contracts. A complex plugin may provide its own scoped SKILL.md; do not create one for every small package or inject all plugin docs into hooks.
+- When a plugin's capabilities, status, package/module layout or guide paths change, update its local metadata and regenerate the catalog with `python3 scripts/plugin_catalog.py --write`. Review the exact staged diff. The shared maintenance gate checks coverage, paths and catalog consistency; it does not certify API signatures, semantic equivalence or dependency policy.
+- When retiring a plugin, migrate callers, remove exclusive metadata/docs/code, regenerate the catalog and record retirement in the ledger. Core remains independent of plugins.
 
 ## Mandatory temporary-code retirement
 
@@ -68,7 +75,7 @@ reuse case, ownership boundary, and disposition:
 Harvesting is a completion gate, not permission to create a plugin for every
 helper. An extracted capability must be used by the actual business path;
 delete its superseded local mechanism and avoid compatibility wrappers for
-unreleased experiments. Update the capability map and relevant plugin/example
+unreleased experiments. Update the owning plugin manifest, generated catalog and relevant plugin/example
 documentation so subsequent development can discover and reuse it. Verify the
 new boundary and report production Go LOC, public API and duplication changes
 across the repository. If a worthwhile extraction cannot safely be completed,
