@@ -1,9 +1,10 @@
-// Run actual Go commands against StepHarbor itself and fail the check if any verdict is missing or unsuccessful.
+// Run actual repository checks and fail the gate if any verdict is missing or unsuccessful.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -38,15 +39,34 @@ type report struct {
 	Done    bool
 }
 
+func matrix(target string) ([]check, error) {
+	switch target {
+	case "go":
+		return []check{{Name: "vet"}, {Name: "core-tests"}, {Name: "api-tests"}}, nil
+	case "website":
+		return []check{{Name: "website-static"}, {Name: "website-desktop"}, {Name: "website-mobile390"}, {Name: "website-mobile320"}}, nil
+	default:
+		return nil, fmt.Errorf("unknown target %q", target)
+	}
+}
+
 // Map stable check names to fixed command arguments; never execute arbitrary input as shell code.
 func commands(name string) ([]string, bool) {
 	switch name {
 	case "vet":
-		return []string{"vet", "./..."}, true
+		return []string{"go", "vet", "./..."}, true
 	case "core-tests":
-		return []string{"test", "-short", "-count=1", "-timeout=2m", "./src/workflow", "./src/search", "./src/orchestration"}, true
+		return []string{"go", "test", "-short", "-count=1", "-timeout=2m", "./src/workflow", "./src/search", "./src/orchestration"}, true
 	case "api-tests":
-		return []string{"test", "-short", "-count=1", "-timeout=2m", "."}, true
+		return []string{"go", "test", "-short", "-count=1", "-timeout=2m", "."}, true
+	case "website-static":
+		return []string{"python3", "tests/website/check.py", "static"}, true
+	case "website-desktop":
+		return []string{"python3", "tests/website/check.py", "desktop"}, true
+	case "website-mobile390":
+		return []string{"python3", "tests/website/check.py", "mobile390"}, true
+	case "website-mobile320":
+		return []string{"python3", "tests/website/check.py", "mobile320"}, true
 	default:
 		return nil, false
 	}
@@ -69,8 +89,8 @@ func execute(ctx context.Context, c check, dir string) verdict {
 		return v
 	}
 	defer file.Close()
-	// Execute the Go tool directly; cancellation bounds the command context.
-	cmd := exec.CommandContext(ctx, "go", args...)
+	// Execute the allowlisted tool directly; cancellation bounds the command context.
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Stdout, cmd.Stderr = file, file
 	err = cmd.Run()
 	if err != nil {
@@ -135,8 +155,8 @@ func approved(s search.State[report, input]) bool {
 	return true
 }
 
-func run(ctx context.Context, dir string) error {
-	// Build the reusable child workflow that executes one real Go check.
+func run(ctx context.Context, dir string, checks []check) error {
+	// Build the reusable child workflow that executes one real check.
 	child, err := workflow.Build(workflow.Spec[input, verdict]{
 		Name: "self-ci-check", Version: "1", Start: "execute",
 		Result: func(s input) verdict { return s.Result },
@@ -148,8 +168,8 @@ func run(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	// Allow exactly one round containing at most three checks.
-	limits := search.Limits{MaxRounds: 1, MaxPerRound: 3, MaxCandidates: 3, RoundTimeout: 7 * time.Minute}
+	// Allow one bounded round containing the selected check matrix.
+	limits := search.Limits{MaxRounds: 1, MaxPerRound: len(checks), MaxCandidates: len(checks), RoundTimeout: 7 * time.Minute}
 	// Run a bounded check matrix using the scoped application API.
 	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2, ConfigureWorker: func(info stepharbor.WorkerInfo, cfg *worker.Config) error {
 		if info.Role == stepharbor.ChildWorker {
@@ -158,7 +178,7 @@ func run(ctx context.Context, dir string) error {
 			cfg.Recovery.MaxAttempts = 1
 		}
 		return nil
-	}}, "self-ci", "1", limits, strategy(), child, "checks", report{Checks: []check{{Name: "vet"}, {Name: "core-tests"}, {Name: "api-tests"}}})
+	}}, "self-ci", "2", limits, strategy(), child, "checks", report{Checks: checks})
 	if err != nil {
 		return err
 	}
@@ -173,6 +193,15 @@ func run(ctx context.Context, dir string) error {
 }
 
 func main() {
+	target := flag.String("target", "go", "check matrix: go or website")
+	flag.Parse()
+	if flag.NArg() != 0 {
+		log.Fatal("unexpected positional arguments")
+	}
+	checks, err := matrix(*target)
+	if err != nil {
+		log.Fatal(err)
+	}
 	// Create an isolated directory for this run's local state.
 	dir, err := os.MkdirTemp("", "stepharbor-self-ci-")
 	if err != nil {
@@ -181,7 +210,7 @@ func main() {
 	fmt.Println("Self-CI artifacts:", dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	if err := run(ctx, dir); err != nil {
+	if err := run(ctx, dir, checks); err != nil {
 		log.Print(err)
 		os.Exit(1)
 	}
