@@ -35,6 +35,9 @@ class AgentContextTest(unittest.TestCase):
             text = output["additionalContext"]
             self.assertNotIn("PRIVATE_PROMPT", text)
             self.assertIn("plugins/catalog.json", text)
+            self.assertIn("Mathematical research: native library first", text)
+            self.assertIn("references/math-research.md", text)
+            self.assertNotIn((ROOT / "skills/stepharbor/references/math-research.md").read_text(), text)
             self.assertNotIn((ROOT / "skills/stepharbor/references/operator.md").read_text(), text)
             self.assertNotIn((ROOT / "plugins/catalog.json").read_text(), text)
             parts = []

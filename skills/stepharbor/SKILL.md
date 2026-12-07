@@ -34,6 +34,15 @@ Apply root AGENTS.md before every new development task or delegated task. In a l
 - Unpublished experimental functionality has one evolving design. Delete superseded implementations, use new version/run IDs for incompatible experimental checkpoints, and do not retain compatibility or migration machinery unless explicitly required. Protect released contracts and real user data; never delete stored data simply to reduce code.
 - Preserve idempotency, transaction boundaries, cancellation, bounded work and actual verification. Do not trade correctness or safety for fewer lines.
 
+## Mathematical research: native library first
+
+For math-discovery development or operation, read [mathematical research reference](references/math-research.md) before choosing an implementation or submitting a research task.
+
+- Mathlib/Lean own mathematical types, notation, definitions, elaboration, theorem retrieval and proof checking; SageMath owns exact computational mathematics. StepHarbor owns execution, dependency orchestration, resource control, search and evidence management. Do not reimplement external mathematical libraries or grow a Go DSL one mathematical concept at a time.
+- Prefer a native backend operation when it is actually available and safe; inspect the pinned backend version and the registered capability contract first. A narrow typed adapter is acceptable only for an explicit boundary or compatibility need. Record its exit condition; do not silently fall back from isolated native execution to a trusted host process.
+- User intent is natural language. The agent constructs the mathematical data, statements and experiments. Do not require users to transcribe JSON, Lean terms, curve coefficients or theorem files merely to work around missing agent capabilities.
+- Never invent API availability, input schemas, proof receipts or theorem status. Distinguish formalization, finite computation, a proof attempt, a certified proof and a certified refutation. Treat failed searches as unknown.
+
 ## Plugin maintenance and progressive discovery
 
 - Global guidance owns framework invariants; `plugins/catalog.json` is the generated discovery index, not a second specification. Each top-level plugin owns one small `capability.json` and a README. Subpackages and nested Go modules are discovered automatically.
@@ -114,7 +123,7 @@ The mandatory capability harvest is complete (or outstanding gaps and blockers a
 
 ## Operating an existing service
 
-Only use explicitly configured local endpoints and registered capabilities. List then describe before submitting; inspect schema, limits and operation semantics. Validate a new graph before submitting it with a stable user-scoped run ID. Never send arbitrary source code, shell commands, unapproved secrets or unrelated user data.
+Only use explicitly configured local endpoints and registered capabilities. List then describe before submitting; inspect schema, limits and operation semantics. Validate a new graph before submitting it with a stable user-scoped run ID. Never send arbitrary source code, shell commands, unapproved secrets or unrelated user data. A native Lean proposition is permitted only through an explicitly registered, isolated and verified native-math capability; the trusted Lean adapter is not such a capability.
 
 Use status and result after submission. A completed graph can contain failed, cancelled or blocked nodes; inspect individual statuses and successful values. Reconcile the same run ID after an ambiguous request; do not generate a fresh ID to bypass duplicates. Append only previously undeclared nodes with dependencies on earlier nodes. Seal an open graph once expansion is complete. Cancellation is a destructive action; obtain appropriate user authorization and explain that external effects cannot be undone.
 

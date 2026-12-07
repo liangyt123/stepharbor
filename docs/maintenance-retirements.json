@@ -14,5 +14,18 @@
     "exit_condition": "Native Lean goal abstraction is available and tested; migrate callers and delete the old reconstruction path.",
     "review_trigger": "Review whenever goal extraction or proof replay changes; do not reintroduce the parser as an automatic fallback.",
     "evidence": "ad7b72fd9cd975a332ef714589811e8cd3f69bff; real Lean 4.24 probe and focused regression: https://github.com/liangyt123/stepharbor/actions/runs/47733928143"
+  },
+  {
+    "id": "math-proposition-compatibility-adapter",
+    "status": "temporary",
+    "scope": [
+      "examples/math-discovery/proposition.go",
+      "examples/math-discovery/proposition_test.go"
+    ],
+    "symbols": [],
+    "reason": "The closed Go proposition DSL currently provides a bounded input boundary. It is not intended to become a second Mathlib or Lean type system.",
+    "exit_condition": "An isolated native Lean proposition contract with actual elaboration, axiom-audited verification and representative end-to-end MCP tests meets the supported mathematical research cases; migrate all callers or explicitly document a justified released compatibility contract, then remove the superseded DSL and exclusive tests if no longer needed.",
+    "review_trigger": "Every math-discovery or Lean input-boundary change and before PR merge; do not add per-domain syntax merely to compensate for missing native integration.",
+    "evidence": ""
   }
 ]

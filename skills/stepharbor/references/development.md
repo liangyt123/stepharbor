@@ -37,6 +37,10 @@ Application owns domain types and rules; plugins own optional reusable algorithm
 
 For a long-lived app: Open, bind, Start, submit/observe, Close. Use existing Run helpers for one-shot execution. Do not create another lifecycle owner.
 
+## Mathematics integration
+
+For math-discovery, read [mathematical research reference](math-research.md). A native library integration gap belongs at the existing Lean or Sage execution boundary, not in a new application-side mathematical type system. The trusted Lean runner is not an untrusted-code sandbox. Require actual isolation and proof evidence before exposing a new native input mode or retiring the typed adapter.
+
 ## DAG and search
 
 A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. BindDAG(app,name,version,limits,child) returns GraphHandle. Submit/Run seal the graph; Create/Append/Seal support bounded expansion. Snapshot observes metadata; Await observes terminal results without driving scheduling. Cancel fences admitted nodes. SQL-only SubmitSQL enlists domain writes in the graph admission transaction. Redis rejects SQL callbacks. SQL outbox, arbitrary edge changes and graph retention are not supported.
