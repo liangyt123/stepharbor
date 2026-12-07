@@ -128,7 +128,9 @@ func (c *propositionCompiler) domain(e ast.Expr, depth int) (string, string, err
 }
 
 func pointDomain(w string) string { return "Point:" + w }
-func pointType(w string) string  { return "WeierstrassCurve.Affine.Point (WeierstrassCurve.toAffine " + w + ")" }
+func pointType(w string) string {
+	return "WeierstrassCurve.Affine.Point (WeierstrassCurve.toAffine " + w + ")"
+}
 
 func groupDomain(domain string) bool {
 	return domain == "Group" || strings.HasPrefix(domain, "Point:")
@@ -367,23 +369,23 @@ const propositionSchema = `{"type":"object","additionalProperties":false,"requir
 
 func propositionGrammar() map[string]any {
 	return map[string]any{
-		"Domains":       []string{"Nat", "Int", "ZMod", "Group", "Field", "Curve", "ZModAt(n)", "Point(w)"},
-		"Quantifiers":   "forall(name,Domain,body), exists(name,Domain,body); all variables must be bound",
-		"Literals":      "nat(n), int(n), residue(n), zero() (abstract additive group), truth(), falsehood(); n=0..1000",
-		"Relations":     "eq(a,b), ne(a,b), lt(a,b), le(a,b), dvd(a,b); order and divisibility only Nat/Int",
-		"Logic":         "and(a,b), or(a,b), implies(a,b), iff(a,b), not(a)",
-		"Arithmetic":    "add(a,b), sub(a,b), mul(a,b), neg(a), div(a,b), mod(a,b), pow(a,n), gcd(a,b); operands must have matching domains except Nat exponent",
-		"Group":         "Group means an arbitrary AddCommGroup A; add, sub, neg, zero(), smul(n,p) with n Nat or Int",
-		"Modulus":       "Supply Modulus 2..257 only if ZMod/residue is used; all residues share that modulus",
-		"Limits":        "3000 expression bytes, 128 nodes, depth 16, no raw Lean, no free identifiers; type-correct compilation is not proof",
-		"Example":       Proposition{Expression: "forall(p,Group,eq(add(p,zero()),p))"},
-		"Conditional":   Proposition{Expression: "forall(p,Group,forall(k,Nat,implies(eq(smul(add(mul(nat(2),k),nat(1)),p),zero()),eq(smul(nat(2),smul(add(k,nat(1)),p)),p))))"},
-		"FiniteExample": Proposition{Expression: "forall(x,ZMod,exists(y,ZMod,eq(mul(residue(2),y),x)))", Modulus: 7},
-		"Dependent":     "ZModAt(n) is ZMod of a bound Nat expression; residueAt(n,k) casts a Nat into it. No positivity or primality is implicit.",
-		"Curves":        "Field is an arbitrary field F; FiniteField=true adds Fintype F. Curve is WeierstrassCurve F; curve(a1,a2,a3,a4,a6) uses Field coefficients. Point(w) is the Mathlib type of nonsingular points plus infinity; pointZero(w), add, sub, neg, smul and order use its group law.",
-		"Predicates":    "prime(n), order(p) (additive order, zero for infinite order), elliptic(w), onCurve(w,x,y), nonsingular(w,x,y); no nonsingularity hypothesis is silently inserted.",
-		"FieldLiteral":  "field(n) is a natural literal in F; div is allowed in Field.",
-		"CurveExample":  Proposition{Expression: "forall(w,Curve,forall(p,Point(w),eq(add(p,pointZero(w)),p)))", FiniteField: true},
+		"Domains":        []string{"Nat", "Int", "ZMod", "Group", "Field", "Curve", "ZModAt(n)", "Point(w)"},
+		"Quantifiers":    "forall(name,Domain,body), exists(name,Domain,body); all variables must be bound",
+		"Literals":       "nat(n), int(n), residue(n), zero() (abstract additive group), truth(), falsehood(); n=0..1000",
+		"Relations":      "eq(a,b), ne(a,b), lt(a,b), le(a,b), dvd(a,b); order and divisibility only Nat/Int",
+		"Logic":          "and(a,b), or(a,b), implies(a,b), iff(a,b), not(a)",
+		"Arithmetic":     "add(a,b), sub(a,b), mul(a,b), neg(a), div(a,b), mod(a,b), pow(a,n), gcd(a,b); operands must have matching domains except Nat exponent",
+		"Group":          "Group means an arbitrary AddCommGroup A; add, sub, neg, zero(), smul(n,p) with n Nat or Int",
+		"Modulus":        "Supply Modulus 2..257 only if ZMod/residue is used; all residues share that modulus",
+		"Limits":         "3000 expression bytes, 128 nodes, depth 16, no raw Lean, no free identifiers; type-correct compilation is not proof",
+		"Example":        Proposition{Expression: "forall(p,Group,eq(add(p,zero()),p))"},
+		"Conditional":    Proposition{Expression: "forall(p,Group,forall(k,Nat,implies(eq(smul(add(mul(nat(2),k),nat(1)),p),zero()),eq(smul(nat(2),smul(add(k,nat(1)),p)),p))))"},
+		"FiniteExample":  Proposition{Expression: "forall(x,ZMod,exists(y,ZMod,eq(mul(residue(2),y),x)))", Modulus: 7},
+		"Dependent":      "ZModAt(n) is ZMod of a bound Nat expression; residueAt(n,k) casts a Nat into it. No positivity or primality is implicit.",
+		"Curves":         "Field is an arbitrary field F; FiniteField=true adds Fintype F. Curve is WeierstrassCurve F; curve(a1,a2,a3,a4,a6) uses Field coefficients. Point(w) is the Mathlib type of nonsingular points plus infinity; pointZero(w), add, sub, neg, smul and order use its group law.",
+		"Predicates":     "prime(n), order(p) (additive order, zero for infinite order), elliptic(w), onCurve(w,x,y), nonsingular(w,x,y); no nonsingularity hypothesis is silently inserted.",
+		"FieldLiteral":   "field(n) is a natural literal in F; div is allowed in Field.",
+		"CurveExample":   Proposition{Expression: "forall(w,Curve,forall(p,Point(w),eq(add(p,pointZero(w)),p)))", FiniteField: true},
 		"ModulusExample": Proposition{Expression: "forall(n,Nat,forall(x,ZModAt(n),eq(add(x,residueAt(n,nat(0))),x)))"},
 	}
 }

@@ -221,4 +221,6 @@ Sage-only 服务应改用 math-catalog 和 math-compute 做有限计算，不能
 
 返回精确 Lean 命题、哈希和 `unverified`。然后将相同 Proposition 加上 `"Path":"intros/simp"` 提交给 `math-prove`；`math-refute` 检查其否定，`math-memory` 检索相同命题，`math-research` 的 Proof 节点也接受相同数据。原有 Equality 参数格式保持兼容。
 
-支持 Nat、Int、固定模数 2–257 的 ZMod 及抽象交换加法群 Group；支持全称/存在量词、逻辑联结、比较、整除、算术及整数/自然数标量乘法。Group 自动引入任意交换加法群类型，变量名由编译器重新生成。类型检查不等于证明；任意 Lean 源码、自由标识符及未支持的数学对象不会被执行。具体椭圆曲线构造、任意模数的依赖类型、用户自定义类型及定理仍需后续扩展或可信操作员审查。部署会执行抽象群恒等式及算术证明/反驳的真实 Lean smoke checks。
+支持 Nat、Int、固定模数 2–257 的 ZMod 及抽象交换加法群 Group；支持全称/存在量词、逻辑联结、比较、整除、算术及整数/自然数标量乘法。Group 自动引入任意交换加法群类型，变量名由编译器重新生成。类型检查不等于证明；任意 Lean 源码、自由标识符及未支持的数学对象不会被执行。现支持依赖类型 ZModAt(n)（n 为已绑定自然数，不隐含素数或正数假设）、抽象域 Field、WeierstrassCurve 的 Curve 及依赖于曲线的 Point(w)，可用 curve(a1,a2,a3,a4,a6) 构造曲线；FiniteField=true 增加有限域假设。elliptic、onCurve、nonsingular、order 是明确的数学谓词/函数，曲线点群运算由 Mathlib 实现。任意用户自定义类型仍需可信扩展。部署会实际验证抽象群、曲线点群、依赖模数恒等式及算术证明/反驳。
+
+Mathlib 引理检索：先用 `math-prove` 的 `Path=intros` 获取未完成目标和 `Proof.Premises`，再通过 `math-research` 的父节点回执追加 `apply:name` 或 `exact:name`。检索失败不等于不存在证明。
