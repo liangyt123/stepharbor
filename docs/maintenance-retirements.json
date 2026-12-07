@@ -1,0 +1,18 @@
+[
+  {
+    "id": "lean-display-arithmetic-parser",
+    "status": "retired",
+    "scope": [
+      "examples/math-discovery/**/*.go"
+    ],
+    "symbols": [
+      "closeDisplayedGoal",
+      "closedRelation",
+      "arithmeticToken"
+    ],
+    "reason": "Go diagnostic-text reconstruction was a temporary approximation of Lean goal closure.",
+    "exit_condition": "Native Lean goal abstraction is available and tested; migrate callers and delete the old reconstruction path.",
+    "review_trigger": "Review whenever goal extraction or proof replay changes; do not reintroduce the parser as an automatic fallback.",
+    "evidence": "ad7b72fd9cd975a332ef714589811e8cd3f69bff; real Lean 4.24 probe and focused regression: https://github.com/liangyt123/stepharbor/actions/runs/47733928143"
+  }
+]

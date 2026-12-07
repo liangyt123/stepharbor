@@ -1,0 +1,19 @@
+name: Maintenance lifecycle preflight
+on:
+  push:
+    branches: [verify/maintenance-lifecycle]
+permissions:
+  contents: read
+jobs:
+  maintenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: python3 scripts/check-maintenance.py
+      - run: bash scripts/test-hooks.sh
+      - run: python3 scripts/test-agent-context.py
