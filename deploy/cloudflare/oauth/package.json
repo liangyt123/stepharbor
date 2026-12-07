@@ -1,0 +1,20 @@
+{
+  "name": "stepharbor-cloudflare-oauth",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "test": "npm run build && node --test test/gateway.test.js",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.115.0",
+    "miniflare": "4.20260722.1"
+  }
+}

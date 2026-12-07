@@ -1,0 +1,34 @@
+name: Cloudflare OAuth preflight
+on:
+  push:
+    branches: [verify/cloudflare-oauth]
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python3 scripts/check-maintenance.py
+      - run: python3 scripts/plugin_catalog.py --write && git diff --exit-code -- plugins/catalog.json
+      - name: Resolve exact npm dependency lock
+        working-directory: deploy/cloudflare/oauth
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Emit dependency lock
+        run: |
+          python3 - <<'PY'
+          import pathlib,hashlib,base64,json
+          p=pathlib.Path("deploy/cloudflare/oauth/package-lock.json")
+          b=p.read_bytes()
+          print("LOCK_SIZE "+json.dumps([len(b),hashlib.sha256(b).hexdigest()]))
+          for i in range(0,len(b),1200):
+              print("LOCK_BYTES "+json.dumps([i,base64.b64encode(b[i:i+1200]).decode()]))
+          PY
+      - working-directory: deploy/cloudflare/oauth
+        run: npm ci --no-audit --no-fund
+      - working-directory: deploy/cloudflare/oauth
+        run: npm test

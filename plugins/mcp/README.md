@@ -106,3 +106,11 @@ before use. Ctrl-C stops the tunnel, not the persisted research runs. For
 continuous hosting, supervise the dedicated cloudflared config and the two
 existing services using your OS service manager. This does not implement
 OAuth, Cloudflare Access credential exchange, or ChatGPT account eligibility.
+
+## Optional OAuth authorization gateway
+
+For clients requiring OAuth rather than a static bearer, see the independent
+[Cloudflare Workers gateway](../../deploy/cloudflare/oauth/README.md). It
+uses the existing Tunnel and bridge, with GitHub operator identity, scoped
+consent and standard MCP OAuth discovery. It does not add a Go dependency or
+multi-tenant authorization. Use the gateway URL, not the origin URL.
