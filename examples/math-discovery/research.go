@@ -95,7 +95,7 @@ type proposer func(context.Context, string) (modelReply, error)
 type verifier func(context.Context, Candidate) (Receipt, error)
 
 var actions = []string{"intros", "abel", "decide", "push_neg", "simp_all", "intro", "constructor", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "linarith", "nlinarith", "rfl", "assumption"}
-var initialPaths = []string{"intros/simp", "intros/abel", "intros/omega", "intros/exact?", "abel", "intro/simp", "intro/ring", "intro/omega", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "intro", "constructor", "linarith", "nlinarith", "rfl", "assumption", "decide", "induct-simp", "induct-omega", "cases-simp"}
+var initialPaths = []string{"intros", "intros/simp", "intros/abel", "intros/omega", "intros/exact?", "abel", "intro/simp", "intro/ring", "intro/omega", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "intro", "constructor", "linarith", "nlinarith", "rfl", "assumption", "decide", "induct-simp", "induct-omega", "cases-simp"}
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 

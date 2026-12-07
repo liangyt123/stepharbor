@@ -70,9 +70,10 @@ class MCPDeploymentTest(unittest.TestCase):
 
     def test_proof_checks(self):
         proofs = mcp.proof_checks(mcp.arguments([]))
-        self.assertEqual([p[2] for p in proofs], ["proved", "proved", "refuted"])
+        self.assertEqual([p[2] for p in proofs], ["proved", "proved", "proved", "proved", "refuted"])
         self.assertIn("Proposition", proofs[0][1])
-        self.assertEqual(proofs[1][1]["Equality"]["Domain"], "ZMod")
+        self.assertTrue(proofs[1][1]["Proposition"]["FiniteField"])
+        self.assertEqual(proofs[3][1]["Equality"]["Domain"], "ZMod")
         self.assertEqual(mcp.proof_checks(mcp.arguments(["--sage", "--math-compute-only"])), [])
 
     def test_probe_actual_capability_and_public_tls(self):

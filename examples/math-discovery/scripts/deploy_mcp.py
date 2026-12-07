@@ -163,6 +163,11 @@ def proof_checks(a):
     return [
         ("math-prove", {"Path": "intros/simp", "Proposition": {
             "Expression": "forall(p,Group,eq(add(p,zero()),p))"}}, "proved"),
+        ("math-prove", {"Path": "intros/simp", "Proposition": {
+            "Expression": "forall(w,Curve,forall(p,Point(w),eq(add(p,pointZero(w)),p)))",
+            "FiniteField": True}}, "proved"),
+        ("math-prove", {"Path": "intros/simp", "Proposition": {
+            "Expression": "forall(n,Nat,forall(x,ZModAt(n),eq(add(x,residueAt(n,nat(0))),x)))"}}, "proved"),
         ("math-prove", {"Path": "intro/simp", "Equality": {
             "Domain": "ZMod", "Modulus": 7, "Left": "x+0", "Right": "x"}}, "proved"),
         ("math-refute", {"Path": "witness-one", "Equality": {

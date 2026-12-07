@@ -42,10 +42,39 @@ func TestPropositionCompiler(t *testing.T) {
 }
 
 func TestPropositionExamples(t *testing.T) {
-	for _, key := range []string{"Example", "Conditional", "FiniteExample"} {
+	for _, key := range []string{"Example", "Conditional", "FiniteExample", "CurveExample", "ModulusExample"} {
 		p := propositionGrammar()[key].(Proposition)
 		if _, err := compileProposition(p); err != nil {
 			t.Fatalf("%s: %v", key, err)
+		}
+	}
+}
+
+func TestDependentMathematicalObjects(t *testing.T) {
+	for _, tc := range []struct {
+		p    Proposition
+		want string
+	}{
+		{Proposition{Expression: "forall(n,Nat,forall(x,ZModAt(n),eq(x,residueAt(n,nat(1)))))"}, "ZMod v0"},
+		{Proposition{Expression: "forall(w,Curve,forall(p,Point(w),eq(smul(nat(2),p),add(p,p))))", FiniteField: true}, "[Fintype F]"},
+		{Proposition{Expression: "forall(w,Curve,elliptic(w))"}, "WeierstrassCurve.IsElliptic"},
+		{Proposition{Expression: "onCurve(curve(field(0),field(0),field(0),field(1),field(1)),field(0),field(1))"}, "WeierstrassCurve.mk"},
+		{Proposition{Expression: "forall(w,Curve,forall(p,Point(w),eq(order(p),order(p))))"}, "addOrderOf"},
+	} {
+		got, err := compileProposition(tc.p)
+		if err != nil || !strings.Contains(got, tc.want) {
+			t.Fatalf("got %q err=%v want %q", got, err, tc.want)
+		}
+	}
+	for _, p := range []Proposition{
+		{Expression: "forall(x,ZModAt(n),eq(x,x))"},
+		{Expression: "forall(n,Nat,forall(m,Nat,forall(x,ZModAt(n),forall(y,ZModAt(m),eq(x,y)))))"},
+		{Expression: "forall(w,Curve,forall(v,Curve,forall(p,Point(w),forall(q,Point(v),eq(p,q)))))"},
+		{Expression: "forall(w,Curve,forall(p,Point(w),eq(p,zero())))"},
+		{Expression: "truth()", FiniteField: true},
+	} {
+		if _, err := compileProposition(p); err == nil {
+			t.Fatalf("accepted invalid dependent expression: %+v", p)
 		}
 	}
 }
