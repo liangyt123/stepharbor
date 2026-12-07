@@ -81,7 +81,7 @@ class RealNativeLeanTest(unittest.TestCase):
             "∀ (f : ℕ → ℕ), Function.Injective f → Function.Injective f",
         ):
             self.assertEqual(native.probe(image, statement)["ProofStatus"], "unverified")
-        for bad in ("Nat", "UnknownNativeConstant", 'True\n#check Nat'):
+        for bad in ("Nat", "UnknownNativeConstant", "by sorry", 'True\n#check Nat'):
             with self.assertRaises((RuntimeError, ValueError)):
                 native.probe(image, bad)
 
@@ -102,6 +102,8 @@ class RealNativeLeanTest(unittest.TestCase):
             native.execute(image, native.check_source("False", "prove", "replay", "True.intro"))
         with self.assertRaises((RuntimeError, ValueError)):
             native.execute(image, native.check_source("False", "prove", "replay", "by sorry"))
+        with self.assertRaises((RuntimeError, ValueError)):
+            native.execute(image, native.check_source("True", "prove", "replay", "by native_decide"))
 
 
 if __name__ == "__main__":

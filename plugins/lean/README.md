@@ -47,3 +47,11 @@ proof with Lean's declaration checker and audits axioms. A fresh isolated
 process re-elaborates the original statement and candidate proof term; a
 pretty-rendering and axiom mismatch fails. The replay is still advisory, not
 a canonical kernel-expression identity or production certification boundary.
+
+The experimental proof check snapshots the imported Lean environment before
+any input is elaborated and invokes Environment.addDeclCore with kernel
+checking enabled on that original environment. Additional declarations
+created during elaboration are not replayed. Formalization and proof share
+one term parser. This reduces the dependency trust surface but does not
+establish a security boundary against arbitrary elaborator execution; the
+whole process must remain isolated and results remain unverified.
