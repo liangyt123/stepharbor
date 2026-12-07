@@ -36,6 +36,8 @@ class AgentContextTest(unittest.TestCase):
             self.assertNotIn("PRIVATE_PROMPT", text)
             self.assertIn("plugins/catalog.json", text)
             self.assertIn("Mathematical research: native library first", text)
+            self.assertIn("Responsibility-first architecture (mandatory)", text)
+            self.assertIn("Responsibility and dependency review", text)
             self.assertIn("Architecture acceptance before implementation", text)
             self.assertIn("Contract and data-flow review", text)
             self.assertIn("references/math-research.md", text)

@@ -13,7 +13,8 @@ Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant pa
 | Ranking and similarity | src/rank, src/similarity |
 | Retry, checkpoints, cancellation | root handles, src/queue, src/workflow, src/recovery |
 | Resource admission and budgets | src/scheduler, src/resource, src/operation, src/middleware, src/budget |
-| HTTP and registered services | src/httpkit, src/service, cmd/stepharbor |
+| HTTP infrastructure | src/httpkit |
+| Registered capability protocol and operator client | src/service, src/service/wire, cmd/stepharbor |
 | Lifecycle and observation | App.Manage / App.Use, src/lifecycle, src/diagnostics, src/metrics, src/tracing |
 
 ## Plugin discovery and maintenance
@@ -36,6 +37,39 @@ Each top-level directory under plugins owns one capability.json with description
 Application owns domain types and rules; plugins own optional reusable algorithms and integration adapters; core owns generic execution and consistency. Prefer existing callback shapes. Do not mirror state or add a wrapper for a single existing call. Use one worker/storage consistency domain. Preserve atomic domain writes where supported and independent external-effect idempotency.
 
 For a long-lived app: Open, bind, Start, submit/observe, Close. Use existing Run helpers for one-shot execution. Do not create another lifecycle owner.
+
+## Responsibility and dependency review
+
+Use the responsibility-first gate in the Skill before changing module boundaries.
+A valid decision identifies purpose, non-purpose, authoritative owner, consumers,
+dependencies, semantic equivalence and acceptance evidence. Prefer retaining a
+cohesive existing boundary over a speculative move. Report LOC only as a
+diagnostic; it is never an architecture acceptance criterion.
+
+| Boundary | Owns | Does not own |
+|---|---|---|
+| src/httpkit | Reusable HTTP server/client, JSON, authentication adapters, callback transport and HTTP lifecycle integration | Registered capability protocol, agent decisions, graph scheduling |
+| src/service | Explicit capability registration, typed-handle admission, operator protocol and remote run reconciliation | HTTP server lifecycle, queue/worker scheduling, authoritative DAG persistence |
+| src/service/wire | Shared operator request/response contract and bounded client usable independently of the runtime | Registry, graph execution, scheduler, application policy |
+| src/dag | Graph topology, durable admission, dependency and terminal-state invariants | HTTP, operator protocol, agent tool policy |
+| plugins/harness | Agent turn/tool policy and evidence presentation using existing durable execution and service contracts | Another worker, queue, DAG scheduler or authoritative graph state |
+
+These are separate responsibilities, not a mandate to move files. In particular,
+inspect httpkit's JSONClient, DecodeJSON and Authenticator before proposing
+transport reuse. Their HTTP status handling, request authentication,
+decoder behavior, redirect/proxy policy and dependencies may differ from the
+operator wire contract. Reuse only a semantically equivalent primitive that
+preserves the standalone client and safety guarantees; do not introduce a
+runtime dependency into wire or service dependencies into httpkit or DAG.
+Remote status observation/reconciliation does not itself drive graph scheduling.
+Separate removal of obsolete compatibility APIs from removal of module boundaries.
+
+The staged maintenance gate checks narrow, documented reverse dependencies in
+formatted production Go source: httpkit must not import service, DAG or the root
+facade; DAG must not import HTTP/service or the root facade; wire must not
+import any StepHarbor package. Existing build/CI checks remain authoritative
+for compilation, cycles and the core/plugin boundary. These are lexical
+guards, not proofs of architecture or a substitute for the semantic review.
 
 ## Mathematics integration
 

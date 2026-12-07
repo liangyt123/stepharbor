@@ -71,6 +71,34 @@ def check():
     print(f"Code retirement check passed ({len(entries)} tracked obligations).")
 
 
+def check_architecture():
+    """Guard documented reverse dependencies in formatted production Go files.
+
+    This is a narrow lexical guard, not a Go parser or a semantic review.
+    """
+    import_prefix = r"^[[:space:]]*(import[[:space:]]+)?([[:alnum:]_.]+[[:space:]]+)?"
+    quote = '["`]'
+    rules = (
+        ("httpkit must not depend on the service, DAG or root facade",
+         "src/httpkit/**/*.go", r'stepharbor(/src/(service|dag)(/[^"`]*)?)?'),
+        ("DAG must not depend on HTTP, service or the root facade",
+         "src/dag/**/*.go", r'stepharbor(/src/(httpkit|service)(/[^"`]*)?)?'),
+        ("operator wire must remain independent of the StepHarbor runtime",
+         "src/service/wire/**/*.go", r'stepharbor(/[^"`]*)?'),
+    )
+    failures = []
+    for reason, scope, target in rules:
+        result = git("grep", "--cached", "-n", "-I", "-E",
+                     import_prefix + quote + target + quote,
+                     "--", ":(top,glob)" + scope,
+                     ":(exclude,glob)**/*_test.go", allowed=(0, 1))
+        if result.returncode == 0:
+            failures.append(f"{reason}:\n{result.stdout.rstrip()}")
+    if failures:
+        raise ValueError("Architecture dependency boundary violated:\n" + "\n".join(failures))
+    print("Architecture dependency boundary check passed (lexical guard).")
+
+
 def report_changes(base=None):
     """Report staged or PR-wide production deltas; never enforce LOC targets."""
     args = ["diff", "--cached", "--no-renames", "--no-ext-diff"]
@@ -118,6 +146,7 @@ if __name__ == "__main__":
     try:
         check()
         check_catalog()
+        check_architecture()
         report_changes(args.base)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"Maintenance check failed: {exc}", file=sys.stderr)

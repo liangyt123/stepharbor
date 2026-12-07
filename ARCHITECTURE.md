@@ -86,6 +86,23 @@ flowchart TB
 
 Search and matching are not separate engines. Engine is optional lifecycle/resource assembly; plans can construct workers directly.
 
+## Operator service and transport boundaries
+
+HTTP infrastructure (`src/httpkit`), registered capability admission
+(`src/service`), the standalone operator contract/client
+(`src/service/wire`), durable graph execution (`src/dag`), and optional agent
+policy (`plugins/harness`) have distinct responsibilities. Service adapts
+existing typed handles; it does not own a second execution engine. Wire must
+not acquire a StepHarbor runtime dependency. HTTP infrastructure and DAG must
+not depend on the operator service or each other. The root facade is not a
+dependency of these lower-level HTTP/DAG primitives.
+
+Reuse transport primitives only when protocol behavior, strict decoding, limits,
+authentication, endpoint restrictions, error semantics and dependency direction
+are preserved. Remote observation and reconciliation are client concerns, not
+graph scheduling. Independent validation at a trust boundary is not duplicate
+execution. A reduction in files or LOC alone does not justify merging modules.
+
 ## Shared persistence
 
 ```mermaid

@@ -20,10 +20,40 @@ Apply root AGENTS.md before every new development task or delegated task. In a l
 1. Identify domain inputs, rules, decisions, effects, results and invariants. Separate these from generic execution mechanics.
 2. Apply the architecture acceptance gate below. Inventory relevant root APIs and core packages. Discover plugins using `plugins/catalog.json` or `python3 scripts/plugin_catalog.py --find 'keywords'`; read only relevant manifests, READMEs, optional scoped SKILL.md, source and tests at the exact target ref. Map each requirement to an existing capability or a concrete framework gap. Verify signatures rather than inventing APIs.
 3. Choose the smallest sufficient execution model. Prefer the application facade, then existing plugins and core primitives. Pure synchronous business computations can remain plain Go functions.
-4. Implement by reuse and deletion: replace duplication with existing contracts and remove superseded paths, state fields, flags, adapters and dependencies. Do not copy example infrastructure.
+4. Implement with responsibility-first reuse: replace demonstrated semantic duplication with equivalent existing contracts and remove proven superseded paths, state fields, flags, adapters and dependencies. Preserve independent boundaries. Do not copy example infrastructure.
 5. When a genuine gap exists, extend the closest existing contract. Put execution invariants in core, reusable policy/integration in an existing plugin, and business meaning in the application. A new public API or plugin needs a concrete independent purpose and a simpler caller, not merely a renamed helper.
 6. After implementing the feature, perform the mandatory capability harvest below. Reuse or extract eligible capabilities and simplify the actual caller before declaring the feature complete.
 7. Format, test and review the actual diff before committing. Explain what became simpler and identify remaining limitations.
+
+## Responsibility-first architecture (mandatory)
+
+Correctness and safety > cohesive responsibility and dependency ownership >
+semantic reuse > API simplicity > LOC. Lower-priority goals never override
+higher-priority constraints. The goal is to eliminate accidental duplication,
+not necessary complexity. Existing independent boundaries are retained unless
+concrete evidence justifies a change. A single consumer is not evidence of an
+unnecessary module; a second consumer is not sufficient evidence for extraction.
+
+Before adding, merging, relocating or retiring any package or public boundary,
+record a proportional decision in the existing architecture review or PR:
+- Responsibility and explicit non-responsibilities; the authoritative owner of
+  state, execution, protocol, lifecycle and trust policy.
+- Actual callers, dependency direction and target boundary; compare the existing
+  contracts and failure modes, not package names or syntactic similarity.
+- Evidence of duplicated semantics or a real missing capability; distinguish
+  transport serialization, boundary validation, independent verification and
+  client-side reconciliation from duplicate scheduling or state ownership.
+- Retain, reuse, extend, extract, merge or retire, with alternatives and reasons.
+  Merge/retire only if the replacement preserves relevant observable behavior,
+  safety, recovery, idempotency and dependency invariants.
+- Required contract, negative and integration tests; record missing evidence as
+  a blocker. Do not claim the review passed solely from a hook, CI, LOC or
+  reduced package count.
+
+Use a brief review for isolated changes and a full review for boundary changes.
+No automatic merging, deletion or relocation based on LOC, file counts, name
+similarity, or an unqualified instruction to converge. A narrow dependency check
+guards documented direction; it cannot decide cohesion or equivalence.
 
 ## Architecture acceptance before implementation
 

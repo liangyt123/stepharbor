@@ -42,6 +42,31 @@ report=$(python3 scripts/check-maintenance.py --base "$base")
 grep -F 'repository Go: +1 -0 net +1' <<<"$report"
 grep -F 'application Python: +1 -0 net +1' <<<"$report"
 git restore --worktree -- 'examples/fixture/a b.go'
+# Documented dependency direction is checked against staged source, not worktree.
+mkdir -p src/httpkit src/service/wire src/dag
+printf 'package httpkit\n\nimport "stepharbor/src/lifecycle"\n' > src/httpkit/fixture.go
+git add src/httpkit/fixture.go
+git commit -qm 'allowed HTTP dependency'
+for spec in 'src/httpkit/fixture.go|httpkit|stepharbor/src/service/wire' \
+            'src/service/wire/fixture.go|wire|stepharbor/src/dag' \
+            'src/dag/fixture.go|dag|stepharbor/src/httpkit'; do
+  IFS='|' read -r path package dependency <<< "$spec"
+  printf 'package %s\n\nimport alias "%s"\n' "$package" "$dependency" > "$path"
+  gofmt -w "$path"
+  git add "$path"
+  printf 'package %s\n' "$package" > "$path"
+  if output=$(git commit -qm 'forbidden reverse dependency' 2>&1); then
+    echo "Architecture violation accepted: $path -> $dependency" >&2
+    exit 1
+  fi
+  grep -F 'Architecture dependency boundary violated' <<< "$output"
+  git reset -q HEAD -- "$path"
+  if git ls-files --error-unmatch "$path" >/dev/null 2>&1; then
+    git restore --worktree -- "$path"
+  else
+    rm -f "$path"
+  fi
+done
 printf 'package x\nfunc f( ){ }\n' > 'a b.go'
 git add 'a b.go'
 gofmt -w 'a b.go'
