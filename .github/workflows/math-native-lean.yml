@@ -11,6 +11,13 @@ on:
       - 'plugins/mcp/**'
       - 'src/service/**'
       - 'plugins/executor/**'
+      - 'plugins/harness/**'
+      - 'plugins/llm/**'
+      - 'src/dag/**'
+      - 'src/workflow/**'
+      - '*.go'
+      - 'go.mod'
+      - 'go.sum'
       - 'examples/math-discovery/scripts/native-lean.Dockerfile'
       - 'examples/math-discovery/lean/lean-toolchain'
       - 'examples/math-discovery/lean/lakefile.toml'
@@ -31,10 +38,26 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build prepared Mathlib image
-        run: |
-          docker build -f examples/math-discovery/scripts/native-lean.Dockerfile -t stepharbor-native:ci examples/math-discovery/lean
-          echo "STEPHARBOR_NATIVE_LEAN_IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:ci)" >> "$GITHUB_ENV"
+      - name: Fast contract checks before image preparation
+        run: go test -count=1 -timeout=4m ./plugins/lean ./examples/math-discovery -run '^Test(NativeInputBoundary|NativeSourceAndReplay|MathServiceUsesRegisteredDurableCapabilities)
+      - name: Native Lean parser, replay and shared executor isolation
+        run: go test -count=1 -timeout=10m ./plugins/lean -run '^TestNative(InputBoundary|SourceAndReplay|ExecutorIntegration)$' -v
+      - name: Durable service and DAG with real native Lean backend
+        run: go test -count=1 -timeout=6m ./examples/math-discovery -run '^TestMathServiceUsesRegisteredDurableCapabilities$' -v
+ -v
+      - uses: docker/setup-buildx-action@v3
+      - name: Build prepared Mathlib image (reuse verified build layers)
+        uses: docker/build-push-action@v6
+        with:
+          context: examples/math-discovery/lean
+          file: examples/math-discovery/scripts/native-lean.Dockerfile
+          tags: stepharbor-native:ci
+          load: true
+          push: false
+          cache-from: type=gha,scope=math-native-lean
+          cache-to: type=gha,scope=math-native-lean,mode=max,ignore-error=true
+      - name: Resolve local immutable image ID
+        run: echo "STEPHARBOR_NATIVE_LEAN_IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:ci)" >> "$GITHUB_ENV"
       - name: Native Lean parser, replay and shared executor isolation
         run: go test -count=1 -timeout=10m ./plugins/lean -run '^TestNative(InputBoundary|SourceAndReplay|ExecutorIntegration)$' -v
       - name: Durable service and DAG with real native Lean backend

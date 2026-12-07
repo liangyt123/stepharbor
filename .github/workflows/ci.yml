@@ -22,6 +22,8 @@ jobs:
       CGO_ENABLED: 1
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -34,8 +36,15 @@ jobs:
             gofmt -d .
             exit 1
           fi
-      - name: Code retirement and plugin catalog
-        run: python3 scripts/check-maintenance.py
+      - name: Maintenance and production change report
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PR_BASE" ]; then
+            python3 scripts/check-maintenance.py --base "$PR_BASE"
+          else
+            python3 scripts/check-maintenance.py
+          fi
       - name: Plugin catalog regression
         run: python3 scripts/test-plugin-catalog.py
       - name: Cloudflare deployment regression

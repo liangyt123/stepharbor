@@ -36,6 +36,8 @@ class AgentContextTest(unittest.TestCase):
             self.assertNotIn("PRIVATE_PROMPT", text)
             self.assertIn("plugins/catalog.json", text)
             self.assertIn("Mathematical research: native library first", text)
+            self.assertIn("Architecture acceptance before implementation", text)
+            self.assertIn("Contract and data-flow review", text)
             self.assertIn("references/math-research.md", text)
             self.assertNotIn((ROOT / "skills/stepharbor/references/math-research.md").read_text(), text)
             self.assertNotIn((ROOT / "skills/stepharbor/references/operator.md").read_text(), text)

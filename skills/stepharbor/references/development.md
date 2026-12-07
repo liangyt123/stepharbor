@@ -47,6 +47,30 @@ A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. B
 
 For candidate subgraphs inspect plugins/search.IterationPlan before creating a new orchestration abstraction. It owns the generic iteration using src/search.Strategy. Candidate data belongs in the planning result; branch nodes read their inputs from authoritative parents. Domain-specific validation and final composition remain explicit. Use native DAG directly when a template is unsuitable. Deterministic expansion reconciliation assumes stable node identities and payloads. Automatic terminal sealing is only valid for node-owned expansion, not external producers. Runtime failure is different from a valid negative result. A display fingerprint is not proof of semantic equivalence.
 
+## Contract and data-flow review
+
+For an externally registered capability, use the same authoritative structural
+contract for typed input, discovery and model-facing schema when possible.
+Inspect plugins/llm.Schema[T] before adding a generator; it currently supports
+only a subset of Go JSON encodings and is not a domain validator. Core cannot
+import plugins. Reuse or relocate an implementation only when dependency
+direction, compatibility and actual caller tests justify it. For constraints
+not representable in the structural schema, document the semantic validator
+and add boundary tests. Test backend-disabled modes, unknown fields,
+mutually exclusive choices and valid examples against real admission.
+
+For service clients, distinguish transport decoding from unnecessary
+JSON -> any -> JSON -> typed value conversions. Keep strict input decoding,
+bounded payloads, persisted receipt integrity and replay checks. For durable
+agents, verify that a changed backend identity cannot resume or reconcile
+a previous run under the old contract. Include failure/restart tests.
+
+For substantial changes, use fast compile, unit and contract checks before
+real backend integration. Cache only trusted, content-addressed build
+layers under the CI platform's isolated cache scopes; never replace the
+real test with a cached success marker. The exact head must be checked before
+merge. Avoid unrelated commits while an important integration is running.
+
 ## Mandatory capability harvest after implementation
 
 Reinspect the implemented business flow against the current capability map.
@@ -96,7 +120,7 @@ implementation as fallback without an explicit supported contract.
 `python3 scripts/check-maintenance.py` checks the Git index, not unstaged files.
 It validates ledger shape, reports temporary entries, and rejects any tracked
 retired identifier or prohibited path within its scope. Both pre-commit and
-CI use this exact check. It neither deletes files nor infers semantic
+CI use this exact check. It also reports staged production Go/Python deltas and changed dependency or capability files. Use the optional --base FULL_COMMIT_SHA to report cumulative changes from the PR base to the index (CI uses this for pull requests). Reports exclude Go _test.go and Python test_*/test-* files; application means examples/. Review added public APIs and data contracts from the actual diff; line counts are informational, never a correctness or merge threshold. It neither deletes files nor infers semantic
 obsolescence, and cannot detect a renamed implementation: semantic review
 is mandatory. Changing or removing a retirement requires explicit review
 and rationale, not merely passing the mechanical check.

@@ -24,6 +24,24 @@ bash scripts/install-hooks.sh
 python3 scripts/plugin_catalog.py --write
 git add .githooks scripts docs plugins
 git commit -qm setup
+base=$(git rev-parse HEAD)
+mkdir -p examples/fixture
+printf 'package fixture\n' > 'examples/fixture/a b.go'
+printf 'package fixture\n' > examples/fixture/a_test.go
+printf 'print(1)\n' > examples/fixture/run.py
+printf 'pass\n' > examples/fixture/test_run.py
+printf 'module fixture\n' > examples/fixture/go.mod
+git add examples/fixture
+printf 'package fixture\n\n// unstaged\n' > 'examples/fixture/a b.go'
+report=$(python3 scripts/check-maintenance.py)
+grep -F 'application Go: +1 -0 net +1' <<<"$report"
+grep -F 'application Python: +1 -0 net +1' <<<"$report"
+grep -F "dependency/capability review: 'examples/fixture/go.mod'" <<<"$report"
+git commit -qm 'report production change'
+report=$(python3 scripts/check-maintenance.py --base "$base")
+grep -F 'repository Go: +1 -0 net +1' <<<"$report"
+grep -F 'application Python: +1 -0 net +1' <<<"$report"
+git restore --worktree -- 'examples/fixture/a b.go'
 printf 'package x\nfunc f( ){ }\n' > 'a b.go'
 git add 'a b.go'
 gofmt -w 'a b.go'
