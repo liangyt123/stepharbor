@@ -15,6 +15,10 @@ For development, read [development reference](references/development.md), inspec
 
 Apply root AGENTS.md before every new development task or delegated task. Use native repository instruction and Skill loading where supported; otherwise read the files explicitly. For API-only edits, fetch them at the actual target ref before mutation. Missing guidance is a blocker, not permission to proceed.
 
+## Framework and downstream ownership
+
+Apply the same engineering principles to framework maintenance and downstream business development. Read the application repository's instructions as well as this Skill at the actual framework revision. Resolve framework-relative paths from the framework checkout, not the application's working directory or a copied Skill directory. Use existing Git and Go workspace mechanisms for joint development; see the framework's `docs/DEVELOPMENT-WORKSPACE.md`. Keep separate Git permissions and release identities. Modify a framework capability, its metadata and tests at its owner; maintain application capabilities and retirement obligations in their owning repository. Scale local catalogs and mechanical checks to demonstrated need, not a mandatory directory layout. Do not send private business code to upstream or change another repository without authorization.
+
 ## Required development sequence
 
 1. Identify domain inputs, rules, decisions, effects, results and invariants. Separate these from generic execution mechanics.

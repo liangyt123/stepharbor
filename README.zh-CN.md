@@ -150,3 +150,5 @@ go test -race ./...
 ### Agent 指令加载
 
 先阅读 [AGENTS.md](AGENTS.md) 和 [StepHarbor Skill](skills/stepharbor/SKILL.md)。优先使用编码代理原生指令及 Skill 发现机制；不支持时显式读取目标 ref 的文件。按需加载相关参考文档和能力指南。仓库不再安装 AI 上下文注入 Hook，Git pre-commit 和必需 CI 检查继续保留。
+
+其他团队及业务工程参见[多仓库联合开发最佳实践](docs/DEVELOPMENT-WORKSPACE.zh-CN.md)：固定框架源码版本、Go Workspace、Skill 发现、联合验证和上游贡献。

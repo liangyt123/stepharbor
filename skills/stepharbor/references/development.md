@@ -2,6 +2,8 @@
 
 Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant package READMEs and tests for the actual version. The following are search locations, not mandatory dependencies.
 
+For independent teams, follow the framework's `docs/DEVELOPMENT-WORKSPACE.md` for pinned source checkouts, Go Workspace, native Skill discovery, separate CI and upstream contribution. Run framework scripts from the framework checkout; do not assume a copied Skill includes its referenced source tree.
+
 ## Core and plugin capability discovery
 
 Use [core capability index](../../../src/capabilities.json) and

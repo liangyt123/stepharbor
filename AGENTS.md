@@ -8,6 +8,8 @@ For every new task (including follow-ups that change scope, and delegated work),
 2. Use the agent's native repository instructions and Skill discovery when available; otherwise read the required files explicitly. For GitHub API work, read them at the exact target ref before mutation. Do not assume a file was loaded merely because it exists.
 3. Read the core capability index `src/capabilities.json` and `plugins/catalog.json` at the same target ref; discover both with `python3 scripts/plugin_catalog.py --find 'capability or keyword'` in a checkout, or read the two indexes via the API. Open only matching documentation, optional scoped SKILL.md, source and tests. Identify the relevant existing framework capabilities, exact target ref and constraints. Stop before mutation if required instructions cannot be obtained. Re-read on a new task or after policy changes.
 
+For a parent workspace or downstream application, follow the same engineering principles in the StepHarbor Skill. Resolve framework paths against the actual pinned framework checkout, and maintain each repository's own instructions, checks, capability metadata and retirement obligations according to ownership. See the [multi-repository development practice](docs/DEVELOPMENT-WORKSPACE.md).
+
 ## Mandatory execution gates
 
 StepHarbor is the foundation for business execution. Reuse existing core and plugins first. Applications express typed business intent, not another engine. Prefer reuse and deletion over new wrappers, duplicate state, public interfaces and parallel execution paths. Remove obsolete unpublished experimental paths unless compatibility is explicitly required; protect released contracts and real user data.

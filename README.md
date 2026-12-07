@@ -150,3 +150,5 @@ After cloning, run `bash scripts/install-hooks.sh`. The versioned pre-commit hoo
 ### Agent instruction loading
 
 Start with [AGENTS.md](AGENTS.md) and the [StepHarbor Skill](skills/stepharbor/SKILL.md). Use native agent instruction and Skill discovery where supported, or read the files explicitly at the target ref. Load relevant references and capability guides on demand. The repository does not install an AI context injection hook. Git pre-commit and required CI checks remain separate enforcement mechanisms.
+
+For independent teams and applications, see [multi-repository development best practices](docs/DEVELOPMENT-WORKSPACE.md) for version-pinned source integration, Go Workspace, Skill discovery and upstream contributions.

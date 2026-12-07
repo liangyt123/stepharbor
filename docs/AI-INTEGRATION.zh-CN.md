@@ -6,18 +6,16 @@ Skill 指导 AI 开发与操作；CLI 和 MCP 复用同一 JSON 协议、能力�
 
 ## 编码 AI 如何发现框架能力
 
-在可信仓库根目录执行：
+先读取可信框架源码版本上的 [AGENTS.md](../AGENTS.md) 与 [StepHarbor Skill](../skills/stepharbor/SKILL.md)。使用原生发现或显式读取；下游团队参见[多仓库联合开发最佳实践](DEVELOPMENT-WORKSPACE.zh-CN.md)。在框架根目录查询能力及按需安装贡献者 Git Hook：
 
 ```sh
-python3 scripts/agent-context.py
 python3 scripts/plugin_catalog.py --find 'HTTP JSON client'
 python3 scripts/plugin_catalog.py --find '鉴权' --scope core
 python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
 bash scripts/install-hooks.sh
 ```
 
-支持并信任仓库 Hook 的 Codex 会在会话启动、用户提交需求、子 Agent
-启动时加载当前规则；其他编码 AI 可手动读取同一规则。统一搜索覆盖
+无需 AI 上下文注入 Hook。统一搜索覆盖
 [核心职责索引](../src/capabilities.json) 与 [插件目录](../plugins/catalog.json)，
 返回匹配的包、源文件和文档入口。核心索引还记录不属于该包的职责与常用 API
 线索。实际签名、行为、依赖和测试必须查阅源码确认，不能根据搜索命中
