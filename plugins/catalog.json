@@ -107,6 +107,32 @@
       ]
     },
     {
+      "name": "harness",
+      "description": "Bounded durable model and tool loop with explicit tool policy and approval",
+      "status": "experimental",
+      "capabilities": [
+        "agent-loop",
+        "tool-policy",
+        "durable-approval"
+      ],
+      "keywords": [
+        "agent",
+        "harness",
+        "tool",
+        "approval",
+        "智能体",
+        "审批"
+      ],
+      "manifest": "plugins/harness/capability.json",
+      "packages": [
+        "plugins/harness"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/harness/README.md"
+      ]
+    },
+    {
       "name": "knowledge",
       "description": "Scoped typed SQLite knowledge records",
       "status": "active",
