@@ -117,7 +117,7 @@ class RealNativeLeanTest(unittest.TestCase):
         # A missing image, timeout, output decoding error or sandbox failure
         # is NOT evidence that Lean rejected the mathematical input.
         with self.assertRaisesRegex(
-            RuntimeError, r"(?s)isolated Lean exit 1: .*Probe\.lean:\d+:\d+: error:"
+            RuntimeError, r"(?s)isolated Lean exit 1: .*Probe\.lean:\d+:\d+: error(?:\([^)]+\))?:"
         ):
             native.execute(image, source)
 
