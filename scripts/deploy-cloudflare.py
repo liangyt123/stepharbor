@@ -144,6 +144,42 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
         if body.get("error") or (body.get("data") or {}).get("valid") is not True:
             raise ValueError(f"MCP typed validation failed for {tool}/{arguments['capability']}")
 
+    def proof_failure_detail(args, fault=None):
+        # Status is the authoritative durable failure metadata. Never echo
+        # arbitrary backend diagnostics, payloads or credentials in deploy logs.
+        code = fault.get("code") if isinstance(fault, dict) else None
+        details = []
+        if fault is not None:
+            details.append("fault=" + (code if code in (
+                "job_failed", "job_cancelled", "not_found", "interrupted",
+                "operation_failed", "binding_changed") else "unknown"))
+        try:
+            status = call_tool("get_status", args)
+            job = (status.get("data") or {}).get("job")
+            if status.get("error") or not isinstance(job, dict):
+                raise ValueError("status unavailable")
+            state = job.get("State")
+            if state in ("ready", "running", "done", "failed", "cancelled"):
+                details.append("state=" + state)
+            attempt = job.get("Attempt")
+            if type(attempt) is int and 0 <= attempt <= 1000:
+                details.append(f"attempt={attempt}")
+            last = job.get("LastError")
+            if isinstance(last, str) and last:
+                cause = next((label for marker, label in (
+                    ("context deadline exceeded", "context deadline exceeded"),
+                    ("context canceled", "context canceled"),
+                    ("database is locked", "database is locked"),
+                    ("lease lost", "lease lost"),
+                    ("no such file or directory", "missing file"),
+                    ("signal: killed", "backend killed"),
+                    ("out of memory", "out of memory"),
+                ) if marker in last.casefold()), "inspect persisted job LastError locally")
+                details.append("cause=" + cause)
+        except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+            details.append("status unavailable")
+        return " (" + "; ".join(details) + ")" if details else ""
+
     # A real proof smoke test is opt-in for callers and only runs on the local
     # authenticated origin in the math deployment. Unique IDs retain receipts.
     for capability, proof_input, expected in (*proof_checks, *native_checks):
@@ -152,7 +188,10 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
         body = call_tool("submit_run", dict(args, input=proof_input))
         if body.get("error") or (body.get("data") or {}).get("accepted") is not True:
             raise ValueError(f"MCP proof smoke submission failed for {capability}/{run_id}")
-        deadline = time.monotonic() + (300 if expected == "unverified" else 90)
+        # One wall-clock startup budget per proof, independent of the 5s
+        # per-request transport timeout. The math worker allows 240s per
+        # attempt; retries never extend this deployment acceptance deadline.
+        deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
             body = call_tool("get_result", args)
             error = body.get("error")
@@ -160,7 +199,8 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
                 time.sleep(0.25)
                 continue
             if error:
-                raise ValueError(f"MCP proof smoke execution failed for {capability}/{run_id}")
+                raise ValueError(f"MCP proof smoke execution failed for {capability}/{run_id}"
+                                 + proof_failure_detail(args, error))
             value = (body.get("data") or {}).get("value") or {}
             receipt = value.get("Proof") or {}
             if expected == "unverified":
@@ -178,7 +218,8 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
                 raise ValueError(f"MCP Lean proof smoke did not certify {capability}/{run_id}")
             break
         else:
-            raise ValueError(f"MCP proof smoke timed out for {capability}/{run_id}")
+            raise ValueError(f"MCP proof smoke timed out for {capability}/{run_id}"
+                             + proof_failure_detail(args))
 
 
 def main():

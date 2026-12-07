@@ -8,6 +8,7 @@ import (
 	"stepharbor"
 	"stepharbor/plugins/lean"
 	"stepharbor/src/scheduler"
+	"stepharbor/src/worker"
 )
 
 type parallelKey struct{}
@@ -30,7 +31,20 @@ func (c Config) parallelContext(ctx context.Context) context.Context {
 
 func (c Config) graphConfig() stepharbor.Config {
 	n := max(1, c.Workers)
-	return stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: n, Resources: scheduler.ResourceConfig{CPUSlots: n + 2, NetworkSlots: n, LiveSlots: n + 4}}
+	return stepharbor.Config{
+		Storage: stepharbor.SQLite(c.DB), Workers: n,
+		Resources: scheduler.ResourceConfig{CPUSlots: n + 2, NetworkSlots: n, LiveSlots: n + 4},
+		ConfigureWorker: func(info stepharbor.WorkerInfo, cfg *worker.Config) error {
+			switch info.Name {
+			case "math-prove", "math-refute", "math-formalize", "math-compute", "math-tool-node":
+				// The service may run two 90-second native Lean processes for
+				// independent replay, or a trusted proof plus diagnostic probes.
+				// Preserve backend limits while allowing admission and cleanup.
+				cfg.Timeout = 4 * time.Minute
+			}
+			return nil
+		},
+	}
 }
 
 // Preserve the serial binding identity for existing runs. Parallel topology
