@@ -101,16 +101,22 @@ test("workerd OAuth discovery, consent, operator identity, token exchange and MC
     const token = await res.json();
     assert.ok(token.access_token);
     assert.ok(!JSON.stringify(token).includes(originToken));
-    mock.get(upstream).intercept({ path: "/mcp", method: "POST",
-      headers: { authorization: "Bearer " + originToken } })
-      .reply(200, opts => {
-        assert.deepEqual(JSON.parse(typeof opts.body === "string" ? opts.body : Buffer.from(opts.body).toString()), rpc);
-        return { jsonrpc: "2.0", id: 1, result: { tools: [{ name: "list_workflows" }] } };
-      },
-        { headers: { "Content-Type": "application/json" } });
+    let forwarded;
+    mock.get(upstream).intercept({ path: "/mcp", method: "POST" })
+      .reply(opts => {
+        forwarded=opts;
+        return {statusCode:200,data:JSON.stringify({jsonrpc:"2.0",id:1,result:{tools:[{name:"list_workflows"}]}}),
+          responseOptions:{headers:{"Content-Type":"application/json"}}};
+      });
     res = await requestMCP(token.access_token);
+    if (res.status!==200) console.log("Pending fixture requests",mock.pendingInterceptors().map(x=>({origin:x.origin,path:x.path,method:x.method})), "forwarded",!!forwarded);
     assert.equal(res.status, 200, await res.clone().text());
     assert.equal((await res.json()).result.tools[0].name, "list_workflows");
+    assert.ok(forwarded);
+    console.log("Forwarded fixture header type",typeof forwarded.headers, Array.isArray(forwarded.headers), "body type",typeof forwarded.body, forwarded.body?.constructor?.name);
+    const forwardedHeaders=new Headers(forwarded.headers);
+    assert.equal(forwardedHeaders.get("authorization"),"Bearer "+originToken);
+    assert.deepEqual(JSON.parse(typeof forwarded.body==="string"?forwarded.body:Buffer.from(forwarded.body).toString()),rpc);
     // Origin redirects must not be followed or exposed to the client.
     mock.get(upstream).intercept({ path: "/mcp", method: "POST",
       headers: { authorization: "Bearer " + originToken } })
