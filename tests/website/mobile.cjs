@@ -2,19 +2,25 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 
 (async () => {
+  const base = process.env.STEPHARBOR_WEBSITE_URL || "http://127.0.0.1:8765";
+  const profiles = {
+    desktop: {viewport:{width:1280,height:800}},
+    mobile390: {viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3},
+    mobile320: {viewport:{width:320,height:640},isMobile:true,hasTouch:true,deviceScaleFactor:2}
+  };
+  const selected = process.argv.slice(2);
+  if (selected.length > 1 || (selected.length && !Object.hasOwn(profiles,selected[0]))) {
+    throw Error("expected one website profile: desktop, mobile390 or mobile320");
+  }
   const browser = await chromium.launch({headless:true});
   try {
-    for (const profile of [
-      {viewport:{width:1280,height:800}},
-      {viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:3},
-      {viewport:{width:320,height:640},isMobile:true,hasTouch:true,deviceScaleFactor:2}
-    ]) {
+    for (const profile of selected.length ? [profiles[selected[0]]] : Object.values(profiles)) {
       const context = await browser.newContext(profile);
       for (const [home,docs] of [["index.html","docs.html"],["zh.html","docs-zh.html"]]) {
         const page = await context.newPage();
         const errors = [];
         page.on("pageerror", err => errors.push(err.message));
-        await page.goto("http://127.0.0.1:8765/"+home);
+        await page.goto(base+"/"+home);
         const start = page.locator("#pg-start");
         const click = async locator => profile.hasTouch ? locator.tap() : locator.click();
         await click(page.locator(".hero a[href='#playground']"));
@@ -120,18 +126,18 @@ const assert = require("node:assert/strict");
         assert.equal(await page.locator("#pg-parent").getAttribute("data-state"),"idle");
         await page.waitForTimeout(800);
         assert.equal(await page.locator("#pg-completed").textContent(),"0 / 4");
-        await page.goto("http://127.0.0.1:8765/"+docs+"#api");
+        await page.goto(base+"/"+docs+"#api");
         assert((await page.locator(".api-detail").first().locator("pre").textContent()).includes("// "));
         assert((await page.locator("#fanout pre").textContent()).includes("stepharbor.FanOut"));
         assert.equal(await page.locator("#api details.api-detail").count(), 6);
-        await page.goto("http://127.0.0.1:8765/"+home+"#dag");
+        await page.goto(base+"/"+home+"#dag");
         assert.equal(await page.locator("section#dag svg").count(),1);
         await click(page.locator("section#dag a[href='"+docs+"#dag']"));
         await page.waitForURL("**/"+docs+"#dag");
         assert((await page.locator("details#dag pre").textContent()).includes("stepharbor.BindDAG"));
         assert((await page.locator("details#dag pre").textContent()).includes("DependsOn"));
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "DAG docs overflow viewport");
-        await page.goto("http://127.0.0.1:8765/"+home+"#ai");
+        await page.goto(base+"/"+home+"#ai");
         await click(page.locator("section#ai a[href='"+docs+"#ai']"));
         await page.waitForURL("**/"+docs+"#ai");
         assert((await page.locator("section#ai").textContent()).includes("scripts/install-ai.sh"));
