@@ -29,6 +29,15 @@ python3 examples/math-discovery/scripts/deploy.py research study-001 --topic "�
 
 探索 → 有界算术猜想与 Lean 验证 → 定理草稿，各阶段独立保存并校验报告。
 草稿必须人工审核才能执行 proof。离线不草拟。使用新的 ID。
-可使用 --model、--plan-model、--review-model、--draft-model 指定已安装的不同 Ollama 模型；未指定则共用主模型，串行执行。
+可使用 --model、--plan-model、--review-model、--draft-model 指定已安装的不同 Ollama 模型；未指定则共用主模型，默认 3 个 DAG Worker 并行执行。
 stderr 实时显示阶段、节点、模型重试和 DAG 进度，stdout 仍为 JSON。
 --quiet 关闭 Go 进度。在线 research/discover 支持 --vector-memory --jev --lean-copilot（实际用于 discover 阶段）。JevAny 每轮选择有界方向与预算；nomic-embed-text + Qdrant 在开始时检索有限检查、结束时保存可复算结果；LeanCopilot 对没有有限反例的类型化候选搜索证明，失败回退普通 Lean。未找到反例不等于证明，草稿仍需人工审核。
+
+### 异构并行
+
+默认 --workers 3 --gpu-parallel 1 --lean-parallel 2。独立探索角色、候选验证并行，
+Ollama/Embedding/LeanCopilot 共用 GPU 限额，Lean 独立进程受 Lean 限额控制，
+共享诊断 Session 与 JevAny 各自串行。限额是进程内请求准入，不是自动显存测量。
+已运行的 Ollama 服务不会被重启，服务端并发设置可能更低。
+开启 Copilot 的 discovery 请求结束后释放 Ollama 模型驻留。
+恢复时使用原 Worker 数；旧串行任务使用 --workers 1。真实吞吐需本机验收。

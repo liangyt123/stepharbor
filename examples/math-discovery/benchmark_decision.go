@@ -81,7 +81,7 @@ func chooseResearch(ctx context.Context, endpoint string, goals []string, limit 
 		Probabilities map[string]float64
 	}
 	var result struct{ Answers map[string]choice }
-	if err = client.CallJSON(ctx, "/v1/systemone", body, &result); err != nil {
+	if _, err = resourceCall(ctx, "jev", func() (struct{}, error) { return struct{}{}, client.CallJSON(ctx, "/v1/systemone", body, &result) }); err != nil {
 		return "", 0, 0, err
 	}
 	g, w := result.Answers["goal"], result.Answers["width"]

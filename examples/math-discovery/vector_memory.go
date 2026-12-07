@@ -85,7 +85,9 @@ func exchangeMemory[T any](ctx context.Context, c Config, collection, query stri
 	}
 	if !publish {
 		progress(c, "embedding query and retrieving Qdrant memory collection=%s", collection)
-		vectors, err := retrieval.EmbedOllama(ctx, embed, vectorModel, []string{"search_query: " + query}, 768)
+		vectors, err := resourceCall(ctx, "gpu", func() ([][]float32, error) {
+			return retrieval.EmbedOllama(ctx, embed, vectorModel, []string{"search_query: " + query}, 768)
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -111,7 +113,7 @@ func exchangeMemory[T any](ctx context.Context, c Config, collection, query stri
 		for i, e := range batch {
 			texts[i] = "search_document: " + describe(e)
 		}
-		vectors, err := retrieval.EmbedOllama(ctx, embed, vectorModel, texts, 768)
+		vectors, err := resourceCall(ctx, "gpu", func() ([][]float32, error) { return retrieval.EmbedOllama(ctx, embed, vectorModel, texts, 768) })
 		if err != nil {
 			return nil, err
 		}

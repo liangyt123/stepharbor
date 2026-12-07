@@ -36,6 +36,9 @@ func cli() error {
 	flag.BoolVar(&c.Copilot, "lean-copilot", false, "optional prepared LeanCopilot proof search")
 	flag.BoolVar(&c.PolynomialLean, "polynomial-lean", false, "optionally certify exact polynomial comparisons with Lean")
 	exploreTopic := flag.String("explore-topic", "", "exploratory research; no proof claims")
+	flag.IntVar(&c.Workers, "workers", 3, "parallel DAG workers (1..16)")
+	flag.IntVar(&c.GPUParallel, "gpu-parallel", 1, "shared Ollama/embedding/Copilot concurrency (1..8)")
+	flag.IntVar(&c.LeanParallel, "lean-parallel", 2, "concurrent Lean checks including session (1..8)")
 	flag.IntVar(&c.Rounds, "rounds", 3, "rounds")
 	flag.IntVar(&c.Budget, "budget", 9, "candidate budget")
 	flag.BoolVar(&c.Offline, "offline", false, "fixture; never certifies proof")
@@ -46,6 +49,13 @@ func cli() error {
 	projectPath := flag.String("lean-project", "examples/math-discovery/lean", "prepared Mathlib project")
 	timeout := flag.Duration("timeout", 60*time.Minute, "run deadline")
 	flag.Parse()
+	if c.Workers < 1 || c.GPUParallel < 1 || c.LeanParallel < 1 {
+		return fmt.Errorf("parallel limits must be positive")
+	}
+	if err := c.prepareParallel(); err != nil {
+		return err
+	}
+	progress(c, "resource limits workers=%d gpu=%d lean=%d session=1 jev=1", c.Workers, c.GPUParallel, c.LeanParallel)
 	if *exploreTopic == "" && (c.PlanModel != "" || c.ReviewModel != "") {
 		return fmt.Errorf("role models require explore mode")
 	}
@@ -67,6 +77,7 @@ func cli() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	ctx = c.parallelContext(ctx)
 	if *draft != "" || *exploreTopic != "" {
 		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session || c.Rank || c.JevURL != "" || c.VectorURL != "" || c.Copilot {
 			return fmt.Errorf("choose exactly one research mode")

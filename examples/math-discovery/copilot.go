@@ -30,7 +30,7 @@ func copilotSource(src string) string {
 func copilotCheck(ctx context.Context, project *lean.Project, src string) (CopilotAttempt, error) {
 	search := copilotSource(src)
 	r := CopilotAttempt{Status: "unproved", Source: search, SourceSHA256: digest(search)}
-	raw, err := project.Check(ctx, search, 30*time.Second)
+	raw, err := resourceCall(ctx, "gpu", func() ([]byte, error) { return leanCheck(ctx, project, search, 30*time.Second) })
 	if ctx.Err() != nil {
 		return r, ctx.Err()
 	}

@@ -117,7 +117,7 @@ func verifyPolynomial(ctx context.Context, p Polynomial, project *lean.Project, 
 				return r, nil
 			}
 		}
-		raw, err := project.Check(ctx, src, 60*time.Second)
+		raw, err := leanCheck(ctx, project, src, 60*time.Second)
 		if ctx.Err() != nil {
 			return r, ctx.Err()
 		}

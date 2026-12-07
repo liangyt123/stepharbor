@@ -13,6 +13,7 @@ import (
 	"stepharbor/plugins/llm/ollama"
 	policy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
+	"stepharbor/src/scheduler"
 	"stepharbor/src/search"
 	"stepharbor/src/workflow"
 )
@@ -66,6 +67,8 @@ type Config struct {
 	Copilot                                   bool
 	PlanModel, ReviewModel                    string
 	Progress                                  bool
+	Workers, GPUParallel, LeanParallel        int
+	lanes                                     *scheduler.Lanes[string]
 }
 type input = policy.IterationInput[State, Candidate, Receipt]
 type output = policy.IterationOutput[State, Candidate, Receipt]
@@ -200,13 +203,13 @@ func verify(project *lean.Project, offline bool, sessions ...*lean.Session) veri
 			return r, nil
 		}
 		if len(sessions) > 0 && len(c.Leaves) == 0 {
-			if msg, matches, ok := diagnostics(ctx, sessions[0], s); ok {
+			if msg, matches, ok := parallelDiagnostics(ctx, sessions[0], s); ok {
 				r.Diagnostic, r.Display, r.Premises = msg, unsolved(msg), matches
 				r.GoalCount = countGoals(msg)
 				return r, nil
 			}
 		}
-		raw, err := project.Check(ctx, s, 60*time.Second)
+		raw, err := leanCheck(ctx, project, s, 60*time.Second)
 		if ctx.Err() != nil {
 			return r, ctx.Err()
 		}
@@ -393,6 +396,10 @@ func feedback(s *State) string {
 }
 
 func run(ctx context.Context, c Config, identity string, ask proposer, check verifier) (dag.Result[output], error) {
+	if err := c.prepareParallel(); err != nil {
+		return dag.Result[output]{}, err
+	}
+	ctx = c.parallelContext(ctx)
 	modes := 0
 	for _, v := range []string{c.Statement, c.Topic, c.Benchmark} {
 		if v != "" {
@@ -437,9 +444,11 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 		}
 	}
 	tree := goals(c.Statement, "g", 0)
-	return policy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[input]{Name: "math-temp", Version: version, ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: 1}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
+	return policy.RunExpandingGraph(ctx, c.graphConfig(), policy.GraphRun[input]{Name: "math-temp", Version: c.parallelVersion(version), ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: max(1, c.Workers)}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
 		return policy.IterationPlan("math-temp-node", "5", policy.Iteration[State, Candidate, Receipt]{
-			Strategy: search.Strategy[*State, Candidate, Receipt]{Generate: generate(c, ask), Update: func(_ context.Context, s *State, rows []search.Evaluation[Candidate, Receipt]) (*State, error) {
+			Strategy: search.Strategy[*State, Candidate, Receipt]{Generate: func(ctx context.Context, s *State, limit int) ([]Candidate, error) {
+				return generate(c, ask)(c.parallelContext(ctx), s, limit)
+			}, Update: func(_ context.Context, s *State, rows []search.Evaluation[Candidate, Receipt]) (*State, error) {
 				for _, row := range rows {
 					s.Findings = append(s.Findings, Finding{row.Candidate, row.Value})
 					if c.Statement != "" && tree.Left == nil && !c.Offline && row.Value.Status == "proved" {
@@ -458,6 +467,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 			}, Stop: func(s *State) bool { return s.Status != "" }},
 			Width: func(s *State, _ int) int { n, _ := limits.Next(s.Round, used(s), false); return n }, Empty: func(s *State) { s.Status = "no_candidates" },
 			Verify: func(ctx context.Context, t task, candidate Candidate) (Receipt, error) {
+				ctx = c.parallelContext(ctx)
 				start := time.Now()
 				progress(c, "node=%s verifying candidate", t.ID)
 				defer func() { progress(c, "node=%s verification returned after %s", t.ID, elapsed(start)) }()
@@ -501,6 +511,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 				return &dag.Node[input]{ID: "compose", Input: input{Role: "final", Round: round}, DependsOn: deps}
 			},
 			Finish: func(ctx context.Context, t task, s *State) error {
+				ctx = c.parallelContext(ctx)
 				leaves := completed(tree, s)
 				if len(t.Parents) != 1+len(leaves) || len(leaves) == 0 {
 					return fmt.Errorf("missing leaf dependencies")
@@ -553,13 +564,19 @@ func ollamaProposer(c Config) proposer {
 func modelJSON[T any](ctx context.Context, c Config, prompt string, validators ...func(T) error) (T, error) {
 	start := time.Now()
 	progress(c, "model=%s generating structured output (deadline=300s)", c.Model)
-	out, err := ollama.GenerateJSON[T](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20, Structured: true, Retries: 2, OnAttempt: func(attempt int, cause error) {
-		if cause != nil {
-			progress(c, "model=%s attempt=%d rejected: %v", c.Model, attempt, cause)
-		} else {
-			progress(c, "model=%s attempt=%d/3 started", c.Model, attempt)
-		}
-	}}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": "2m", "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}}, validators...)
+	keepAlive := any("2m")
+	if c.Copilot {
+		keepAlive = 0
+	}
+	out, err := resourceCall(ctx, "gpu", func() (T, error) {
+		return ollama.GenerateJSON[T](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20, Structured: true, Retries: 2, OnAttempt: func(attempt int, cause error) {
+			if cause != nil {
+				progress(c, "model=%s attempt=%d rejected: %v", c.Model, attempt, cause)
+			} else {
+				progress(c, "model=%s attempt=%d/3 started", c.Model, attempt)
+			}
+		}}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": keepAlive, "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}}, validators...)
+	})
 	if err != nil {
 		progress(c, "model=%s failed after %s: %v", c.Model, elapsed(start), err)
 	} else {

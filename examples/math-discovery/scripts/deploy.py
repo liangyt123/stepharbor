@@ -24,6 +24,9 @@ def arguments(argv=None):
     p.add_argument("--theorem-file", type=Path)
     p.add_argument("--offline", action="store_true")
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--workers", type=int, choices=range(1,17), default=3, help="parallel DAG workers")
+    p.add_argument("--gpu-parallel", type=int, choices=range(1,9), default=1, help="shared GPU request limit")
+    p.add_argument("--lean-parallel", type=int, choices=range(1,9), default=2, help="Lean verification limit")
     p.add_argument("--rounds", type=int, choices=range(1, 9), default=3)
     p.add_argument("--budget", type=int, choices=range(1, 25), default=9)
     p.add_argument("--rank", action="store_true")
@@ -67,6 +70,8 @@ def needs_lean(a):
 def prepare(a, env):
     # Do not pull an embedding model or start vector storage implicitly.
     env[shared.MEMORY_ENV] = "required" if a.vector_memory else "off"
+    env["OLLAMA_NUM_PARALLEL"] = str(a.gpu_parallel)
+    shared.log(f"Concurrency: workers={a.workers}, GPU={a.gpu_parallel}, Lean={a.lean_parallel}; an already running Ollama keeps its server configuration")
     profile = "offline" if a.offline else "jev" if a.jev else "research" if needs_lean(a) and not a.lean_copilot else "online"
     if a.model:
         env[shared.MODEL_ENV] = a.model
@@ -91,7 +96,7 @@ def prepare(a, env):
 
 
 def run_args(a, env, output):
-    cmd = ["go", "run", "./examples/math-discovery", "-db", output / "research-v5.db", "-id", a.id, "-model", shared.selected_model(env), "-rounds", str(a.rounds), "-budget", str(a.budget)]
+    cmd = ["go", "run", "./examples/math-discovery", "-db", output / "research-v5.db", "-id", a.id, "-model", shared.selected_model(env), "-rounds", str(a.rounds), "-budget", str(a.budget), "-workers", str(a.workers), "-gpu-parallel", str(a.gpu_parallel), "-lean-parallel", str(a.lean_parallel)]
     if a.quiet:
         cmd.append("-progress=false")
     if a.mode == "explore":

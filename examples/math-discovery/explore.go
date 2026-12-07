@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"stepharbor"
 	policy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
 	"stepharbor/src/workflow"
@@ -67,12 +66,16 @@ func validateExplorationReply(reply explorationReply) error {
 }
 
 func explore(ctx context.Context, c Config, question string, ask func(context.Context, string) (explorationReply, error), routed ...func(context.Context, string, string) (explorationReply, error)) (ExplorationReport, error) {
+	if err := c.prepareParallel(); err != nil {
+		return ExplorationReport{}, err
+	}
 	if !validText(question, 1000) || c.Rounds < 1 || c.Rounds > 8 || c.ID == "" {
 		return ExplorationReport{}, fmt.Errorf("invalid exploration question or rounds")
 	}
 	roles := map[string]string{"plan": "Decompose the question and distinguish established and open results.", "background": "Explain relevant mathematical definitions and known results; do not invent citations.", "approach": "Suggest approaches and explicitly identify gaps.", "experiment": "Suggest bounded exact positive integer power-equation examples if relevant.", "review": "Critically synthesize parent findings; identify unsupported claims and next steps."}
 	nodes := policy.RoundNodes(c.Rounds, [][]string{{"plan"}, {"background", "approach", "experiment"}, {"review"}}, func(round int, role string) exploreInput { return exploreInput{Role: role, Round: round} })
 	plan, err := workflow.Flow("math-temp-explore-node", "1", func(t exploreTask) Exploration { return t.Input.Result }, workflow.Transform("investigate", func(ctx context.Context, t exploreTask) (exploreTask, error) {
+		ctx = c.parallelContext(ctx)
 		start := time.Now()
 		progress(c, "round=%d/%d node=%s role=%s model=%s started", t.Input.Round, c.Rounds, t.ID, t.Input.Role, roleModel(c, t.Input.Role))
 		defer func() { progress(c, "node=%s returned after %s", t.ID, elapsed(start)) }()
@@ -116,7 +119,7 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 	if c.PlanModel != "" || c.ReviewModel != "" {
 		version = "2-" + digest(fmt.Sprintf("%s/%q/%q", version, c.PlanModel, c.ReviewModel))
 	}
-	result, err := policy.RunGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[exploreInput]{Name: "math-temp-explore", Version: version, ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: len(nodes), MaxParallel: 1}, Nodes: nodes}, plan)
+	result, err := policy.RunGraph(ctx, c.graphConfig(), policy.GraphRun[exploreInput]{Name: "math-temp-explore", Version: c.parallelVersion(version), ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: len(nodes), MaxParallel: max(1, c.Workers)}, Nodes: nodes}, plan)
 	if err != nil {
 		return ExplorationReport{}, err
 	}

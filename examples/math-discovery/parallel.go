@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"stepharbor"
+	"stepharbor/plugins/lean"
+	"stepharbor/src/scheduler"
+)
+
+type parallelKey struct{}
+
+// One fixed lane per resource class, not per model: different models may
+// share the same GPU. The existing scheduler owns admission and cancellation.
+func (c *Config) prepareParallel() error {
+	if c.Workers < 0 || c.Workers > 16 || c.GPUParallel < 0 || c.GPUParallel > 8 || c.LeanParallel < 0 || c.LeanParallel > 8 {
+		return fmt.Errorf("workers must be 1..16; GPU and Lean parallelism 1..8 (zero uses defaults)")
+	}
+	if c.lanes == nil {
+		c.lanes = scheduler.NewLanes(map[string]int{"gpu": max(1, c.GPUParallel), "lean": max(1, c.LeanParallel), "session": 1, "jev": 1})
+	}
+	return nil
+}
+
+func (c Config) parallelContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, parallelKey{}, c)
+}
+
+func (c Config) graphConfig() stepharbor.Config {
+	n := max(1, c.Workers)
+	return stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: n, Resources: scheduler.ResourceConfig{CPUSlots: n + 2, NetworkSlots: n, LiveSlots: n + 4}}
+}
+
+// Preserve the serial binding identity for existing runs. Parallel topology
+// has a separate identity so resume cannot accidentally change graph limits.
+func (c Config) parallelVersion(version string) string {
+	if c.Workers <= 1 {
+		return version
+	}
+	return "parallel-" + digest(fmt.Sprintf("%s/%d", version, c.Workers))
+}
+
+func resourceCall[T any](ctx context.Context, lane string, call func() (T, error)) (out T, err error) {
+	c, ok := ctx.Value(parallelKey{}).(Config)
+	if !ok || c.lanes == nil {
+		return call()
+	}
+	wait := time.Now()
+	progress(c, "resource=%s waiting active=%d/%d", lane, c.lanes.Snapshot(lane).InFlight, c.lanes.Snapshot(lane).Limit)
+	err = c.lanes.Do(ctx, lane, func() error {
+		progress(c, "resource=%s admitted wait=%s", lane, elapsed(wait))
+		start := time.Now()
+		defer func() { progress(c, "resource=%s released after %s", lane, elapsed(start)) }()
+		out, err = call()
+		return err
+	})
+	return out, err
+}
+
+func leanCheck(ctx context.Context, p *lean.Project, source string, timeout time.Duration) ([]byte, error) {
+	return resourceCall(ctx, "lean", func() ([]byte, error) { return p.Check(ctx, source, timeout) })
+}
+
+type diagnosticResult struct {
+	message  string
+	premises []string
+	ok       bool
+}
+
+func parallelDiagnostics(ctx context.Context, session *lean.Session, src string) (string, []string, bool) {
+	if session == nil {
+		return "", nil, false
+	}
+	out, err := resourceCall(ctx, "session", func() (diagnosticResult, error) {
+		return resourceCall(ctx, "lean", func() (diagnosticResult, error) {
+			msg, matches, ok := diagnostics(ctx, session, src)
+			return diagnosticResult{msg, matches, ok}, ctx.Err()
+		})
+	})
+	return out.message, out.premises, err == nil && out.ok
+}

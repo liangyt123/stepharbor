@@ -103,6 +103,17 @@ class DeployTest(unittest.TestCase):
                 deploy.research(a, env, out)
             self.assertEqual(seen, ["explore", "discover", "draft"])
 
+    def test_parallel_configuration(self):
+        a = deploy.arguments(["research", "parallel", "--topic", "powers", "--workers", "4", "--gpu-parallel", "2", "--lean-parallel", "3"])
+        env = {deploy.shared.OLLAMA: "http://localhost:11434"}
+        with patch.object(deploy.shared, "prepare"):
+            deploy.prepare(a, env)
+        self.assertEqual(env["OLLAMA_NUM_PARALLEL"], "2")
+        a.mode = "discover"
+        cmd = deploy.run_args(a, env, Path("."))
+        for flag, value in (("-workers", "4"), ("-gpu-parallel", "2"), ("-lean-parallel", "3")):
+            self.assertEqual(cmd[cmd.index(flag) + 1], value)
+
     def test_failed_checker_preserves_report(self):
         a = deploy.arguments(["fixed", "ci", "--offline"])
         with tempfile.TemporaryDirectory() as path:

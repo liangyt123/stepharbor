@@ -228,7 +228,7 @@ func diagnostics(ctx context.Context, session *lean.Session, src string) (string
 	return "", nil, false
 }
 func probePremises(ctx context.Context, p *lean.Project, src string) []string {
-	raw, _ := p.Check(ctx, strings.TrimSuffix(src, footer)+"\n  find"+footer, 20*time.Second)
+	raw, _ := leanCheck(ctx, p, strings.TrimSuffix(src, footer)+"\n  find"+footer, 20*time.Second)
 	return premises(string(raw))
 }
 

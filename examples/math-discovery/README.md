@@ -53,8 +53,7 @@ Run IDs must be new; a failed stage can be inspected independently.
 
 Use `--model`, `--plan-model`, `--review-model`, `--draft-model` to select
 different installed Ollama models. Unspecified roles use the primary model;
-additional role models are never downloaded implicitly. Execution remains
-serial (one worker). Logs on stderr include stage, node, model, correction
+additional role models are never downloaded implicitly. Execution uses three DAG workers by default. Logs on stderr include stage, node, model, correction
 attempt, graph terminal counts every five seconds, and elapsed time. JSON on
 stdout remains machine-readable. `--quiet` disables Go progress.
 Enable the prepared optional services in actual topic research:
@@ -73,3 +72,18 @@ without finite counterexamples, with ordinary Lean as fallback. Additional
 models/services must already be prepared. The free-text exploration and
 human-reviewed draft stages remain unchanged. Real service acceptance is
 separate from the mock integration tests.
+
+### Bounded heterogeneous parallelism
+
+`--workers 3 --gpu-parallel 1 --lean-parallel 2` is the conservative default.
+Independent exploration roles and candidate branches are eligible concurrently.
+The existing scheduler's fixed lanes bound Ollama, embeddings and LeanCopilot
+together (GPU), independent Lean subprocesses plus diagnostic operations
+(Lean), the mutable Lean session (one at a time), and JevAny (one at a time).
+This is process-local admission, not automatic GPU-memory measurement.
+Ollama already running keeps its server configuration; its own parallelism may
+be lower than the client limit. Copilot-enabled discovery requests unload the
+Ollama model when idle to reduce resident memory pressure. Dependencies, stage
+boundaries and per-round candidate budgets are unchanged. A new parallel run
+uses a distinct binding identity; use the same worker count when resuming,
+or `--workers 1` for older serial runs. Real throughput depends on hardware.
