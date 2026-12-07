@@ -24,6 +24,8 @@ and independently rechecks all successful proofs.
 
 `OpenProject` fingerprints a prepared Lake project's toolchain, manifest and TOML configuration. `Project.Check` executes trusted Lean source in an independent process with a deadline, warning-as-error and bounded diagnostics. Neither method certifies a theorem or provides a sandbox; the application retains proof/axiom validation.
 
+On Linux (including WSL), each `Project.Check` starts Lake in a dedicated process group. Context cancellation or proof deadline kills that group while the command is running, including Lean children that remain in the group. This does not change the existing graceful worker drain or durable recovery policy. Other platforms retain the standard direct-process cancellation behavior. Detached descendants, abrupt host/service death, and the optional LSP session have separate lifecycle limitations; process-group cancellation is not a sandbox or a general orphan reconciler.
+
 Project.ProbeGoal executes a trusted embedded Lean tactic that reads a single
 live metavariable and abstracts its local context using mkForallFVars. It
 returns a bounded closed proposition rendering (not a serialized Expr or proof).
