@@ -114,7 +114,7 @@
         "agent-loop",
         "tool-policy",
         "durable-approval",
-        "deepseek-workspace-tool"
+        "deepseek-readonly-tool-profile"
       ],
       "keywords": [
         "agent",
