@@ -274,3 +274,5 @@ Search strategies remain distinct. Real Ollama quality and production
 native certification are not yet verified.
 
 The autonomous agent now uses `harness.RunService` for generic decision, service discovery, submission, evidence reading and recovery. The math application provides only its domain prompt, model call and budget. The adapter has a new workflow version; previous experimental agent checkpoints are preserved but cannot be resumed across versions. Use a new run ID, not database deletion.
+
+The Harness agent now pins the registered math DAG's `binding_id` during discovery and checks it on every graph request. This reuses the existing version-scoped service identity, including configured Lean/Sage backend versions. The same binding version with replaced storage is not detectable; keep the original durable math service database. Use a new run ID after this experimental agent version change, preserving old data.

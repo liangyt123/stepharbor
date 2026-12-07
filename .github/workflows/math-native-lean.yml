@@ -25,10 +25,11 @@ on:
       - '.github/workflows/math-native-lean.yml'
 permissions:
   contents: read
-# Keep only the current PR head; stale image exports do not validate it.
+# Let the active integration finish and publish its cache; the newest pending
+# run validates the latest PR head. Never use stale success for merge.
 concurrency:
   group: native-lean-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   native:
     runs-on: ubuntu-latest

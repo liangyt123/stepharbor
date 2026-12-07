@@ -89,6 +89,10 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	replacement, err := registerMath(app, tools, "fixture-replaced-backend")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err = app.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +101,18 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(handler)
+	nextHandler, err := service.Handler(replacement, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var swapped atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if swapped.Load() {
+			nextHandler.ServeHTTP(w, r)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	defer server.Close()
 	client, err := service.NewClient(server.URL, token)
 	if err != nil {
@@ -244,19 +259,33 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Internal Harness and MCP use the same persisted service graph.
+	discover := func() service.Descriptor {
+		r := call(service.Request{Operation: "describe", Capability: "math-research"})
+		require(r, "")
+		raw, err := json.Marshal(r.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d service.Descriptor
+		if err := json.Unmarshal(raw, &d); err != nil || d.BindingID == "" {
+			t.Fatalf("missing service binding: %+v %v", d, err)
+		}
+		return d
+	}
+	descriptor := discover()
 	jobs := []json.RawMessage{json.RawMessage(`{"Operation":"prove","Proof":{"Path":"decide"}}`)}
-	first, err := service.RunSealedGraph(ctx, client, "math-research", "agent-test:tool:1", jobs)
+	first, err := service.RunSealedGraph(ctx, client, descriptor, "agent-test:tool:1", jobs)
 	raw, _ := json.Marshal(first)
 	if err != nil || !strings.Contains(string(raw), `"ProofStatus":"proved"`) {
 		t.Fatalf("harness tool result: %s %v", raw, err)
 	}
-	repeat, err := service.RunSealedGraph(ctx, client, "math-research", "agent-test:tool:1", jobs)
+	repeat, err := service.RunSealedGraph(ctx, client, descriptor, "agent-test:tool:1", jobs)
 	againRaw, _ := json.Marshal(repeat)
 	if err != nil || string(raw) != string(againRaw) {
 		t.Fatalf("harness replay: %s %v", againRaw, err)
 	}
 	jobs[0] = json.RawMessage(`{"Operation":"refute","Proof":{"Path":"decide"}}`)
-	if _, err := service.RunSealedGraph(ctx, client, "math-research", "agent-test:tool:1", jobs); err == nil || !strings.Contains(err.Error(), "identity conflict") {
+	if _, err := service.RunSealedGraph(ctx, client, descriptor, "agent-test:tool:1", jobs); err == nil || !strings.Contains(err.Error(), "identity conflict") {
 		t.Fatalf("conflicting tool input: %v", err)
 	}
 	// Drive the actual Harness and existing model transport against the same
@@ -292,6 +321,17 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	again, err := runMathAgent(ctx, agent, "prove True", server.URL, token, 3)
 	if err != nil || again.Answer != answer.Answer || modelCalls.Load() != 2 {
 		t.Fatalf("harness resume: %+v %v", again, err)
+	}
+	swapped.Store(true)
+	replaced := discover()
+	if string(replaced.InputSchema) != string(descriptor.InputSchema) || replaced.BindingID == descriptor.BindingID {
+		t.Fatal("expected identical schema but different backend binding")
+	}
+	if _, err := service.RunSealedGraph(ctx, client, descriptor, "agent-test:tool:1", jobs); err == nil || !strings.Contains(err.Error(), "binding_changed") {
+		t.Fatalf("old graph binding accepted: %v", err)
+	}
+	if _, err := runMathAgent(ctx, agent, "prove True", server.URL, token, 3); err == nil || modelCalls.Load() != 2 {
+		t.Fatalf("resume accepted changed backend: %v", err)
 	}
 }
 

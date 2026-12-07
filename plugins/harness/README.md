@@ -67,15 +67,22 @@ owns decisions and checkpointing. The adapter does not confer approval to
 arbitrary side-effecting services: select only operator-authorized repeatable
 research tools. Use a separate agent database/runtime from the math service.
 
-The shared service.RunSealedGraph client uses a stable key within a capability
-and node IDs derived from the JSON input batch; it rejects mismatched sealed
-graphs and retrieves terminal results. The caller must provide a deadline;
+The shared service.RunSealedGraph client accepts a discovered DAG descriptor,
+uses a stable key within a capability, and derives node IDs from the JSON input
+batch. It pins the descriptor's binding_id on every status, submit and result
+request, rejects a changed binding or mismatched sealed graph, and retrieves
+terminal results. The caller must provide a deadline;
 waiting does not cancel remote work. A validation fault is separate from a
 terminal graph receipt. Do not treat graph completion as success of all nodes.
 
-Version must cover model settings and the service deployment. Live schema,
-endpoint, task and turn count are incorporated into the workflow version;
-resume requires unchanged service deployment and storage. The extracted
-adapter uses a new workflow version; old experimental agent checkpoints are
-preserved but are not resumed through the new version. See math-discovery
+Version must cover model settings. The discovered descriptor (including its
+binding_id), endpoint, task and turn count are incorporated into the workflow
+version. The binding ID is derived from the registered handle's existing
+version-scoped identity, not an independently configured version string.
+Service requests without binding_id remain supported for existing clients;
+this Harness adapter requires it. Deployments must still version changes to
+execution semantics and retain the original durable service storage: replacing
+storage while keeping the same binding version is not detected. The adapter
+uses a new workflow version; old experimental agent checkpoints are preserved
+but are not resumed through the new version. See math-discovery
 for the actual application and recovery test.

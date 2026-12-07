@@ -26,10 +26,11 @@ func decodeData(data any, dst any) error {
 }
 
 // RunSealedGraph submits independent jobs using a caller-owned stable key.
+// The discovered binding must match on every request, including retries.
 // Node IDs commit to the input batch. A retry reconciles the same graph,
 // rejecting conflicts. Context cancellation only stops waiting, not the graph.
-func RunSealedGraph(ctx context.Context, c *Client, capability, key string, inputs []json.RawMessage) (SealedResult, error) {
-	if ctx == nil || c == nil || key == "" || !dag.ValidID(capability) || len(inputs) == 0 || len(inputs) > 1000 {
+func RunSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key string, inputs []json.RawMessage) (SealedResult, error) {
+	if ctx == nil || c == nil || key == "" || descriptor.Kind != "dag" || !dag.ValidID(descriptor.Name) || descriptor.BindingID == "" || len(inputs) == 0 || len(inputs) > 1000 {
 		return SealedResult{}, fmt.Errorf("invalid sealed graph request")
 	}
 	if _, ok := ctx.Deadline(); !ok {
@@ -40,7 +41,7 @@ func RunSealedGraph(ctx context.Context, c *Client, capability, key string, inpu
 		return SealedResult{}, fmt.Errorf("invalid sealed graph input")
 	}
 	run := SealedResult{RunID: fmt.Sprintf("agent-%x", sha256.Sum256([]byte(key)))}
-	req := Request{Capability: capability, RunID: run.RunID, Operation: "status"}
+	req := Request{Capability: descriptor.Name, BindingID: descriptor.BindingID, RunID: run.RunID, Operation: "status"}
 	nodes := make([]Node, len(inputs))
 	expected := make(map[string]bool, len(inputs))
 	batch := sha256.Sum256(raw)
@@ -68,7 +69,7 @@ func RunSealedGraph(ctx context.Context, c *Client, capability, key string, inpu
 			return run, err
 		}
 		if status.Error != nil && status.Error.Code == "not_found" && first {
-			response, err := c.Call(ctx, Request{Capability: capability, RunID: run.RunID, Operation: "submit", Nodes: nodes})
+			response, err := c.Call(ctx, Request{Capability: descriptor.Name, BindingID: descriptor.BindingID, RunID: run.RunID, Operation: "submit", Nodes: nodes})
 			if err != nil {
 				return run, err
 			}

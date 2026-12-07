@@ -26,6 +26,7 @@ type Node struct {
 type Request struct {
 	Operation  string          `json:"operation"`
 	Capability string          `json:"capability,omitempty"`
+	BindingID  string          `json:"binding_id,omitempty"`
 	RunID      string          `json:"run_id,omitempty"`
 	Input      json.RawMessage `json:"input,omitempty"`
 	Nodes      []Node          `json:"nodes,omitempty"`
@@ -34,6 +35,7 @@ type Request struct {
 
 type Descriptor struct {
 	Name        string          `json:"name"`
+	BindingID   string          `json:"binding_id,omitempty"`
 	Description string          `json:"description"`
 	Kind        string          `json:"kind"`
 	InputSchema json.RawMessage `json:"input_schema"`

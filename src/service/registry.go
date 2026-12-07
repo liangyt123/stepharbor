@@ -61,6 +61,9 @@ func (r *Registry) Call(ctx context.Context, req Request) Response {
 	if !exists {
 		return Failure("unknown_capability", "capability is not registered")
 	}
+	if req.BindingID != "" && req.BindingID != c.descriptor.BindingID {
+		return Failure("binding_changed", "registered capability binding has changed; do not resume the previous run")
+	}
 	if req.Operation == "describe" {
 		return Response{Data: cloneDescriptor(c.descriptor)}
 	}
@@ -134,6 +137,7 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 	if limits := h.Limits(); d.MaxNodes != limits.MaxNodes || d.MaxParallel != limits.MaxParallel {
 		return errors.New("service: descriptor limits must match graph binding")
 	}
+	d.BindingID = h.RunID("service-binding")
 	d.Kind = "dag"
 	d.Operations = []string{"validate", "submit", "create", "append", "seal", "status", "partial_result", "result", "cancel"}
 	d = cloneDescriptor(d)

@@ -42,8 +42,17 @@ func TestRunSealedGraph(t *testing.T) {
 	defer server.Close()
 	c, err := service.NewClient(server.URL, token)
 	must(err)
+	response, err := c.Call(ctx, service.Request{Operation: "describe", Capability: "double"})
+	must(err)
+	rawDescriptor, err := json.Marshal(response.Data)
+	must(err)
+	var descriptor service.Descriptor
+	must(json.Unmarshal(rawDescriptor, &descriptor))
+	if response.Error != nil || descriptor.BindingID != h.RunID("service-binding") {
+		t.Fatalf("unexpected binding: %+v", response)
+	}
 	inputs := []json.RawMessage{json.RawMessage("2"), json.RawMessage("3")}
-	first, err := service.RunSealedGraph(ctx, c, "double", "call-1", inputs)
+	first, err := service.RunSealedGraph(ctx, c, descriptor, "call-1", inputs)
 	must(err)
 	if first.Fault != nil || first.Graph == nil || len(first.Graph.Values) != 2 {
 		t.Fatalf("unexpected result %+v", first)
@@ -53,7 +62,7 @@ func TestRunSealedGraph(t *testing.T) {
 			t.Fatal(string(v))
 		}
 	}
-	again, err := service.RunSealedGraph(ctx, c, "double", "call-1", inputs)
+	again, err := service.RunSealedGraph(ctx, c, descriptor, "call-1", inputs)
 	must(err)
 	a, _ := json.Marshal(first)
 	b, _ := json.Marshal(again)
@@ -61,15 +70,27 @@ func TestRunSealedGraph(t *testing.T) {
 		t.Fatal("replay changed result")
 	}
 	inputs[0] = json.RawMessage("5")
-	if _, err := service.RunSealedGraph(ctx, c, "double", "call-1", inputs); err == nil || !strings.Contains(err.Error(), "identity conflict") {
+	if _, err := service.RunSealedGraph(ctx, c, descriptor, "call-1", inputs); err == nil || !strings.Contains(err.Error(), "identity conflict") {
 		t.Fatalf("expected conflict: %v", err)
 	}
-	invalid, err := service.RunSealedGraph(ctx, c, "double", "invalid", []json.RawMessage{json.RawMessage(`"not an integer"`)})
+	invalid, err := service.RunSealedGraph(ctx, c, descriptor, "invalid", []json.RawMessage{json.RawMessage(`"not an integer"`)})
 	must(err)
 	if invalid.Graph != nil || invalid.Fault == nil || invalid.Fault.Code != "invalid_input" {
 		t.Fatalf("invalid input: %+v", invalid)
 	}
-	if _, err := service.RunSealedGraph(context.Background(), c, "double", "unbounded", inputs); err == nil {
+	stale := descriptor
+	stale.BindingID = strings.Repeat("0", 64)
+	for _, op := range []string{"status", "submit", "result"} {
+		response, err := c.Call(ctx, service.Request{Operation: op, Capability: "double", BindingID: stale.BindingID, RunID: "never-submit", Nodes: []service.Node{{ID: "n", Input: json.RawMessage("4")}}})
+		must(err)
+		if response.Error == nil || response.Error.Code != "binding_changed" {
+			t.Fatalf("stale binding %s: %+v", op, response)
+		}
+	}
+	if _, err := service.RunSealedGraph(ctx, c, stale, "stale", inputs); err == nil || !strings.Contains(err.Error(), "binding_changed") {
+		t.Fatalf("stale graph binding: %v", err)
+	}
+	if _, err := service.RunSealedGraph(context.Background(), c, descriptor, "unbounded", inputs); err == nil {
 		t.Fatal("accepted unbounded wait")
 	}
 }

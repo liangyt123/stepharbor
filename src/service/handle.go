@@ -20,6 +20,7 @@ func RegisterHandle[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Ha
 	default:
 		return errors.New("service: invalid handle kind")
 	}
+	d.BindingID = h.JobID("service-binding")
 	d.Operations = []string{"validate", "submit", "status", "result", "cancel"}
 	d = cloneDescriptor(d)
 	return registry.register(capability{descriptor: d, call: func(ctx context.Context, req Request) Response {

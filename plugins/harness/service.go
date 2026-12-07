@@ -14,7 +14,8 @@ import (
 
 // ServiceConfig adapts a single registered DAG to the durable Harness. The
 // application supplies the domain prompt and its existing model transport.
-// Version must identify the operator's model settings and service deployment.
+// Version must identify the operator's model settings. The registered service
+// binding is discovered independently and pinned for all tool requests.
 type ServiceConfig struct {
 	Name, Version, Endpoint, Token, Capability, Prompt string
 	App                                                stepharbor.Config
@@ -23,14 +24,14 @@ type ServiceConfig struct {
 
 type serviceTool struct {
 	client     *service.Client
-	capability string
+	descriptor service.Descriptor
 	limit      int
 }
 
 func (t serviceTool) jobs(a Action) ([]json.RawMessage, error) {
 	var batch struct{ Jobs []json.RawMessage }
-	if a.Kind != t.capability || len(a.Input) > 8192 || service.Decode(strings.NewReader(a.Input), &batch) != nil || len(batch.Jobs) < 1 || len(batch.Jobs) > t.limit {
-		return nil, fmt.Errorf("expected 1..%d independent Jobs for %s", t.limit, t.capability)
+	if a.Kind != t.descriptor.Name || len(a.Input) > 8192 || service.Decode(strings.NewReader(a.Input), &batch) != nil || len(batch.Jobs) < 1 || len(batch.Jobs) > t.limit {
+		return nil, fmt.Errorf("expected 1..%d independent Jobs for %s", t.limit, t.descriptor.Name)
 	}
 	for _, job := range batch.Jobs {
 		var obj map[string]json.RawMessage
@@ -48,7 +49,7 @@ func (t serviceTool) Execute(ctx context.Context, key string, a Action) (string,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	result, err := service.RunSealedGraph(ctx, t.client, t.capability, key, jobs)
+	result, err := service.RunSealedGraph(ctx, t.client, t.descriptor, key, jobs)
 	if err != nil {
 		return "", err
 	}
@@ -120,7 +121,7 @@ func RunService(ctx context.Context, c ServiceConfig, id, task string, turns int
 		}
 	}
 	limit := min(3, descriptor.MaxNodes)
-	if limit < 1 {
+	if limit < 1 || descriptor.BindingID == "" {
 		return AgentResult{}, fmt.Errorf("requested DAG unavailable")
 	}
 	schema, err := json.Marshal(descriptor)
@@ -128,8 +129,8 @@ func RunService(ctx context.Context, c ServiceConfig, id, task string, turns int
 		return AgentResult{}, err
 	}
 	prompt := fmt.Sprintf("%s\nReturn JSON Kind and Input strings. Kind %s accepts Input as a JSON string encoding {\"Jobs\":[1..%d independent job objects]}. Use only the actual node schema. Kind answer gives the final response. Registered capability names: %q. DAG descriptor: %s", c.Prompt, c.Capability, limit, names, schema)
-	version := fmt.Sprintf("service-v1-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%q/%d", c.Version, c.Endpoint, prompt, task, turns))))
-	tool := serviceTool{client: client, capability: c.Capability, limit: limit}
+	version := fmt.Sprintf("service-v2-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%q/%d", c.Version, c.Endpoint, prompt, task, turns))))
+	tool := serviceTool{client: client, descriptor: descriptor, limit: limit}
 	plan, err := Build(Config{Name: c.Name, Version: version, Model: serviceModel{tool: tool, prompt: prompt, generate: c.Generate}, Tool: tool, Tools: map[string]bool{c.Capability: false}, Ask: func(context.Context, string, string, Action) error {
 		return fmt.Errorf("no approval-gated tools configured")
 	}, ApprovalTimeout: time.Minute})
