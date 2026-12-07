@@ -1,0 +1,15 @@
+name: Cloudflare deployment preflight
+on:
+  push:
+    branches: [verify/cloudflare-tunnel]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test-cloudflare-deploy.py
+      - run: python3 scripts/check-maintenance.py
+      - run: python3 scripts/plugin_catalog.py --write && git diff --exit-code -- plugins/catalog.json

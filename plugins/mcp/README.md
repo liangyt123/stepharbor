@@ -61,3 +61,48 @@ explicitly cancel with operator approval. All authorized clients share one
 operator's capabilities and run namespace. This is not multi-tenant isolation.
 No arbitrary source execution. Run `go test -race ./...` in this module to
 exercise both transport contracts and HTTP guards.
+
+## Cloudflare Tunnel (optional deployment)
+
+No Cloudflare runtime plugin is required. Install the official cloudflared
+client and prepare a dedicated locally-managed named tunnel and DNS record
+once, using your own authorized Cloudflare account:
+
+```sh
+cloudflared tunnel login
+cloudflared tunnel create stepharbor-mcp
+cloudflared tunnel route dns stepharbor-mcp mcp.example.com
+```
+
+Record the returned UUID; use its private credentials JSON (not cert.pem and
+not a remotely-managed tunnel token). Do not reuse a tunnel that serves other
+applications. See the [official tunnel setup](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/create-local-tunnel/).
+
+Start the existing internal application and authenticated HTTP MCP bridge as
+above, then run from the repository root:
+
+```sh
+python3 scripts/deploy-cloudflare.py --tunnel YOUR_TUNNEL_UUID --hostname mcp.example.com
+```
+
+The script needs the existing STEPHARBOR_MCP_TOKEN in its private environment
+for a local protocol preflight. It checks unauthenticated rejection,
+authenticated initialization and tool discovery, validates the generated
+tunnel configuration and replaces itself with the cloudflared process. The
+tunnel receives neither StepHarbor token. It uses a dedicated private config
+under ~/.config/stepharbor/cloudflare; identical reruns reuse the file and
+differing configurations are rejected rather than overwritten. Use
+--prepare-only to generate and validate config without probing or running.
+Use --credentials and --port for nondefault credential path and MCP port.
+This script targets POSIX hosts with Python 3; it does not install cloudflared,
+create DNS, start the application/bridge, or install a system service.
+
+Only the exact /mcp path is routed; the origin Host is overridden to the
+loopback listener. Other paths receive 404. No public inbound application
+ports are needed. Cloudflare terminates public TLS; preserve Authorization
+and disable caching for /mcp in zone rules. Verify the public endpoint with
+an authorized Streamable HTTP client and the existing remote bearer token
+before use. Ctrl-C stops the tunnel, not the persisted research runs. For
+continuous hosting, supervise the dedicated cloudflared config and the two
+existing services using your OS service manager. This does not implement
+OAuth, Cloudflare Access credential exchange, or ChatGPT account eligibility.

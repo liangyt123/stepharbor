@@ -5,7 +5,8 @@
     "mcp-bridge",
     "capability-discovery",
     "external-agent",
-    "remote-mcp-http"
+    "remote-mcp-http",
+    "cloudflare-tunnel-deployment"
   ],
   "keywords": [
     "mcp",
@@ -16,6 +17,9 @@
     "工具",
     "streamable-http",
     "remote",
-    "远程"
+    "远程",
+    "cloudflare",
+    "tunnel",
+    "隧道"
   ]
 }
