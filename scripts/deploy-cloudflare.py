@@ -66,13 +66,14 @@ def configure(args):
     return tunnel, hostname, path
 
 
-def probe(port, token):
+def probe(port, token, *, hostname=None, capabilities=()):
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", token):
         raise ValueError("set STEPHARBOR_MCP_TOKEN via private environment configuration")
     if token == os.environ.get("STEPHARBOR_TOKEN"):
         raise ValueError("remote token must differ from the internal token")
     def request(message, authenticated=True, version=None):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn = (http.client.HTTPSConnection(hostname, port, timeout=5) if hostname
+                else http.client.HTTPConnection("127.0.0.1", port, timeout=5))
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         if authenticated:
             headers["Authorization"] = "Bearer " + token
@@ -90,7 +91,7 @@ def probe(port, token):
         "clientInfo": {"name": "stepharbor-tunnel-preflight", "version": "1"}}}
     status, _ = request(init, False)
     if status != 401:
-        raise ValueError("local MCP must reject an unauthenticated request with 401")
+        raise ValueError("MCP must reject an unauthenticated request with 401")
     status, raw = request(init)
     if status != 200 or len(raw) > 1 << 20:
         raise ValueError("authenticated MCP initialization failed")
@@ -105,8 +106,18 @@ def probe(port, token):
         names = {tool["name"] for tool in json.loads(raw)["result"]["tools"]}
         if status != 200 or len(raw) > 1 << 20 or not {"list_workflows", "describe_workflow", "submit_run"} <= names:
             raise ValueError()
+        if capabilities:
+            status, raw = request({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "list_workflows", "arguments": {}}}, version=version)
+            result = json.loads(raw)["result"]
+            if status != 200 or len(raw) > 1 << 20 or result.get("isError"):
+                raise ValueError()
+            body = result["structuredContent"]
+            registered = {item["name"] for item in body["data"]}
+            if body.get("error") or not set(capabilities) <= registered:
+                raise ValueError()
     except (KeyError, ValueError, TypeError):
-        raise ValueError("local MCP protocol or tool discovery failed") from None
+        raise ValueError("MCP protocol, tool or capability discovery failed") from None
 
 
 def main():
