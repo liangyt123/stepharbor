@@ -38,6 +38,7 @@ def arguments(argv):
     p.add_argument("--sage", action="store_true")
     p.add_argument("--math-compute-only", action="store_true")
     p.add_argument("--theorem-file", type=Path)
+    p.add_argument("--native-lean-image", help="operator-built immutable local Lean image ID; experimental local MCP only")
     p.add_argument("--prepare", action="store_true", help="explicitly prepare Lean/Mathlib using existing bootstrap")
     p.add_argument("--state-dir", type=Path, default=Path.home() / ".local/share/stepharbor/math-mcp")
     a = p.parse_args(argv)
@@ -52,6 +53,8 @@ def arguments(argv):
             p.error("invalid tunnel UUID")
     if any(not 1 <= port <= 65535 for port in (a.port, a.service_port)) or a.port == a.service_port:
         p.error("ports must be distinct and in 1..65535")
+    if a.native_lean_image and (not re.fullmatch(r"sha256:[0-9a-f]{64}", a.native_lean_image) or a.tunnel or a.math_compute_only):
+        p.error("native Lean requires an immutable image ID and local proof mode (no tunnel)")
     if a.math_compute_only and (not a.sage or a.theorem_file or a.prepare):
         p.error("compute-only requires Sage and excludes Lean settings")
     if a.theorem_file:
@@ -137,9 +140,6 @@ def validation_checks(a):
         proof = {"Path": "intro/simp", "Equality": equality}
         checks.extend([
             ("validate_input", {"capability": "math-formalize", "input": equality}),
-            ("validate_input", {"capability": "math-prove", "input": {
-                "Path": "intros/simp", "Proposition": {
-                    "Expression": "forall(p,Group,eq(add(p,zero()),p))"}}}),
             ("validate_input", {"capability": "math-prove", "input": proof}),
             ("validate_input", {"capability": "math-refute", "input": {
                 "Path": "witness-one", "Equality": {"Domain": "Nat", "Left": "x", "Right": "0"}}}),
@@ -147,6 +147,12 @@ def validation_checks(a):
             ("validate_graph", {"capability": "math-research", "nodes": [
                 {"id": "proof", "input": {"Operation": "prove", "Proof": proof}}]}),
         ])
+    if a.native_lean_image:
+        for capability, native_input, _ in native_checks(a):
+            checks.append(("validate_input", {"capability": capability, "input": native_input}))
+        checks.append(("validate_graph", {"capability": "math-research", "nodes": [
+            {"id": "native", "input": {"Operation": "prove", "Proof": {
+                "Path": "simp", "Proposition": "∀ n : ℕ, n + 0 = n"}}}]}))
     if a.sage:
         computation = {"Operation": "cyclic-action", "Args": [7, 2]}
         checks.extend([
@@ -161,17 +167,20 @@ def proof_checks(a):
     if a.math_compute_only:
         return []
     return [
-        ("math-prove", {"Path": "intros/simp", "Proposition": {
-            "Expression": "forall(p,Group,eq(add(p,zero()),p))"}}, "proved"),
-        ("math-prove", {"Path": "intros/simp", "Proposition": {
-            "Expression": "forall(w,Curve,forall(p,Point(w),eq(add(p,pointZero(w)),p)))",
-            "FiniteField": True}}, "proved"),
-        ("math-prove", {"Path": "intros/simp", "Proposition": {
-            "Expression": "forall(n,Nat,forall(x,ZModAt(n),eq(add(x,residueAt(n,nat(0))),x)))"}}, "proved"),
         ("math-prove", {"Path": "intro/simp", "Equality": {
             "Domain": "ZMod", "Modulus": 7, "Left": "x+0", "Right": "x"}}, "proved"),
         ("math-refute", {"Path": "witness-one", "Equality": {
             "Domain": "Nat", "Left": "x", "Right": "0"}}, "refuted"),
+    ]
+
+
+def native_checks(a):
+    if not a.native_lean_image:
+        return []
+    return [
+        ("math-formalize", {"Proposition": "∀ n : ℕ, n + 0 = n"}, "unverified"),
+        ("math-prove", {"Path": "simp", "Proposition": "∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H"}, "unverified"),
+        ("math-refute", {"Path": "decide", "Proposition": "(1 : ℕ) = 0"}, "unverified"),
     ]
 
 
@@ -234,7 +243,7 @@ def run(a):
                 children.append((name, subprocess.Popen(cmd, cwd=ROOT, env=child_env,
                                                        start_new_session=True)))
             start("math service", service_args(a, backend, directory),
-                  dict(env, STEPHARBOR_TOKEN=internal))
+                  dict(env, STEPHARBOR_TOKEN=internal, **({"STEPHARBOR_NATIVE_LEAN_IMAGE": a.native_lean_image} if a.native_lean_image else {})))
             start("MCP bridge", [str(bridge)], dict(env, STEPHARBOR_TOKEN=internal,
                   STEPHARBOR_URL=f"http://127.0.0.1:{a.service_port}",
                   STEPHARBOR_MCP_TRANSPORT="http", STEPHARBOR_MCP_LISTEN=f"127.0.0.1:{a.port}",
@@ -246,12 +255,13 @@ def run(a):
                 capabilities += ["math-proof-catalog", "math-formalize", "math-prove", "math-refute", "math-memory"]
             checks = validation_checks(a)
             wait_for(lambda: cloudflare.probe(a.port, remote, capabilities=capabilities,
-                                               validations=checks), children)
+                                               validations=checks), children, seconds=300 if a.native_lean_image else 90)
             proofs = proof_checks(a)
-            if proofs:
+            native = native_checks(a)
+            if proofs or native:
                 # Do not retry submissions inside wait_for: a lost response
                 # may already have created a durable run.
-                cloudflare.probe(a.port, remote, capabilities=capabilities, proof_checks=proofs)
+                cloudflare.probe(a.port, remote, capabilities=capabilities, proof_checks=proofs, native_checks=native)
                 ensure_alive(children)
             url = f"http://127.0.0.1:{a.port}/mcp"
             if tunnel_cmd:
@@ -264,6 +274,7 @@ def run(a):
                   "token_file": str(directory / "remote.token"), "database": str(directory / "math-tools.db"),
                   "capabilities": capabilities, "preflight": "passed",
                   "typed_input_preflight": "passed", "proof_execution": "passed" if proofs else "not applicable",
+                  "native_replay_preflight": "passed (unverified)" if native else "not enabled",
                   "client_compatibility": "not yet verified"}, ensure_ascii=False, indent=2), flush=True)
             while True:
                 ensure_alive(children)

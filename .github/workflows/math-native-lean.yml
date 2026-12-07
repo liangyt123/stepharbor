@@ -4,6 +4,12 @@ on:
   pull_request:
     paths:
       - 'plugins/lean/native_probe.lean'
+      - 'plugins/lean/native*.go'
+      - 'examples/math-discovery/*.go'
+      - 'examples/math-discovery/scripts/deploy_mcp.py'
+      - 'scripts/deploy-cloudflare.py'
+      - 'plugins/mcp/**'
+      - 'src/service/**'
       - 'examples/math-discovery/scripts/native_lean.py'
       - 'examples/math-discovery/scripts/test_native_lean.py'
       - 'examples/math-discovery/scripts/native-lean.Dockerfile'
@@ -23,6 +29,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Build prepared Mathlib image
         run: |
           docker build -f examples/math-discovery/scripts/native-lean.Dockerfile -t stepharbor-native:ci examples/math-discovery/lean
@@ -32,3 +41,5 @@ jobs:
           printf 'import Mathlib\n#check Nat\n' | docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges=true --user 65534:65534 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 --env HOME=/tmp --entrypoint /bin/sh "$STEPHARBOR_NATIVE_LEAN_IMAGE" -ec 'export LEAN_PATH="$(cat /opt/math/lean-path)"; prefix="$(cat /opt/math/lean-prefix)"; cat > /tmp/Smoke.lean; exec "$prefix/bin/lean" /tmp/Smoke.lean'
       - name: Native parser and isolation contract
         run: python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_native_lean.py' -v
+      - name: Durable service and DAG with real native Lean backend
+        run: go test -count=1 -timeout=6m ./examples/math-discovery -run '^TestMathServiceUsesRegisteredDurableCapabilities$' -v

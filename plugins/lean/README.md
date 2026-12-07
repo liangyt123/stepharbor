@@ -34,13 +34,13 @@ source is accepted. Opt-in core Lean test: STEPHARBOR_LEAN_NATIVE=1 go test
 
 ## Experimental native proposition elaboration
 
-The operator-only prototype in examples/math-discovery/scripts/native_lean.py
+The opt-in experimental runner in examples/math-discovery/scripts/native_lean.py
 uses native_probe.lean to parse a single Lean term as data and elaborate it
 as a closed proposition inside an operator-built, read-only, network-disabled
 Docker container. It is not a replacement for Project.Check or a proof verifier;
-its output is advisory and always unverified. Do not expose it as a production
-MCP capability until the independent verification and isolation acceptance gates
-are satisfied. See the math-discovery example documentation.
+its output is advisory and always unverified. It must not issue production proof receipts. The explicit local experimental
+MCP path uses NativeInput and Native.Run with the existing application DAG;
+production verification and public exposure remain gated. See the math-discovery example documentation.
 
 The experimental proof path uses fixed Mathlib tactics, checks the generated
 proof with Lean's declaration checker and audits axioms. A fresh isolated
@@ -68,3 +68,5 @@ informational output, with an exact marker prefix and one JSON object.
 Warnings and errors with location prefixes are not accepted as receipts.
 Both elaboration and proof paths reuse this decoder; successful parsing
 remains advisory, not independent evidence of proof correctness.
+
+The Go Native adapter binds the operator-selected image, runner and probe hashes to workflow identity. It accepts a proposition as stdin, validates advisory status, input digest and replay fields, and uses the application's existing Lean resource lane. No trusted Project.Check fallback is permitted. Native results are not certified parent lemmas or proof-memory entries.

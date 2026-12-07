@@ -18,6 +18,8 @@ class MCPDeploymentTest(unittest.TestCase):
     def test_argument_guards(self):
         for args in (["--hostname", "example.com"], ["--port", "8787"],
                      ["--math-compute-only"], ["--id", "../escape"],
+                     ["--native-lean-image", "latest"],
+                     ["--native-lean-image", "sha256:" + "a" * 64, "--sage", "--math-compute-only"],
                      ["--tunnel", "not-uuid", "--hostname", "example.com"]):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 mcp.arguments(args)
@@ -70,11 +72,21 @@ class MCPDeploymentTest(unittest.TestCase):
 
     def test_proof_checks(self):
         proofs = mcp.proof_checks(mcp.arguments([]))
-        self.assertEqual([p[2] for p in proofs], ["proved", "proved", "proved", "proved", "refuted"])
-        self.assertIn("Proposition", proofs[0][1])
-        self.assertTrue(proofs[1][1]["Proposition"]["FiniteField"])
-        self.assertEqual(proofs[3][1]["Equality"]["Domain"], "ZMod")
+        self.assertEqual([p[2] for p in proofs], ["proved", "refuted"])
+        self.assertEqual(proofs[0][1]["Equality"]["Domain"], "ZMod")
+        self.assertEqual(mcp.native_checks(mcp.arguments([])), [])
+        native_args = mcp.arguments(["--native-lean-image", "sha256:" + "a" * 64])
+        native = mcp.native_checks(native_args)
+        self.assertEqual([p[2] for p in native], ["unverified"] * 3)
+        self.assertTrue(all(isinstance(p[1]["Proposition"], str) for p in native))
+        self.assertTrue(any(tool == "validate_graph" and args["nodes"][0]["id"] == "native"
+                            for tool, args in mcp.validation_checks(native_args)))
         self.assertEqual(mcp.proof_checks(mcp.arguments(["--sage", "--math-compute-only"])), [])
+
+    def test_native_rejects_tunnel(self):
+        with self.assertRaises(SystemExit):
+            mcp.arguments(["--native-lean-image", "sha256:" + "a" * 64,
+                           "--tunnel", "00000000-0000-0000-0000-000000000001", "--hostname", "mcp.example.com"])
 
     def test_probe_actual_capability_and_public_tls(self):
         def response(status, payload):

@@ -219,30 +219,18 @@ and axiom policy are independently rechecked. One goal, at most 16 locals and
 4096 bytes of rendering. Unsupported syntax is not executed. Use new run IDs.
 
 
-## Agent-defined propositions (no manual theorem-file)
+## Agent-defined native propositions (experimental local MCP)
 
-Discover the closed mathematical language in `math-proof-catalog` → `PropositionGrammar`. The agent can define quantified propositions and hypotheses directly. Submit to `math-formalize`:
-
-```json
-{"Proposition":{"Expression":"forall(p,Group,eq(add(p,zero()),p))"}}
-```
-
-The response contains the exact Lean proposition, digest and `unverified` status. Submit the same Proposition with `"Path":"intros/simp"` to `math-prove`. Refutation checks its negation; memory and research Proof nodes accept the same Proposition. Existing flat Equality formalization and nested Equality proof inputs remain compatible.
-
-The grammar supports Nat, Int, ZMod with fixed modulus 2–257, abstract additive commutative groups, quantifiers, logic, relations, arithmetic and natural/integer scalar multiplication. Bound names are regenerated; raw Lean and free identifiers are never executed. Type-correct compilation is not certification. Dependent ZModAt(n) accepts a bound Nat expression without assuming positivity or primality. Field, Curve and Point(w) use Mathlib fields, Weierstrass curves and their nonsingular point group; curve(a1,a2,a3,a4,a6) constructs curves. FiniteField=true adds a Fintype assumption explicitly. Predicates elliptic, onCurve and nonsingular and function order are available. Arbitrary user-defined types remain outside the grammar. Deployment checks abstract group, curve point group and dependent modulus identities, and arithmetic proof/refutation.
-
-Mathlib premise discovery: use `math-prove` with `Path=intros` to obtain remaining goals and `Proof.Premises`; in `math-research`, append an `apply:name` or `exact:name` continuation with its unfinished parent receipt. An empty retrieval does not rule out a proof.
-
-
-## Experimental isolated native Lean term parsing (not MCP, not a proof)
-
-Operator-only local test. Build a container with the pinned Mathlib project configuration. Runtime uses no host mounts, no network, read-only root filesystem, non-root user and resource limits. Only a local Unix Docker socket and operator-built immutable image ID are accepted. Lean parses and elaborates the proposition directly; no new Go mathematical constructors. Output is always advisory / unverified. Independent proof verification and full security acceptance are not yet implemented.
+The general-purpose Go proposition DSL is removed. Use native Mathlib proposition strings; existing bounded Equality and reviewed Goal contracts remain. Build the isolated image first:
 
 ```bash
 docker build -f examples/math-discovery/scripts/native-lean.Dockerfile -t stepharbor-native:local examples/math-discovery/lean
 IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:local)
-printf '%s\n' '∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H' | python3 examples/math-discovery/scripts/native_lean.py --image "$IMAGE"
-STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_native_lean.py' -v
+python3 examples/math-discovery/scripts/deploy.py mcp --client doubao --prepare --native-lean-image "$IMAGE"
 ```
 
-Experimental proof-term replay (not MCP): add `--operation prove --recipe simp` or `--operation refute --recipe decide`. Search and replay run in separate isolated containers. Replay re-elaborates the original proposition and proof term, checks a Lean declaration and audits its axioms. `ReplayStatus=matched` remains experimental; `ProofStatus=unverified` is not a production certificate.
+```json
+{"Path":"simp","Proposition":"∀ n : ℕ, n + 0 = n"}
+```
+
+Discover the live schema and NativeEnabled before use. Submit a Proposition alone to math-formalize; submit the object above to math-prove or math-refute, or as a Proof node in math-research. Recipes: simp, omega, aesop, decide, exact. Native DAG edges currently enforce ordering only; native receipts cannot be used for certified lemma composition or math-memory. Startup probes the isolated backend, and MCP deployment checks formalization and proof replay. Native.ReplayStatus=matched is experimental; ProofStatus=unverified. The deployment script disallows native experimental mode with a Cloudflare tunnel. Use new run IDs and preserve existing databases. Existing local goal closure and proof memory apply only to Equality or reviewed Goal. Actual native MCP/DAG acceptance and production certification remain pending.

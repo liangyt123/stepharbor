@@ -26,6 +26,6 @@
     "reason": "The closed Go proposition DSL currently provides a bounded input boundary. It is not intended to become a second Mathlib or Lean type system.",
     "exit_condition": "An isolated native Lean proposition contract with actual elaboration, axiom-audited verification and representative end-to-end MCP tests meets the supported mathematical research cases; migrate all callers or explicitly document a justified released compatibility contract, then remove the superseded DSL and exclusive tests if no longer needed.",
     "review_trigger": "Every math-discovery or Lean input-boundary change and before PR merge; do not add per-domain syntax merely to compensate for missing native integration.",
-    "evidence": ""
+    "evidence": "Native Lean real parsing, proof/refutation, replay and isolation passed: https://github.com/liangyt123/stepharbor/actions/runs/47770732351. DSL removal and shared service/DAG migration proposed; exact-head integration and MCP deployment acceptance still pending. Do not restore the DSL as a fallback."
   }
 ]

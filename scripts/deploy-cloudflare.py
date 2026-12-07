@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Configure and run a dedicated locally-managed Cloudflare Tunnel for MCP."""
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -67,7 +68,9 @@ def configure(args):
     return tunnel, hostname, path
 
 
-def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_checks=()):
+def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_checks=(), native_checks=()):
+    if hostname and native_checks:
+        raise ValueError("native advisory preflight is local only")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", token):
         raise ValueError("set STEPHARBOR_MCP_TOKEN via private environment configuration")
     if token == os.environ.get("STEPHARBOR_TOKEN"):
@@ -143,13 +146,13 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
 
     # A real proof smoke test is opt-in for callers and only runs on the local
     # authenticated origin in the math deployment. Unique IDs retain receipts.
-    for capability, proof_input, expected in proof_checks:
+    for capability, proof_input, expected in (*proof_checks, *native_checks):
         run_id = "preflight-" + uuid.uuid4().hex
         args = {"capability": capability, "run_id": run_id}
         body = call_tool("submit_run", dict(args, input=proof_input))
         if body.get("error") or (body.get("data") or {}).get("accepted") is not True:
             raise ValueError(f"MCP proof smoke submission failed for {capability}/{run_id}")
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + (300 if expected == "unverified" else 90)
         while time.monotonic() < deadline:
             body = call_tool("get_result", args)
             error = body.get("error")
@@ -160,7 +163,18 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_
                 raise ValueError(f"MCP proof smoke execution failed for {capability}/{run_id}")
             value = (body.get("data") or {}).get("value") or {}
             receipt = value.get("Proof") or {}
-            if value.get("ProofStatus") != expected or receipt.get("Status") != "proved":
+            if expected == "unverified":
+                native = value.get("Native") or {}
+                digest = hashlib.sha256(proof_input["Proposition"].encode("utf-8")).hexdigest()
+                formalize = capability == "math-formalize"
+                if (value.get("ProofStatus") != "unverified" or receipt or
+                        native.get("ProofStatus") != "unverified" or native.get("InputSHA256") != digest or
+                        native.get("Status") != ("advisory" if formalize else "experimental") or
+                        (not formalize and (native.get("ReplayStatus") != "matched" or
+                         native.get("Polarity") != capability.removeprefix("math-") or
+                         native.get("Recipe") != proof_input["Path"]))):
+                    raise ValueError(f"MCP native advisory smoke mismatch {capability}/{run_id}")
+            elif value.get("ProofStatus") != expected or receipt.get("Status") != "proved":
                 raise ValueError(f"MCP Lean proof smoke did not certify {capability}/{run_id}")
             break
         else:

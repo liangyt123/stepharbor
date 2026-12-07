@@ -211,30 +211,18 @@ Sage-only 服务应改用 math-catalog 和 math-compute 做有限计算，不能
 验收顺序：连接器发现 → 实际 math 能力发现 → 一次有界真实计算/证明 → 按需开放 DAG 追加与封闭 → 检查本地持久化证据。若连接失败，先区分 401（令牌/授权）、404（域名/路径）、502（隧道或 bridge）及协议协商问题。当前未完成真实豆包、用户 Cloudflare 域名及本地 Lean/Sage 联合验收，不承诺客户端一定可用。
 
 
-## Agent 动态命题（无需手工 theorem-file）
+## Agent 动态原生命题（实验性本地 MCP）
 
-外部 Agent 可通过 `math-proof-catalog` 的 `PropositionGrammar` 发现受限数学语言，自行定义带量词、假设及结论的命题。用户只提供研究目标。通过 `submit_run` 调用 `math-formalize`，传入：
-
-```json
-{"Proposition":{"Expression":"forall(p,Group,eq(add(p,zero()),p))"}}
-```
-
-返回精确 Lean 命题、哈希和 `unverified`。然后将相同 Proposition 加上 `"Path":"intros/simp"` 提交给 `math-prove`；`math-refute` 检查其否定，`math-memory` 检索相同命题，`math-research` 的 Proof 节点也接受相同数据。原有 Equality 参数格式保持兼容。
-
-支持 Nat、Int、固定模数 2–257 的 ZMod 及抽象交换加法群 Group；支持全称/存在量词、逻辑联结、比较、整除、算术及整数/自然数标量乘法。Group 自动引入任意交换加法群类型，变量名由编译器重新生成。类型检查不等于证明；任意 Lean 源码、自由标识符及未支持的数学对象不会被执行。现支持依赖类型 ZModAt(n)（n 为已绑定自然数，不隐含素数或正数假设）、抽象域 Field、WeierstrassCurve 的 Curve 及依赖于曲线的 Point(w)，可用 curve(a1,a2,a3,a4,a6) 构造曲线；FiniteField=true 增加有限域假设。elliptic、onCurve、nonsingular、order 是明确的数学谓词/函数，曲线点群运算由 Mathlib 实现。任意用户自定义类型仍需可信扩展。部署会实际验证抽象群、曲线点群、依赖模数恒等式及算术证明/反驳。
-
-Mathlib 引理检索：先用 `math-prove` 的 `Path=intros` 获取未完成目标和 `Proof.Premises`，再通过 `math-research` 的父节点回执追加 `apply:name` 或 `exact:name`。检索失败不等于不存在证明。
-
-
-## 实验：隔离的 Lean 原生命题解析（非 MCP、非证明）
-
-以下为操作员本地测试，使用固定的 Mathlib 项目配置构建容器。运行时无宿主机目录挂载、禁网、只读根文件系统、非 root 用户和资源限制。仅使用本地 Unix Docker socket 及操作员构建的不可变镜像 ID。输入为 Lean 命题文本，由 Lean 原生 parser/elaborator 处理，不添加 Go 数学构造器。输出始终为 advisory / unverified；尚未建立独立证明验证链，也不代表已通过完整安全测试。
+Go 通用 Proposition DSL 已移除。使用 Mathlib 原生命题字符串，无需手工定义数学类型。原有 Equality 和受审查 Goal 的证明接口继续保留。先构建隔离镜像：
 
 ```bash
 docker build -f examples/math-discovery/scripts/native-lean.Dockerfile -t stepharbor-native:local examples/math-discovery/lean
 IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:local)
-printf '%s\n' '∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H' | python3 examples/math-discovery/scripts/native_lean.py --image "$IMAGE"
-STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_native_lean.py' -v
+python3 examples/math-discovery/scripts/deploy.py mcp --client doubao --prepare --native-lean-image "$IMAGE"
 ```
 
-实验原生证明项复查（非 MCP）：`--operation prove --recipe simp` 或 `--operation refute --recipe decide`。候选和复查分别使用隔离容器；复查重新解析原始命题与候选证明项，并进行 Lean 声明检查和公理审计。当前 `ReplayStatus=matched` 仍只代表实验结果；`ProofStatus=unverified`，不能替代生产证明回执。
+```json
+{"Path":"simp","Proposition":"∀ n : ℕ, n + 0 = n"}
+```
+
+在本地 MCP 中先发现 live schema 和 NativeEnabled，再调用 math-formalize（只传 Proposition）、math-prove、math-refute，或通过 math-research 的 Proof 节点提交同一结构。支持 simp、omega、aesop、decide、exact 配方。DAG 原生节点当前只支持顺序依赖，不可用于已认证引理合并或 math-memory。启动时执行隔离后端自检；实际 MCP 启动还检查形式化及证明复查。Native.ReplayStatus=matched 仍是实验结果，ProofStatus=unverified。当前禁止通过本部署脚本把原生实验接口暴露到 Cloudflare 隧道。使用新研究 ID，保留已有数据库。旧的局部目标回填及证明记忆只适用于 Equality 或 reviewed Goal。真实 MCP/DAG 验收和生产证书仍需验证。
