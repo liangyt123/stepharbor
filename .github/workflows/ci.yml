@@ -38,6 +38,8 @@ jobs:
         run: python3 scripts/check-maintenance.py
       - name: Plugin catalog regression
         run: python3 scripts/test-plugin-catalog.py
+      - name: Cloudflare deployment regression
+        run: python3 scripts/test-cloudflare-deploy.py
       - name: Git pre-commit hook regression
         run: bash scripts/test-hooks.sh
       - name: Agent policy context regression

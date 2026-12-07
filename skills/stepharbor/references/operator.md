@@ -31,3 +31,5 @@ For one supported native Lean goal, an unfinished proof may expose LocalLemma. A
 ## Remote MCP
 
 Use the same MCP bridge in HTTP mode for explicitly authorized server-to-server clients. Follow [MCP deployment instructions](../../../plugins/mcp/README.md) for separate remote and internal tokens, loopback listener, TLS proxy, limits and the single-operator trust boundary. The remote endpoint does not provide OAuth or tenant isolation. Do not send secrets through chat, bypass authorization, or infer that a particular external AI client supports static bearer authentication.
+
+For Cloudflare Tunnel hosting, follow the MCP README's dedicated named tunnel setup and use `python3 scripts/deploy-cloudflare.py`. The deployment script preserves the existing authenticated bridge; it does not implement Cloudflare authentication or run the backend. Verify public tool discovery before research submission.
