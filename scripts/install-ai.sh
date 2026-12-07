@@ -23,7 +23,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/bin" "$stage/skills"
 (cd "$root" && CGO_ENABLED=1 go build -o "$stage/bin/stepharbor" ./cmd/stepharbor)
 (cd "$root/plugins/mcp" && go build -o "$stage/bin/stepharbor-mcp" .)
-cp -R "$root/skills/stepharbor" "$stage/skills/"
+cp -R "$root/.agents/skills/stepharbor" "$stage/skills/"
 openssl rand -hex 32 > "$stage/token"
 chmod 600 "$stage/token"
 cat > "$stage/stepharbor" <<'SH'

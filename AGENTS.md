@@ -4,7 +4,7 @@
 
 For every new task (including follow-ups that change scope, and delegated work), before editing or invoking a mutating repository tool:
 
-1. Read this root AGENTS.md, [the StepHarbor skill](skills/stepharbor/SKILL.md), and the [development reference](skills/stepharbor/references/development.md). For service operations use the [operator reference](skills/stepharbor/references/operator.md).
+1. Read this root AGENTS.md, [the StepHarbor skill](.agents/skills/stepharbor/SKILL.md), and the [development reference](.agents/skills/stepharbor/references/development.md). For service operations use the [operator reference](.agents/skills/stepharbor/references/operator.md).
 2. Use the agent's native repository instructions and Skill discovery when available; otherwise read the required files explicitly. For GitHub API work, read them at the exact target ref before mutation. Do not assume a file was loaded merely because it exists.
 3. Read the core capability index `src/capabilities.json` and `plugins/catalog.json` at the same target ref; discover both with `python3 scripts/plugin_catalog.py --find 'capability or keyword'` in a checkout, or read the two indexes via the API. Open only matching documentation, optional scoped SKILL.md, source and tests. Identify the relevant existing framework capabilities, exact target ref and constraints. Stop before mutation if required instructions cannot be obtained. Re-read on a new task or after policy changes.
 
@@ -14,7 +14,7 @@ For a parent workspace or downstream application, follow the same engineering pr
 
 StepHarbor is the foundation for business execution. Reuse existing core and plugins first. Applications express typed business intent, not another engine. Prefer reuse and deletion over new wrappers, duplicate state, public interfaces and parallel execution paths. Remove obsolete unpublished experimental paths unless compatibility is explicitly required; protect released contracts and real user data.
 
-**Mathematical research boundary:** For math-discovery tasks, load [the mathematical research reference](skills/stepharbor/references/math-research.md). Reuse pinned Lean/Mathlib and SageMath capabilities before adding mathematical definitions or syntax in Go. Do not grow a parallel mathematical type system or treat trusted host execution as a sandbox. Record temporary adapters in the retirement ledger; require real backend verification before retirement or completion claims.
+**Mathematical research boundary:** For math-discovery tasks, load [the mathematical research reference](.agents/skills/stepharbor/references/math-research.md). Reuse pinned Lean/Mathlib and SageMath capabilities before adding mathematical definitions or syntax in Go. Do not grow a parallel mathematical type system or treat trusted host execution as a sandbox. Record temporary adapters in the retirement ledger; require real backend verification before retirement or completion claims.
 
 **Core capability discovery:** Keep `src/capabilities.json` current when a core package, responsibility, source pointer or API navigation hint changes. It is a compact curated index, not a duplicate API specification. Nested packages inherit the closest documented owner unless independently indexed. The shared maintenance gate checks staged package coverage and reference paths; inspect source signatures, tests and trust boundaries before reuse. Do not inject all capability details into every prompt.
 

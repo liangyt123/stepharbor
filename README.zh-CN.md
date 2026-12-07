@@ -12,7 +12,7 @@
 
 ## AI 接入
 
-使用 [Agent Skill](skills/stepharbor/SKILL.md) 指导开发，或通过 CLI / MCP 调用常驻本地服务。已注册的类型化能力共享同一持久执行引擎；内置服务提供 Task 和 DAG 演示。详见[安装、工具及可选 Ollama 评测](docs/AI-INTEGRATION.zh-CN.md)。
+使用 [Agent Skill](.agents/skills/stepharbor/SKILL.md) 指导开发，或通过 CLI / MCP 调用常驻本地服务。已注册的类型化能力共享同一持久执行引擎；内置服务提供 Task 和 DAG 演示。详见[安装、工具及可选 Ollama 评测](docs/AI-INTEGRATION.zh-CN.md)。
 
 ## 核心能力
 
@@ -149,6 +149,6 @@ go test -race ./...
 
 ### Agent 指令加载
 
-先阅读 [AGENTS.md](AGENTS.md) 和 [StepHarbor Skill](skills/stepharbor/SKILL.md)。优先使用编码代理原生指令及 Skill 发现机制；不支持时显式读取目标 ref 的文件。按需加载相关参考文档和能力指南。仓库不再安装 AI 上下文注入 Hook，Git pre-commit 和必需 CI 检查继续保留。
+先阅读 [AGENTS.md](AGENTS.md) 和 [StepHarbor Skill](.agents/skills/stepharbor/SKILL.md)。优先使用编码代理原生指令及 Skill 发现机制；不支持时显式读取目标 ref 的文件。按需加载相关参考文档和能力指南。仓库不再安装 AI 上下文注入 Hook，Git pre-commit 和必需 CI 检查继续保留。
 
 其他团队及业务工程参见[多仓库联合开发最佳实践](docs/DEVELOPMENT-WORKSPACE.zh-CN.md)：固定框架源码版本、Go Workspace、Skill 发现、联合验证和上游贡献。

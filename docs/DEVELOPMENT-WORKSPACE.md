@@ -27,7 +27,7 @@ In the business repository's AGENTS.md, add a short instruction; preserve existi
 
 ```md
 For StepHarbor-related development, read the framework at ../stepharbor,
-including AGENTS.md and skills/stepharbor/SKILL.md at its pinned revision.
+including AGENTS.md and .agents/skills/stepharbor/SKILL.md at its pinned revision.
 Apply the same engineering principles to our business code. Resolve framework
 references from that checkout; read relevant capability indexes and tests.
 Maintain our own business capabilities, validation and retirement obligations.
@@ -36,7 +36,7 @@ Do not change upstream or disclose private code without authorization.
 
 Paths are relative to the business repository root. If working from the workspace parent, explicitly tell the agent where the two repositories are and load both sets of instructions. A submodule or monorepo can use the same navigation with its actual relative paths. Do not rely on nested instructions being discovered from an unrelated directory.
 
-Use the chosen agent's native Skill installation when available. For example, copy the complete `skills/stepharbor` directory from the pinned framework revision into the business project's `.agents/skills/` for Codex, only if that destination is absent; retain the source checkout for catalog and API lookup. Treat the installed copy as a versioned distribution, not another policy authority. Update it explicitly with the framework revision; do not overwrite unrelated agent configuration. Do not install the runtime service merely to obtain development guidance.
+Use the chosen agent's native Skill installation when available. For example, copy the complete `.agents/skills/stepharbor` directory from the pinned framework revision into the business project's `.agents/skills/` for Codex, only if that destination is absent; retain the source checkout for catalog and API lookup. Treat the installed copy as a versioned distribution, not another policy authority. Update it explicitly with the framework revision; do not overwrite unrelated agent configuration. Do not install the runtime service merely to obtain development guidance.
 
 From the framework root, use:
 

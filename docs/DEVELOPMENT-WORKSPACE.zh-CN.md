@@ -27,7 +27,7 @@ go work init ./stepharbor ./business
 
 ```md
 StepHarbor 相关开发必须读取 ../stepharbor 对应固定版本的
-AGENTS.md 和 skills/stepharbor/SKILL.md，并遵循同一工程原则。
+AGENTS.md 和 .agents/skills/stepharbor/SKILL.md，并遵循同一工程原则。
 从框架源码目录查询相关能力索引、签名与测试。
 业务能力、验证和临时代码退役由所属工程维护。
 未经授权不得修改上游或泄露私有业务代码。
@@ -35,7 +35,7 @@ AGENTS.md 和 skills/stepharbor/SKILL.md，并遵循同一工程原则。
 
 上述路径以业务仓库根目录为基准。从父工作区启动 AI 时明确两个仓库路径并加载各自规范；子模块或 Monorepo 按实际路径导航，不假定任意子目录 AGENTS 会自动加载。
 
-优先采用代理原生 Skill 安装机制。例如 Codex 可将固定版本的完整 `skills/stepharbor` 目录复制到业务工程的 `.agents/skills/` 下（仅在目标不存在时执行）。安装副本不是新的规范源，框架升级时显式同步，并保留对应源码 checkout 供能力和接口查询。不要覆盖团队配置，也不必为了开发 Skill 启动运行时服务。
+优先采用代理原生 Skill 安装机制。例如 Codex 可将固定版本的完整 `.agents/skills/stepharbor` 目录复制到业务工程的 `.agents/skills/` 下（仅在目标不存在时执行）。安装副本不是新的规范源，框架升级时显式同步，并保留对应源码 checkout 供能力和接口查询。不要覆盖团队配置，也不必为了开发 Skill 启动运行时服务。
 
 在框架根目录发现能力：
 

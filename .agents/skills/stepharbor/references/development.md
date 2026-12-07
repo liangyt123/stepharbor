@@ -6,8 +6,8 @@ For independent teams, follow the framework's `docs/DEVELOPMENT-WORKSPACE.md` fo
 
 ## Core and plugin capability discovery
 
-Use [core capability index](../../../src/capabilities.json) and
-[plugin catalog](../../../plugins/catalog.json) together. The former records
+Use [core capability index](../../../../src/capabilities.json) and
+[plugin catalog](../../../../plugins/catalog.json) together. The former records
 core ownership, non-responsibilities, source pointers and selected API names;
 the latter is generated from plugin manifests. Both are navigation aids.
 For example:
@@ -41,7 +41,7 @@ coverage and referenced paths without generating another copy.
 
 ## Plugin discovery and maintenance
 
-Use the versioned [plugin catalog](../../../plugins/catalog.json), not a hand-maintained plugin/API table. In a checkout:
+Use the versioned [plugin catalog](../../../../plugins/catalog.json), not a hand-maintained plugin/API table. In a checkout:
 
 ```sh
 python3 scripts/plugin_catalog.py --find 'proof'
