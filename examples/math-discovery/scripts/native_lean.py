@@ -1,4 +1,4 @@
-"""Experimental isolated Lean term elaboration; never a proof verifier.
+"""Experimental isolated Lean term elaboration and proof replay; no certified receipts.
 
 Use a local, operator-built image ID, not an agent-selected image or command.
 No host mounts, host environment forwarding, network, or trusted-runner fallback.
@@ -21,18 +21,37 @@ MAX_OUTPUT = 64 * 1024
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 
 
-def source_for(statement):
-    if not isinstance(statement, str) or not statement.strip():
-        raise ValueError("native statement is required")
-    if len(statement.encode("utf-8")) > MAX_INPUT:
-        raise ValueError("native statement exceeds input limit")
-    if any((ord(c) < 32 and c not in "\t\n\r") or ord(c) == 127 for c in statement):
+MAX_PROOF = 48 * 1024
+RECIPES = {"simp", "omega", "aesop", "decide", "exact"}
+POLARITIES = {"prove", "refute"}
+AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+
+
+def term_literal(value, limit):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("native term is required")
+    if len(value.encode("utf-8")) > limit:
+        raise ValueError("native term exceeds input limit")
+    if any((ord(c) < 32 and c not in "\t\n\r") or ord(c) == 127 for c in value):
         raise ValueError("unsupported control character")
-    # JSON string escapes for quotes, backslashes, tabs and newlines are
-    # compatible with Lean string literals. Unicode remains literal.
+    return json.dumps(value, ensure_ascii=False)
+
+
+def source_for(statement):
     return (PROBE.read_text(encoding="utf-8") +
             "\nstepharbor_native_probe " +
-            json.dumps(statement, ensure_ascii=False) + "\n").encode("utf-8")
+            term_literal(statement, MAX_INPUT) + "\n").encode("utf-8")
+
+
+def check_source(statement, polarity, mode, data):
+    if polarity not in POLARITIES or mode not in {"search", "replay"}:
+        raise ValueError("invalid native proof operation")
+    if mode == "search" and data not in RECIPES:
+        raise ValueError("unknown native proof recipe")
+    args = [term_literal(statement, MAX_INPUT), json.dumps(polarity),
+            json.dumps(mode), term_literal(data, MAX_PROOF)]
+    return (PROBE.read_text(encoding="utf-8") +
+            "\nstepharbor_native_check " + " ".join(args) + "\n").encode("utf-8")
 
 
 def command(image, name):
@@ -128,15 +147,65 @@ def probe(image, statement):
     return advisory_result(execute(image, source_for(statement)), statement)
 
 
+def proof_candidate(raw):
+    marker = "STEPHARBOR_NATIVE_CHECK "
+    payloads = []
+    for line in raw.splitlines():
+        prefix, found, payload = line.partition(marker)
+        if found and (prefix.endswith(": info: ") or prefix == "info: "):
+            payloads.append(payload)
+    if len(payloads) != 1:
+        raise ValueError("missing or ambiguous native Lean proof output")
+    data = json.loads(payloads[0])
+    if not isinstance(data, dict) or set(data) != {"Statement", "Proof", "Axioms"}:
+        raise ValueError("invalid native Lean proof output")
+    term_literal(data["Statement"], MAX_PROOF)
+    term_literal(data["Proof"], MAX_PROOF)
+    axioms = data["Axioms"]
+    if (not isinstance(axioms, list) or
+            any(not isinstance(ax, str) or ax not in AXIOMS for ax in axioms)):
+        raise ValueError("unapproved native Lean axiom")
+    return data
+
+
+def replay_candidate(image, statement, polarity, candidate):
+    result = proof_candidate(execute(image, check_source(
+        statement, polarity, "replay", candidate["Proof"])))
+    if (result["Statement"] != candidate["Statement"] or
+            sorted(result["Axioms"]) != sorted(candidate["Axioms"])):
+        raise ValueError("native replay target or axioms mismatch")
+    return result
+
+
+def attempt(image, statement, polarity, recipe):
+    candidate = proof_candidate(execute(image, check_source(
+        statement, polarity, "search", recipe)))
+    replay = replay_candidate(image, statement, polarity, candidate)
+    # Pretty-printed expressions are not canonical kernel expression IDs.
+    # A matching experimental replay is NOT a production certificate.
+    return {"Status": "experimental", "ProofStatus": "unverified",
+            "ReplayStatus": "matched", "Polarity": polarity, "Recipe": recipe,
+            "InputSHA256": hashlib.sha256(statement.encode("utf-8")).hexdigest(),
+            "Image": image, "Statement": replay["Statement"],
+            "Axioms": replay["Axioms"],
+            "CandidateProofSHA256": hashlib.sha256(
+                candidate["Proof"].encode("utf-8")).hexdigest()}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--image", required=True, help="local operator-built sha256 image ID")
+    p.add_argument("--operation", choices=["formalize", "prove", "refute"], default="formalize")
+    p.add_argument("--recipe", choices=sorted(RECIPES), default="simp")
     a = p.parse_args(argv)
     try:
         raw = sys.stdin.buffer.read(MAX_INPUT + 1)
         if len(raw) > MAX_INPUT:
             raise ValueError("native statement exceeds input limit")
-        print(json.dumps(probe(a.image, raw.decode("utf-8")), ensure_ascii=False))
+        statement = raw.decode("utf-8")
+        result = (probe(a.image, statement) if a.operation == "formalize" else
+                  attempt(a.image, statement, a.operation, a.recipe))
+        print(json.dumps(result, ensure_ascii=False))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print("Native Lean advisory probe failed: " + str(exc), file=sys.stderr)
         return 1

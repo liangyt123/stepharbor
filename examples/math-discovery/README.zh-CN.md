@@ -236,3 +236,5 @@ IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:local)
 printf '%s\n' '∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H' | python3 examples/math-discovery/scripts/native_lean.py --image "$IMAGE"
 STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_native_lean.py' -v
 ```
+
+实验原生证明项复查（非 MCP）：`--operation prove --recipe simp` 或 `--operation refute --recipe decide`。候选和复查分别使用隔离容器；复查重新解析原始命题与候选证明项，并进行 Lean 声明检查和公理审计。当前 `ReplayStatus=matched` 仍只代表实验结果；`ProofStatus=unverified`，不能替代生产证明回执。

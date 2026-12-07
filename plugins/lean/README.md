@@ -41,3 +41,9 @@ Docker container. It is not a replacement for Project.Check or a proof verifier;
 its output is advisory and always unverified. Do not expose it as a production
 MCP capability until the independent verification and isolation acceptance gates
 are satisfied. See the math-discovery example documentation.
+
+The experimental proof path uses fixed Mathlib tactics, checks the generated
+proof with Lean's declaration checker and audits axioms. A fresh isolated
+process re-elaborates the original statement and candidate proof term; a
+pretty-rendering and axiom mismatch fails. The replay is still advisory, not
+a canonical kernel-expression identity or production certification boundary.

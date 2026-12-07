@@ -40,6 +40,27 @@ class NativeLeanTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 native.advisory_result(bad, "True")
 
+    def test_candidate_replay_is_not_certification(self):
+        candidate = {"Statement": "True", "Proof": "True.intro", "Axioms": []}
+        raw = "info: STEPHARBOR_NATIVE_CHECK " + native.json.dumps(candidate)
+        with patch.object(native, "execute", side_effect=[raw, raw]) as execute:
+            result = native.attempt(IMAGE, "True", "prove", "simp")
+            self.assertEqual(execute.call_count, 2)
+            self.assertIn(b'"replay" "True.intro"', execute.call_args.args[1])
+            self.assertEqual(result["ReplayStatus"], "matched")
+            self.assertEqual(result["ProofStatus"], "unverified")
+        changed = dict(candidate, Statement="False")
+        with patch.object(native, "execute", side_effect=[
+            raw, "info: STEPHARBOR_NATIVE_CHECK " + native.json.dumps(changed)
+        ]):
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                native.attempt(IMAGE, "True", "prove", "simp")
+        with self.assertRaisesRegex(ValueError, "unapproved"):
+            native.proof_candidate("info: STEPHARBOR_NATIVE_CHECK " +
+                                   native.json.dumps(dict(candidate, Axioms=["sorryAx"])))
+        with self.assertRaises(ValueError):
+            native.check_source("True", "prove", "search", "sorry")
+
     def test_no_host_fallback(self):
         with patch.object(native, "execute", side_effect=RuntimeError("no Docker")):
             with self.assertRaisesRegex(RuntimeError, "no Docker"):
@@ -60,6 +81,24 @@ class RealNativeLeanTest(unittest.TestCase):
         for bad in ("Nat", "UnknownNativeConstant", 'True\n#check Nat'):
             with self.assertRaises((RuntimeError, ValueError)):
                 native.probe(image, bad)
+
+    def test_real_proof_and_refutation_replay(self):
+        image = os.environ["STEPHARBOR_NATIVE_LEAN_IMAGE"]
+        for statement, polarity, recipe in (
+            ("∀ n : ℕ, n + 0 = n", "prove", "simp"),
+            ("∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H",
+             "prove", "simp"),
+            ("(1 : ℕ) = 0", "refute", "decide"),
+        ):
+            result = native.attempt(image, statement, polarity, recipe)
+            self.assertEqual(result["ReplayStatus"], "matched")
+            self.assertEqual(result["ProofStatus"], "unverified")
+        with self.assertRaises((RuntimeError, ValueError)):
+            native.attempt(image, "False", "prove", "simp")
+        with self.assertRaises((RuntimeError, ValueError)):
+            native.execute(image, native.check_source("False", "prove", "replay", "True.intro"))
+        with self.assertRaises((RuntimeError, ValueError)):
+            native.execute(image, native.check_source("False", "prove", "replay", "by sorry"))
 
 
 if __name__ == "__main__":

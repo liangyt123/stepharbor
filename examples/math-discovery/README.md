@@ -244,3 +244,5 @@ IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:local)
 printf '%s\n' '∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H' | python3 examples/math-discovery/scripts/native_lean.py --image "$IMAGE"
 STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_native_lean.py' -v
 ```
+
+Experimental proof-term replay (not MCP): add `--operation prove --recipe simp` or `--operation refute --recipe decide`. Search and replay run in separate isolated containers. Replay re-elaborates the original proposition and proof term, checks a Lean declaration and audits its axioms. `ReplayStatus=matched` remains experimental; `ProofStatus=unverified` is not a production certificate.
