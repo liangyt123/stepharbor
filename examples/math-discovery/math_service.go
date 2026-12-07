@@ -20,9 +20,10 @@ import (
 // A general proposition is read from a trusted operator file, never from
 // unreviewed MCP input. Typed arithmetic has a separate audited grammar.
 type MathProofInput struct {
-	Equality *Equality
-	Goal     string // reviewed conjunction subtree ID, or empty for root
-	Path     string
+	Equality  *Equality
+	Goal      string // reviewed conjunction subtree ID, or empty for root
+	Path      string
+	LocalGoal bool // derive a closed arithmetic lemma from one unfinished DAG parent
 }
 type MathJob struct {
 	Operation string
@@ -35,7 +36,9 @@ type MathResult struct {
 	Compute     *sage.Receipt
 	Proof       *Receipt
 	Statement   string
-	ProofDepth  int `json:",omitempty"`
+	ProofDepth  int    `json:",omitempty"`
+	ProofPath   string `json:",omitempty"`
+	LocalLemma  string `json:",omitempty"`
 }
 
 type mathTools struct {
@@ -80,7 +83,13 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 	if in.Path == "copilot" && !t.config.Copilot {
 		return Candidate{}, fmt.Errorf("Copilot not enabled")
 	}
-	if in.Path != "combine" {
+	if in.LocalGoal {
+		if negative || in.Equality != nil || in.Goal != "" || !initialPath(in.Path) {
+			return Candidate{}, fmt.Errorf("local goal requires a positive initial recipe and one parent")
+		}
+		return Candidate{Path: in.Path, Target: "g"}, nil
+	}
+	if in.Path != "combine" && in.Path != "close-context" {
 		if _, err := tacticPath(in.Path); err != nil {
 			return Candidate{}, err
 		}
@@ -97,7 +106,7 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 		e.Path = in.Path
 		c.Equality = &e
 	}
-	if c.Path == "combine" {
+	if c.Path == "combine" || c.Path == "close-context" {
 		return c, validateStatement(c.Statement)
 	}
 	_, err = source(c)
@@ -136,7 +145,21 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 		return MathResult{}, err
 	}
 	depth := 1
-	if c.Path == "combine" {
+	if j.Proof.LocalGoal {
+		if len(parents) != 1 {
+			return MathResult{}, fmt.Errorf("local lemma requires one unfinished parent")
+		}
+		_, stmt, err := localLemma(parents[0])
+		if err != nil {
+			return MathResult{}, err
+		}
+		c.Statement = stmt
+	} else if c.Path == "close-context" {
+		depth, err = resumeLocal(&c, parents)
+		if err != nil {
+			return MathResult{}, err
+		}
+	} else if c.Path == "combine" {
 		depth, err = replayParents(&c, parents)
 		if err != nil {
 			return MathResult{}, err
@@ -162,16 +185,23 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 	} else if j.Operation == "prove" && r.Status == "refuted" && r.Counterexample != nil {
 		status = "refuted"
 	}
-	statement, err := t.statement(j.Proof.Equality, j.Proof.Goal)
-	if err != nil {
-		return MathResult{}, err
+	statement := c.Statement
+	if j.Operation == "refute" {
+		statement, err = t.statement(j.Proof.Equality, j.Proof.Goal)
+		if err != nil {
+			return MathResult{}, err
+		}
 	}
 	if r.Status == "proved" && t.memoryIdentity != "" {
 		if err := saveHints(ctx, t.config.DB, t.memoryIdentity, State{Findings: []Finding{{Candidate: c, Receipt: r}}}); err != nil {
 			return MathResult{}, err
 		}
 	}
-	return MathResult{ProofStatus: status, Proof: &r, Statement: statement, ProofDepth: depth}, nil
+	out := MathResult{ProofStatus: status, Proof: &r, Statement: statement, ProofDepth: depth, ProofPath: c.Path}
+	if _, stmt, err := localLemma(out); err == nil {
+		out.LocalLemma = stmt
+	}
+	return out, nil
 }
 
 // A continuation can only use an actual successful parent node's unproved
@@ -212,6 +242,9 @@ func continuationEvidence(c Candidate, parents []MathResult) error {
 }
 
 func (t mathTools) standalone(p MathProofInput, op string) error {
+	if p.LocalGoal || p.Path == "close-context" {
+		return fmt.Errorf("contextual proofs require math-research DAG parents")
+	}
 	if err := t.validate(MathJob{Operation: op, Proof: &p}); err != nil {
 		return err
 	}
@@ -264,7 +297,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		return nil, err
 	}
 	const computeSchema = `{"type":"object","additionalProperties":false,"required":["Operation","Args"],"properties":{"Operation":{"type":"string"},"Args":{"type":"array","items":{"type":"integer"},"maxItems":17}}}`
-	const proofSchema = `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"Goal":{"type":"string","maxLength":4},"Equality":{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int"]},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}}}`
+	const proofSchema = `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"LocalGoal":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int"]},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}}}`
 	if t.sage != nil {
 		h, err := stepharbor.BindTask(app, "math-compute", identity, func(ctx context.Context, r sage.Request) (sage.Receipt, error) { return t.sage.Run(ctx, r) })
 		if err != nil {
@@ -280,7 +313,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			if t.config.Copilot {
 				templates = append(templates, "copilot")
 			}
-			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents}, nil
+			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. Single Nat/Int arithmetic goal only."}, nil
 		})
 		if err != nil {
 			return nil, err
@@ -340,7 +373,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		return nil, err
 	}
 	schema := fmt.Sprintf(`{"type":"object","additionalProperties":false,"required":["Operation"],"properties":{"Operation":{"enum":["compute","prove","refute"]},"Compute":%s,"Proof":%s}}`, computeSchema, proofSchema)
-	err = service.RegisterGraph(reg, service.Descriptor{Name: "math-research", Description: "External agent-directed graph of bounded mathematical computations and proof attempts. Append after inspecting get_partial_result; proof continuations require a matching unfinished parent receipt; Path=combine replays 1..4 proved lemma parents, with bounded recursive depth. Other dependencies enforce ordering, not automatic value substitution. Seal before reading final result. No LLM required.", InputSchema: json.RawMessage(schema), MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}, h, t.validate)
+	err = service.RegisterGraph(reg, service.Descriptor{Name: "math-research", Description: "External agent-directed graph of bounded mathematical computations and proof attempts. Append after inspecting get_partial_result; proof continuations require a matching unfinished parent receipt; Path=combine replays 1..4 proved lemma parents, with bounded recursive depth. LocalGoal=true derives one bounded arithmetic lemma from an unfinished parent; close-context replays the original prefix and applies its proved lemma. Other dependencies enforce ordering, not automatic value substitution. Seal before reading final result. No LLM required.", InputSchema: json.RawMessage(schema), MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}, h, t.validate)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +388,7 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 		return fmt.Errorf("math-max-nodes must be 1..128")
 	}
 	t := mathTools{config: c, maxNodes: maxNodes}
-	identity := fmt.Sprintf("tools-v3/%d/%d", maxNodes, c.Workers)
+	identity := fmt.Sprintf("tools-v4/%d/%d", maxNodes, c.Workers)
 	if useSage {
 		client, err := sage.Open(ctx, "sage")
 		if err != nil {

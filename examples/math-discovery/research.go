@@ -26,6 +26,7 @@ type Candidate struct {
 	Target, Parent string
 	Leaves         []Finding
 	LemmaReplays   []lemmaReplay `json:",omitempty"`
+	ContextPrefix  string        `json:",omitempty"`
 	// A model can propose only typed arithmetic, never a Lean statement.
 	Equality   *Equality
 	Auxiliary  *Equality
@@ -151,7 +152,7 @@ func validateStatement(s string) error {
 }
 
 func source(c Candidate) (string, error) {
-	if c.Path == "combine" || len(c.LemmaReplays) > 0 {
+	if c.Path == "combine" || c.Path == "close-context" || len(c.LemmaReplays) > 0 {
 		return combinedSource(c)
 	}
 	if c.Polynomial != nil {

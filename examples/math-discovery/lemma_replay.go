@@ -19,7 +19,7 @@ type lemmaReplay struct {
 // combinations preserve their own local lemma names. The final verifier
 // checks all declarations and the exact root proposition in a fresh Lean run.
 func combinedSource(c Candidate) (string, error) {
-	if c.Path != "combine" || c.Auxiliary != nil || c.Polynomial != nil || len(c.Leaves) > 0 || len(c.LemmaReplays) < 1 || len(c.LemmaReplays) > maxLemmaParents {
+	if (c.Path != "combine" && c.Path != "close-context") || c.Auxiliary != nil || c.Polynomial != nil || len(c.Leaves) > 0 || len(c.LemmaReplays) < 1 || len(c.LemmaReplays) > maxLemmaParents {
 		return "", fmt.Errorf("invalid lemma composition")
 	}
 	if err := validateStatement(c.Statement); err != nil {
@@ -30,7 +30,7 @@ func combinedSource(c Candidate) (string, error) {
 	seen := map[string]string{}
 	var facts []string
 	for i, p := range c.LemmaReplays {
-		if p.Statement == c.Statement || seen[p.Statement] != "" || validateStatement(p.Statement) != nil || len(p.Source) > maxCombinedSource || p.SourceSHA256 != digest(p.Source) {
+		if (p.Statement == c.Statement && c.Path != "close-context") || seen[p.Statement] != "" || validateStatement(p.Statement) != nil || len(p.Source) > maxCombinedSource || p.SourceSHA256 != digest(p.Source) {
 			return "", fmt.Errorf("invalid or duplicate lemma")
 		}
 		body, ok := strings.CutPrefix(p.Source, header)
@@ -54,7 +54,19 @@ func combinedSource(c Candidate) (string, error) {
 	}
 	g := goals(c.Statement, "g", 0)
 	tactics := ""
-	if g.Left != nil && seen[g.Left.Statement] != "" && seen[g.Right.Statement] != "" {
+	if c.Path == "close-context" {
+		if len(c.LemmaReplays) != 1 || c.ContextPrefix == "" {
+			return "", fmt.Errorf("invalid context replay")
+		}
+		if _, fixed := proofTemplate(c.ContextPrefix); fixed {
+			return "", fmt.Errorf("unsupported context prefix")
+		}
+		prefix, err := tacticPath(c.ContextPrefix)
+		if err != nil {
+			return "", err
+		}
+		tactics = prefix + "\n  apply research_dep_1.research_goal <;> assumption"
+	} else if g.Left != nil && seen[g.Left.Statement] != "" && seen[g.Right.Statement] != "" {
 		tactics = "exact And.intro " + seen[g.Left.Statement] + " " + seen[g.Right.Statement]
 	} else {
 		tactics = strings.Join(facts, "\n  ") + "\n  first | assumption | aesop | simp_all | omega | nlinarith"

@@ -206,3 +206,17 @@ and composite recipe memory are not supported. Use fresh run IDs for this
 binding version. Set STEPHARBOR_LEAN_PROJECT to a prepared Mathlib directory
 and run go test -run TestRecursiveLemmaReplay -v ./examples/math-discovery
 for opt-in real acceptance.
+
+### Closing a displayed local goal
+
+An unfinished ordinary proof with one supported Nat/Int arithmetic goal
+returns LocalLemma, a candidate closed proposition derived from displayed
+locals and assumptions. In math-research, use LocalGoal=true with one
+unfinished parent and an initial recipe, then Path=close-context with the
+unfinished and proved lemma nodes as parents, targeting the exact original
+statement. Lean replays the prefix, lemma and root and checks axioms. This is
+conservative display token parsing, NOT Lean Expr reification. Only one goal,
+one numeric domain, simple arithmetic comparisons and at most eight bindings
+are supported. No client-supplied diagnostics or source. Real acceptance:
+set STEPHARBOR_LEAN_PROJECT and run go test -run TestContextProofReplay -v
+./examples/math-discovery. Use a new research ID.
