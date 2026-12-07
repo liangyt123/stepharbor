@@ -95,7 +95,7 @@ class RealNativeLeanTest(unittest.TestCase):
                 'grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status; '
                 'grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status; '
                 'test ! -S /var/run/docker.sock; '
-                'test -z "$(env | grep -iE \\\'^(https?_proxy|all_proxy|API_TOKEN)=\\\' || true)"; '
+                'test -z "$(env | grep -iE "^(https?_proxy|all_proxy|API_TOKEN)=" || true)"; '
                 'test ! -w /opt/math; '
                 'test "$(wc -l < /proc/net/route)" -eq 1; '
                 'test -w /tmp'
