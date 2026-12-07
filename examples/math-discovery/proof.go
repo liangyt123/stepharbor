@@ -172,10 +172,18 @@ func premises(raw string) []string {
 	}
 	return out
 }
-func unsolved(raw string) string {
+
+// GoalDisplay is a bounded rendering of Lean diagnostics, not a semantic AST.
+// Context includes local declarations and case labels in the displayed order.
+type GoalDisplay struct {
+	Context []string
+	Target  string
+}
+
+func goalLines(raw string) []string {
 	_, tail, ok := strings.Cut(raw, "unsolved goals")
 	if !ok || len(tail) > 16384 || strings.Count(raw, "unsolved goals") != 1 {
-		return ""
+		return nil
 	}
 	var lines []string
 	hasGoal := false
@@ -191,9 +199,39 @@ func unsolved(raw string) string {
 		lines = append(lines, line)
 	}
 	if !hasGoal {
+		return nil
+	}
+	return lines
+}
+
+func unsolved(raw string) string {
+	lines := goalLines(raw)
+	if len(lines) == 0 {
 		return ""
 	}
 	return digest(strings.Join(lines, "\n"))
+}
+
+func displayedGoals(raw string) []GoalDisplay {
+	lines := goalLines(raw)
+	var out []GoalDisplay
+	var local []string
+	for _, line := range lines {
+		if strings.HasPrefix(line, "⊢") {
+			if len(out) == 4 {
+				return nil
+			}
+			out = append(out, GoalDisplay{Context: local, Target: strings.TrimSpace(strings.TrimPrefix(line, "⊢"))})
+			local = nil
+		} else {
+			local = append(local, line)
+		}
+	}
+	// Do not mislabel trailing/multiline output as a new local context.
+	if len(local) > 0 {
+		return nil
+	}
+	return out
 }
 
 func diagnostics(ctx context.Context, session *lean.Session, src string) (string, []string, bool) {

@@ -177,3 +177,17 @@ submit_workflow, not an autonomous model loop. Use get_partial_result on an open
 callers supply explicit inputs. The service is loopback-only, single operator,
 not a public multi-tenant endpoint. Cloud API compatibility and real Lean/Sage
 acceptance must be checked on the selected installation.
+
+### External proof iteration and memory
+
+math-proof-catalog describes allowed actions and fixed recipes. Proof receipts
+include bounded parsed goal displays and Mathlib find premise names when
+available, not a semantic AST. Append one action in math-research with a
+matching unfinished parent receipt; named apply/exact must have been retrieved
+from that parent. Lean rechecks the full path. math-memory retrieves verified
+initial recipes for the exact proposition and project from the existing SQLite
+knowledge catalog; successful receipts are saved automatically and replayed
+before certification. Operator -math-max-nodes sets the per-graph cap (1–128,
+default 24); the client can seal early but cannot raise it. New binding identity
+requires new run IDs; old data is retained. This is not an arbitrary Lean REPL
+or vector retrieval service.

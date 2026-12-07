@@ -31,15 +31,21 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 			return Receipt{}, err
 		}
 		status := "unproved"
-		if c.Statement == "True" && c.Path == "decide" {
+		if c.Statement == "True" && (c.Path == "decide" || c.Path == "intro/exact:True.intro") {
 			status = "proved"
 		}
 		if c.Statement == "¬ (∀ x : Nat, x = (0 : Nat))" && c.Path == "witness-one" {
 			status = "proved"
 		}
-		return Receipt{Status: status, Source: src, SourceSHA256: digest(src)}, nil
+		r := Receipt{Status: status, Source: src, SourceSHA256: digest(src)}
+		if c.Path == "intro" {
+			r.Display = "fixture"
+			r.Premises = []string{"True.intro"}
+			r.Goals = []GoalDisplay{{Target: "True"}}
+		}
+		return r, nil
 	}
-	reg, err := registerMath(app, mathTools{config: c, check: check}, "fixture")
+	reg, err := registerMath(app, mathTools{config: c, check: check, memoryIdentity: "fixture-lean", maxNodes: 4}, "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +103,11 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	if got := await("math-prove", "proof"); !strings.Contains(got, `"ProofStatus":"proved"`) {
 		t.Fatal(got)
 	}
+	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"intro/exact:True.intro"}`)}), "invalid_input")
+	require(call(service.Request{Operation: "submit", Capability: "math-memory", RunID: "memory", Input: json.RawMessage(`{}`)}), "")
+	if got := await("math-memory", "memory"); !strings.Contains(got, `"Path":"decide"`) {
+		t.Fatal(got)
+	}
 	submit = service.Request{Operation: "submit", Capability: "math-refute", RunID: "negative", Input: json.RawMessage(`{"Path":"witness-one","Equality":{"Domain":"Nat","Left":"x","Right":"0"}}`)}
 	require(call(submit), "")
 	if got := await("math-refute", "negative"); !strings.Contains(got, `"ProofStatus":"refuted"`) {
@@ -124,5 +135,38 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	require(call(service.Request{Operation: "seal", Capability: "math-research", RunID: "study"}), "")
 	if got := await("math-research", "study"); !strings.Contains(got, `"ProofStatus":"proved"`) || !strings.Contains(got, `"ProofStatus":"unknown"`) {
 		t.Fatal(got)
+	}
+}
+
+func TestGoalDisplaysAndContinuation(t *testing.T) {
+	raw := "Proof.lean:5:2: error: unsolved goals\nx : Nat\n⊢ x = x\ncase second\n⊢ True\n"
+	goals := displayedGoals(raw)
+	if len(goals) != 2 || goals[0].Target != "x = x" || goals[1].Target != "True" || len(goals[0].Context) != 1 {
+		t.Fatalf("%+v", goals)
+	}
+	if displayedGoals("unknown identifier") == nil {
+	} else {
+		t.Fatal("non-goal diagnostic accepted")
+	}
+	c := Candidate{Statement: "True", Target: "g", Path: "intro/exact:True.intro"}
+	src, err := source(Candidate{Statement: "True", Path: "intro"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := MathResult{ProofStatus: "unknown", Proof: &Receipt{Status: "unproved", Display: "fixture", Source: src, SourceSHA256: digest(src), Premises: []string{"True.intro"}}}
+	if err := continuationEvidence(c, []MathResult{parent}); err != nil {
+		t.Fatal(err)
+	}
+	if continuationEvidence(c, nil) == nil {
+		t.Fatal("missing parent accepted")
+	}
+	c.Path = "intro/exact:False.elim"
+	if continuationEvidence(c, []MathResult{parent}) == nil {
+		t.Fatal("unretrieved premise accepted")
+	}
+	c.Path = "intro/exact:True.intro"
+	c.Statement = "False"
+	if continuationEvidence(c, []MathResult{parent}) == nil {
+		t.Fatal("wrong proposition accepted")
 	}
 }

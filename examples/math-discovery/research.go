@@ -39,6 +39,7 @@ type Receipt struct {
 	Polynomial                               *PolynomialResult
 	FormalStatus                             string
 	GoalCount                                int
+	Goals                                    []GoalDisplay `json:",omitempty"`
 	Search                                   *CopilotAttempt
 }
 type Finding struct {
@@ -228,6 +229,7 @@ func verify(project *lean.Project, offline bool, sessions ...*lean.Session) veri
 			if msg, matches, ok := parallelDiagnostics(ctx, sessions[0], s); ok {
 				r.Diagnostic, r.Display, r.Premises = msg, unsolved(msg), matches
 				r.GoalCount = countGoals(msg)
+				r.Goals = displayedGoals(msg)
 				return r, nil
 			}
 		}
@@ -242,6 +244,7 @@ func verify(project *lean.Project, offline bool, sessions ...*lean.Session) veri
 			r.Diagnostic = err.Error() + ": " + r.Diagnostic
 			r.Display = unsolved(string(raw))
 			r.GoalCount = countGoals(string(raw))
+			r.Goals = displayedGoals(string(raw))
 			if r.Display != "" && len(c.Leaves) == 0 {
 				r.Premises = probePremises(ctx, project, s)
 			}

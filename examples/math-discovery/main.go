@@ -26,6 +26,7 @@ func main() {
 func cli() error {
 	var c Config
 	serveMath := flag.Bool("serve-math", false, "serve registered math capabilities for existing MCP bridge")
+	mathMaxNodes := flag.Int("math-max-nodes", 24, "operator-set MCP research graph node cap (1..128)")
 	computeOnly := flag.Bool("math-compute-only", false, "serve Sage computations without a Lean project")
 	listen := flag.String("listen", "127.0.0.1:8787", "loopback math service address")
 	flag.StringVar(&c.Provider, "provider", "ollama", "ollama or openai-compatible")
@@ -113,7 +114,7 @@ func cli() error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return serveMathCapabilities(ctx, c, *listen, *projectPath, *useSage, *computeOnly, os.Getenv("STEPHARBOR_TOKEN"))
+		return serveMathCapabilities(ctx, c, *listen, *projectPath, *useSage, *computeOnly, *mathMaxNodes, os.Getenv("STEPHARBOR_TOKEN"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()

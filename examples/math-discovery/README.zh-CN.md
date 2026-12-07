@@ -102,3 +102,7 @@ go run ./examples/math-discovery -serve-math -sage -db math-tools.db -lean-proje
 复用 plugins/mcp（Go 1.25）：在该目录运行 go build -o stepharbor-mcp .，客户端配置该 stdio 程序和同一 STEPHARBOR_TOKEN、STEPHARBOR_URL=http://127.0.0.1:8787。list_workflows / describe_workflow 发现 math-catalog、math-compute、math-prove、math-refute、math-research；submit_run、get_status、get_result、cancel_run 复用持久化任务协议。math-research 使用 create_graph/append_nodes/seal_graph/submit_workflow；get_partial_result 在开放 DAG 中读取已成功节点的持久化证据，外部 AI 根据结果追加下一步，不是服务器自主调用 LLM。依赖表示顺序，参数由调用方明确填写。
 
 服务仅监听本地且使用单一操作者令牌，不直接暴露公网，不是多租户授权服务。普通豆包 App 是否可配置 MCP 由客户端决定。
+
+### 外部 AI 证明迭代与记忆
+
+math-proof-catalog 返回受控证明动作、固定模板及路径限制。math-prove/math-refute 回执返回未解决目标的显示结构 Goals、Mathlib find 返回的 Premises（若可获得）；这是显示解析，不是语义 AST。外部 AI 在 math-research 中可追加依赖上一条未解决回执的证明节点，每次延长一个动作，最多四步；apply:name / exact:name 必须来自该父节点的引理查询。完整路径由 Lean 重新验证，不能提交外部自报的回执。math-memory 按精确命题及 Lean 项目读取已验证的初始证明配方，自动保存成功回执，复用 SQLite knowledge 目录；复用时仍需重新验证。操作员用 -math-max-nodes（1–128，默认24）设定每个研究 DAG 上限，客户端可提前 seal，不可自行放宽限制。调整限制需要新研究 ID；旧绑定的数据不会删除。不是任意 Lean REPL 或向量检索。
