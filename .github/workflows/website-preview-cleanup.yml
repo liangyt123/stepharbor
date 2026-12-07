@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
-          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.state' | grep -qx closed; then
+          state="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.state')"
+          if [[ "$state" != closed ]]; then
             echo 'PR reopened; skipping cleanup.'
             exit 0
           fi
