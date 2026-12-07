@@ -80,6 +80,44 @@ class CatalogTest(unittest.TestCase):
         self.run_catalog("--check")
         self.assertEqual(json.loads((self.root / "plugins/catalog.json").read_bytes())["plugins"], [])
 
+    def test_core_discovery_and_staged_coverage(self):
+        root = dict(package=".", description="Typed application facade",
+                    not_for="HTTP transport", keywords=["application"],
+                    sources=["app.go"], documentation=[], apis=["Open"])
+        http = dict(package="src/httpkit", description="HTTP transport",
+                    not_for="Graph scheduling", keywords=["HTTP", "鉴权", "proof-check"],
+                    sources=["src/httpkit/client.go"], documentation=["docs/http.md"],
+                    apis=["JSONClient"])
+        self.write("go.mod", "module stepharbor\n")
+        self.write("app.go", "package stepharbor\n")
+        self.write("src/httpkit/client.go", "package httpkit\n")
+        self.write("src/httpkit/sub/client.go", "package sub\n")
+        self.write("docs/http.md", "# HTTP\n")
+        self.git("add", "--", "go.mod", "app.go", "src", "docs")
+        self.run_catalog("--check", ok=False)
+        self.write("src/capabilities.json", json.dumps({"version": 1, "core": [root, http]}))
+        self.git("add", "--", "src/capabilities.json")
+        self.run_catalog("--check")
+        found = json.loads(self.run_catalog("--find", "JSONClient").stdout)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["kind"], "core")
+        self.assertEqual(found[0]["packages"], ["src/httpkit", "src/httpkit/sub"])
+        self.assertEqual(found[0]["not_for"], "Graph scheduling")
+        mixed = json.loads(self.run_catalog("--find", "proof-check").stdout)
+        self.assertEqual({entry["kind"] for entry in mixed}, {"core", "plugin"})
+        for scope in ("core", "plugin"):
+            selected = json.loads(self.run_catalog("--find", "proof-check", "--scope", scope).stdout)
+            self.assertEqual([entry["kind"] for entry in selected], [scope])
+        self.assertEqual(len(json.loads(self.run_catalog("--find", "鉴权").stdout)), 1)
+        self.write("src/new/new.go", "package new\n")
+        self.run_catalog("--check")
+        self.git("add", "--", "src/new/new.go")
+        self.run_catalog("--check", ok=False)
+        self.git("rm", "--cached", "-f", "--", "src/new/new.go")
+        self.run_catalog("--check")
+        self.git("rm", "--cached", "-f", "--", "docs/http.md")
+        self.run_catalog("--check", ok=False)
+
     def test_symlink_documentation_rejected(self):
         p = self.root / "plugins/fixture/README.md"
         p.unlink()

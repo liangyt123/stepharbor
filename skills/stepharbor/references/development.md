@@ -2,7 +2,27 @@
 
 Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant package READMEs and tests for the actual version. The following are search locations, not mandatory dependencies.
 
-## Core execution discovery
+## Core and plugin capability discovery
+
+Use [core capability index](../../../src/capabilities.json) and
+[plugin catalog](../../../plugins/catalog.json) together. The former records
+core ownership, non-responsibilities, source pointers and selected API names;
+the latter is generated from plugin manifests. Both are navigation aids.
+For example:
+
+```sh
+python3 scripts/plugin_catalog.py --find 'HTTP JSON client'
+python3 scripts/plugin_catalog.py --find '鉴权' --scope core
+python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
+```
+
+Inspect the returned source and use `go doc stepharbor/src/httpkit.JSONClient`
+(or the relevant package/symbol) for real signatures. Check tests and actual
+callers before introducing a replacement. Missing search hits are not proof
+that a capability is absent. For API-only work read both indexes at the target
+ref, then open matching source files. Update the core index in the same change
+as package/ownership changes; the staged maintenance check verifies package
+coverage and referenced paths without generating another copy.
 
 | Requirement | Reuse first |
 |---|---|
@@ -27,7 +47,7 @@ python3 scripts/plugin_catalog.py --write
 python3 scripts/plugin_catalog.py --check
 ```
 
-Search matches capability tags, keywords, name and description. For API-only development fetch the catalog at the exact target ref. Open selected plugin README/SKILL files and verify signatures, tests, dependencies and actual call sites. A catalog entry is a search hint, never proof that a specific operation exists or works.
+Search matches capability tags, keywords, name, description, package paths and selected API hints. Use `--scope plugin` for plugin-only results. For API-only development fetch both indexes at the exact target ref. Open selected plugin README/SKILL files and verify signatures, tests, dependencies and actual call sites. A catalog entry is a search hint, never proof that a specific operation exists or works.
 
 Each top-level directory under plugins owns one capability.json with description, status (active/experimental/deprecated), capabilities and keywords, plus README.md. Nested packages/modules and README/SKILL paths are indexed from repository paths, not copied manually. Keep detailed API contracts in the owning package, not global guidance. The generator reads nonignored worktree files, writes only the catalog and does not stage anything. The shared maintenance check rebuilds the expected catalog from the Git index and rejects missing manifests/docs, stale entries and mismatches. Semantic/API drift and duplicate capabilities still require review; existing Go build and core/plugin boundary checks remain authoritative.
 

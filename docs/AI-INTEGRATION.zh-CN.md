@@ -4,6 +4,28 @@
 
 Skill 指导 AI 开发与操作；CLI 和 MCP 复用同一 JSON 协议、能力注册服务和持久执行引擎。Service 常驻运行，AI 会话断开不取消已经接收的任务。不允许任意代码或 Shell 执行。
 
+## 编码 AI 如何发现框架能力
+
+在可信仓库根目录执行：
+
+```sh
+python3 scripts/agent-context.py
+python3 scripts/plugin_catalog.py --find 'HTTP JSON client'
+python3 scripts/plugin_catalog.py --find '鉴权' --scope core
+python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
+bash scripts/install-hooks.sh
+```
+
+支持并信任仓库 Hook 的 Codex 会在会话启动、用户提交需求、子 Agent
+启动时加载当前规则；其他编码 AI 可手动读取同一规则。统一搜索覆盖
+[核心职责索引](../src/capabilities.json) 与 [插件目录](../plugins/catalog.json)，
+返回匹配的包、源文件和文档入口。核心索引还记录不属于该包的职责与常用 API
+线索。实际签名、行为、依赖和测试必须查阅源码确认，不能根据搜索命中
+就认定两个能力等价。Git Hook 检查暂存索引，不保证 AI 理解或遵守规则。
+
+这是开发期能力发现。运行期 MCP 客户端仍使用 list_workflows 和
+describe_workflow 获取已注册的能力及实时 Schema，不会自动获得所有 Go API。
+
 ## 安装与启动
 
 从可信仓库源码在 Unix-like 环境构建，需要 Go 1.25+、CGO C 编译器、OpenSSL 和 Python 3。核心框架仍支持 Go 1.24。
