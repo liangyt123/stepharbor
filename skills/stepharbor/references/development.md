@@ -2,7 +2,27 @@
 
 Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant package READMEs and tests for the actual version. The following are search locations, not mandatory dependencies.
 
-## Core execution discovery
+## Core and plugin capability discovery
+
+Use [core capability index](../../../src/capabilities.json) and
+[plugin catalog](../../../plugins/catalog.json) together. The former records
+core ownership, non-responsibilities, source pointers and selected API names;
+the latter is generated from plugin manifests. Both are navigation aids.
+For example:
+
+```sh
+python3 scripts/plugin_catalog.py --find 'HTTP JSON client'
+python3 scripts/plugin_catalog.py --find '鉴权' --scope core
+python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
+```
+
+Inspect the returned source and use `go doc stepharbor/src/httpkit.JSONClient`
+(or the relevant package/symbol) for real signatures. Check tests and actual
+callers before introducing a replacement. Missing search hits are not proof
+that a capability is absent. For API-only work read both indexes at the target
+ref, then open matching source files. Update the core index in the same change
+as package/ownership changes; the staged maintenance check verifies package
+coverage and referenced paths without generating another copy.
 
 | Requirement | Reuse first |
 |---|---|
@@ -13,7 +33,8 @@ Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant pa
 | Ranking and similarity | src/rank, src/similarity |
 | Retry, checkpoints, cancellation | root handles, src/queue, src/workflow, src/recovery |
 | Resource admission and budgets | src/scheduler, src/resource, src/operation, src/middleware, src/budget |
-| HTTP and registered services | src/httpkit, src/service, cmd/stepharbor |
+| HTTP infrastructure | src/httpkit |
+| Registered capability protocol and operator client | src/service, src/service/wire, cmd/stepharbor |
 | Lifecycle and observation | App.Manage / App.Use, src/lifecycle, src/diagnostics, src/metrics, src/tracing |
 
 ## Plugin discovery and maintenance
@@ -26,7 +47,7 @@ python3 scripts/plugin_catalog.py --write
 python3 scripts/plugin_catalog.py --check
 ```
 
-Search matches capability tags, keywords, name and description. For API-only development fetch the catalog at the exact target ref. Open selected plugin README/SKILL files and verify signatures, tests, dependencies and actual call sites. A catalog entry is a search hint, never proof that a specific operation exists or works.
+Search matches capability tags, keywords, name, description, package paths and selected API hints. Use `--scope plugin` for plugin-only results. For API-only development fetch both indexes at the exact target ref. Open selected plugin README/SKILL files and verify signatures, tests, dependencies and actual call sites. A catalog entry is a search hint, never proof that a specific operation exists or works.
 
 Each top-level directory under plugins owns one capability.json with description, status (active/experimental/deprecated), capabilities and keywords, plus README.md. Nested packages/modules and README/SKILL paths are indexed from repository paths, not copied manually. Keep detailed API contracts in the owning package, not global guidance. The generator reads nonignored worktree files, writes only the catalog and does not stage anything. The shared maintenance check rebuilds the expected catalog from the Git index and rejects missing manifests/docs, stale entries and mismatches. Semantic/API drift and duplicate capabilities still require review; existing Go build and core/plugin boundary checks remain authoritative.
 
@@ -37,11 +58,72 @@ Application owns domain types and rules; plugins own optional reusable algorithm
 
 For a long-lived app: Open, bind, Start, submit/observe, Close. Use existing Run helpers for one-shot execution. Do not create another lifecycle owner.
 
+## Responsibility and dependency review
+
+Use the responsibility-first gate in the Skill before changing module boundaries.
+A valid decision identifies purpose, non-purpose, authoritative owner, consumers,
+dependencies, semantic equivalence and acceptance evidence. Prefer retaining a
+cohesive existing boundary over a speculative move. Report LOC only as a
+diagnostic; it is never an architecture acceptance criterion.
+
+| Boundary | Owns | Does not own |
+|---|---|---|
+| src/httpkit | Reusable HTTP server/client, JSON, authentication adapters, callback transport and HTTP lifecycle integration | Registered capability protocol, agent decisions, graph scheduling |
+| src/service | Explicit capability registration, typed-handle admission, operator protocol and remote run reconciliation | HTTP server lifecycle, queue/worker scheduling, authoritative DAG persistence |
+| src/service/wire | Shared operator request/response contract and bounded client usable independently of the runtime | Registry, graph execution, scheduler, application policy |
+| src/dag | Graph topology, durable admission, dependency and terminal-state invariants | HTTP, operator protocol, agent tool policy |
+| plugins/harness | Agent turn/tool policy and evidence presentation using existing durable execution and service contracts | Another worker, queue, DAG scheduler or authoritative graph state |
+
+These are separate responsibilities, not a mandate to move files. In particular,
+inspect httpkit's JSONClient, DecodeJSON and Authenticator before proposing
+transport reuse. Their HTTP status handling, request authentication,
+decoder behavior, redirect/proxy policy and dependencies may differ from the
+operator wire contract. Reuse only a semantically equivalent primitive that
+preserves the standalone client and safety guarantees; do not introduce a
+runtime dependency into wire or service dependencies into httpkit or DAG.
+Remote status observation/reconciliation does not itself drive graph scheduling.
+Separate removal of obsolete compatibility APIs from removal of module boundaries.
+
+The staged maintenance gate checks narrow, documented reverse dependencies in
+formatted production Go source: httpkit must not import service, DAG or the root
+facade; DAG must not import HTTP/service or the root facade; wire must not
+import any StepHarbor package. Existing build/CI checks remain authoritative
+for compilation, cycles and the core/plugin boundary. These are lexical
+guards, not proofs of architecture or a substitute for the semantic review.
+
+## Mathematics integration
+
+For math-discovery, read [mathematical research reference](math-research.md). A native library integration gap belongs at the existing Lean or Sage execution boundary, not in a new application-side mathematical type system. The trusted Lean runner is not an untrusted-code sandbox. Require actual isolation and proof evidence before exposing a new native input mode or retiring the typed adapter.
+
 ## DAG and search
 
 A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. BindDAG(app,name,version,limits,child) returns GraphHandle. Submit/Run seal the graph; Create/Append/Seal support bounded expansion. Snapshot observes metadata; Await observes terminal results without driving scheduling. Cancel fences admitted nodes. SQL-only SubmitSQL enlists domain writes in the graph admission transaction. Redis rejects SQL callbacks. SQL outbox, arbitrary edge changes and graph retention are not supported.
 
 For candidate subgraphs inspect plugins/search.IterationPlan before creating a new orchestration abstraction. It owns the generic iteration using src/search.Strategy. Candidate data belongs in the planning result; branch nodes read their inputs from authoritative parents. Domain-specific validation and final composition remain explicit. Use native DAG directly when a template is unsuitable. Deterministic expansion reconciliation assumes stable node identities and payloads. Automatic terminal sealing is only valid for node-owned expansion, not external producers. Runtime failure is different from a valid negative result. A display fingerprint is not proof of semantic equivalence.
+
+## Contract and data-flow review
+
+For an externally registered capability, use the same authoritative structural
+contract for typed input, discovery and model-facing schema when possible.
+Inspect plugins/llm.Schema[T] before adding a generator; it currently supports
+only a subset of Go JSON encodings and is not a domain validator. Core cannot
+import plugins. Reuse or relocate an implementation only when dependency
+direction, compatibility and actual caller tests justify it. For constraints
+not representable in the structural schema, document the semantic validator
+and add boundary tests. Test backend-disabled modes, unknown fields,
+mutually exclusive choices and valid examples against real admission.
+
+For service clients, distinguish transport decoding from unnecessary
+JSON -> any -> JSON -> typed value conversions. Keep strict input decoding,
+bounded payloads, persisted receipt integrity and replay checks. For durable
+agents, verify that a changed backend identity cannot resume or reconcile
+a previous run under the old contract. Include failure/restart tests.
+
+For substantial changes, use fast compile, unit and contract checks before
+real backend integration. Cache only trusted, content-addressed build
+layers under the CI platform's isolated cache scopes; never replace the
+real test with a cached success marker. The exact head must be checked before
+merge. Avoid unrelated commits while an important integration is running.
 
 ## Mandatory capability harvest after implementation
 
@@ -92,7 +174,7 @@ implementation as fallback without an explicit supported contract.
 `python3 scripts/check-maintenance.py` checks the Git index, not unstaged files.
 It validates ledger shape, reports temporary entries, and rejects any tracked
 retired identifier or prohibited path within its scope. Both pre-commit and
-CI use this exact check. It neither deletes files nor infers semantic
+CI use this exact check. It also reports staged production Go/Python deltas and changed dependency or capability files. Use the optional --base FULL_COMMIT_SHA to report cumulative changes from the PR base to the index (CI uses this for pull requests). Reports exclude Go _test.go and Python test_*/test-* files; application means examples/. Review added public APIs and data contracts from the actual diff; line counts are informational, never a correctness or merge threshold. It neither deletes files nor infers semantic
 obsolescence, and cannot detect a renamed implementation: semantic review
 is mandatory. Changing or removing a retirement requires explicit review
 and rationale, not merely passing the mechanical check.

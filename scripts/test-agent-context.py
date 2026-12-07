@@ -34,7 +34,17 @@ class AgentContextTest(unittest.TestCase):
             self.assertEqual(output["hookEventName"], event)
             text = output["additionalContext"]
             self.assertNotIn("PRIVATE_PROMPT", text)
+            self.assertIn("src/capabilities.json", text)
+            self.assertIn("scripts/plugin_catalog.py --find", text)
+            self.assertNotIn((ROOT / "src/capabilities.json").read_text(), text)
             self.assertIn("plugins/catalog.json", text)
+            self.assertIn("Mathematical research: native library first", text)
+            self.assertIn("Responsibility-first architecture (mandatory)", text)
+            self.assertIn("Responsibility and dependency review", text)
+            self.assertIn("Architecture acceptance before implementation", text)
+            self.assertIn("Contract and data-flow review", text)
+            self.assertIn("references/math-research.md", text)
+            self.assertNotIn((ROOT / "skills/stepharbor/references/math-research.md").read_text(), text)
             self.assertNotIn((ROOT / "skills/stepharbor/references/operator.md").read_text(), text)
             self.assertNotIn((ROOT / "plugins/catalog.json").read_text(), text)
             parts = []

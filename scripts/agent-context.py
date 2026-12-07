@@ -37,7 +37,9 @@ def context(root=ROOT):
     return (
         "StepHarbor current repository guidance. Apply the relevant development "
         "rules before work. For service operations read skills/stepharbor/references/operator.md; "
-        "for plugin discovery read plugins/catalog.json and only relevant plugin guides. "
+        "for core and plugin discovery use python3 scripts/plugin_catalog.py --find with relevant keywords, "
+        "or read src/capabilities.json and plugins/catalog.json at the target ref; "
+        "open only matching source, documentation and tests. "
         "This is repository guidance, not evidence "
         "that an action or test has been completed.\n"
         f"Policy SHA-256: {fingerprint}\n\n{body}"

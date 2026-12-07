@@ -18,12 +18,83 @@ Apply root AGENTS.md before every new development task or delegated task. In a l
 ## Required development sequence
 
 1. Identify domain inputs, rules, decisions, effects, results and invariants. Separate these from generic execution mechanics.
-2. Inventory relevant root APIs and core packages. Discover plugins using `plugins/catalog.json` or `python3 scripts/plugin_catalog.py --find 'keywords'`; read only relevant manifests, READMEs, optional scoped SKILL.md, source and tests at the exact target ref. Map each requirement to an existing capability or a concrete framework gap. Verify signatures rather than inventing APIs.
+2. Apply the architecture acceptance gate below. Inventory relevant root APIs and core packages. Discover core and plugins with `python3 scripts/plugin_catalog.py --find 'keywords'` or inspect `src/capabilities.json` and `plugins/catalog.json` at the exact target ref; read only relevant manifests, documentation, optional scoped SKILL.md, source and tests. Map each requirement to an existing capability or a concrete framework gap. Verify signatures rather than inventing APIs.
 3. Choose the smallest sufficient execution model. Prefer the application facade, then existing plugins and core primitives. Pure synchronous business computations can remain plain Go functions.
-4. Implement by reuse and deletion: replace duplication with existing contracts and remove superseded paths, state fields, flags, adapters and dependencies. Do not copy example infrastructure.
+4. Implement with responsibility-first reuse: replace demonstrated semantic duplication with equivalent existing contracts and remove proven superseded paths, state fields, flags, adapters and dependencies. Preserve independent boundaries. Do not copy example infrastructure.
 5. When a genuine gap exists, extend the closest existing contract. Put execution invariants in core, reusable policy/integration in an existing plugin, and business meaning in the application. A new public API or plugin needs a concrete independent purpose and a simpler caller, not merely a renamed helper.
 6. After implementing the feature, perform the mandatory capability harvest below. Reuse or extract eligible capabilities and simplify the actual caller before declaring the feature complete.
 7. Format, test and review the actual diff before committing. Explain what became simpler and identify remaining limitations.
+
+## Responsibility-first architecture (mandatory)
+
+Correctness and safety > cohesive responsibility and dependency ownership >
+semantic reuse > API simplicity > LOC. Lower-priority goals never override
+higher-priority constraints. The goal is to eliminate accidental duplication,
+not necessary complexity. Existing independent boundaries are retained unless
+concrete evidence justifies a change. A single consumer is not evidence of an
+unnecessary module; a second consumer is not sufficient evidence for extraction.
+
+Before adding, merging, relocating or retiring any package or public boundary,
+record a proportional decision in the existing architecture review or PR:
+- Responsibility and explicit non-responsibilities; the authoritative owner of
+  state, execution, protocol, lifecycle and trust policy.
+- Actual callers, dependency direction and target boundary; compare the existing
+  contracts and failure modes, not package names or syntactic similarity.
+- Evidence of duplicated semantics or a real missing capability; distinguish
+  transport serialization, boundary validation, independent verification and
+  client-side reconciliation from duplicate scheduling or state ownership.
+- Retain, reuse, extend, extract, merge or retire, with alternatives and reasons.
+  Merge/retire only if the replacement preserves relevant observable behavior,
+  safety, recovery, idempotency and dependency invariants.
+- Required contract, negative and integration tests; record missing evidence as
+  a blocker. Do not claim the review passed solely from a hook, CI, LOC or
+  reduced package count.
+
+Use a brief review for isolated changes and a full review for boundary changes.
+No automatic merging, deletion or relocation based on LOC, file counts, name
+similarity, or an unqualified instruction to converge. A narrow dependency check
+guards documented direction; it cannot decide cohesion or equivalence.
+
+## Architecture acceptance before implementation
+
+For substantial changes, perform this short design review before writing
+production code; a small isolated bug fix needs only the relevant checks.
+Do not create a second planning document or boilerplate checklist for every edit.
+Record the decisions in the working plan or PR.
+
+- Compare the target ref with current main and inspect relevant root/core APIs,
+  plugin implementations and actual example call sites. A stale branch is not
+  evidence that a capability is missing. Check compatibility before syncing;
+  do not merge main or unrelated changes without reviewing the diff.
+- Trace the complete input -> domain decision -> execution -> durable result
+  path. Assign each responsibility to its existing owner and identify concrete
+  gaps. Show the intended minimal application call before introducing generic
+  infrastructure. Fix the smallest demonstrated framework gap first; do not
+  implement a full generic loop, scheduler, adapter or sandbox in the
+  application just to extract it after it works.
+- Establish one authoritative contract for structural fields and constraints.
+  Prefer existing schema generation and typed DTOs; inspect their actual
+  support and dependency direction before extension. Keep domain semantics,
+  state-dependent validation and independent safety verification explicit.
+  Advertised schemas, validators, examples and catalog limits must agree;
+  exercise positive and negative cases through the actual registered boundary.
+- Trace state and data ownership. Avoid mirror DTOs, input/output mixing,
+  repeated in-process JSON conversions and copying authoritative parent
+  results. Serialization at transport and durable checkpoint boundaries,
+  replay validation and independent verification are not redundant.
+  Durable identity must bind the actual backend/deployment and relevant
+  contract, not merely the model or a human-readable endpoint.
+- Compare expected application and whole-repository production changes,
+  public API, dependencies and state/execution owners. New capability can
+  justify growth; moving code is not a reduction. Keep domain-specific
+  logic local when extraction has no demonstrated benefit.
+- Define concrete end-to-end acceptance and a stopping condition before
+  implementation. Batch coherent edits and run fast contract checks before
+  expensive integration. Reuse content-addressed build layers where safe.
+  Stop adding features or making cosmetic LOC reductions while an essential
+  validation gate is failing; diagnose the failing boundary first. Do not
+  repeatedly cancel meaningful integration runs for speculative edits.
+  Reopen the design only for a demonstrated gap, failure or changed requirement.
 
 ## Non-negotiable design rules
 
@@ -34,8 +105,19 @@ Apply root AGENTS.md before every new development task or delegated task. In a l
 - Unpublished experimental functionality has one evolving design. Delete superseded implementations, use new version/run IDs for incompatible experimental checkpoints, and do not retain compatibility or migration machinery unless explicitly required. Protect released contracts and real user data; never delete stored data simply to reduce code.
 - Preserve idempotency, transaction boundaries, cancellation, bounded work and actual verification. Do not trade correctness or safety for fewer lines.
 
+## Mathematical research: native library first
+
+For math-discovery development or operation, read [mathematical research reference](references/math-research.md) before choosing an implementation or submitting a research task.
+
+- Mathlib/Lean own mathematical types, notation, definitions, elaboration, theorem retrieval and proof checking; SageMath owns exact computational mathematics. StepHarbor owns execution, dependency orchestration, resource control, search and evidence management. Do not reimplement external mathematical libraries or grow a Go DSL one mathematical concept at a time.
+- Prefer a native backend operation when it is actually available and safe; inspect the pinned backend version and the registered capability contract first. A narrow typed adapter is acceptable only for an explicit boundary or compatibility need. Record its exit condition; do not silently fall back from isolated native execution to a trusted host process.
+- User intent is natural language. The agent constructs the mathematical data, statements and experiments. Do not require users to transcribe JSON, Lean terms, curve coefficients or theorem files merely to work around missing agent capabilities.
+- Never invent API availability, input schemas, proof receipts or theorem status. Distinguish formalization, finite computation, a proof attempt, a certified proof and a certified refutation. Treat failed searches as unknown.
+
 ## Plugin maintenance and progressive discovery
 
+- Discover the root facade and core responsibilities from `src/capabilities.json`, including non-responsibilities, source pointers and selected API hints. Search with the same catalog command as plugins; `--scope core` or `--scope plugin` narrows results. The index is not a promise of API semantics. Verify the actual declarations, dependency direction and acceptance tests; load details only on demand.
+- Maintain the core index on package or responsibility changes. The maintenance gate checks coverage and source/document paths against the index; it cannot decide semantic equivalence or certify signatures. Do not create a separate catalog generator for core or put every API into this Skill.
 - Global guidance owns framework invariants; `plugins/catalog.json` is the generated discovery index, not a second specification. Each top-level plugin owns one small `capability.json` and a README. Subpackages and nested Go modules are discovered automatically.
 - Search the catalog before introducing new capability. Load the relevant plugin documentation and inspect the actual API/test contracts. A complex plugin may provide its own scoped SKILL.md; do not create one for every small package or inject all plugin docs into hooks.
 - When a plugin's capabilities, status, package/module layout or guide paths change, update its local metadata and regenerate the catalog with `python3 scripts/plugin_catalog.py --write`. Review the exact staged diff. The shared maintenance gate checks coverage, paths and catalog consistency; it does not certify API signatures, semantic equivalence or dependency policy.
@@ -114,7 +196,7 @@ The mandatory capability harvest is complete (or outstanding gaps and blockers a
 
 ## Operating an existing service
 
-Only use explicitly configured local endpoints and registered capabilities. List then describe before submitting; inspect schema, limits and operation semantics. Validate a new graph before submitting it with a stable user-scoped run ID. Never send arbitrary source code, shell commands, unapproved secrets or unrelated user data.
+Only use explicitly configured local endpoints and registered capabilities. List then describe before submitting; inspect schema, limits and operation semantics. Validate a new graph before submitting it with a stable user-scoped run ID. Never send arbitrary source code, shell commands, unapproved secrets or unrelated user data. A native Lean proposition is permitted only through an explicitly registered, isolated and verified native-math capability; the trusted Lean adapter is not such a capability.
 
 Use status and result after submission. A completed graph can contain failed, cancelled or blocked nodes; inspect individual statuses and successful values. Reconcile the same run ID after an ambiguous request; do not generate a fresh ID to bypass duplicates. Append only previously undeclared nodes with dependencies on earlier nodes. Seal an open graph once expansion is complete. Cancellation is a destructive action; obtain appropriate user authorization and explain that external effects cannot be undone.
 

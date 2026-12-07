@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Validate tracked code retirement obligations against the Git index."""
+"""Validate staged maintenance obligations and report production change scope."""
+import argparse
 import json
 import re
 import subprocess
@@ -70,10 +71,83 @@ def check():
     print(f"Code retirement check passed ({len(entries)} tracked obligations).")
 
 
+def check_architecture():
+    """Guard documented reverse dependencies in formatted production Go files.
+
+    This is a narrow lexical guard, not a Go parser or a semantic review.
+    """
+    import_prefix = r"^[[:space:]]*(import[[:space:]]+)?([[:alnum:]_.]+[[:space:]]+)?"
+    quote = '["`]'
+    rules = (
+        ("httpkit must not depend on the service, DAG or root facade",
+         "src/httpkit/**/*.go", r'stepharbor(/src/(service|dag)(/[^"`]*)?)?'),
+        ("DAG must not depend on HTTP, service or the root facade",
+         "src/dag/**/*.go", r'stepharbor(/src/(httpkit|service)(/[^"`]*)?)?'),
+        ("operator wire must remain independent of the StepHarbor runtime",
+         "src/service/wire/**/*.go", r'stepharbor(/[^"`]*)?'),
+    )
+    failures = []
+    for reason, scope, target in rules:
+        result = git("grep", "--cached", "-n", "-I", "-E",
+                     import_prefix + quote + target + quote,
+                     "--", ":(top,glob)" + scope,
+                     ":(exclude,glob)**/*_test.go", allowed=(0, 1))
+        if result.returncode == 0:
+            failures.append(f"{reason}:\n{result.stdout.rstrip()}")
+    if failures:
+        raise ValueError("Architecture dependency boundary violated:\n" + "\n".join(failures))
+    print("Architecture dependency boundary check passed (lexical guard).")
+
+
+def report_changes(base=None):
+    """Report staged or PR-wide production deltas; never enforce LOC targets."""
+    args = ["diff", "--cached", "--no-renames", "--no-ext-diff"]
+    if base is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}", base):
+            raise ValueError("report base must be a full commit SHA")
+        args.append(base)
+    counts = {"repository Go": [0, 0], "application Go": [0, 0],
+              "repository Python": [0, 0], "application Python": [0, 0]}
+    review_paths = []
+    for record in git(*args, "--numstat", "-z", "--").stdout.split("\0"):
+        if not record:
+            continue
+        added, deleted, path = record.split("\t", 2)
+        name = path.rsplit("/", 1)[-1]
+        if name in ("go.mod", "go.sum", "capability.json", "Dockerfile") or name.endswith(".Dockerfile"):
+            review_paths.append(path)
+        if added == "-" or deleted == "-":
+            continue
+        language = None
+        if name.endswith(".go") and not name.endswith("_test.go"):
+            language = "Go"
+        elif name.endswith(".py") and not name.startswith("test_") and not name.startswith("test-"):
+            language = "Python"
+        if language:
+            scopes = ["repository"]
+            if path.startswith("examples/"):
+                scopes.append("application")
+            for scope in scopes:
+                total = counts[f"{scope} {language}"]
+                total[0] += int(added)
+                total[1] += int(deleted)
+    print("Production change report (PR base to index)" if base else "Production change report (HEAD to index)")
+    for scope, (added, deleted) in counts.items():
+        print(f"  {scope}: +{added} -{deleted} net {added-deleted:+d}")
+    for path in sorted(review_paths):
+        print(f"  dependency/capability review: {path!r}")
+    print("Review API, contracts, data boundaries and justified growth; LOC is not an acceptance gate.")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", help="full PR base commit SHA for cumulative reporting")
+    args = parser.parse_args()
     try:
         check()
         check_catalog()
+        check_architecture()
+        report_changes(args.base)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"Maintenance check failed: {exc}", file=sys.stderr)
         sys.exit(1)

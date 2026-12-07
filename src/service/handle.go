@@ -20,6 +20,7 @@ func RegisterHandle[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Ha
 	default:
 		return errors.New("service: invalid handle kind")
 	}
+	d.BindingID = h.JobID("service-binding")
 	d.Operations = []string{"validate", "submit", "status", "result", "cancel"}
 	d = cloneDescriptor(d)
 	return registry.register(capability{descriptor: d, call: func(ctx context.Context, req Request) Response {
@@ -28,9 +29,9 @@ func RegisterHandle[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Ha
 		}
 		switch req.Operation {
 		case "validate", "submit":
-			input, ok := decodeInput(req.Input, validate)
-			if !ok {
-				return Failure("invalid_input", "input does not match registered capability")
+			input, message := decodeInput(req.Input, validate)
+			if message != "" {
+				return Failure("invalid_input", message)
 			}
 			if req.Operation == "validate" {
 				return Response{Data: map[string]any{"valid": true}}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build/discover plugin capabilities; check the exact staged inventory."""
+"""Discover core and plugin capabilities; check the exact staged inventory."""
 import argparse
 import json
 from pathlib import Path
@@ -8,6 +8,8 @@ import subprocess
 import sys
 
 CATALOG = "plugins/catalog.json"
+CORE = "src/capabilities.json"
+CORE_FIELDS = {"package", "description", "not_for", "keywords", "sources", "documentation", "apis"}
 FIELDS = {"description", "status", "capabilities", "keywords"}
 NAME = re.compile(r"[a-z][a-z0-9-]*")
 MAX_METADATA = 16384
@@ -17,21 +19,21 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
-def paths(staged):
+def paths(staged, scopes=("plugins",)):
     if staged:
         result = {}
-        for raw in git("ls-files", "--stage", "-z", "--", "plugins").split(b"\0"):
+        for raw in git("ls-files", "--stage", "-z", "--", *scopes).split(b"\0"):
             if not raw:
                 continue
             info, name = raw.decode("utf-8").split("\t", 1)
             mode, _, stage = info.split()
             if stage != "0" or name in result:
-                raise ValueError(f"unmerged plugin path: {name}")
+                raise ValueError(f"unmerged inventory path: {name}")
             result[name] = mode
         return result
     result = {}
     for raw in git("ls-files", "--cached", "--others", "--exclude-standard", "-z",
-                   "--", "plugins").split(b"\0"):
+                   "--", *scopes).split(b"\0"):
         if not raw:
             continue
         name = raw.decode("utf-8")
@@ -110,12 +112,92 @@ def serialize(catalog):
     return (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
+def core_entries(staged):
+    """Validate curated responsibilities against real package/source paths.
+
+    Nested packages inherit the closest indexed parent unless independently
+    indexed. API names are navigation hints, not validated signatures.
+    """
+    inventory = paths(staged, ("src", ":(top,glob)*.go", "go.mod", "docs",
+                               "README.md", "GUIDE.md", "ARCHITECTURE.md"))
+    # The standalone plugin/hook fixtures do not have a root Go module.
+    # A real StepHarbor checkout must always carry its core index.
+    if CORE not in inventory and "go.mod" not in inventory:
+        return []
+    data = json.loads(read_regular(CORE, inventory, staged, 64 * 1024))
+    if not isinstance(data, dict) or set(data) != {"version", "core"} or data["version"] != 1 or not isinstance(data["core"], list):
+        raise ValueError("invalid core capability index")
+    packages = {p.rsplit("/", 1)[0] if "/" in p else "."
+                for p, mode in inventory.items()
+                if (p.startswith("src/") or "/" not in p)
+                and p.endswith(".go") and not p.endswith("_test.go")
+                and mode in ("100644", "100755")}
+    result = {}
+    for entry in data["core"]:
+        if not isinstance(entry, dict) or set(entry) != CORE_FIELDS:
+            raise ValueError("invalid core capability fields")
+        package = entry["package"]
+        if not isinstance(package, str) or package not in packages or package in result:
+            raise ValueError(f"missing or duplicate core package: {package}")
+        for field in ("description", "not_for"):
+            if not isinstance(entry[field], str) or not entry[field].strip() or len(entry[field]) > 400:
+                raise ValueError(f"invalid core {field}: {package}")
+        for field in ("keywords", "sources", "documentation", "apis"):
+            items = entry[field]
+            if (not isinstance(items, list) or len(items) > 32
+                    or (field in ("keywords", "sources") and not items)
+                    or any(not isinstance(i, str) or not i.strip() or len(i) > 200 for i in items)
+                    or len(set(items)) != len(items)):
+                raise ValueError(f"invalid core {field}: {package}")
+        for source in entry["sources"]:
+            directory = source.rsplit("/", 1)[0] if "/" in source else "."
+            if (not source.endswith(".go") or source.endswith("_test.go")
+                    or (directory != package and not directory.startswith(package + "/"))
+                    or inventory.get(source) not in ("100644", "100755")):
+                raise ValueError(f"missing or unrelated core source: {source}")
+        for doc in entry["documentation"]:
+            if not doc.endswith(".md") or inventory.get(doc) not in ("100644", "100755"):
+                raise ValueError(f"missing core documentation: {doc}")
+        result[package] = dict(entry, kind="core",
+                               name="stepharbor" if package == "." else package,
+                               packages=[])
+    for package in sorted(packages):
+        owners = [p for p in result if package == p or package.startswith(p + "/")]
+        if not owners:
+            raise ValueError(f"unindexed core package: {package}; update {CORE}")
+        result[max(owners, key=len)]["packages"].append(package)
+    return [result[p] for p in sorted(result)]
+
+
+def discover(query, scope):
+    words = query.casefold().split()
+    if not words:
+        raise ValueError("empty capability query")
+    entries = []
+    if scope != "core":
+        entries.extend(dict(entry, kind="plugin") for entry in
+                       json.loads(Path(CATALOG).read_bytes())["plugins"])
+    if scope != "plugin":
+        entries.extend(core_entries(staged=False))
+    hits = []
+    for entry in entries:
+        haystack = " ".join([entry["name"], entry["description"],
+                             *entry.get("capabilities", []), *entry["keywords"],
+                             *entry.get("apis", []), *entry.get("packages", [])]).casefold()
+        score = sum(word in haystack for word in words)
+        if score:
+            hits.append((-score, entry["kind"], entry["name"], entry))
+    return [item[3] for item in sorted(hits, key=lambda item: item[:3])]
+
+
 def check_catalog():
     expected = serialize(build(staged=True))
     actual = read_regular(CATALOG, paths(True), True)
     if expected != actual:
         raise ValueError("staged plugin catalog is stale; run python3 scripts/plugin_catalog.py --write and stage the intended changes")
     print("Plugin catalog check passed.")
+    core_entries(staged=True)
+    print("Core capability index check passed.")
 
 
 def main():
@@ -123,8 +205,12 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true", help="regenerate catalog from nonignored worktree paths; never stage")
     mode.add_argument("--check", action="store_true", help="verify the Git index")
-    mode.add_argument("--find", help="search catalog by capability or keyword")
+    mode.add_argument("--find", help="search core and plugins by capability, API or keyword")
+    parser.add_argument("--scope", choices=("all", "core", "plugin"), default="all",
+                        help="limit discovery results (only with --find)")
     args = parser.parse_args()
+    if args.scope != "all" and args.find is None:
+        parser.error("--scope requires --find")
     try:
         if args.check:
             check_catalog()
@@ -136,18 +222,7 @@ def main():
             path.write_bytes(raw)
             print(f"Generated {CATALOG}; review and stage it explicitly.")
         else:
-            catalog = json.loads(Path(CATALOG).read_bytes())
-            words = args.find.casefold().split()
-            if not words:
-                raise ValueError("empty capability query")
-            hits = []
-            for entry in catalog["plugins"]:
-                haystack = " ".join([entry["name"], entry["description"],
-                                     *entry["capabilities"], *entry["keywords"]]).casefold()
-                score = sum(word in haystack for word in words)
-                if score:
-                    hits.append((-score, entry["name"], entry))
-            print(json.dumps([item[2] for item in sorted(hits)], ensure_ascii=False, indent=2))
+            print(json.dumps(discover(args.find, args.scope), ensure_ascii=False, indent=2))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"Plugin catalog failed: {exc}", file=sys.stderr)
         return 1

@@ -1,0 +1,596 @@
+{
+  "version": 1,
+  "core": [
+    {
+      "package": ".",
+      "description": "Typed application facade, handle binding, execution and lifecycle assembly",
+      "not_for": "Low-level queue implementation or a second engine",
+      "keywords": [
+        "application",
+        "task",
+        "flow",
+        "workflow",
+        "dag",
+        "tree",
+        "search",
+        "fanout",
+        "bind",
+        "业务",
+        "任务",
+        "编排"
+      ],
+      "sources": [
+        "app.go",
+        "handle.go",
+        "dag.go",
+        "fanout.go",
+        "scope.go"
+      ],
+      "documentation": [
+        "docs/APPLICATION.md",
+        "docs/APPLICATION.zh-CN.md"
+      ],
+      "apis": [
+        "Open",
+        "Bind",
+        "BindTask",
+        "BindSearch",
+        "BindDAG",
+        "Handle",
+        "GraphHandle"
+      ]
+    },
+    {
+      "package": "src/batch",
+      "description": "Bounded batch execution, keyed grouping, projection and sinks",
+      "not_for": "Durable scheduling or business decisions",
+      "keywords": [
+        "batch",
+        "bulk",
+        "group",
+        "合批",
+        "批处理"
+      ],
+      "sources": [
+        "src/batch/batch.go",
+        "src/batch/keyed.go",
+        "src/batch/sink.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/budget",
+      "description": "Durable cumulative resource and spending accounting",
+      "not_for": "Instantaneous concurrency or memory capacity",
+      "keywords": [
+        "budget",
+        "reservation",
+        "cost",
+        "quota",
+        "预算",
+        "额度"
+      ],
+      "sources": [
+        "src/budget/budget.go",
+        "src/budget/sql.go",
+        "src/budget/redis.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/codec",
+      "description": "Reusable value and record encoding",
+      "not_for": "HTTP admission policy or authoritative storage",
+      "keywords": [
+        "codec",
+        "encode",
+        "decode",
+        "serialization",
+        "编码",
+        "序列化"
+      ],
+      "sources": [
+        "src/codec/codec.go",
+        "src/codec/record.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/dag",
+      "description": "Durable dependency graphs, parent results, admission and terminal state; includes model and SQL store",
+      "not_for": "HTTP, agent policy or a separate scheduler",
+      "keywords": [
+        "dag",
+        "graph",
+        "dependency",
+        "parent",
+        "join",
+        "seal",
+        "依赖",
+        "任务图"
+      ],
+      "sources": [
+        "src/dag/dag.go",
+        "src/dag/store.go",
+        "src/dag/model/model.go",
+        "src/dag/sql/store.go"
+      ],
+      "documentation": [
+        "src/dag/README.md",
+        "src/dag/README.zh-CN.md"
+      ],
+      "apis": [
+        "Node",
+        "Parent",
+        "Task",
+        "Limits",
+        "Result",
+        "Store"
+      ]
+    },
+    {
+      "package": "src/diagnostics",
+      "description": "HTTP diagnostics and health/inspection entry points",
+      "not_for": "Metrics collection or business endpoints",
+      "keywords": [
+        "diagnostics",
+        "health",
+        "debug",
+        "诊断"
+      ],
+      "sources": [
+        "src/diagnostics/http.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/engine",
+      "description": "Shared runtime and resource assembly",
+      "not_for": "Application domain rules or another worker runtime",
+      "keywords": [
+        "engine",
+        "runtime",
+        "assembly",
+        "引擎"
+      ],
+      "sources": [
+        "src/engine/engine.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/httpkit",
+      "description": "Reusable HTTP server and client, bounded JSON, authentication adapters, callbacks and ingress lifecycle",
+      "not_for": "Operator capability protocol, agent decisions or DAG scheduling",
+      "keywords": [
+        "http",
+        "https",
+        "json",
+        "client",
+        "server",
+        "auth",
+        "callback",
+        "ingress",
+        "rest",
+        "网络",
+        "鉴权",
+        "回调"
+      ],
+      "sources": [
+        "src/httpkit/server.go",
+        "src/httpkit/json_client.go",
+        "src/httpkit/json.go",
+        "src/httpkit/auth.go",
+        "src/httpkit/events.go",
+        "src/httpkit/gin.go",
+        "src/httpkit/image.go"
+      ],
+      "documentation": [
+        "ARCHITECTURE.md"
+      ],
+      "apis": [
+        "Serve",
+        "Ingress",
+        "JSONClient",
+        "NewJSONClient",
+        "JSONOperation",
+        "DecodeJSON",
+        "WriteJSON",
+        "Authenticator",
+        "EventHandler",
+        "NewGinRouter",
+        "ImageAllowlist"
+      ]
+    },
+    {
+      "package": "src/lifecycle",
+      "description": "Component startup, drain and shutdown coordination",
+      "not_for": "Domain workflow or HTTP protocol",
+      "keywords": [
+        "lifecycle",
+        "start",
+        "stop",
+        "shutdown",
+        "drain",
+        "生命周期",
+        "优雅关闭"
+      ],
+      "sources": [
+        "src/lifecycle/group.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/metrics",
+      "description": "Prometheus metrics integration",
+      "not_for": "Tracing or execution policy",
+      "keywords": [
+        "metrics",
+        "prometheus",
+        "monitoring",
+        "指标",
+        "监控"
+      ],
+      "sources": [
+        "src/metrics/prometheus.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/middleware",
+      "description": "Attempt-level admission, authorization and observation",
+      "not_for": "Authoritative task state or business rules",
+      "keywords": [
+        "middleware",
+        "authorization",
+        "admission",
+        "observation",
+        "中间件"
+      ],
+      "sources": [
+        "src/middleware/middleware.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/operation",
+      "description": "Typed operations and reusable operation execution policy",
+      "not_for": "Durable graph topology or business orchestration",
+      "keywords": [
+        "operation",
+        "typed",
+        "operation policy",
+        "操作"
+      ],
+      "sources": [
+        "src/operation/operation.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/orchestration",
+      "description": "Durable spawn/join, child ownership, tree cancellation and group release",
+      "not_for": "DAG dependency topology or a separate queue",
+      "keywords": [
+        "spawn",
+        "join",
+        "tree",
+        "child",
+        "cancel",
+        "retention",
+        "子任务",
+        "任务树",
+        "取消"
+      ],
+      "sources": [
+        "src/orchestration/group.go",
+        "src/orchestration/workflow.go",
+        "src/orchestration/tree_cancel.go"
+      ],
+      "documentation": [
+        "docs/TREE-LIFECYCLE.md"
+      ],
+      "apis": []
+    },
+    {
+      "package": "src/queue",
+      "description": "Authoritative durable queue contracts, checkpoint/result/event state, fencing and SQL/Redis stores",
+      "not_for": "Business decisions or agent policy",
+      "keywords": [
+        "queue",
+        "store",
+        "redis",
+        "sql",
+        "gorm",
+        "checkpoint",
+        "event",
+        "outbox",
+        "fence",
+        "持久化",
+        "队列",
+        "检查点"
+      ],
+      "sources": [
+        "src/queue/queue.go",
+        "src/queue/effects.go",
+        "src/queue/gorm/store.go",
+        "src/queue/redis/store.go"
+      ],
+      "documentation": [
+        "docs/PERSISTENCE.md",
+        "docs/PERSISTENCE.zh-CN.md"
+      ],
+      "apis": []
+    },
+    {
+      "package": "src/rank",
+      "description": "Generic TopK and selection primitives",
+      "not_for": "Domain ranking policy or retrieval integration",
+      "keywords": [
+        "rank",
+        "topk",
+        "selection",
+        "排序",
+        "筛选"
+      ],
+      "sources": [
+        "src/rank/topk.go",
+        "src/rank/select.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/recovery",
+      "description": "Shared retry/recovery and HTTP failure policy",
+      "not_for": "Application-owned retry loop or authoritative store",
+      "keywords": [
+        "retry",
+        "recovery",
+        "backoff",
+        "failure",
+        "重试",
+        "恢复"
+      ],
+      "sources": [
+        "src/recovery/policy.go",
+        "src/recovery/http.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/resource",
+      "description": "Resource budget primitives for execution capacity",
+      "not_for": "Cumulative durable spend accounting",
+      "keywords": [
+        "resource",
+        "memory",
+        "capacity",
+        "内存",
+        "资源"
+      ],
+      "sources": [
+        "src/resource/budget.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/scheduler",
+      "description": "Instantaneous admission, network/CPU resources and bounded task scheduling",
+      "not_for": "Durable cumulative budget ledger or domain orchestration",
+      "keywords": [
+        "scheduler",
+        "concurrency",
+        "cpu",
+        "network",
+        "permit",
+        "parallel",
+        "调度",
+        "并发",
+        "限流"
+      ],
+      "sources": [
+        "src/scheduler/resources.go",
+        "src/scheduler/tasks.go",
+        "src/scheduler/request_gate.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/search",
+      "description": "Bounded iterative Generate/Update/Stop search execution",
+      "not_for": "Retrieval provider integration or arbitrary DAG scheduler",
+      "keywords": [
+        "search",
+        "strategy",
+        "iteration",
+        "candidate",
+        "exploration",
+        "搜索",
+        "迭代"
+      ],
+      "sources": [
+        "src/search/search.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/service",
+      "description": "Explicit capability registration, typed handle admission, operator HTTP protocol and remote DAG reconciliation",
+      "not_for": "Generic HTTP server lifecycle or authoritative graph execution",
+      "keywords": [
+        "service",
+        "registry",
+        "register",
+        "capability",
+        "mcp",
+        "remote",
+        "operator",
+        "schema",
+        "binding",
+        "sealed",
+        "服务",
+        "注册",
+        "远程"
+      ],
+      "sources": [
+        "src/service/registry.go",
+        "src/service/handle.go",
+        "src/service/http.go",
+        "src/service/sealed.go"
+      ],
+      "documentation": [
+        "docs/AI-INTEGRATION.md",
+        "docs/AI-INTEGRATION.zh-CN.md"
+      ],
+      "apis": [
+        "Registry",
+        "NewRegistry",
+        "RegisterHandle",
+        "RegisterGraph",
+        "Handler",
+        "RunSealedGraph",
+        "ReadSealedGraph"
+      ]
+    },
+    {
+      "package": "src/service/wire",
+      "description": "Standalone bounded operator protocol and typed HTTP client without StepHarbor runtime dependency",
+      "not_for": "Registry, worker, DAG execution or generic HTTP infrastructure",
+      "keywords": [
+        "wire",
+        "http",
+        "json",
+        "client",
+        "operator",
+        "protocol",
+        "token",
+        "loopback",
+        "redirect",
+        "协议",
+        "客户端"
+      ],
+      "sources": [
+        "src/service/wire/wire.go"
+      ],
+      "documentation": [
+        "docs/AI-INTEGRATION.md"
+      ],
+      "apis": [
+        "Request",
+        "Response",
+        "Descriptor",
+        "Fault",
+        "Client",
+        "NewClient",
+        "Call",
+        "Decode"
+      ]
+    },
+    {
+      "package": "src/similarity",
+      "description": "Generic cosine and overlap scoring",
+      "not_for": "Vector storage or domain retrieval policy",
+      "keywords": [
+        "similarity",
+        "cosine",
+        "overlap",
+        "vector",
+        "相似度"
+      ],
+      "sources": [
+        "src/similarity/cosine.go",
+        "src/similarity/overlap.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/tracing",
+      "description": "Execution tracing integration",
+      "not_for": "Metric aggregation or scheduling",
+      "keywords": [
+        "tracing",
+        "trace",
+        "telemetry",
+        "追踪",
+        "链路"
+      ],
+      "sources": [
+        "src/tracing/tracing.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/worker",
+      "description": "Lease-aware execution, retry, batching and persistence coordination",
+      "not_for": "Business workflow definition or a second queue",
+      "keywords": [
+        "worker",
+        "lease",
+        "execution",
+        "batch",
+        "claim",
+        "工作者",
+        "租约",
+        "执行"
+      ],
+      "sources": [
+        "src/worker/worker.go",
+        "src/worker/lease_manager.go",
+        "src/worker/persistence_controller.go"
+      ],
+      "documentation": [],
+      "apis": []
+    },
+    {
+      "package": "src/workflow",
+      "description": "Typed workflow plans, transformations, waits and replay-safe execution stages",
+      "not_for": "Agent decision policy or independent durable store",
+      "keywords": [
+        "workflow",
+        "flow",
+        "step",
+        "stage",
+        "await",
+        "transform",
+        "compute",
+        "replay",
+        "工作流",
+        "阶段"
+      ],
+      "sources": [
+        "src/workflow/flow.go",
+        "src/workflow/spec.go",
+        "src/workflow/runtime.go",
+        "src/workflow/await.go"
+      ],
+      "documentation": [
+        "docs/APPLICATION.md"
+      ],
+      "apis": [
+        "Flow",
+        "Do",
+        "Transform",
+        "Compute",
+        "Await",
+        "Stage",
+        "Plan"
+      ]
+    }
+  ]
+}

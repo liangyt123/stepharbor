@@ -94,8 +94,8 @@ type modelReply struct {
 type proposer func(context.Context, string) (modelReply, error)
 type verifier func(context.Context, Candidate) (Receipt, error)
 
-var actions = []string{"decide", "push_neg", "simp_all", "intro", "constructor", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "linarith", "nlinarith", "rfl", "assumption"}
-var initialPaths = []string{"intro/simp", "intro/ring", "intro/omega", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "intro", "constructor", "linarith", "nlinarith", "rfl", "assumption", "decide", "induct-simp", "induct-omega", "cases-simp"}
+var actions = []string{"intros", "abel", "decide", "push_neg", "simp_all", "intro", "constructor", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "linarith", "nlinarith", "rfl", "assumption"}
+var initialPaths = []string{"intros", "intros/simp", "intros/abel", "intros/omega", "intros/exact?", "abel", "intro/simp", "intro/ring", "intro/omega", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "intro", "constructor", "linarith", "nlinarith", "rfl", "assumption", "decide", "induct-simp", "induct-omega", "cases-simp"}
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
@@ -134,7 +134,7 @@ func validateStatement(s string) error {
 	}
 	const ascii = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 	for _, r := range s {
-		if !strings.ContainsRune(ascii+" ():+-*/^=<>.,∀∃→∧∨¬≠≤≥ℕℤℚℝ", r) {
+		if !strings.ContainsRune(ascii+" ()[]:+-*/%^=<>.,∀∃→↔∧∨¬≠≤≥∣•ℕℤℚℝ", r) {
 			return fmt.Errorf("unsupported proposition character %q", r)
 		}
 	}

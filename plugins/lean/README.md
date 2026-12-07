@@ -31,3 +31,29 @@ The caller must use trusted header and unfinished theorem source, treat the
 rendering as advisory, and separately verify the original theorem. No model
 source is accepted. Opt-in core Lean test: STEPHARBOR_LEAN_NATIVE=1 go test
 -run TestNativeGoalProbe -v ./plugins/lean (pinned Lean v4.24.0).
+
+## Experimental native proposition elaboration
+
+Use the package function OpenNative(image) with a trusted operator-built immutable
+local image. Native.Run accepts a bounded native Lean proposition and a fixed
+recipe. The embedded native_probe.lean uses Lean's parser and elaborator.
+A second isolated execution re-elaborates the original proposition and
+candidate proof term, checks the declaration against the original imported
+environment, and audits allowed axioms. Replay matches pretty-printed targets
+and axioms; it is advisory, not a canonical kernel expression identity or
+production proof certificate.
+
+Both invocations reuse executor.NewDockerWithLimits and its isolation, daemon
+checks, bounded streams, cancellation and cleanup. The fixed Lean profile
+allocates 4096 MiB RAM, two CPUs, 128 PIDs, 64 MiB tmpfs and 90 seconds per
+invocation. No agent-controlled execution flags, trusted Project.Check fallback,
+host Python supervisor or second Docker lifecycle. The image, embedded probe,
+command and executor version identify the workflow backend. Existing Lean
+resource admission is reused. Native results must not enter certified proof
+composition or proof memory. Public deployment remains gated.
+
+The opt-in real test uses the prepared Mathlib image:
+`STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" go test -count=1 -timeout=10m ./plugins/lean -run '^TestNativeExecutorIntegration$' -v`.
+See the math-discovery example for image construction and MCP setup.
+
+The native advisory search can return `Status=unknown`, `ProofStatus=unverified` when an allowed fixed tactic cannot produce a proof of an elaborated target. No replay or proof hash is emitted in that case. Invalid input, kernel/replay failures and executor errors remain errors; no Docker exit-code heuristic classifies a mathematical result. Startup checks require successful formalization and matched replay. The updated Lean protocol requires real backend verification.

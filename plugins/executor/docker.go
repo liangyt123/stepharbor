@@ -26,12 +26,29 @@ var imageID = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 type Docker struct {
 	binary, socket, image, entrypoint string
 	args                              []string
+	limits                            DockerLimits
 }
 
-// NewDocker selects an operator-controlled local daemon and immutable image ID.
-// It never pulls an image or accepts Docker flags from an invocation.
+// DockerLimits is operator-owned and immutable after construction. It never
+// changes the isolation policy. Zero values are not accepted by the explicit constructor.
+type DockerLimits struct {
+	MemoryMiB, CPUs, PIDs, TmpMiB int
+	Timeout                       time.Duration
+}
+
+func (l DockerLimits) valid() bool {
+	return l.MemoryMiB >= 64 && l.MemoryMiB <= 16384 && l.CPUs >= 1 && l.CPUs <= 8 && l.PIDs >= 16 && l.PIDs <= 512 && l.TmpMiB >= 1 && l.TmpMiB <= 256 && l.Timeout > 0 && l.Timeout <= 5*time.Minute
+}
+
+// NewDocker preserves the small default profile.
 func NewDocker(binary, socket, image, entrypoint string, args ...string) (*Docker, error) {
-	if !filepath.IsAbs(binary) || !filepath.IsAbs(socket) || !filepath.IsAbs(entrypoint) || !imageID.MatchString(image) {
+	return NewDockerWithLimits(binary, socket, image, DockerLimits{MemoryMiB: 256, CPUs: 1, PIDs: 64, TmpMiB: 16, Timeout: 30 * time.Second}, entrypoint, args...)
+}
+
+// NewDockerWithLimits selects an operator-controlled local daemon, image and limits.
+// It never pulls an image or accepts Docker flags from an invocation.
+func NewDockerWithLimits(binary, socket, image string, limits DockerLimits, entrypoint string, args ...string) (*Docker, error) {
+	if !limits.valid() || !filepath.IsAbs(binary) || !filepath.IsAbs(socket) || !filepath.IsAbs(entrypoint) || !imageID.MatchString(image) {
 		return nil, ErrInvalid
 	}
 	info, err := os.Stat(binary)
@@ -42,7 +59,7 @@ func NewDocker(binary, socket, image, entrypoint string, args ...string) (*Docke
 	if err != nil || info.Mode()&os.ModeSocket == 0 {
 		return nil, errors.New("executor: local Docker socket unavailable")
 	}
-	return &Docker{binary: binary, socket: socket, image: image, entrypoint: entrypoint, args: append([]string(nil), args...)}, nil
+	return &Docker{binary: binary, socket: socket, image: image, entrypoint: entrypoint, args: append([]string(nil), args...), limits: limits}, nil
 }
 
 // Run executes one bounded read-only operation. Cancellation kills the CLI
@@ -52,7 +69,7 @@ func (d *Docker) Run(ctx context.Context, input []byte) (output []byte, err erro
 	if d == nil || d.binary == "" || ctx == nil || len(input) > containerLimit {
 		return nil, ErrInvalid
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, d.limits.Timeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -114,17 +131,28 @@ func (d *Docker) Run(ctx context.Context, input []byte) (output []byte, err erro
 	}()
 	args := []string{"container", "create", "--name", name, "--label", "stepharbor.sandbox=true",
 		"--pull", "never", "--network", "none", "--ipc", "none", "--read-only",
-		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777",
+		"--tmpfs", fmt.Sprintf("/tmp:rw,noexec,nosuid,nodev,size=%dm,mode=1777", d.limits.TmpMiB),
 		"--workdir", "/tmp", "--user", "65532:65532", "--cap-drop", "ALL",
-		"--security-opt", "no-new-privileges=true", "--pids-limit", "64",
-		"--memory", "256m", "--memory-swap", "256m", "--cpus", "1",
-		"--init", "--log-driver", "none", "--interactive", "--entrypoint", d.entrypoint, d.image}
+		"--security-opt", "no-new-privileges=true", "--pids-limit", fmt.Sprint(d.limits.PIDs),
+		"--memory", fmt.Sprintf("%dm", d.limits.MemoryMiB), "--memory-swap", fmt.Sprintf("%dm", d.limits.MemoryMiB), "--cpus", fmt.Sprint(d.limits.CPUs),
+		"--ulimit", "nofile=1024:1024", "--init", "--log-driver", "none", "--interactive", "--entrypoint", d.entrypoint, d.image}
 	args = append(args, d.args...)
 	if _, err = call(ctx, nil, args...); err != nil {
 		// Even a successful removal cannot rule out a create still in flight.
 		return nil, fmt.Errorf("executor: container creation unconfirmed (%s): %w", name, err)
 	}
 	return call(ctx, input, "container", "start", "--attach", "--interactive", name)
+}
+
+// DockerExitError preserves bounded diagnostics from a failed start/attach.
+// Callers must not expose them as trusted evidence or instructions.
+type DockerExitError struct {
+	Code   int
+	Output string
+}
+
+func (e *DockerExitError) Error() string {
+	return fmt.Sprintf("executor: container start/attach failed (exit %d)", e.Code)
 }
 
 func (d *Docker) command(ctx context.Context, config string, input []byte, args ...string) ([]byte, error) {
@@ -142,6 +170,10 @@ func (d *Docker) command(ctx context.Context, config string, input []byte, args 
 		return nil, errors.New("executor: container output exceeds limit")
 	}
 	if err != nil {
+		var exit *exec.ExitError
+		if len(args) >= 2 && args[0] == "container" && args[1] == "start" && errors.As(err, &exit) {
+			return nil, &DockerExitError{Code: exit.ExitCode(), Output: out.buffer.String() + diagnostics.buffer.String()}
+		}
 		return nil, fmt.Errorf("executor: Docker command failed: %w", err)
 	}
 	return out.buffer.Bytes(), nil
@@ -154,7 +186,8 @@ type containerBuffer struct {
 
 func (b *containerBuffer) Write(p []byte) (int, error) {
 	n := len(p)
-	if room := containerLimit - b.buffer.Len(); len(p) > room {
+	room := containerLimit - b.buffer.Len()
+	if len(p) > room {
 		b.overflow = true
 		p = p[:room]
 	}

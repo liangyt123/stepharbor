@@ -18,6 +18,8 @@ class MCPDeploymentTest(unittest.TestCase):
     def test_argument_guards(self):
         for args in (["--hostname", "example.com"], ["--port", "8787"],
                      ["--math-compute-only"], ["--id", "../escape"],
+                     ["--native-lean-image", "latest"],
+                     ["--native-lean-image", "sha256:" + "a" * 64, "--sage", "--math-compute-only"],
                      ["--tunnel", "not-uuid", "--hostname", "example.com"]):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 mcp.arguments(args)
@@ -61,6 +63,31 @@ class MCPDeploymentTest(unittest.TestCase):
             mcp.wait_for(probe, [("bridge", child)])
         probe.assert_not_called()
 
+    def test_math_validation_checks(self):
+        checks = mcp.validation_checks(mcp.arguments([]))
+        self.assertEqual({args["capability"] for _, args in checks},
+                         {"math-formalize", "math-prove", "math-refute", "math-memory", "math-research"})
+        compute = mcp.validation_checks(mcp.arguments(["--sage", "--math-compute-only"]))
+        self.assertEqual({args["capability"] for _, args in compute}, {"math-compute", "math-research"})
+
+    def test_proof_checks(self):
+        proofs = mcp.proof_checks(mcp.arguments([]))
+        self.assertEqual([p[2] for p in proofs], ["proved", "refuted"])
+        self.assertEqual(proofs[0][1]["Equality"]["Domain"], "ZMod")
+        self.assertEqual(mcp.native_checks(mcp.arguments([])), [])
+        native_args = mcp.arguments(["--native-lean-image", "sha256:" + "a" * 64])
+        native = mcp.native_checks(native_args)
+        self.assertEqual([p[2] for p in native], ["unverified"] * 3)
+        self.assertTrue(all(isinstance(p[1]["Proposition"], str) for p in native))
+        self.assertTrue(any(tool == "validate_graph" and args["nodes"][0]["id"] == "native"
+                            for tool, args in mcp.validation_checks(native_args)))
+        self.assertEqual(mcp.proof_checks(mcp.arguments(["--sage", "--math-compute-only"])), [])
+
+    def test_native_rejects_tunnel(self):
+        with self.assertRaises(SystemExit):
+            mcp.arguments(["--native-lean-image", "sha256:" + "a" * 64,
+                           "--tunnel", "00000000-0000-0000-0000-000000000001", "--hostname", "mcp.example.com"])
+
     def test_probe_actual_capability_and_public_tls(self):
         def response(status, payload):
             import json
@@ -84,6 +111,31 @@ class MCPDeploymentTest(unittest.TestCase):
             mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
                                  capabilities=["math-research"])
             dial.assert_called_with("mcp.example.com", 443, timeout=5)
+            validation = [("validate_graph", {"capability": "math-research", "nodes": []})]
+            conn.getresponse.side_effect = replies("math-research") + [
+                response(200, {"result": {"structuredContent": {"data": {"valid": True}}}})]
+            mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                 capabilities=["math-research"], validations=validation)
+            conn.getresponse.side_effect = replies("math-research") + [
+                response(200, {"result": {"isError": True, "structuredContent": {
+                    "error": {"code": "invalid_input", "message": "bad node"}}}})]
+            with self.assertRaisesRegex(ValueError, "typed validation failed"):
+                mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                     capabilities=["math-research"], validations=validation)
+            proof = [("math-prove", {"Path": "intro/simp"}, "proved")]
+            conn.getresponse.side_effect = replies("math-research") + [
+                response(200, {"result": {"structuredContent": {"data": {"accepted": True}}}}),
+                response(200, {"result": {"structuredContent": {"data": {"value": {
+                    "ProofStatus": "proved", "Proof": {"Status": "proved"}}}}}})]
+            mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                 capabilities=["math-research"], proof_checks=proof)
+            conn.getresponse.side_effect = replies("math-research") + [
+                response(200, {"result": {"structuredContent": {"data": {"accepted": True}}}}),
+                response(200, {"result": {"structuredContent": {"data": {"value": {
+                    "ProofStatus": "proved", "Proof": {"Status": "unproved"}}}}}})]
+            with self.assertRaisesRegex(ValueError, "did not certify"):
+                mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                     capabilities=["math-research"], proof_checks=proof)
             conn.getresponse.side_effect = replies("sum")
             with self.assertRaisesRegex(ValueError, "capability discovery"):
                 mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",

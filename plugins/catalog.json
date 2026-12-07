@@ -116,7 +116,8 @@
         "tool-policy",
         "durable-approval",
         "deepseek-readonly-tool-profile",
-        "deepseek-container-host"
+        "deepseek-container-host",
+        "registered-dag-agent"
       ],
       "keywords": [
         "agent",
@@ -164,12 +165,13 @@
     },
     {
       "name": "lean",
-      "description": "Trusted Lean project checks, goal probes and diagnostic sessions",
+      "description": "Trusted Lean project checks, goal probes, diagnostic sessions and opt-in isolated native advisory execution",
       "status": "active",
       "capabilities": [
         "proof-check",
         "goal-extraction",
-        "diagnostic-session"
+        "diagnostic-session",
+        "native-advisory"
       ],
       "keywords": [
         "lean",

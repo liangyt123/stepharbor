@@ -19,3 +19,5 @@ NewDocker 使用操作者配置的本地 Docker Unix socket、固定镜像 ID �
 通用容器隔离测试独立运行：`bash plugins/executor/run-sandbox-smoke.sh`。
 测试镜像位于 `testdata/Dockerfile`，不安装 Harness 或 DeepSeek 依赖。
 DeepSeek 插件集成由其自身测试负责。
+
+NewDockerWithLimits 支持操作员预先配置的有限资源额度（内存 64–16384 MiB、CPU 1–8、PID 16–512、tmpfs 1–256 MiB、单次超时大于零且不超过 5 分钟）。NewDocker 保留原有默认值。隔离策略不随额度变化；禁止 Agent 指定 Docker 参数。Lean 原生执行复用同一 Executor，每次候选及复查均在独立容器执行。DockerExitError 保存有界的 start/attach 诊断，退出码不单独证明容器或数学结果状态。

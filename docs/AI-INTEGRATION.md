@@ -4,6 +4,27 @@
 
 Skill, CLI and MCP adapters share one local execution service. The service wraps registered typed Handles and GraphHandles; no second task store or scheduler is created. A long-running service owns the worker lifecycle; callers may disconnect without cancelling accepted jobs.
 
+## Coding agent capability discovery
+
+From a trusted repository checkout, an agent should read AGENTS.md and the
+StepHarbor Skill before changing code. Supported, trusted Codex hooks load
+current policies automatically; other agents can run:
+
+```sh
+python3 scripts/agent-context.py
+python3 scripts/plugin_catalog.py --find 'HTTP JSON client'
+python3 scripts/plugin_catalog.py --find 'DAG' --scope core
+python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
+bash scripts/install-hooks.sh
+```
+
+The unified search uses [core responsibilities](../src/capabilities.json)
+and the existing [plugin catalog](../plugins/catalog.json). Results link to
+packages, source and documentation; verify actual API signatures and behavior
+before using them. The Git hook checks the staged index, not agent reasoning.
+This is development-time discovery; runtime MCP clients discover only registered
+capabilities through list_workflows and describe_workflow, not every Go API.
+
 ## Run
 
 From the repository root, build with Go 1.24+ and CGO:

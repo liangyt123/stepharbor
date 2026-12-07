@@ -48,6 +48,9 @@ func cli() error {
 	flag.BoolVar(&c.PolynomialLean, "polynomial-lean", false, "optionally certify exact polynomial comparisons with Lean")
 	useSage := flag.Bool("sage", false, "use installed SageMath for bounded exploration experiments")
 	exploreTopic := flag.String("explore-topic", "", "exploratory research; no proof claims")
+	agentTopic := flag.String("agent-topic", "", "local Harness research over an existing math service")
+	agentService := flag.String("agent-service", "http://127.0.0.1:8787", "existing loopback math service")
+	agentTurns := flag.Int("agent-turns", 6, "Harness logical turns (1..8)")
 	flag.IntVar(&c.Workers, "workers", 3, "parallel DAG workers (1..16)")
 	flag.IntVar(&c.GPUParallel, "gpu-parallel", 1, "shared Ollama/embedding/Copilot concurrency (1..8)")
 	flag.IntVar(&c.LeanParallel, "lean-parallel", 2, "concurrent Lean checks including session (1..8)")
@@ -109,7 +112,7 @@ func cli() error {
 		c.Statement = strings.TrimSpace(string(raw))
 	}
 	if *serveMath {
-		if *draft != "" || *exploreTopic != "" || c.Topic != "" || c.Benchmark != "" || c.Offline || c.Resume || c.Session || c.VectorURL != "" || c.JevURL != "" {
+		if *agentTopic != "" || *draft != "" || *exploreTopic != "" || c.Topic != "" || c.Benchmark != "" || c.Offline || c.Resume || c.Session || c.VectorURL != "" || c.JevURL != "" {
 			return fmt.Errorf("serve-math is a separate tool mode")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -119,6 +122,19 @@ func cli() error {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	ctx = c.parallelContext(ctx)
+	if *agentTopic != "" {
+		if *draft != "" || *exploreTopic != "" || *file != "" || c.Topic != "" || c.Benchmark != "" || c.Offline || c.Session || c.Rank || c.PolynomialLean || c.Copilot || c.JevURL != "" || c.VectorURL != "" || *useSage {
+			return fmt.Errorf("agent mode uses the existing math service, not another local backend or research mode")
+		}
+		if c.DB == "math-discovery-v5.db" {
+			c.DB = "math-agent-v1.db"
+		}
+		result, err := runMathAgent(ctx, c, *agentTopic, *agentService, os.Getenv("STEPHARBOR_TOKEN"), *agentTurns)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"Kind": "harness-research", "ProofStatus": "unverified", "Result": result})
+	}
 	if *useSage {
 		if *exploreTopic == "" || c.Offline {
 			return fmt.Errorf("Sage requires online explore mode")

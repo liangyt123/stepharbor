@@ -11,7 +11,10 @@ import (
 )
 
 // A bounded public arithmetic expression, represented by data rather than Lean code.
-type Equality struct{ Domain, Left, Right, Path string }
+type Equality struct {
+	Domain, Left, Right, Path string
+	Modulus                   int `json:",omitempty"`
+}
 type Witness struct {
 	X, Y        int64
 	Left, Right string
@@ -100,7 +103,18 @@ func walk(e ast.Expr, domain string, x, y int64, depth int, vars map[string]bool
 	return fail()
 }
 func inspectEquality(e Equality) (string, *Witness, error) {
-	if e.Domain != "Nat" && e.Domain != "Int" {
+	domain := e.Domain
+	switch e.Domain {
+	case "Nat", "Int":
+		if e.Modulus != 0 {
+			return "", nil, fmt.Errorf("modulus requires ZMod")
+		}
+	case "ZMod":
+		if e.Modulus < 2 || e.Modulus > 257 {
+			return "", nil, fmt.Errorf("ZMod modulus must be 2..257")
+		}
+		domain = fmt.Sprintf("ZMod %d", e.Modulus)
+	default:
 		return "", nil, fmt.Errorf("invalid domain")
 	}
 	left, err := expression(e.Left)
@@ -112,11 +126,11 @@ func inspectEquality(e Equality) (string, *Witness, error) {
 		return "", nil, err
 	}
 	vars := map[string]bool{}
-	l, _, err := walk(left, e.Domain, 0, 0, 0, vars)
+	l, _, err := walk(left, domain, 0, 0, 0, vars)
 	if err != nil {
 		return "", nil, err
 	}
-	r, _, err := walk(right, e.Domain, 0, 0, 0, vars)
+	r, _, err := walk(right, domain, 0, 0, 0, vars)
 	if err != nil {
 		return "", nil, err
 	}
@@ -129,16 +143,28 @@ func inspectEquality(e Equality) (string, *Witness, error) {
 	if len(names) == 0 {
 		return "", nil, fmt.Errorf("no variables")
 	}
-	statement := "∀ " + strings.Join(names, " ") + " : " + e.Domain + ", " + l + " = " + r
+	statement := "∀ " + strings.Join(names, " ") + " : " + domain + ", " + l + " = " + r
 	values := []int64{0, 1, 2, 3, 5}
 	if e.Domain == "Int" {
 		values = append(values, -1, -2, -5)
 	}
 	for _, x := range values {
 		for _, y := range values {
-			_, a, ae := walk(left, e.Domain, x, y, 0, vars)
-			_, b, be := walk(right, e.Domain, x, y, 0, vars)
-			if ae == nil && be == nil && a.Cmp(b) != 0 {
+			_, a, ae := walk(left, domain, x, y, 0, vars)
+			_, b, be := walk(right, domain, x, y, 0, vars)
+			if ae != nil || be != nil {
+				continue
+			}
+			if e.Domain == "ZMod" {
+				m := big.NewInt(int64(e.Modulus))
+				a.Mod(a, m)
+				b.Mod(b, m)
+			}
+			if a.Cmp(b) != 0 {
+				if e.Domain == "ZMod" {
+					m := int64(e.Modulus)
+					return statement, &Witness{x % m, y % m, a.String(), b.String()}, nil
+				}
 				return statement, &Witness{x, y, a.String(), b.String()}, nil
 			}
 		}
