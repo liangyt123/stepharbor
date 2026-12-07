@@ -55,6 +55,8 @@ const assert = require("node:assert/strict");
           ["FanOut",6,["done","done","done","done","done"]]
         ]) {
           await page.locator("#lab-model").selectOption(model);
+          assert.equal(await page.locator("#lab-scenario").isVisible(), model === "DAG");
+          assert.equal(await page.locator("#lab-scenario").isEnabled(), model === "DAG");
           assert(await page.locator("#lab-reset").isDisabled());
           assert(await back.isDisabled());
           const initial = await states();
@@ -101,6 +103,7 @@ const assert = require("node:assert/strict");
         assert(await next.isDisabled());
         await page.locator("#lab-model").selectOption("Search");
         assert(await page.locator("#lab-scenario").isDisabled());
+        assert(await page.locator("#lab-scenario").isHidden());
         assert.equal(await page.locator("#lab-scenario").inputValue(),"normal");
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "Lab/catalog overflows viewport");
         await page.locator("#pg-parallel").selectOption("4");
