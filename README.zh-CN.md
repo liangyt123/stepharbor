@@ -131,7 +131,7 @@ go test -race ./...
 
 本项目采用 [Apache License 2.0](LICENSE) 开源协议。项目归属声明见 [NOTICE](NOTICE)。第三方组件仍适用各自的许可协议。
 
-可选缓存插件见 [plugins/cache](plugins/cache/README.md)，核心执行层不依赖插件。
+按业务需求选择缓存入口，参见 [Cache 使用指南](plugins/cache/README.zh-CN.md)，核心执行层不依赖插件。
 
 ### 服务优雅关闭
 

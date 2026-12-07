@@ -49,3 +49,17 @@ NODE_PATH=/tmp/stepharbor-website-browser/node_modules go run ./examples/self-ci
 同一个 RunSearch 计划生成四个固定检查任务：静态 HTML/链接/JS 校验、桌面 1280px、移动 390px、移动 320px。两个子 Worker 调度实际检查，浏览器检查各自复用本地预览 Handler 并绑定独立临时端口，验证插件目录、双语示例、交互状态和布局。无需外部模型、远程服务或公网预览。
 
 [Website 工作流](../../.github/workflows/website.yml) 负责工具安装和产物上传；仅 main 分支且 Self-CI 全部通过才能发布 Pages。任一失败、缺失或超时均阻断发布。日志与 SQLite 数据库保留在输出的临时产物目录中。这里是固定矩阵而非动态 DAG，也不包含自动修改源码；不保证子进程恰好一次执行或跨 Runner 恢复。
+
+## 自主代码审查
+
+```sh
+# 使用已安装且上下文足够的模型；默认 OpenAI 兼容接口为本地 Ollama。
+export STEPHARBOR_REVIEW_MODEL=your-installed-model
+go run ./examples/self-ci --target review --base HEAD
+```
+
+可按需配置 STEPHARBOR_REVIEW_ENDPOINT（完整 chat-completions URL）和 STEPHARBOR_REVIEW_API_KEY。Review 为显式启用的只读模式，默认 GitHub CI 不调用模型；只允许向操作者授权的模型提供仓库 Diff、索引、规范和源码片段。审查读取 Git 暂存树，审查整个分支时指定实际 base commit。
+
+复用 RunSearch 并行执行框架架构、并发可靠性、安全正确性和测试角色。各角色必须读取实际变更的源码，查阅已有实现与测试，引用真实行号和证据。上下文超限、模型异常或证据不完整均不能算审查完成。JSON 报告是待核实的建议；SELF_CI review=COMPLETED 表示审查执行完毕，即使存在意见，也不是代码通过的证明。
+
+开发代理逐条核实实际源码、契约和测试，确认缺陷才修复，误报说明理由后忽略，修复后重新格式化、运行真实测试和审查新 Diff。每项任务最多三轮，提前解决即停止，第三轮后仍未解决的事项在 PR 中如实披露。Self-CI 执行单轮只读审查，开发代理负责整个修复闭环。无授权模型时代理直接自审，不执行模型生成的任意命令，不在开发阶段增加人工审批，正常 PR 阶段才保留人工审查。原有确定性 CI 保持独立。

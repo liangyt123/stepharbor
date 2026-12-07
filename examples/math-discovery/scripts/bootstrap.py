@@ -248,7 +248,7 @@ def prepare_qdrant(env, gateway):
     log("Qdrant: " + url)
 
 
-def prepare_lean(env, mode):
+def prepare_lean(env, mode, project=None):
     # Elan's user-local installation is supported without root privileges.
     elan_bin = Path.home() / ".elan" / "bin"
     env["PATH"] = str(elan_bin) + os.pathsep + env.get("PATH", "")
@@ -266,7 +266,7 @@ def prepare_lean(env, mode):
         lake = shutil.which("lake", path=env["PATH"])
         if not lake:
             raise RuntimeError("Elan installed but lake not found; reopen your shell or add ~/.elan/bin to PATH.")
-    project = EXAMPLE / ("lean-copilot" if mode == "copilot" else "lean")
+    project = project or EXAMPLE / ("lean-copilot" if mode == "copilot" else "lean")
     if mode == "copilot":
         for tool in ("git", "cmake", "git-lfs"):
             command(tool)

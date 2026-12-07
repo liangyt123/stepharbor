@@ -1,6 +1,7 @@
 package ristrettostore
 
 import (
+	"errors"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -25,7 +26,18 @@ type Pool struct {
 	next  atomic.Uint64
 }
 
+// NewPool requires a positive cost budget. Zero tuning parameters select
+// the framework defaults; explicitly negative parameters remain invalid.
 func NewPool(cfg PoolConfig) (*Pool, error) {
+	if cfg.MaxCost <= 0 || cfg.NumCounters < 0 || cfg.BufferItems < 0 {
+		return nil, errors.New("ristretto pool: positive cost budget and nonnegative tuning parameters are required")
+	}
+	if cfg.NumCounters == 0 {
+		cfg.NumCounters = 20000
+	}
+	if cfg.BufferItems == 0 {
+		cfg.BufferItems = 64
+	}
 	config := &ristretto.Config{
 		NumCounters: cfg.NumCounters, MaxCost: cfg.MaxCost, BufferItems: cfg.BufferItems,
 		IgnoreInternalCost: cfg.IgnoreInternalCost,

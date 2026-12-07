@@ -468,7 +468,7 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 		identity += "/" + client.Identity()
 	}
 	// A prepared Lean project is optional for compute-only mode.
-	if computeOnly && (!useSage || c.Statement != "" || c.Copilot) {
+	if computeOnly && (!useSage || c.Statement != "" || c.Copilot || c.Session) {
 		return fmt.Errorf("compute-only requires Sage and excludes proof settings")
 	}
 	if !computeOnly {
@@ -495,6 +495,16 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 		}
 		identity += "/native/" + nativeIdentity
 		identity += "/" + project.Identity + "/" + digest(c.Statement) + fmt.Sprint(c.Copilot)
+		if c.Session {
+			identity += "/warm-diagnostics-v2"
+			if err := c.prepareParallel(); err != nil {
+				return err
+			}
+			t.config = c
+			sessions, closeSessions := startWarmLeanSession(ctx, c, project)
+			defer closeSessions()
+			t.check = verify(project, false, sessions)
+		}
 	}
 	app, err := stepharbor.Open(ctx, c.graphConfig())
 	if err != nil {

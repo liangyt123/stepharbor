@@ -294,3 +294,13 @@ The autonomous agent now uses `harness.RunService` for generic decision, service
 The Harness agent now pins the registered math DAG's `binding_id` during discovery and checks it on every graph request. This reuses the existing version-scoped service identity, including configured Lean/Sage backend versions. The same binding version with replaced storage is not detectable; keep the original durable math service database. Use a new run ID after this experimental agent version change, preserving old data.
 
 Math input schemas reuse `llm.Schema[T]()` and advertise only configured Lean/Sage operations; admission remains authoritative for semantic and parent-dependent constraints. An inconclusive native fixed-recipe attempt returns `Native.Status=unknown`, `ProofStatus=unverified`, without replay evidence. The expensive Native Lean workflow is manually triggered; ordinary CI retains fast regressions. Record real operator acceptance on the exact revision before merge. Use new run IDs and preserve old databases.
+
+### Optional warm Lean session
+
+CLI and MCP use the same `plugins/cache.Reader` with its managed Release policy lifecycle and the existing
+Lean execution lane when the optional session is enabled. The cache stores
+only a live diagnostic interpreter, not proof receipts. Operator SIGHUP
+removes the old session after active borrowing ends, then warms a fresh one.
+Failed warmup retains the independent check path. Configuration changes
+require a service restart; keep project dependencies immutable during use.
+Successful proofs still require independent Lean checking and axiom auditing.

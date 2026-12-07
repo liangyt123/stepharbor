@@ -130,6 +130,7 @@ func OpenSession(ctx context.Context, project, lake string) *Session {
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, lake, "env", "lean", "--server")
+	configureProjectProcess(cmd)
 	cmd.Dir = project
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = time.Second
@@ -167,7 +168,7 @@ func OpenSession(ctx context.Context, project, lake string) *Session {
 			}
 		}
 	}()
-	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	initCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	if _, err := s.request(initCtx, "initialize", map[string]any{"processId": os.Getpid(), "rootUri": leanFileURI(project), "capabilities": map[string]any{}}); err != nil {
 		s.Close()
@@ -193,7 +194,7 @@ func (s *Session) Close() {
 	select {
 	case <-s.waited:
 	case <-time.After(time.Second):
-		_ = s.cmd.Process.Kill()
+		_ = s.cmd.Cancel()
 		<-s.waited
 	}
 	_ = os.RemoveAll(s.dir)

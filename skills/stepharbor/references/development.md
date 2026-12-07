@@ -101,6 +101,14 @@ A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. B
 
 For candidate subgraphs inspect plugins/search.IterationPlan before creating a new orchestration abstraction. It owns the generic iteration using src/search.Strategy. Candidate data belongs in the planning result; branch nodes read their inputs from authoritative parents. Domain-specific validation and final composition remain explicit. Use native DAG directly when a template is unsuitable. Deterministic expansion reconciliation assumes stable node identities and payloads. Automatic terminal sealing is only valid for node-owned expansion, not external producers. Runtime failure is different from a valid negative result. A display fingerprint is not proof of semantic equivalence.
 
+## Parameter-first API review
+
+Apply the Skill's parameter-first rule at the canonical business entry point. For a data cache, first inspect the existing BatchReader/BatchPolicy contract and real consumers: can the same read operation accept storage tiers, refresh and admission policies without another application-facing loader? Preserve explicit resource borrowing and direct-storage responsibilities where raw values or read-through semantics are unsafe or inapplicable. Inspect actual signatures and hot paths, reject invalid combinations before initializing third-party backends, and test every supported mode. This is a design review, not a claim that every cache mode is already implemented by BatchReader. Migrate real callers and retire superseded unpublished APIs once equivalent behavior is verified.
+
+## First-use API acceptance
+
+Follow the owning guide to a real executable call; compare required decisions and configuration before/after. Check imports, safe defaults, output, failure/cleanup and unsupported cases. Keep the guide and bilingual links synchronized. If the common path remains cumbersome, change the existing owner rather than merely describing the complexity. Include the findings in the existing three-round review; see the Skill for first-use acceptance.
+
 ## Contract and data-flow review
 
 For an externally registered capability, use the same authoritative structural
@@ -124,6 +132,17 @@ real backend integration. Cache only trusted, content-addressed build
 layers under the CI platform's isolated cache scopes; never replace the
 real test with a cached success marker. The exact head must be checked before
 merge. Avoid unrelated commits while an important integration is running.
+
+## Autonomous review-fix loop
+
+Use the existing Self-CI execution matrix for an independent finding pass:
+
+```sh
+# After staging the intended changes, with an authorized configured model:
+go run ./examples/self-ci --target review --base HEAD
+```
+
+For a branch review, use the intended base commit rather than HEAD. The target reads the immutable base and staged trees, chooses actual source ranges, verifies quoted evidence, and writes independent role reports. A completed pass may contain findings; it does not decide whether they are true. The development agent independently inspects the actual implementation and callers, confirms defects using source invariants or reproducible tests, fixes only confirmed issues, and dismisses false positives with reasons. Restage the corrected code and rerun review only as needed, for at most three rounds total. Stop early when resolved; report unresolved findings after the third round. If no model is configured, the agent follows the same review-fix sequence directly. Do not create another repair scheduler or let arbitrary reviewer text execute commands. No human involvement or review credential is required before the PR; report dispositions, rounds, limitations and actual verification there.
 
 ## Mandatory capability harvest after implementation
 

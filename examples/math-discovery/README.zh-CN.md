@@ -258,3 +258,25 @@ Harness 每轮产生最多三个独立数学任务，统一提交现有 math-res
 Harness 自主 Agent 现在从已注册数学 DAG 的描述中绑定工作流身份（`binding_id`），并在每次图操作中校验，避免用新的 Lean/Sage 后端版本恢复旧运行。身份来自服务现有的版本配置，不需要应用层重复维护。仍须保留原数学服务持久化库；相同绑定版本但更换数据库的情况不会自动识别。本次实验接口版本变化请使用新运行 ID，不删除旧数据。
 
 数学服务的结构 Schema 由现有 `llm.Schema[T]()` 生成，并按当前 Lean/Sage 后端配置限制可用操作；域语义仍由实际 admission 校验。原生固定策略未能证明有效命题时，返回 `Native.Status=unknown`、`ProofStatus=unverified`，不产生证明或重放回执。真实 Lean CI 改为手动触发，普通 CI 保留快速回归；合并前须由操作者记录当前提交的本地真实验收。使用新 run ID 保留旧数据库。
+
+### WSL 热态 Lean 诊断缓存（可选）
+
+已经准备好的 Mathlib 工程可以放在 WSL 原生 Linux 文件系统，例如
+`~/stepharbor-lean`，避免在 Windows 9p 挂载盘上反复读取小文件。
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py mcp --client doubao --sage \\
+  --lean-project "$HOME/stepharbor-lean" --lean-session --lean-parallel 1
+```
+
+CLI 与 MCP 共用单个 Session 的预热路径，由 `plugins/cache.Reader` 的 Release 策略管理独占使用、删除与释放，
+复用现有 Lean 资源通道；普通成功证明仍由独立 Lean
+进程验证、公理审计不变。热态诊断不等于正式证明，也不能保证最终证明达到秒级。
+缓存仅包含会话，不包含正式证明回执。初始化或预热失败会打印原因并保留独立验证。
+服务启动日志打印 `kill -HUP PID`，仅操作者可用该信号删除旧 Session 并重建，
+不删除 Mathlib 文件、数据库或历史研究记录。配置指纹变化要求重启服务；运行期间不要修改依赖。
+真实后端性能测试：
+
+```sh
+STEPHARBOR_LEAN_PROJECT="$HOME/stepharbor-lean" go test -v -timeout=12m ./examples/math-discovery -run '^TestRealLeanWarmSession$'
+```

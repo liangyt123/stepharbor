@@ -24,7 +24,7 @@ and independently rechecks all successful proofs.
 
 `OpenProject` fingerprints a prepared Lake project's toolchain, manifest and TOML configuration. `Project.Check` executes trusted Lean source in an independent process with a deadline, warning-as-error and bounded diagnostics. Neither method certifies a theorem or provides a sandbox; the application retains proof/axiom validation.
 
-On Linux (including WSL), each `Project.Check` starts Lake in a dedicated process group. Context cancellation or proof deadline kills that group while the command is running, including Lean children that remain in the group. This does not change the existing graceful worker drain or durable recovery policy. Other platforms retain the standard direct-process cancellation behavior. Detached descendants, abrupt host/service death, and the optional LSP session have separate lifecycle limitations; process-group cancellation is not a sandbox or a general orphan reconciler.
+On Linux (including WSL), each `Project.Check` starts Lake in a dedicated process group. Context cancellation or proof deadline kills that group while the command is running, including Lean children that remain in the group. This does not change the existing graceful worker drain or durable recovery policy. Other platforms retain the standard direct-process cancellation behavior. The LSP session also uses the Linux process group for cancellation and forced close. Detached descendants and abrupt host/service death have separate lifecycle limitations; process-group cancellation is not a sandbox or a general orphan reconciler.
 
 Project.ProbeGoal executes a trusted embedded Lean tactic that reads a single
 live metavariable and abstracts its local context using mkForallFVars. It
@@ -59,3 +59,15 @@ The opt-in real test uses the prepared Mathlib image:
 See the math-discovery example for image construction and MCP setup.
 
 The native advisory search can return `Status=unknown`, `ProofStatus=unverified` when an allowed fixed tactic cannot produce a proof of an elaborated target. No replay or proof hash is emitted in that case. Invalid input, kernel/replay failures and executor errors remain errors; no Docker exit-code heuristic classifies a mathematical result. Startup checks require successful formalization and matched replay. The updated Lean protocol requires real backend verification.
+
+## MCP advisory environment cache
+
+The math-discovery service can opt into one prewarmed serial diagnostic Session
+using `plugins/cache.Reader` with its managed Release policy for exclusive borrowing and disposal, and the existing Lean execution lane. The CLI's optional session uses the same path. The operator can send SIGHUP to the math
+service PID logged at startup to delete the cached session and rebuild it.
+The operator must restart the service after changing the project configuration;
+its identity covers lean-toolchain, lake-manifest.json and lakefile.toml, not
+arbitrary dependency file modifications. Keep the project immutable while
+serving requests. The cache is not a proof receipt cache, and every successful
+proof still requires the independent Project.Check and axiom audit. If advisory
+preload or diagnostics fail, the existing independent check remains available.
