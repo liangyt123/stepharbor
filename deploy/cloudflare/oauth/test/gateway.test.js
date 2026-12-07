@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import test from "node:test";
-import { Miniflare, createFetchMock } from "miniflare";
+import { Miniflare } from "miniflare";
 
 const origin = "https://research.example.com";
 const upstream = "https://mcp-origin.example.com";
@@ -16,12 +16,23 @@ const callback = "https://client.example.com/callback";
 test("workerd OAuth discovery, consent, operator identity, token exchange and MCP forwarding", async () => {
   const bundle = (await readdir("dist")).find(p => p.endsWith(".js"));
   assert.ok(bundle, "production Worker bundle");
-  const mock = createFetchMock();
-  mock.disableNetConnect();
+  // Use a closed local outbound service rather than fetchMock: Miniflare
+  // fetchMock delegates to Node fetch, which follows redirects itself.
+  const expected = [];
+  const unexpected = [];
+  const expect = (url, method, reply) => expected.push({ url, method, reply });
   const mf = new Miniflare({
     modules: true, scriptPath: "dist/" + bundle, compatibilityDate: "2026-07-28",
     compatibilityFlags: ["global_fetch_strictly_public"],
-    kvNamespaces: ["OAUTH_KV"], fetchMock: mock,
+    kvNamespaces: ["OAUTH_KV"],
+    outboundService: async request => {
+      const next = expected.shift();
+      if (!next || next.url !== request.url || next.method !== request.method) {
+        unexpected.push(request.method + " " + new URL(request.url).origin);
+        return new Response("Unexpected outbound request", { status: 500 });
+      }
+      return await next.reply(request);
+    },
     bindings: { PUBLIC_ORIGIN: origin, MCP_UPSTREAM: upstream + "/mcp",
       GITHUB_CLIENT_ID: "test_client", GITHUB_CLIENT_SECRET: "fixture_secret",
       GITHUB_OPERATOR_ID: operator, AUTH_EPOCH: "1", MCP_ORIGIN_TOKEN: originToken },
@@ -79,10 +90,18 @@ test("workerd OAuth discovery, consent, operator identity, token exchange and MC
       const path = "/github/callback?" + new URLSearchParams({ state, code: "fixture-code" });
       const stolen = await send(path);
       assert.ok(stolen.status >= 400);
-      mock.get("https://github.com").intercept({ path: "/login/oauth/access_token", method: "POST" })
-        .reply(200, { access_token: "github_test_token" });
-      mock.get("https://api.github.com").intercept({ path: "/user", method: "GET",
-        headers: { authorization: "Bearer github_test_token" } }).reply(200, { id });
+      expect("https://github.com/login/oauth/access_token", "POST", async request => {
+        const form = new URLSearchParams(await request.text());
+        assert.equal(form.get("code"), "fixture-code");
+        assert.equal(form.get("redirect_uri"), origin + "/github/callback");
+        assert.equal(createHash("sha256").update(form.get("code_verifier")).digest("base64url"),
+          loginURL.searchParams.get("code_challenge"));
+        return Response.json({ access_token: "github_test_token" });
+      });
+      expect("https://api.github.com/user", "GET", request => {
+        assert.equal(request.headers.get("authorization"), "Bearer github_test_token");
+        return Response.json({ id });
+      });
       const done = await send(path, { headers: { Cookie: cookie(approved) } });
       assert.equal(done.status, 302, await done.clone().text());
       return new URL(done.headers.get("Location"));
@@ -101,31 +120,22 @@ test("workerd OAuth discovery, consent, operator identity, token exchange and MC
     const token = await res.json();
     assert.ok(token.access_token);
     assert.ok(!JSON.stringify(token).includes(originToken));
-    let forwarded, forwardedBody;
-    mock.get(upstream).intercept({ path: "/mcp", method: "POST" })
-      .reply(opts => {
-        forwarded=opts;
-        forwardedBody = new Response(opts.body).json();
-        return {statusCode:200,data:JSON.stringify({jsonrpc:"2.0",id:1,result:{tools:[{name:"list_workflows"}]}}),
-          responseOptions:{headers:{"Content-Type":"application/json"}}};
-      });
-    res = await requestMCP(token.access_token);
+    expect(upstream + "/mcp", "POST", async request => {
+      assert.equal(request.headers.get("authorization"), "Bearer " + originToken);
+      assert.equal(request.headers.get("cookie"), null);
+      assert.deepEqual(await request.json(), rpc);
+      return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "list_workflows" }] } });
+    });
+    res = await requestMCP(token.access_token, "/mcp", { Cookie: "private=fixture" });
     assert.equal(res.status, 200, await res.clone().text());
     assert.equal((await res.json()).result.tools[0].name, "list_workflows");
-    assert.ok(forwarded);
-    const forwardedHeaders=new Headers(forwarded.headers);
-    assert.equal(forwardedHeaders.get("authorization"),"Bearer "+originToken);
-    assert.deepEqual(await forwardedBody,rpc);
-    // Origin redirects must not be followed or exposed to the client.
-    let redirectRequest;
-    mock.get(upstream).intercept({ path: "/mcp", method: "POST" })
-      .reply(opts => {
-        redirectRequest = opts;
-        return { statusCode: 302, data: "", responseOptions: { headers: { Location: "https://evil.example.com/" } } };
-      });
+    // A redirect must reach the gateway without being followed by the fixture.
+    expect(upstream + "/mcp", "POST", request => {
+      assert.equal(request.headers.get("authorization"), "Bearer " + originToken);
+      return new Response(null, { status: 302, headers: { Location: "https://evil.example.com/" } });
+    });
     res = await requestMCP(token.access_token);
     assert.equal(res.status, 502, await res.clone().text());
-    assert.equal(new Headers(redirectRequest.headers).get("authorization"), "Bearer " + originToken);
     assert.equal(res.headers.get("Location"), null);
     assert.ok(token.refresh_token, "refresh grant");
     res = await post("/oauth/token", { grant_type: "refresh_token", client_id,
@@ -135,6 +145,7 @@ test("workerd OAuth discovery, consent, operator identity, token exchange and MC
     res = await post("/oauth/token", { grant_type: "authorization_code", client_id, redirect_uri: callback,
       code, code_verifier: verifier, resource: origin + "/mcp" });
     assert.ok(res.status >= 400, "authorization code cannot be reused");
-    mock.assertNoPendingInterceptors();
+    assert.deepEqual(expected, []);
+    assert.deepEqual(unexpected, []);
   } finally { await mf.dispose(); }
 });
