@@ -18,13 +18,14 @@ import (
 )
 
 // External agents can submit typed computations or a single proof recipe.
-// A general proposition is read from a trusted operator file, never from
-// unreviewed MCP input. Typed arithmetic has a separate audited grammar.
+// Raw propositions remain trusted operator input. Agents submit closed typed
+// expressions compiled by the audited mathematical grammar.
 type MathProofInput struct {
-	Equality  *Equality
-	Goal      string // reviewed conjunction subtree ID, or empty for root
-	Path      string
-	LocalGoal bool // derive a closed arithmetic lemma from one unfinished DAG parent
+	Equality    *Equality
+	Proposition *Proposition
+	Goal        string // reviewed conjunction subtree ID, or empty for root
+	Path        string
+	LocalGoal   bool // derive a closed arithmetic lemma from one unfinished DAG parent
 }
 type MathJob struct {
 	Operation string
@@ -51,7 +52,17 @@ type mathTools struct {
 	maxNodes       int
 }
 
-func (t mathTools) statement(e *Equality, goalID string) (string, error) {
+func (t mathTools) statement(e *Equality, p *Proposition, goalID string) (string, error) {
+	if p != nil {
+		if e != nil || goalID != "" {
+			return "", service.InputError("choose exactly one of Equality, Proposition or Goal")
+		}
+		statement, err := compileProposition(*p)
+		if err != nil {
+			return "", service.InputError("invalid Proposition: " + err.Error())
+		}
+		return statement, nil
+	}
 	statement := t.config.Statement
 	if goalID != "" {
 		if e != nil {
@@ -73,7 +84,7 @@ func (t mathTools) statement(e *Equality, goalID string) (string, error) {
 		}
 	}
 	if statement == "" {
-		return "", service.InputError("supply Equality with Domain, Left and Right, or configure a reviewed theorem on the server")
+		return "", service.InputError("supply Equality or Proposition, or configure a reviewed theorem on the server")
 	}
 	return statement, nil
 }
@@ -86,7 +97,7 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 		return Candidate{}, service.InputError("Copilot not enabled on the server")
 	}
 	if in.LocalGoal {
-		if negative || in.Equality != nil || in.Goal != "" || !initialPath(in.Path) {
+		if negative || in.Equality != nil || in.Proposition != nil || in.Goal != "" || !initialPath(in.Path) {
 			return Candidate{}, service.InputError("LocalGoal requires a positive initial recipe and one parent")
 		}
 		return Candidate{Path: in.Path, Target: "g"}, nil
@@ -96,7 +107,7 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 			return Candidate{}, service.InputError("invalid Path; choose InitialPaths or Templates from math-proof-catalog")
 		}
 	}
-	statement, err := t.statement(in.Equality, in.Goal)
+	statement, err := t.statement(in.Equality, in.Proposition, in.Goal)
 	if err != nil {
 		return Candidate{}, err
 	}
@@ -195,7 +206,7 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 	}
 	statement := c.Statement
 	if j.Operation == "refute" {
-		statement, err = t.statement(j.Proof.Equality, j.Proof.Goal)
+		statement, err = t.statement(j.Proof.Equality, j.Proof.Proposition, j.Proof.Goal)
 		if err != nil {
 			return MathResult{}, err
 		}
@@ -283,13 +294,14 @@ func (t mathTools) standalone(p MathProofInput, op string) error {
 }
 
 type MathMemoryInput struct {
-	Equality *Equality
-	Goal     string
-	Negative bool
+	Equality    *Equality
+	Proposition *Proposition
+	Goal        string
+	Negative    bool
 }
 
 func (t mathTools) memory(ctx context.Context, p MathMemoryInput) ([]Hint, error) {
-	stmt, err := t.statement(p.Equality, p.Goal)
+	stmt, err := t.statement(p.Equality, p.Proposition, p.Goal)
 	if err != nil {
 		return nil, err
 	}
@@ -323,6 +335,26 @@ func mathInputExamples() map[string]any {
 	}
 }
 
+// Accept the original flat equality format or a new typed proposition.
+type MathFormalizeInput struct {
+	Equality
+	Proposition *Proposition
+}
+
+func formalizeMath(in MathFormalizeInput) (map[string]any, error) {
+	if in.Proposition == nil {
+		return formalizeEquality(in.Equality)
+	}
+	if in.Equality != (Equality{}) {
+		return nil, service.InputError("choose either flat Equality fields or Proposition")
+	}
+	statement, err := compileProposition(*in.Proposition)
+	if err != nil {
+		return nil, service.InputError("invalid Proposition: " + err.Error())
+	}
+	return map[string]any{"Statement": statement, "StatementSHA256": digest(statement), "ProofStatus": "unverified", "Proposition": in.Proposition}, nil
+}
+
 // Formalize only typed data. The resulting proposition is not a proof.
 func formalizeEquality(e Equality) (map[string]any, error) {
 	if e.Path != "" {
@@ -349,7 +381,8 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 	}
 	const computeSchema = `{"type":"object","additionalProperties":false,"required":["Operation","Args"],"properties":{"Operation":{"type":"string"},"Args":{"type":"array","items":{"type":"integer"},"maxItems":17}}}`
 	const equalitySchema = `{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int","ZMod"]},"Modulus":{"type":"integer","minimum":2,"maximum":257},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}`
-	const proofSchema = `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"LocalGoal":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema + `}}`
+	const proofSchema = `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"LocalGoal":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema + `,"Proposition":` + propositionSchema + `}}`
+	const formalizeSchema = `{"oneOf":[` + equalitySchema + `,{"type":"object","additionalProperties":false,"required":["Proposition"],"properties":{"Proposition":` + propositionSchema + `}}]}`
 	if t.sage != nil {
 		h, err := stepharbor.BindTask(app, "math-compute", identity, func(ctx context.Context, r sage.Request) (sage.Receipt, error) { return t.sage.Run(ctx, r) })
 		if err != nil {
@@ -365,14 +398,14 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		}
 	}
 	if t.check != nil {
-		formalizer, err := stepharbor.BindTask(app, "math-formalize", identity, func(_ context.Context, e Equality) (map[string]any, error) {
-			return formalizeEquality(e)
+		formalizer, err := stepharbor.BindTask(app, "math-formalize", identity, func(_ context.Context, in MathFormalizeInput) (map[string]any, error) {
+			return formalizeMath(in)
 		})
 		if err != nil {
 			return nil, err
 		}
-		if err := service.RegisterHandle(reg, desc("math-formalize", "Translate a bounded typed equality to an exact Lean proposition and hash; unverified until proof succeeds.", equalitySchema), formalizer, func(e Equality) error {
-			_, err := formalizeEquality(e)
+		if err := service.RegisterHandle(reg, desc("math-formalize", "Compile a typed equality or quantified mathematical proposition to exact Lean syntax and hash; unverified until proof succeeds.", formalizeSchema), formalizer, func(in MathFormalizeInput) error {
+			_, err := formalizeMath(in)
 			return err
 		}); err != nil {
 			return nil, err
@@ -382,7 +415,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			if t.config.Copilot {
 				templates = append(templates, "copilot")
 			}
-			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "ReviewedRootConfigured": t.config.Statement != "", "SageConfigured": t.sage != nil, "EqualityGrammar": "Domain: Nat or Int, or ZMod with Modulus 2..257; expressions use x, y (at least one variable), integer literals 0..1000, +, -, *, parentheses and pow(base, exponent 0..8); no raw Lean source", "Examples": mathInputExamples(), "FiniteCyclicExample": map[string]any{"Path": "decide", "Equality": map[string]any{"Domain": "ZMod", "Modulus": 7, "Left": "2*(4*x)", "Right": "x"}}, "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. One semantic goal abstracted by Lean; only propositions accepted by the reviewed syntax gate can be replayed."}, nil
+			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "ReviewedRootConfigured": t.config.Statement != "", "SageConfigured": t.sage != nil, "EqualityGrammar": "Domain: Nat or Int, or ZMod with Modulus 2..257; expressions use x, y (at least one variable), integer literals 0..1000, +, -, *, parentheses and pow(base, exponent 0..8); no raw Lean source", "Examples": mathInputExamples(), "PropositionGrammar": propositionGrammar(), "PropositionExample": map[string]any{"Path": "intros/simp", "Proposition": Proposition{Expression: "forall(p,Group,eq(add(p,zero()),p))"}}, "FiniteCyclicExample": map[string]any{"Path": "decide", "Equality": map[string]any{"Domain": "ZMod", "Modulus": 7, "Left": "2*(4*x)", "Right": "x"}}, "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. One semantic goal abstracted by Lean; only propositions accepted by the reviewed syntax gate can be replayed."}, nil
 		})
 		if err != nil {
 			return nil, err
@@ -395,8 +428,8 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			if err != nil {
 				return nil, err
 			}
-			const memorySchema = `{"type":"object","additionalProperties":false,"properties":{"Negative":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema + `}}`
-			if err = service.RegisterHandle(reg, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", memorySchema), h, func(p MathMemoryInput) error { _, err := t.statement(p.Equality, p.Goal); return err }); err != nil {
+			const memorySchema = `{"type":"object","additionalProperties":false,"properties":{"Negative":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema + `,"Proposition":` + propositionSchema + `}}`
+			if err = service.RegisterHandle(reg, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", memorySchema), h, func(p MathMemoryInput) error { _, err := t.statement(p.Equality, p.Proposition, p.Goal); return err }); err != nil {
 				return nil, err
 			}
 		}
@@ -457,7 +490,7 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 		return fmt.Errorf("math-max-nodes must be 1..128")
 	}
 	t := mathTools{config: c, maxNodes: maxNodes}
-	identity := fmt.Sprintf("tools-v5/%d/%d", maxNodes, c.Workers)
+	identity := fmt.Sprintf("tools-v6/%d/%d", maxNodes, c.Workers)
 	if useSage {
 		client, err := sage.Open(ctx, "sage")
 		if err != nil {

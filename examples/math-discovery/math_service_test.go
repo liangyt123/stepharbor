@@ -111,6 +111,12 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	}
 	require(call(service.Request{Operation: "describe", Capability: "math-research"}), "")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"decide","Equality":{"Domain":"ZMod","Modulus":7,"Left":"2*(4*x)","Right":"x"}}`)}), "")
+	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"intros/simp","Proposition":{"Expression":"forall(p,Group,eq(add(p,zero()),p))"}}`)}), "")
+	require(call(service.Request{Operation: "validate", Capability: "math-refute", Input: json.RawMessage(`{"Path":"decide","Proposition":{"Expression":"forall(x,ZMod,exists(y,ZMod,eq(mul(residue(2),y),x)))","Modulus":8}}`)}), "")
+	require(call(service.Request{Operation: "validate", Capability: "math-memory", Input: json.RawMessage(`{"Proposition":{"Expression":"truth()"}}`)}), "")
+	require(call(service.Request{Operation: "validate", Capability: "math-research", Nodes: []service.Node{{ID: "group", Input: json.RawMessage(`{"Operation":"prove","Proof":{"Path":"intros/simp","Proposition":{"Expression":"forall(p,Group,eq(add(p,zero()),p))"}}}`)}}}), "")
+	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"decide","Proposition":{"Expression":"eq(x,x)"}}`)}), "invalid_input")
+	require(call(service.Request{Operation: "submit", Capability: "math-formalize", RunID: "formalize-proposition", Input: json.RawMessage(`{"Proposition":{"Expression":"forall(p,Group,eq(add(p,zero()),p))"}}`)}), "")
 	require(call(service.Request{Operation: "submit", Capability: "math-formalize", RunID: "formalize", Input: json.RawMessage(`{"Domain":"ZMod","Modulus":7,"Left":"2*(4*x)","Right":"x"}`)}), "")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"sorry"}`)}), "invalid_input")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"decide","Statement":"True"}`)}), "invalid_input")
@@ -132,6 +138,9 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 			case <-time.After(20 * time.Millisecond):
 			}
 		}
+	}
+	if got := await("math-formalize", "formalize-proposition"); !strings.Contains(got, "AddCommGroup") || !strings.Contains(got, `"ProofStatus":"unverified"`) {
+		t.Fatal(got)
 	}
 	if got := await("math-formalize", "formalize"); !strings.Contains(got, `"ProofStatus":"unverified"`) || !strings.Contains(got, "ZMod 7") {
 		t.Fatal(got)

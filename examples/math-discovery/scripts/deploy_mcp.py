@@ -137,6 +137,9 @@ def validation_checks(a):
         proof = {"Path": "intro/simp", "Equality": equality}
         checks.extend([
             ("validate_input", {"capability": "math-formalize", "input": equality}),
+            ("validate_input", {"capability": "math-prove", "input": {
+                "Path": "intros/simp", "Proposition": {
+                    "Expression": "forall(p,Group,eq(add(p,zero()),p))"}}}),
             ("validate_input", {"capability": "math-prove", "input": proof}),
             ("validate_input", {"capability": "math-refute", "input": {
                 "Path": "witness-one", "Equality": {"Domain": "Nat", "Left": "x", "Right": "0"}}}),
@@ -158,6 +161,8 @@ def proof_checks(a):
     if a.math_compute_only:
         return []
     return [
+        ("math-prove", {"Path": "intros/simp", "Proposition": {
+            "Expression": "forall(p,Group,eq(add(p,zero()),p))"}}, "proved"),
         ("math-prove", {"Path": "intro/simp", "Equality": {
             "Domain": "ZMod", "Modulus": 7, "Left": "x+0", "Right": "x"}}, "proved"),
         ("math-refute", {"Path": "witness-one", "Equality": {
