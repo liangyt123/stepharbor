@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+
+	"stepharbor/src/dag"
+)
 
 // The only source of local goals is a persisted ordinary unfinished proof.
 func localLemma(p MathResult) (Candidate, string, error) {
@@ -27,13 +31,14 @@ func localLemma(p MathResult) (Candidate, string, error) {
 	return c, stmt, nil
 }
 
-func resumeLocal(c *Candidate, parents []MathResult) (int, error) {
+func resumeLocal(c *Candidate, parents []dag.Parent[MathResult]) (int, error) {
 	if len(parents) != 2 {
 		return 0, fmt.Errorf("context closure requires unfinished proof and proved local lemma")
 	}
-	var pending, proved *MathResult
+	var pending *MathResult
+	provedIndex := -1
 	for i := range parents {
-		p := &parents[i]
+		p := &parents[i].Value
 		switch p.ProofStatus {
 		case "unknown":
 			if pending != nil {
@@ -41,21 +46,21 @@ func resumeLocal(c *Candidate, parents []MathResult) (int, error) {
 			}
 			pending = p
 		case "proved":
-			if proved != nil {
+			if provedIndex >= 0 {
 				return 0, fmt.Errorf("duplicate lemma")
 			}
-			proved = p
+			provedIndex = i
 		default:
 			return 0, fmt.Errorf("invalid context dependency")
 		}
 	}
-	if pending == nil || proved == nil {
+	if pending == nil || provedIndex < 0 {
 		return 0, fmt.Errorf("missing context dependency")
 	}
 	original, stmt, err := localLemma(*pending)
-	if err != nil || original.Statement != c.Statement || proved.Statement != stmt {
+	if err != nil || original.Statement != c.Statement || parents[provedIndex].Value.Statement != stmt {
 		return 0, fmt.Errorf("context lemma or original target mismatch")
 	}
 	c.ContextPrefix = original.Path
-	return replayParents(c, []MathResult{*proved})
+	return replayParents(c, parents[provedIndex:provedIndex+1])
 }

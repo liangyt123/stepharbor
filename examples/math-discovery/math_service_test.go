@@ -15,6 +15,7 @@ import (
 	"stepharbor"
 	"stepharbor/plugins/harness"
 	"stepharbor/plugins/lean"
+	"stepharbor/src/dag"
 	"stepharbor/src/service"
 )
 
@@ -77,7 +78,6 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		{Operation: "prove"},
 		{Operation: "compute"},
 		{Operation: "prove", Proof: &MathProofInput{Path: "simp", Proposition: &proposition, Goal: "g"}},
-		{Operation: "prove", Proof: &MathProofInput{Path: "decide"}, Result: &MathResult{ProofStatus: "proved"}},
 	} {
 		admission := tools.validate(job)
 		_, execution := tools.execute(ctx, job)
@@ -118,6 +118,19 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		}
 	}
 	require(call(service.Request{Operation: "list"}), "")
+	// Result is not a public input, even if the caller supplies null.
+	for _, field := range []string{"Result", "result"} {
+		for _, value := range []string{`null`, `{"ProofStatus":"proved"}`} {
+			input := json.RawMessage(`{"Operation":"prove","Proof":{"Path":"decide"},"` + field + `":` + value + `}`)
+			for _, op := range []string{"validate", "submit"} {
+				require(call(service.Request{Operation: op, Capability: "math-research", RunID: "forged", Nodes: []service.Node{{ID: "bad", Input: input}}}), "invalid_input")
+			}
+		}
+	}
+	jobJSON, err := json.Marshal(MathJob{Operation: "prove", result: &MathResult{ProofStatus: "proved"}})
+	if err != nil || strings.Contains(strings.ToLower(string(jobJSON)), "result") || strings.Contains(string(jobJSON), "proved") {
+		t.Fatalf("terminal result leaked into input: %s %v", jobJSON, err)
+	}
 	for name, example := range mathInputExamples() {
 		raw, err := json.Marshal(example)
 		if err != nil {
@@ -298,19 +311,19 @@ func TestGoalDisplaysAndContinuation(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := MathResult{ProofStatus: "unknown", Proof: &Receipt{Status: "unproved", Display: "fixture", Source: src, SourceSHA256: digest(src), Premises: []string{"True.intro"}}}
-	if err := continuationEvidence(c, []MathResult{parent}); err != nil {
+	if err := continuationEvidence(c, []dag.Parent[MathResult]{{Value: parent}}); err != nil {
 		t.Fatal(err)
 	}
 	if continuationEvidence(c, nil) == nil {
 		t.Fatal("missing parent accepted")
 	}
 	c.Path = "intro/exact:False.elim"
-	if continuationEvidence(c, []MathResult{parent}) == nil {
+	if continuationEvidence(c, []dag.Parent[MathResult]{{Value: parent}}) == nil {
 		t.Fatal("unretrieved premise accepted")
 	}
 	c.Path = "intro/exact:True.intro"
 	c.Statement = "False"
-	if continuationEvidence(c, []MathResult{parent}) == nil {
+	if continuationEvidence(c, []dag.Parent[MathResult]{{Value: parent}}) == nil {
 		t.Fatal("wrong proposition accepted")
 	}
 }

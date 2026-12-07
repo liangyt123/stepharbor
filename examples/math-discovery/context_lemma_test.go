@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"stepharbor/plugins/lean"
+	"stepharbor/src/dag"
 )
 
 func TestContextProofReplay(t *testing.T) {
@@ -49,7 +50,11 @@ func exerciseContextProof(t *testing.T, check verifier, project *lean.Project) {
 	}
 	tools := mathTools{config: c, check: check, project: project}
 	run := func(p MathProofInput, parents ...MathResult) (MathResult, error) {
-		return tools.execute(ctx, MathJob{Operation: "prove", Proof: &p}, parents...)
+		nodes := make([]dag.Parent[MathResult], len(parents))
+		for i, value := range parents {
+			nodes[i].Value = value
+		}
+		return tools.execute(ctx, MathJob{Operation: "prove", Proof: &p}, nodes...)
 	}
 	pending, err := run(MathProofInput{Path: "intro"})
 	if err != nil || pending.ProofStatus != "unknown" || pending.LocalLemma == "" {

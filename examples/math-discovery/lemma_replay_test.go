@@ -12,6 +12,7 @@ import (
 
 	"stepharbor"
 	"stepharbor/plugins/lean"
+	"stepharbor/src/dag"
 	"stepharbor/src/service"
 )
 
@@ -127,11 +128,11 @@ func TestLemmaReplayRejectsInvalidEvidence(t *testing.T) {
 	good := MathResult{ProofStatus: "proved", Statement: "True", ProofDepth: 1, Proof: &Receipt{Status: "proved", Source: src, SourceSHA256: digest(src)}}
 	for _, parent := range []MathResult{{}, {ProofStatus: "unknown", Proof: good.Proof, Statement: "True", ProofDepth: 1}, {ProofStatus: "proved", Proof: good.Proof, Statement: "False", ProofDepth: 1}, {ProofStatus: "proved", Proof: good.Proof, Statement: "True", ProofDepth: 4}} {
 		candidate := c
-		if _, err := replayParents(&candidate, []MathResult{parent}); err == nil {
+		if _, err := replayParents(&candidate, []dag.Parent[MathResult]{{Value: parent}}); err == nil {
 			t.Fatalf("accepted %+v", parent)
 		}
 	}
-	if _, err := replayParents(&c, []MathResult{good, good}); err == nil {
+	if _, err := replayParents(&c, []dag.Parent[MathResult]{{Value: good}, {Value: good}}); err == nil {
 		t.Fatal("duplicate lemma accepted")
 	}
 	ttools := mathTools{config: Config{Statement: recursiveStatement}, check: func(context.Context, Candidate) (Receipt, error) {

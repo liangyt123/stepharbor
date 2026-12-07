@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"stepharbor/src/dag"
 )
 
 const maxLemmaParents = 4
@@ -79,12 +81,13 @@ func combinedSource(c Candidate) (string, error) {
 	return out.String(), nil
 }
 
-func replayParents(c *Candidate, parents []MathResult) (int, error) {
+func replayParents(c *Candidate, parents []dag.Parent[MathResult]) (int, error) {
 	if len(parents) < 1 || len(parents) > maxLemmaParents {
 		return 0, fmt.Errorf("composition requires 1..4 proved parents")
 	}
 	depth := 1
-	for _, p := range parents {
+	for _, parent := range parents {
+		p := parent.Value
 		if p.ProofStatus != "proved" || p.Proof == nil || p.Proof.Status != "proved" || p.ProofDepth < 1 || p.ProofDepth >= maxLemmaDepth {
 			return 0, fmt.Errorf("parent must be a certified positive proof within depth budget")
 		}

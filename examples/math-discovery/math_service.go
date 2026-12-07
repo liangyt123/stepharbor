@@ -31,7 +31,7 @@ type MathJob struct {
 	Operation string
 	Compute   *sage.Request
 	Proof     *MathProofInput
-	Result    *MathResult `json:",omitempty"` // internal checkpoint only
+	result    *MathResult // transient terminal output; never part of the input JSON
 }
 type MathResult struct {
 	ProofStatus string
@@ -125,9 +125,6 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 // and execution. Execution rechecks persisted input without rebuilding a proof
 // candidate twice in the same invocation.
 func (t mathTools) prepare(j MathJob) (c Candidate, in lean.NativeInput, err error) {
-	if j.Result != nil {
-		return c, in, service.InputError("caller cannot supply Result")
-	}
 	switch j.Operation {
 	case "compute":
 		if t.sage == nil {
@@ -157,7 +154,7 @@ func (t mathTools) validate(j MathJob) error {
 	return err
 }
 
-func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult) (MathResult, error) {
+func (t mathTools) execute(ctx context.Context, j MathJob, parents ...dag.Parent[MathResult]) (MathResult, error) {
 	c, in, err := t.prepare(j)
 	if err != nil {
 		return MathResult{}, err
@@ -179,7 +176,7 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 		if len(parents) != 1 {
 			return MathResult{}, fmt.Errorf("local lemma requires one unfinished parent")
 		}
-		_, stmt, err := localLemma(parents[0])
+		_, stmt, err := localLemma(parents[0].Value)
 		if err != nil {
 			return MathResult{}, err
 		}
@@ -254,7 +251,7 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 // A continuation can only use an actual successful parent node's unproved
 // receipt for the exact prefix and polarity. Replaying the entire path in Lean
 // checks the theorem again; the diagnostic fingerprint is not a proof.
-func continuationEvidence(c Candidate, parents []MathResult) error {
+func continuationEvidence(c Candidate, parents []dag.Parent[MathResult]) error {
 	i := strings.LastIndex(c.Path, "/")
 	if i < 0 {
 		return fmt.Errorf("unsupported initial proof recipe")
@@ -271,7 +268,8 @@ func continuationEvidence(c Candidate, parents []MathResult) error {
 		return err
 	}
 	step := c.Path[i+1:]
-	for _, p := range parents {
+	for _, parent := range parents {
+		p := parent.Value
 		r := p.Proof
 		if r == nil || p.ProofStatus != "unknown" || r.Status != "unproved" || r.Display == "" || r.Source != src || r.SourceSHA256 != digest(src) {
 			continue
@@ -430,21 +428,14 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		}
 	}
 	plan, err := workflow.Flow("math-tool-node", identity, func(task dag.Task[MathJob, MathResult]) MathResult {
-		if task.Input.Result == nil {
-			return MathResult{}
-		}
-		return *task.Input.Result
-	}, workflow.Transform("execute", func(ctx context.Context, task dag.Task[MathJob, MathResult]) (dag.Task[MathJob, MathResult], error) {
-		parents := make([]MathResult, 0, len(task.Parents))
-		for _, parent := range task.Parents {
-			parents = append(parents, parent.Value)
-		}
-		r, err := t.execute(ctx, task.Input, parents...)
+		return *task.Input.result
+	}, workflow.Do("execute", func(ctx context.Context, task dag.Task[MathJob, MathResult]) (workflow.Outcome[dag.Task[MathJob, MathResult]], error) {
+		r, err := t.execute(ctx, task.Input, task.Parents...)
 		if err != nil {
-			return task, err
+			return workflow.Outcome[dag.Task[MathJob, MathResult]]{}, err
 		}
-		task.Input.Result = &r
-		return task, nil
+		task.Input.result = &r
+		return workflow.Complete(task), nil
 	}))
 	if err != nil {
 		return nil, err
