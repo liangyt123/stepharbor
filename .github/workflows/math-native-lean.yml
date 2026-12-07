@@ -1,0 +1,27 @@
+name: Native Lean advisory integration
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'plugins/lean/native_probe.lean'
+      - 'examples/math-discovery/scripts/native_lean.py'
+      - 'examples/math-discovery/scripts/test_native_lean.py'
+      - 'examples/math-discovery/scripts/native-lean.Dockerfile'
+      - 'examples/math-discovery/lean/lean-toolchain'
+      - 'examples/math-discovery/lean/lakefile.toml'
+      - 'examples/math-discovery/lean/.dockerignore'
+      - '.github/workflows/math-native-lean.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build prepared Mathlib image
+        run: |
+          docker build -f examples/math-discovery/scripts/native-lean.Dockerfile -t stepharbor-native:ci examples/math-discovery/lean
+          echo "STEPHARBOR_NATIVE_LEAN_IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:ci)" >> "$GITHUB_ENV"
+      - name: Native parser and isolation contract
+        run: python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_native_lean.py' -v

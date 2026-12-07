@@ -31,3 +31,13 @@ The caller must use trusted header and unfinished theorem source, treat the
 rendering as advisory, and separately verify the original theorem. No model
 source is accepted. Opt-in core Lean test: STEPHARBOR_LEAN_NATIVE=1 go test
 -run TestNativeGoalProbe -v ./plugins/lean (pinned Lean v4.24.0).
+
+## Experimental native proposition elaboration
+
+The operator-only prototype in examples/math-discovery/scripts/native_lean.py
+uses native_probe.lean to parse a single Lean term as data and elaborate it
+as a closed proposition inside an operator-built, read-only, network-disabled
+Docker container. It is not a replacement for Project.Check or a proof verifier;
+its output is advisory and always unverified. Do not expose it as a production
+MCP capability until the independent verification and isolation acceptance gates
+are satisfied. See the math-discovery example documentation.

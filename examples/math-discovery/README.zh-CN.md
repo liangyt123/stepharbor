@@ -224,3 +224,15 @@ Sage-only 服务应改用 math-catalog 和 math-compute 做有限计算，不能
 支持 Nat、Int、固定模数 2–257 的 ZMod 及抽象交换加法群 Group；支持全称/存在量词、逻辑联结、比较、整除、算术及整数/自然数标量乘法。Group 自动引入任意交换加法群类型，变量名由编译器重新生成。类型检查不等于证明；任意 Lean 源码、自由标识符及未支持的数学对象不会被执行。现支持依赖类型 ZModAt(n)（n 为已绑定自然数，不隐含素数或正数假设）、抽象域 Field、WeierstrassCurve 的 Curve 及依赖于曲线的 Point(w)，可用 curve(a1,a2,a3,a4,a6) 构造曲线；FiniteField=true 增加有限域假设。elliptic、onCurve、nonsingular、order 是明确的数学谓词/函数，曲线点群运算由 Mathlib 实现。任意用户自定义类型仍需可信扩展。部署会实际验证抽象群、曲线点群、依赖模数恒等式及算术证明/反驳。
 
 Mathlib 引理检索：先用 `math-prove` 的 `Path=intros` 获取未完成目标和 `Proof.Premises`，再通过 `math-research` 的父节点回执追加 `apply:name` 或 `exact:name`。检索失败不等于不存在证明。
+
+
+## 实验：隔离的 Lean 原生命题解析（非 MCP、非证明）
+
+以下为操作员本地测试，使用固定的 Mathlib 项目配置构建容器。运行时无宿主机目录挂载、禁网、只读根文件系统、非 root 用户和资源限制。仅使用本地 Unix Docker socket 及操作员构建的不可变镜像 ID。输入为 Lean 命题文本，由 Lean 原生 parser/elaborator 处理，不添加 Go 数学构造器。输出始终为 advisory / unverified；尚未建立独立证明验证链，也不代表已通过完整安全测试。
+
+```bash
+docker build -f examples/math-discovery/scripts/native-lean.Dockerfile -t stepharbor-native:local examples/math-discovery/lean
+IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:local)
+printf '%s\n' '∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H' | python3 examples/math-discovery/scripts/native_lean.py --image "$IMAGE"
+STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_native_lean.py' -v
+```

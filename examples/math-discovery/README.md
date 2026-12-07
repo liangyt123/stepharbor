@@ -232,3 +232,15 @@ The response contains the exact Lean proposition, digest and `unverified` status
 The grammar supports Nat, Int, ZMod with fixed modulus 2–257, abstract additive commutative groups, quantifiers, logic, relations, arithmetic and natural/integer scalar multiplication. Bound names are regenerated; raw Lean and free identifiers are never executed. Type-correct compilation is not certification. Dependent ZModAt(n) accepts a bound Nat expression without assuming positivity or primality. Field, Curve and Point(w) use Mathlib fields, Weierstrass curves and their nonsingular point group; curve(a1,a2,a3,a4,a6) constructs curves. FiniteField=true adds a Fintype assumption explicitly. Predicates elliptic, onCurve and nonsingular and function order are available. Arbitrary user-defined types remain outside the grammar. Deployment checks abstract group, curve point group and dependent modulus identities, and arithmetic proof/refutation.
 
 Mathlib premise discovery: use `math-prove` with `Path=intros` to obtain remaining goals and `Proof.Premises`; in `math-research`, append an `apply:name` or `exact:name` continuation with its unfinished parent receipt. An empty retrieval does not rule out a proof.
+
+
+## Experimental isolated native Lean term parsing (not MCP, not a proof)
+
+Operator-only local test. Build a container with the pinned Mathlib project configuration. Runtime uses no host mounts, no network, read-only root filesystem, non-root user and resource limits. Only a local Unix Docker socket and operator-built immutable image ID are accepted. Lean parses and elaborates the proposition directly; no new Go mathematical constructors. Output is always advisory / unverified. Independent proof verification and full security acceptance are not yet implemented.
+
+```bash
+docker build -f examples/math-discovery/scripts/native-lean.Dockerfile -t stepharbor-native:local examples/math-discovery/lean
+IMAGE=$(docker image inspect --format '{{.Id}}' stepharbor-native:local)
+printf '%s\n' '∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H' | python3 examples/math-discovery/scripts/native_lean.py --image "$IMAGE"
+STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_native_lean.py' -v
+```
