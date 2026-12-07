@@ -5,19 +5,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$root/../../.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-version=0.2.3-alpha.4
-cp "$root/guarded.mjs" "$root/smoke.mjs" "$root/workspace-host.mjs" "$tmp/"
+cp "$root/package.json" "$root/guarded.mjs" "$root/smoke.mjs" "$root/workspace-host.mjs" "$tmp/"
 (
   cd "$tmp"
-  printf '%s\n' '{"private":true,"type":"module"}' > package.json
-  npm install --ignore-scripts --no-audit --no-fund --save-exact \
-    "@deepseek-ai/dsh-session-data-persisted@$version" \
-    "@deepseek-ai/dsh-session-projection@$version" \
-    "@deepseek-ai/dsh-system-prompt@$version" \
-    "@deepseek-ai/dsh-tools@$version" \
-    "@deepseek-ai/dsh-tool-registry-native@$version" \
-    "@deepseek-ai/dsh-mcp-client@$version" \
-    "@deepseek-ai/dsh-tool-workspace-dependencies@$version"
+  npm install --ignore-scripts --no-audit --no-fund
   node --check guarded.mjs
   node --check smoke.mjs
   node --check workspace-host.mjs
