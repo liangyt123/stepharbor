@@ -22,10 +22,10 @@ type propositionTerm struct {
 }
 
 type propositionCompiler struct {
-	modulus          int
-	next, nodes      int
-	group, modular   bool
-	variables        map[string]propositionTerm
+	modulus        int
+	next, nodes    int
+	group, modular bool
+	variables      map[string]propositionTerm
 }
 
 func compileProposition(p Proposition) (string, error) {
@@ -246,17 +246,17 @@ const propositionSchema = `{"type":"object","additionalProperties":false,"requir
 
 func propositionGrammar() map[string]any {
 	return map[string]any{
-		"Domains":      []string{"Nat", "Int", "ZMod", "Group"},
-		"Quantifiers":  "forall(name,Domain,body), exists(name,Domain,body); all variables must be bound",
-		"Literals":     "nat(n), int(n), residue(n), zero() (abstract additive group), truth(), falsehood(); n=0..1000",
-		"Relations":    "eq(a,b), ne(a,b), lt(a,b), le(a,b), dvd(a,b); order and divisibility only Nat/Int",
-		"Logic":        "and(a,b), or(a,b), implies(a,b), iff(a,b), not(a)",
-		"Arithmetic":   "add(a,b), sub(a,b), mul(a,b), neg(a), div(a,b), mod(a,b), pow(a,n), gcd(a,b); operands must have matching domains except Nat exponent",
-		"Group":        "Group means an arbitrary AddCommGroup A; add, sub, neg, zero(), smul(n,p) with n Nat or Int",
-		"Modulus":      "Supply Modulus 2..257 only if ZMod/residue is used; all residues share that modulus",
-		"Limits":       "3000 expression bytes, 128 nodes, depth 16, no raw Lean, no free identifiers; type-correct compilation is not proof",
-		"Example":      Proposition{Expression: "forall(p,Group,eq(add(p,zero()),p))"},
-		"Conditional":  Proposition{Expression: "forall(p,Group,forall(k,Nat,implies(eq(smul(add(mul(nat(2),k),nat(1)),p),zero()),eq(smul(nat(2),smul(add(k,nat(1)),p)),p))))"},
+		"Domains":       []string{"Nat", "Int", "ZMod", "Group"},
+		"Quantifiers":   "forall(name,Domain,body), exists(name,Domain,body); all variables must be bound",
+		"Literals":      "nat(n), int(n), residue(n), zero() (abstract additive group), truth(), falsehood(); n=0..1000",
+		"Relations":     "eq(a,b), ne(a,b), lt(a,b), le(a,b), dvd(a,b); order and divisibility only Nat/Int",
+		"Logic":         "and(a,b), or(a,b), implies(a,b), iff(a,b), not(a)",
+		"Arithmetic":    "add(a,b), sub(a,b), mul(a,b), neg(a), div(a,b), mod(a,b), pow(a,n), gcd(a,b); operands must have matching domains except Nat exponent",
+		"Group":         "Group means an arbitrary AddCommGroup A; add, sub, neg, zero(), smul(n,p) with n Nat or Int",
+		"Modulus":       "Supply Modulus 2..257 only if ZMod/residue is used; all residues share that modulus",
+		"Limits":        "3000 expression bytes, 128 nodes, depth 16, no raw Lean, no free identifiers; type-correct compilation is not proof",
+		"Example":       Proposition{Expression: "forall(p,Group,eq(add(p,zero()),p))"},
+		"Conditional":   Proposition{Expression: "forall(p,Group,forall(k,Nat,implies(eq(smul(add(mul(nat(2),k),nat(1)),p),zero()),eq(smul(nat(2),smul(add(k,nat(1)),p)),p))))"},
 		"FiniteExample": Proposition{Expression: "forall(x,ZMod,exists(y,ZMod,eq(mul(residue(2),y),x)))", Modulus: 7},
 	}
 }

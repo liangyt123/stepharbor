@@ -217,3 +217,16 @@ is offered only when the rendering passes the existing syntax gate. Use
 LocalGoal=true and then close-context as before; the exact original theorem
 and axiom policy are independently rechecked. One goal, at most 16 locals and
 4096 bytes of rendering. Unsupported syntax is not executed. Use new run IDs.
+
+
+## Agent-defined propositions (no manual theorem-file)
+
+Discover the closed mathematical language in `math-proof-catalog` → `PropositionGrammar`. The agent can define quantified propositions and hypotheses directly. Submit to `math-formalize`:
+
+```json
+{"Proposition":{"Expression":"forall(p,Group,eq(add(p,zero()),p))"}}
+```
+
+The response contains the exact Lean proposition, digest and `unverified` status. Submit the same Proposition with `"Path":"intros/simp"` to `math-prove`. Refutation checks its negation; memory and research Proof nodes accept the same Proposition. Existing flat Equality formalization and nested Equality proof inputs remain compatible.
+
+The grammar supports Nat, Int, ZMod with fixed modulus 2–257, abstract additive commutative groups, quantifiers, logic, relations, arithmetic and natural/integer scalar multiplication. Bound names are regenerated; raw Lean and free identifiers are never executed. Type-correct compilation is not certification. Concrete elliptic-curve construction, arbitrary dependent moduli and user-defined mathematical types are not yet supported by this grammar. Deployment performs real Lean smoke checks for an abstract group identity, arithmetic proof and refutation.
