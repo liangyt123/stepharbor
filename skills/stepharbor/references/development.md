@@ -183,7 +183,7 @@ An entry contains `id`, `status` (temporary or retired), `scope` (repository-rel
 Git glob paths), `symbols` (exact retired identifiers; empty means prohibit the
 matched files themselves), `reason`, `exit_condition`, `review_trigger`, and
 `evidence` (required when retired). Scope selectors narrowly enough to avoid
-unrelated code. The ledger is injected by the existing agent context hooks.
+unrelated code. Read the ledger directly when entering a related task.
 
 At entry and before publication, inspect related open entries and the actual
 call graph, including tests, configuration, examples, docs, imports and persisted

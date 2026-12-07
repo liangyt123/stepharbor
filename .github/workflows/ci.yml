@@ -51,8 +51,6 @@ jobs:
         run: python3 scripts/test-cloudflare-deploy.py
       - name: Git pre-commit hook regression
         run: bash scripts/test-hooks.sh
-      - name: Agent policy context regression
-        run: python3 scripts/test-agent-context.py
       - name: Plugin dependency boundary
         run: |
           if git grep -n 'stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**'; then

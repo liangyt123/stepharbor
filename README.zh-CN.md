@@ -149,15 +149,4 @@ go test -race ./...
 
 ### Agent 指令加载
 
-支持 Codex Hook 的运行环境可使用仓库内的 `.codex/hooks.json`。
-在 Codex 中审查并信任仓库 Hook 后，SessionStart、UserPromptSubmit、
-SubagentStart 会重新读取 AGENTS.md、Skill 和参考文档，并注入当前内容
-及 SHA-256 指纹。缺少文档时，支持阻断的会话启动或提示提交会被阻断；
-子 Agent 启动只支持注入停止指令，并非强制阻断。
-其他 Agent 可执行 `python3 scripts/agent-context.py` 并将输出作为上下文，
-仅使用 GitHub API 的 Agent 则必须在写入前读取目标 ref 上的对应文件。
-
-Hook 不会自动修改全局配置，也不能保证模型遵守全部规则。
-Git pre-commit、CI 和 main 必需状态检查是独立约束。
-请在 GitHub 设置中启用 main 的 PR 合并要求和必需状态检查。
-CI 测试 Hook 输出协议，不等同于实际 Codex 客户端验收。
+先阅读 [AGENTS.md](AGENTS.md) 和 [StepHarbor Skill](skills/stepharbor/SKILL.md)。优先使用编码代理原生指令及 Skill 发现机制；不支持时显式读取目标 ref 的文件。按需加载相关参考文档和能力指南。仓库不再安装 AI 上下文注入 Hook，Git pre-commit 和必需 CI 检查继续保留。

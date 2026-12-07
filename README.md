@@ -149,17 +149,4 @@ After cloning, run `bash scripts/install-hooks.sh`. The versioned pre-commit hoo
 
 ### Agent instruction loading
 
-The repository includes `.codex/hooks.json` for Codex runtimes supporting
-`SessionStart`, `UserPromptSubmit` and `SubagentStart`. Review and trust the
-repository hooks in Codex before use. The hook reads current repository policy
-files on each event and injects their contents with a SHA-256 fingerprint.
-Missing policy blocks session start or prompt submission where supported;
-subagents receive a stop instruction rather than an enforceable block.
-For other agents, run `python3 scripts/agent-context.py` and supply its output
-as context, or fetch the same files at the target ref before API-only changes.
-
-This does not install global hooks, bypass trust prompts, or guarantee that a
-model obeys instructions. The Git hook and required CI checks are separate
-enforcement mechanisms. Enable required status checks and PR-only merges for
-main in GitHub repository settings. CI exercises the context hook protocol
-without requiring a live Codex installation.
+Start with [AGENTS.md](AGENTS.md) and the [StepHarbor Skill](skills/stepharbor/SKILL.md). Use native agent instruction and Skill discovery where supported, or read the files explicitly at the target ref. Load relevant references and capability guides on demand. The repository does not install an AI context injection hook. Git pre-commit and required CI checks remain separate enforcement mechanisms.
