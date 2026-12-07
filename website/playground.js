@@ -303,6 +303,67 @@
   const status = document.querySelector("#plugin-status");
   if (!container || !status) return;
   const zh = document.documentElement.lang === "zh-CN";
+  // Presentation-only translations keyed by the exact authoritative text.
+  // A new or changed catalog description falls back to the original, never a stale translation.
+  const descriptionsZh = new Map([
+  [
+    "Process-local elastic network lanes and bounded overload feedback",
+    "进程内弹性网络通道与有界过载反馈"
+  ],
+  [
+    "Immutable content-addressed artifacts with digest and size verification",
+    "按内容寻址的不可变产物，支持摘要与大小校验"
+  ],
+  [
+    "Reusable read-through, batch, SWR and versioned cache adapters",
+    "可复用的读穿、批量加载、SWR 与版本化缓存适配器"
+  ],
+  [
+    "External execution contracts, HTTP transport and durable SQL execution ledger",
+    "外部执行契约、HTTP 传输与持久化 SQL 执行账本"
+  ],
+  [
+    "Scoped typed SQLite knowledge records",
+    "限定作用域的类型化 SQLite 知识记录"
+  ],
+  [
+    "Trusted Lean project checks, goal probes and diagnostic sessions",
+    "可信 Lean 项目检查、目标探测与诊断会话"
+  ],
+  [
+    "Typed JSON output validation and local or OpenAI-compatible model calls",
+    "类型化 JSON 输出校验、本地或 OpenAI 兼容模型调用"
+  ],
+  [
+    "Typed candidate recall, ranking and refinement composition",
+    "类型化候选召回、排序与细化组合"
+  ],
+  [
+    "Stdio and authenticated Streamable HTTP MCP bridge for registered StepHarbor service capabilities",
+    "面向已注册 StepHarbor 服务能力的 stdio 与鉴权 Streamable HTTP MCP 桥接"
+  ],
+  [
+    "Conservative build-time workflow inline and checkpoint policy",
+    "保守的构建期工作流内联与检查点策略"
+  ],
+  [
+    "Bounded scored retrieval and prepared vector-index adapters",
+    "有界评分检索与预构建向量索引适配器"
+  ],
+  [
+    "Allowlisted SageMath computations with exact independent evidence checks",
+    "白名单 SageMath 计算与独立精确证据校验"
+  ],
+  [
+    "Bounded candidate selection, DAG iteration and deterministic expansion helpers",
+    "有界候选选择、DAG 迭代与确定性扩展辅助"
+  ],
+  [
+    "Per-role worker persistence profiles using existing worker configuration",
+    "复用现有 Worker 配置的分角色持久化性能模式"
+  ]
+]);
+  const statusZh = {active:"启用",experimental:"实验性",deprecated:"已弃用"};
   // Published by CI from plugins/catalog.json in the same checkout.
   fetch("plugin-catalog.json").then(response => {
     if (!response.ok) throw Error("catalog unavailable");
@@ -316,10 +377,10 @@
       const h = document.createElement("h3");
       h.textContent = plugin.name;
       const p = document.createElement("p");
-      p.textContent = plugin.description;
+      p.textContent = zh ? descriptionsZh.get(plugin.description) || plugin.description : plugin.description;
       const tags = document.createElement("p");
       tags.className = "note";
-      tags.textContent = plugin.status + " · " + plugin.capabilities.join(" · ");
+      tags.textContent = (zh ? statusZh[plugin.status] || plugin.status : plugin.status) + " · " + plugin.capabilities.join(" · ");
       const link = document.createElement("a");
       link.href = "https://github.com/liangyt123/stepharbor/blob/main/plugins/" + plugin.name + "/README.md";
       link.textContent = zh ? "插件文档 ↗" : "Plugin documentation ↗";
