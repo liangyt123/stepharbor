@@ -112,7 +112,7 @@ For each accepted refactor, migrate a real caller, preserve cancellation, resour
 
 ## First-use API acceptance
 
-Follow the owning guide to a real executable call; compare required decisions and configuration before/after. Check imports, safe defaults, output, failure/cleanup and unsupported cases. Keep the guide and bilingual links synchronized. If the common path remains cumbersome, change the existing owner rather than merely describing the complexity. Include findings in normal validation; see the Skill for first-use acceptance.
+For an affected capability, choose a real business task and follow the existing guide to an executable call. Compare the before/after caller, mandatory parameters, concepts and setup steps; for AI discovery trace the catalog to the recommended API and example, and for operational changes exercise the documented start, observe, stop or recovery path as relevant. Check imports, safe defaults, useful errors, output, cleanup and unsupported cases. Update real examples and existing guides, keeping bilingual links synchronized. Record concrete improvements or blockers in the normal PR summary; use the Skill's usability criteria without introducing a separate checklist or review round.
 
 ## Contract and data-flow review
 
