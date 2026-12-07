@@ -29,13 +29,14 @@ jobs:
               p.write_text(content)
           Path("plugins/harness/deepseek/Dockerfile.sandbox").unlink()
           PY
-          bash -n plugins/executor/run-sandbox-smoke.sh plugins/harness/deepseek/run-sandbox-smoke.sh
+          bash -n plugins/executor/run-sandbox-smoke.sh
+          bash -n plugins/harness/deepseek/run-sandbox-smoke.sh
           git add -A -- plugins/executor plugins/harness .github/workflows/sandbox.yml
           python3 scripts/check-maintenance.py
           git diff --cached --check
           git diff --cached --stat
           python3 - <<'PY'
-          import base64, hashlib
+          import base64, hashlib, json
           from pathlib import Path
           files=json.loads("[\"plugins/executor/testdata/Dockerfile\",\"plugins/executor/run-sandbox-smoke.sh\",\"plugins/harness/deepseek/testdata/Dockerfile\",\"plugins/harness/deepseek/run-sandbox-smoke.sh\",\"plugins/executor/README.md\",\"plugins/executor/README.zh-CN.md\",\"plugins/harness/deepseek/INTEGRATION.md\",\".github/workflows/sandbox.yml\"]")
           for name in files:
