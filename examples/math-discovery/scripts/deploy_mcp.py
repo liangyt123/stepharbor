@@ -258,10 +258,10 @@ def run(a):
                                                validations=checks), children, seconds=300 if a.native_lean_image else 90)
             proofs = proof_checks(a)
             native = native_checks(a)
-            if proofs or native:
-                # Do not retry submissions inside wait_for: a lost response
-                # may already have created a durable run.
-                cloudflare.probe(a.port, remote, capabilities=capabilities, proof_checks=proofs, native_checks=native)
+            if native:
+                # The experimental isolated mode must pass its real replay
+                # checks before advertising the service. Never downgrade it.
+                cloudflare.probe(a.port, remote, capabilities=capabilities, native_checks=native)
                 ensure_alive(children)
             url = f"http://127.0.0.1:{a.port}/mcp"
             if tunnel_cmd:
@@ -273,9 +273,21 @@ def run(a):
                   "url": url, "header": "Authorization", "value": "Bearer <remote.token contents>",
                   "token_file": str(directory / "remote.token"), "database": str(directory / "math-tools.db"),
                   "capabilities": capabilities, "preflight": "passed",
-                  "typed_input_preflight": "passed", "proof_execution": "passed" if proofs else "not applicable",
+                  "typed_input_preflight": "passed", "proof_execution": "pending" if proofs else "not applicable",
                   "native_replay_preflight": "passed (unverified)" if native else "not enabled",
                   "client_compatibility": "not yet verified"}, ensure_ascii=False, indent=2), flush=True)
+            if proofs:
+                # Service readiness and proof health are independent. Publish
+                # the connection first; the existing workers remain available
+                # during this one-shot health check. Never resubmit on failure.
+                try:
+                    cloudflare.probe(a.port, remote, capabilities=capabilities, proof_checks=proofs)
+                except cloudflare.ProofSmokeError as exc:
+                    ensure_alive(children)
+                    shared.log(f"Lean proof health: degraded; MCP service remains available: {exc}")
+                else:
+                    ensure_alive(children)
+                    shared.log("Lean proof health: passed")
             while True:
                 ensure_alive(children)
                 time.sleep(1)

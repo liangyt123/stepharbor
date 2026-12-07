@@ -151,12 +151,18 @@ in the plugin, not another application execution path.
 The registered math proof, formalization, computation and research-node
 workers use a four-minute per-attempt budget rather than the core default
 of 20 seconds. Lean/Sage and isolated replay retain their own shorter limits.
-Deployment waits up to five minutes per actual smoke proof; this is a hard
-startup budget, not a guarantee that all worker retries can finish. On failure
-it queries the existing durable job status, reports bounded fault/state/attempt
-and known cause classifications, then stops its children without deleting
-the database. Inspect the persisted job locally for full diagnostics; do not
-bypass proof acceptance or print private backend output.
+After required authentication, protocol, capability and input checks (and the
+strict native isolation/replay checks when enabled), deployment publishes the
+connection with proof_execution=pending. The ordinary one-shot proof health
+check observes each proof for up to five minutes while the service accepts
+requests. A failed/cancelled job, observation timeout or consistent unproved
+receipt reports degraded health and leaves the service running; it never
+certifies a proof. The first unsuccessful check ends this health observation.
+The supervisor still stops its children on protocol/security failure,
+inconsistent proof evidence, child exit or operator shutdown. Status and
+diagnostic logging is bounded; the database is retained. Health is a startup
+snapshot, not a continuous monitoring or capability-disable mechanism.
+Inspect persisted job results locally for full diagnostics.
 
 Use --provider openai-compatible with a full compatible chat-completions URL,
 model ID, and STEPHARBOR_LLM_API_KEY in the environment. The shared typed output

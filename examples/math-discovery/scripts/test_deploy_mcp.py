@@ -1,4 +1,7 @@
 import argparse
+import contextlib
+import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -88,6 +91,71 @@ class MCPDeploymentTest(unittest.TestCase):
             mcp.arguments(["--native-lean-image", "sha256:" + "a" * 64,
                            "--tunnel", "00000000-0000-0000-0000-000000000001", "--hostname", "mcp.example.com"])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX deployment")
+    def test_proof_health_does_not_stop_resident_service(self):
+        for outcome in ("unknown", "passed", "protocol", "child_exit", "native", "auth"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as folder:
+                a = mcp.arguments(["--state-dir", folder] +
+                                  (["--native-lean-image", "sha256:" + "a" * 64]
+                                   if outcome == "native" else []))
+                children = [MagicMock(), MagicMock()]
+                for child in children:
+                    child.poll.return_value = None
+                stdout, stderr = io.StringIO(), io.StringIO()
+                sleeps = []
+                def probe(port, token, **kwargs):
+                    if kwargs.get("validations") and outcome == "auth":
+                        raise RuntimeError("authentication failed")
+                    if kwargs.get("native_checks"):
+                        raise ValueError("native advisory smoke mismatch")
+                    if kwargs.get("proof_checks"):
+                        self.assertEqual(json.loads(stdout.getvalue())["proof_execution"], "pending")
+                        self.assertEqual(json.loads(stdout.getvalue())["url"], "http://127.0.0.1:8790/mcp")
+                        for child in children:
+                            child.terminate.assert_not_called()
+                        if outcome == "protocol":
+                            raise ValueError("MCP tool response invalid")
+                        if outcome == "child_exit":
+                            children[0].poll.return_value = 1
+                            children[0].returncode = 1
+                        if outcome in ("unknown", "child_exit"):
+                            raise mcp.cloudflare.ProofSmokeError("proof not certified")
+                def sleep(seconds):
+                    sleeps.append(seconds)
+                    for child in children:
+                        child.terminate.assert_not_called()
+                    raise KeyboardInterrupt
+                previous_umask = os.umask(0o077)
+                try:
+                    with patch.object(mcp.shared, "command"), patch.object(mcp.shared, "execute"), \
+                         patch.object(mcp, "assert_available"), patch.object(mcp.shutil, "which", return_value="/bin/lake"), \
+                         patch.object(mcp, "EXAMPLE", MagicMock()), \
+                         patch.object(mcp.subprocess, "Popen", side_effect=children), \
+                         patch.object(mcp.cloudflare, "probe", side_effect=probe), \
+                         patch.object(mcp.time, "sleep", side_effect=sleep), \
+                         contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                        if outcome in ("unknown", "passed"):
+                            with self.assertRaises(KeyboardInterrupt):
+                                mcp.run(a)
+                        elif outcome in ("protocol", "native"):
+                            with self.assertRaises(ValueError):
+                                mcp.run(a)
+                        else:
+                            with self.assertRaises(RuntimeError):
+                                mcp.run(a)
+                    if outcome in ("unknown", "passed"):
+                        self.assertEqual(sleeps, [1])
+                        self.assertIn("Lean proof health: " + ("degraded" if outcome == "unknown" else "passed"),
+                                      stderr.getvalue())
+                    else:
+                        self.assertEqual(sleeps, [])
+                    if outcome in ("native", "auth"):
+                        self.assertEqual(stdout.getvalue(), "")
+                    for child in children[1:] if outcome == "child_exit" else children:
+                        child.terminate.assert_called_once()
+                finally:
+                    os.umask(previous_umask)
+
     def test_probe_actual_capability_and_public_tls(self):
         def response(status, payload):
             import json
@@ -133,9 +201,19 @@ class MCPDeploymentTest(unittest.TestCase):
                 response(200, {"result": {"structuredContent": {"data": {"accepted": True}}}}),
                 response(200, {"result": {"structuredContent": {"data": {"value": {
                     "ProofStatus": "proved", "Proof": {"Status": "unproved"}}}}}})]
-            with self.assertRaisesRegex(ValueError, "did not certify"):
+            with self.assertRaisesRegex(ValueError, "did not certify") as err:
                 mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
                                      capabilities=["math-research"], proof_checks=proof)
+            self.assertNotIsInstance(err.exception, mcp.cloudflare.ProofSmokeError)
+            conn.getresponse.side_effect = replies("math-research") + [
+                response(200, {"result": {"structuredContent": {"data": {"accepted": True}}}}),
+                response(200, {"result": {"structuredContent": {"data": {"value": {
+                    "ProofStatus": "unknown", "Proof": {"Status": "unproved",
+                    "Diagnostic": "context deadline exceeded; PRIVATE_DIAGNOSTIC"}}}}}})]
+            with self.assertRaisesRegex(mcp.cloudflare.ProofSmokeError, "cause=context deadline exceeded") as err:
+                mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                     capabilities=["math-research"], proof_checks=proof)
+            self.assertNotIn("PRIVATE_DIAGNOSTIC", str(err.exception))
             # A cold Lean import may take longer than the previous 90s
             # deployment deadline. No actual sleep is needed for this check.
             accepted = response(200, {"result": {"structuredContent": {"data": {"accepted": True}}}})
@@ -152,19 +230,19 @@ class MCPDeploymentTest(unittest.TestCase):
                 "State": "failed", "Attempt": 3,
                 "LastError": "context deadline exceeded; PRIVATE_DIAGNOSTIC"}}}}})
             conn.getresponse.side_effect = replies("math-research") + [accepted, failure, failed_status]
-            with self.assertRaisesRegex(ValueError, "fault=job_failed; state=failed; attempt=3; cause=context deadline exceeded") as err:
+            with self.assertRaisesRegex(mcp.cloudflare.ProofSmokeError, "fault=job_failed; state=failed; attempt=3; cause=context deadline exceeded") as err:
                 mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
                                      capabilities=["math-research"], proof_checks=proof)
             self.assertNotIn("PRIVATE_DIAGNOSTIC", str(err.exception))
 
             conn.getresponse.side_effect = replies("math-research") + [accepted, failed_status]
             with patch.object(mcp.cloudflare.time, "monotonic", side_effect=[0, 301]):
-                with self.assertRaisesRegex(ValueError, "timed out.*state=failed"):
+                with self.assertRaisesRegex(mcp.cloudflare.ProofSmokeError, "timed out.*state=failed"):
                     mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
                                          capabilities=["math-research"], proof_checks=proof)
 
             conn.getresponse.side_effect = replies("math-research") + [accepted, failure, OSError("PRIVATE_TRANSPORT")]
-            with self.assertRaisesRegex(ValueError, "execution failed.*status unavailable") as err:
+            with self.assertRaisesRegex(mcp.cloudflare.ProofSmokeError, "execution failed.*status unavailable") as err:
                 mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
                                      capabilities=["math-research"], proof_checks=proof)
             self.assertNotIn("PRIVATE_TRANSPORT", str(err.exception))

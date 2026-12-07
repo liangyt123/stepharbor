@@ -44,6 +44,14 @@ a mathematical outcome from a Docker exit code, timeout, missing marker,
 kernel rejection, replay mismatch, or cleanup failure. Backend readiness must
 check the expected evidence, not merely a successful function return.
 
+For a resident service, separate transport/authentication and isolation
+readiness from ordinary proof health. An inconclusive or failed ordinary
+smoke task must never be promoted to proof or tear down a healthy runtime.
+Report degraded backend health and retain per-run evidence. Authentication,
+protocol and required isolation failures remain fail-closed; native replay
+must pass its explicit acceptance gate before publication. Do not classify
+contradictory or malformed proof receipts as ordinary inconclusive outcomes.
+
 
 Keep distinct: proposed conjecture; translated statement; elaborated statement; exact finite experiment; counterexample evidence; informal proof; unsuccessful proof attempt; certified Lean proof; certified Lean refutation. The final two require actual verification of the exact statement or its negation under the enforced axiom policy. A proof of a simplified surrogate does not establish the original conjecture. Failure to prove is unknown, not false; a rejected input is not a mathematical counterexample. Distinguish existing theorems from genuinely novel results.
 
