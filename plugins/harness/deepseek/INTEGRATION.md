@@ -107,8 +107,9 @@ the upstream guard. The metadata fixture is not a full Python installation.
 
 Build an explicitly reviewed local image containing the host, its exact
 direct dependencies and immutable tool data. The checked-in
-Dockerfile.sandbox is a metadata-only integration fixture, not a production
-distribution. The test uses the real upstream workspace plugin:
+`testdata/Dockerfile` is a metadata-only integration fixture, not a production
+distribution. This test verifies only the real upstream workspace plugin;
+the generic isolation test is independently owned by executor:
 
 ```sh
 bash plugins/harness/deepseek/run-sandbox-smoke.sh

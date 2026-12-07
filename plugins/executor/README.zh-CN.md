@@ -15,3 +15,7 @@ SubmitConfirmed、InspectConfirmed、CancelConfirmed 各执行一次明确的远
 ## 实验性本地容器隔离
 
 NewDocker 使用操作者配置的本地 Docker Unix socket、固定镜像 ID 和入口，Run 仅传入有界 stdin。禁网、只读根目录、独立临时目录、非 root、去除 capabilities、no-new-privileges、seccomp、CPU/内存/PID 限额。拒绝镜像声明的卷，不挂载宿主目录、不自动拉取镜像、不降级。超时后独立请求删除容器，清理不确定时返回错误及容器名称；宿主崩溃仍需人工核对。只适合经过审核的短时可重复工具，不提供持久外部效果账本或任意代码安全保证。
+
+通用容器隔离测试独立运行：`bash plugins/executor/run-sandbox-smoke.sh`。
+测试镜像位于 `testdata/Dockerfile`，不安装 Harness 或 DeepSeek 依赖。
+DeepSeek 插件集成由其自身测试负责。

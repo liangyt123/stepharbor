@@ -17,4 +17,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: bash plugins/harness/deepseek/run-sandbox-smoke.sh
+      - name: Verify generic executor isolation
+        run: bash plugins/executor/run-sandbox-smoke.sh
+  deepseek-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify upstream plugin in isolated host
+        run: bash plugins/harness/deepseek/run-sandbox-smoke.sh

@@ -51,3 +51,12 @@ Trusted daemon, image (including its environment) and dependency review are
 required. Shared kernel isolation is not a proof of arbitrary-code safety.
 Long or mutable jobs still require the durable Executor contract.
 See the actual [DeepSeek integration](../harness/deepseek/INTEGRATION.md).
+
+The generic isolation probe is independent of Harness and upstream plugins:
+
+```sh
+bash plugins/executor/run-sandbox-smoke.sh
+```
+
+It uses only the minimal runtime image in `testdata/Dockerfile`.
+DeepSeek owns its separate integration fixture and test.
