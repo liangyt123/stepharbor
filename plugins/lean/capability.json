@@ -1,0 +1,18 @@
+{
+  "description": "Trusted Lean project checks, goal probes and diagnostic sessions",
+  "status": "active",
+  "capabilities": [
+    "proof-check",
+    "goal-extraction",
+    "diagnostic-session"
+  ],
+  "keywords": [
+    "lean",
+    "mathlib",
+    "theorem",
+    "proof",
+    "数学",
+    "定理",
+    "证明"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "description": "Bounded candidate selection, DAG iteration and deterministic expansion helpers",
+  "status": "active",
+  "capabilities": [
+    "beam-search",
+    "frontier-selection",
+    "dag-iteration",
+    "expansion",
+    "deduplication"
+  ],
+  "keywords": [
+    "strategy",
+    "round",
+    "pruning",
+    "search",
+    "搜索",
+    "剪枝",
+    "编排"
+  ]
+}

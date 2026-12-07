@@ -159,6 +159,35 @@ func (h *GraphHandle[Q, R]) Snapshot(ctx context.Context, id string) (dag.GraphS
 	return h.store.Snapshot(ctx, h.RunID(id))
 }
 
+// PartialResult reads a snapshot and only the persisted outputs of succeeded
+// nodes, including on an open graph. It never waits, appends or seals.
+func (h *GraphHandle[Q, R]) PartialResult(ctx context.Context, id string) (dag.Result[R], error) {
+	ctx, end, err := h.begin(ctx, id)
+	if err != nil {
+		return dag.Result[R]{}, err
+	}
+	defer end()
+	snapshot, err := h.store.Snapshot(ctx, h.RunID(id))
+	if err != nil {
+		return dag.Result[R]{}, err
+	}
+	return h.loadResults(ctx, snapshot)
+}
+
+func (h *GraphHandle[Q, R]) loadResults(ctx context.Context, snapshot dag.GraphSnapshot) (dag.Result[R], error) {
+	result := dag.Result[R]{GraphSnapshot: snapshot, Values: make(map[string]R)}
+	for _, node := range snapshot.Nodes {
+		if node.Status == dag.Succeeded {
+			value, err := h.plan.LoadResult(ctx, h.app.backend.base, node.JobID)
+			if err != nil {
+				return dag.Result[R]{}, err
+			}
+			result.Values[node.ID] = value
+		}
+	}
+	return result, nil
+}
+
 // Await is observation only, not scheduling. Polling is bounded by the
 // caller/application context and does not occupy a worker or create events.
 // A cancelled wait does not cancel the graph.
@@ -177,17 +206,7 @@ func (h *GraphHandle[Q, R]) Await(ctx context.Context, id string) (dag.Result[R]
 			return dag.Result[R]{}, err
 		}
 		if snapshot.Done() {
-			result := dag.Result[R]{GraphSnapshot: snapshot, Values: make(map[string]R)}
-			for _, node := range snapshot.Nodes {
-				if node.Status == dag.Succeeded {
-					value, err := h.plan.LoadResult(ctx, h.app.backend.base, node.JobID)
-					if err != nil {
-						return dag.Result[R]{}, err
-					}
-					result.Values[node.ID] = value
-				}
-			}
-			return result, nil
+			return h.loadResults(ctx, snapshot)
 		}
 		select {
 		case <-ctx.Done():

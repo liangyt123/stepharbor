@@ -142,3 +142,24 @@ Unstarted acknowledged leases may be returned through the optional `queue.LeaseR
 ### Default application shutdown
 
 `Start(ctx)` cancellation and `Close()` now request graceful draining by default (`Config.ShutdownTimeout`, 30 seconds by default). `Shutdown(ctx)` supplies an explicit deadline; `Abort()` immediately cancels execution. Durable waits and unclaimed jobs remain persisted. Managed dependencies stay alive while workflow workers drain; independent external services still require appropriate lifecycle registration. Uncooperative handlers can delay final cleanup.
+
+## Contributor formatting hook
+
+After cloning, run `bash scripts/install-hooks.sh`. The versioned pre-commit hook checks staged Go contents with the Go toolchain's `gofmt`, including partial staging, and rejects invalid/unformatted files without changing your working tree or index. Format and restage intended changes before committing. Existing custom hooks are preserved; integrate manually if installation refuses. `bash scripts/test-hooks.sh` tests the hook in a disposable repository. Remote API commits bypass local Git hooks; contributors must run the actual formatter before publishing changes, and CI must pass before merge.
+
+### Agent instruction loading
+
+The repository includes `.codex/hooks.json` for Codex runtimes supporting
+`SessionStart`, `UserPromptSubmit` and `SubagentStart`. Review and trust the
+repository hooks in Codex before use. The hook reads current repository policy
+files on each event and injects their contents with a SHA-256 fingerprint.
+Missing policy blocks session start or prompt submission where supported;
+subagents receive a stop instruction rather than an enforceable block.
+For other agents, run `python3 scripts/agent-context.py` and supply its output
+as context, or fetch the same files at the target ref before API-only changes.
+
+This does not install global hooks, bypass trust prompts, or guarantee that a
+model obeys instructions. The Git hook and required CI checks are separate
+enforcement mechanisms. Enable required status checks and PR-only merges for
+main in GitHub repository settings. CI exercises the context hook protocol
+without requiring a live Codex installation.

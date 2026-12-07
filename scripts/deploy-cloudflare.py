@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Configure and run a dedicated locally-managed Cloudflare Tunnel for MCP."""
+import argparse
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import uuid
+
+
+def private(path, directory=False):
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError(f"requires a private owned {'directory' if directory else 'file'}: {path}")
+
+
+def configure(args):
+    tunnel = str(uuid.UUID(args.tunnel))
+    hostname = args.hostname.lower()
+    if len(hostname) > 253 or not re.fullmatch(
+        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?",
+        hostname,
+    ):
+        raise ValueError("expected a dedicated DNS hostname, not a wildcard or URL")
+    if not 1 <= args.port <= 65535:
+        raise ValueError("invalid loopback MCP port")
+    creds = Path(args.credentials or Path.home() / ".cloudflared" / (tunnel + ".json")).expanduser().absolute()
+    private(creds)
+    try:
+        data = json.loads(creds.read_bytes())
+        if str(uuid.UUID(data["TunnelID"])) != tunnel or not data["TunnelSecret"] or not data["AccountTag"]:
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise ValueError("credential file does not match the tunnel") from None
+    origin = f"127.0.0.1:{args.port}"
+    directory = Path(args.config_dir).expanduser().absolute()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private(directory, directory=True)
+    path = directory / (tunnel + ".yml")
+    # JSON is valid YAML. Quoting is handled by the standard library.
+    payload = (json.dumps({
+        "tunnel": tunnel,
+        "credentials-file": str(creds),
+        "metrics": "127.0.0.1:0",
+        "ingress": [
+            {"hostname": hostname, "path": "^/mcp$", "service": "http://" + origin,
+             "originRequest": {"httpHostHeader": origin}},
+            {"service": "http_status:404"},
+        ],
+    }, indent=2) + "\n").encode()
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        private(path)
+        if path.read_bytes() != payload:
+            raise ValueError(f"configuration differs; refusing to overwrite {path}")
+    else:
+        with os.fdopen(fd, "wb") as output:
+            output.write(payload)
+    return tunnel, hostname, path
+
+
+def probe(port, token, *, hostname=None, capabilities=()):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", token):
+        raise ValueError("set STEPHARBOR_MCP_TOKEN via private environment configuration")
+    if token == os.environ.get("STEPHARBOR_TOKEN"):
+        raise ValueError("remote token must differ from the internal token")
+    def request(message, authenticated=True, version=None):
+        conn = (http.client.HTTPSConnection(hostname, port, timeout=5) if hostname
+                else http.client.HTTPConnection("127.0.0.1", port, timeout=5))
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        if authenticated:
+            headers["Authorization"] = "Bearer " + token
+        if version:
+            headers["MCP-Protocol-Version"] = version
+        try:
+            conn.request("POST", "/mcp", json.dumps(message), headers)
+            response = conn.getresponse()
+            raw = response.read((1 << 20) + 1)
+            return response.status, raw
+        finally:
+            conn.close()
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-11-25", "capabilities": {},
+        "clientInfo": {"name": "stepharbor-tunnel-preflight", "version": "1"}}}
+    status, _ = request(init, False)
+    if status != 401:
+        raise ValueError("MCP must reject an unauthenticated request with 401")
+    status, raw = request(init)
+    if status != 200 or len(raw) > 1 << 20:
+        raise ValueError("authenticated MCP initialization failed")
+    try:
+        version = json.loads(raw)["result"]["protocolVersion"]
+        if not isinstance(version, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", version):
+            raise ValueError()
+        status, _ = request({"jsonrpc": "2.0", "method": "notifications/initialized"}, version=version)
+        if status not in (200, 202, 204):
+            raise ValueError()
+        status, raw = request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, version=version)
+        names = {tool["name"] for tool in json.loads(raw)["result"]["tools"]}
+        if status != 200 or len(raw) > 1 << 20 or not {"list_workflows", "describe_workflow", "submit_run"} <= names:
+            raise ValueError()
+        if capabilities:
+            status, raw = request({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": "list_workflows", "arguments": {}}}, version=version)
+            result = json.loads(raw)["result"]
+            if status != 200 or len(raw) > 1 << 20 or result.get("isError"):
+                raise ValueError()
+            body = result["structuredContent"]
+            registered = {item["name"] for item in body["data"]}
+            if body.get("error") or not set(capabilities) <= registered:
+                raise ValueError()
+    except (KeyError, ValueError, TypeError):
+        raise ValueError("MCP protocol, tool or capability discovery failed") from None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tunnel", required=True, help="existing dedicated locally-managed tunnel UUID")
+    parser.add_argument("--hostname", required=True, help="existing DNS route to this tunnel")
+    parser.add_argument("--credentials", help="private tunnel credential JSON; default ~/.cloudflared/<UUID>.json")
+    parser.add_argument("--port", type=int, default=8790, help="existing local MCP HTTP port")
+    parser.add_argument("--config-dir", default=str(Path.home() / ".config/stepharbor/cloudflare"))
+    parser.add_argument("--prepare-only", action="store_true", help="write and validate configuration without starting tunnel")
+    args = parser.parse_args()
+    try:
+        os.umask(0o077)
+        binary = shutil.which("cloudflared")
+        if not binary:
+            raise ValueError("install the official cloudflared client first")
+        tunnel, hostname, config = configure(args)
+        # Prevent cloudflared from inheriting unrelated tunnel overrides or
+        # StepHarbor credentials. It only needs its own credential file.
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("TUNNEL_", "STEPHARBOR_", "CLOUDFLARED_"))}
+        command = [binary, "tunnel", "--config", str(config)]
+        subprocess.run(command + ["ingress", "validate"], check=True, env=env, timeout=30)
+        if args.prepare_only:
+            print(f"Validated config: {config}")
+            return 0
+        probe(args.port, os.environ.get("STEPHARBOR_MCP_TOKEN", ""))
+        print(f"Starting tunnel for https://{hostname}/mcp (local auth and tool discovery verified; public connectivity not yet verified)", flush=True)
+        os.execve(binary, command + ["run", tunnel], env)
+    except (OSError, ValueError, subprocess.SubprocessError, http.client.HTTPException) as exc:
+        print(f"Cloudflare deployment failed: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

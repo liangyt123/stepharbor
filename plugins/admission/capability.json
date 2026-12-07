@@ -1,0 +1,15 @@
+{
+  "description": "Process-local elastic network lanes and bounded overload feedback",
+  "status": "active",
+  "capabilities": [
+    "resource-admission",
+    "overload-feedback"
+  ],
+  "keywords": [
+    "scheduler",
+    "concurrency",
+    "network",
+    "限流",
+    "资源"
+  ]
+}

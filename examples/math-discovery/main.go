@@ -8,10 +8,14 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"stepharbor/plugins/lean"
+	"stepharbor/plugins/llm"
+	"stepharbor/plugins/sage"
 )
 
 func main() {
@@ -21,9 +25,19 @@ func main() {
 }
 func cli() error {
 	var c Config
+	serveMath := flag.Bool("serve-math", false, "serve registered math capabilities for existing MCP bridge")
+	mathMaxNodes := flag.Int("math-max-nodes", 24, "operator-set MCP research graph node cap (1..128)")
+	computeOnly := flag.Bool("math-compute-only", false, "serve Sage computations without a Lean project")
+	listen := flag.String("listen", "127.0.0.1:8787", "loopback math service address")
+	flag.StringVar(&c.Provider, "provider", "ollama", "ollama or openai-compatible")
+	flag.StringVar(&c.ChatTokenField, "chat-token-field", "max_tokens", "max_tokens or max_completion_tokens for compatible APIs")
+	mathTools := flag.Bool("math-tools", false, "print the bounded math operation catalog without installing Sage")
 	flag.StringVar(&c.DB, "db", "math-discovery-v5.db", "SQLite database")
 	flag.StringVar(&c.ID, "id", "math-001", "run ID")
 	flag.StringVar(&c.Model, "model", "openbmb/minicpm5-2b", "installed local model")
+	flag.StringVar(&c.PlanModel, "plan-model", "", "optional exploration planning model")
+	flag.StringVar(&c.ReviewModel, "review-model", "", "optional exploration review model")
+	flag.BoolVar(&c.Progress, "progress", true, "show live progress on stderr")
 	flag.StringVar(&c.Endpoint, "endpoint", "http://127.0.0.1:11434/api/generate", "local Ollama generate endpoint")
 	flag.StringVar(&c.Topic, "topic", "", "public arithmetic discovery topic")
 	flag.StringVar(&c.Benchmark, "benchmark", "", "fixed or coverage polynomial benchmark")
@@ -32,7 +46,11 @@ func cli() error {
 	flag.StringVar(&c.VectorURL, "vector-url", "", "optional prepared Qdrant URL; existing nomic-embed-text required")
 	flag.BoolVar(&c.Copilot, "lean-copilot", false, "optional prepared LeanCopilot proof search")
 	flag.BoolVar(&c.PolynomialLean, "polynomial-lean", false, "optionally certify exact polynomial comparisons with Lean")
+	useSage := flag.Bool("sage", false, "use installed SageMath for bounded exploration experiments")
 	exploreTopic := flag.String("explore-topic", "", "exploratory research; no proof claims")
+	flag.IntVar(&c.Workers, "workers", 3, "parallel DAG workers (1..16)")
+	flag.IntVar(&c.GPUParallel, "gpu-parallel", 1, "shared Ollama/embedding/Copilot concurrency (1..8)")
+	flag.IntVar(&c.LeanParallel, "lean-parallel", 2, "concurrent Lean checks including session (1..8)")
 	flag.IntVar(&c.Rounds, "rounds", 3, "rounds")
 	flag.IntVar(&c.Budget, "budget", 9, "candidate budget")
 	flag.BoolVar(&c.Offline, "offline", false, "fixture; never certifies proof")
@@ -43,6 +61,38 @@ func cli() error {
 	projectPath := flag.String("lean-project", "examples/math-discovery/lean", "prepared Mathlib project")
 	timeout := flag.Duration("timeout", 60*time.Minute, "run deadline")
 	flag.Parse()
+	c.APIKey = os.Getenv("STEPHARBOR_LLM_API_KEY")
+	if *mathTools {
+		fmt.Println(sage.Catalog())
+		return nil
+	}
+	if *computeOnly && !*serveMath {
+		return fmt.Errorf("math-compute-only requires serve-math")
+	}
+	if !*serveMath {
+		if c.Provider != "ollama" && c.Provider != "openai-compatible" {
+			return fmt.Errorf("unknown LLM provider")
+		}
+		if c.Provider == "openai-compatible" && !c.Offline {
+			if c.VectorURL != "" {
+				return fmt.Errorf("cloud reasoning with local embedding memory requires separate configuration; not yet supported")
+			}
+			if err := (llm.ChatConfig{Endpoint: c.Endpoint, APIKey: c.APIKey, Model: c.Model, TokenLimitField: c.ChatTokenField}).Validate(); err != nil {
+				return err
+			}
+		}
+	}
+	if c.Workers < 1 || c.GPUParallel < 1 || c.LeanParallel < 1 {
+		return fmt.Errorf("parallel limits must be positive")
+	}
+	if err := c.prepareParallel(); err != nil {
+		return err
+	}
+	progress(c, "resource limits workers=%d gpu=%d lean=%d session=1 jev=1", c.Workers, c.GPUParallel, c.LeanParallel)
+	if *exploreTopic == "" && (c.PlanModel != "" || c.ReviewModel != "") {
+		return fmt.Errorf("role models require explore mode")
+	}
+	progress(c, "starting run model=%s rounds=%d budget=%d resume=%t", c.Model, c.Rounds, c.Budget, c.Resume)
 	if *file != "" {
 		f, err := os.Open(*file)
 		if err != nil {
@@ -58,15 +108,36 @@ func cli() error {
 		}
 		c.Statement = strings.TrimSpace(string(raw))
 	}
+	if *serveMath {
+		if *draft != "" || *exploreTopic != "" || c.Topic != "" || c.Benchmark != "" || c.Offline || c.Resume || c.Session || c.VectorURL != "" || c.JevURL != "" {
+			return fmt.Errorf("serve-math is a separate tool mode")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return serveMathCapabilities(ctx, c, *listen, *projectPath, *useSage, *computeOnly, *mathMaxNodes, os.Getenv("STEPHARBOR_TOKEN"))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	ctx = c.parallelContext(ctx)
+	if *useSage {
+		if *exploreTopic == "" || c.Offline {
+			return fmt.Errorf("Sage requires online explore mode")
+		}
+		var err error
+		c.Sage, err = sage.Open(ctx, "sage")
+		if err != nil {
+			return err
+		}
+	}
 	if *draft != "" || *exploreTopic != "" {
 		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session || c.Rank || c.JevURL != "" || c.VectorURL != "" || c.Copilot {
 			return fmt.Errorf("choose exactly one research mode")
 		}
 		if *exploreTopic != "" {
-			r, err := explore(ctx, c, *exploreTopic, func(ctx context.Context, prompt string) (explorationReply, error) {
-				return modelJSON[explorationReply](ctx, c, prompt, validateExplorationReply)
+			r, err := explore(ctx, c, *exploreTopic, nil, func(ctx context.Context, model, prompt string) (explorationReply, error) {
+				selected := c
+				selected.Model = model
+				return modelJSON[explorationReply](ctx, selected, prompt, validateExplorationReply)
 			})
 			if err != nil {
 				return err
@@ -84,10 +155,12 @@ func cli() error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if c.Copilot {
-		if c.Offline || c.Benchmark == "" {
-			return fmt.Errorf("LeanCopilot requires online benchmark")
+		if c.Offline || (c.Benchmark == "" && c.Topic == "" && c.Statement == "") {
+			return fmt.Errorf("LeanCopilot requires online benchmark, discovery or proof")
 		}
-		c.PolynomialLean = true
+		if c.Benchmark != "" {
+			c.PolynomialLean = true
+		}
 	}
 	if c.PolynomialLean && c.Benchmark == "" {
 		return fmt.Errorf("polynomial-lean requires benchmark mode")
@@ -118,7 +191,9 @@ func cli() error {
 		}
 	}
 	check := verify(project, c.Offline, session)
-	if c.Copilot {
+	if c.Copilot && c.Topic != "" {
+		check = discoveryCopilot(c, project, check)
+	} else if c.Copilot && c.Benchmark != "" {
 		check = func(ctx context.Context, candidate Candidate) (Receipt, error) {
 			if candidate.Polynomial == nil {
 				return Receipt{}, fmt.Errorf("Copilot requires polynomial candidate")
@@ -126,7 +201,7 @@ func cli() error {
 			return verifyPolynomial(ctx, *candidate.Polynomial, project, false, true)
 		}
 	}
-	result, err := run(ctx, c, identity, ollamaProposer(c), check)
+	result, err := run(ctx, c, identity, modelProposer(c), check)
 	if err != nil {
 		return err
 	}
@@ -135,7 +210,13 @@ func cli() error {
 		return err
 	}
 	if c.VectorURL != "" {
-		if _, err := vectorMemory(ctx, c, state.Findings, true); err != nil {
+		var err error
+		if c.Topic != "" {
+			_, err = arithmeticMemory(ctx, c, state.Findings, true)
+		} else {
+			_, err = vectorMemory(ctx, c, state.Findings, true)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -147,8 +228,13 @@ func cli() error {
 	// Search termination and proof status are deliberately separate. A finite
 	// search exhausted without a proof is not a disproof or novelty claim.
 	proofStatus := "unverified"
-	if c.Statement != "" && state.Status == "proved" {
-		proofStatus = "proved"
+	if c.Statement != "" {
+		switch state.Status {
+		case "proved", "refuted":
+			proofStatus = state.Status
+		default:
+			proofStatus = "unknown"
+		}
 	}
 	kind := "theorem-research"
 	if c.Topic != "" {

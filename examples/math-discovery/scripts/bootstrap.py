@@ -109,7 +109,7 @@ def windows_exe(binary):
 def ollama_env(env, url, binary):
     result = dict(env)
     result["OLLAMA_HOST"] = url
-    result["OLLAMA_NUM_PARALLEL"] = "1"
+    result["OLLAMA_NUM_PARALLEL"] = env.get("OLLAMA_NUM_PARALLEL", "1")
     result["OLLAMA_MAX_LOADED_MODELS"] = "1"
     if windows_exe(binary):
         # WSL only forwards named variables to Windows processes.

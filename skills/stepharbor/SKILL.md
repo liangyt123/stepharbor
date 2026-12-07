@@ -11,10 +11,14 @@ StepHarbor is the foundation of business execution, not an optional dependency a
 
 For development, read [development reference](references/development.md), inspect the actual repository/version and apply the following rules before editing. For service operations, read [operator reference](references/operator.md) instead.
 
+## Mandatory entry gate
+
+Apply root AGENTS.md before every new development task or delegated task. In a local checkout, trusted Codex hooks load the current policy files; otherwise run `python3 scripts/agent-context.py` and consume its output. For API-only edits, fetch the root AGENTS.md, this skill and relevant reference at the actual target ref before mutation. Missing guidance is a blocker, not permission to proceed. A hook's presence or policy hash does not certify compliance.
+
 ## Required development sequence
 
 1. Identify domain inputs, rules, decisions, effects, results and invariants. Separate these from generic execution mechanics.
-2. Inventory relevant root APIs, core packages, plugins, tests and working examples before writing code. Map each requirement to an existing capability or a concrete framework gap. Verify signatures rather than inventing APIs.
+2. Inventory relevant root APIs and core packages. Discover plugins using `plugins/catalog.json` or `python3 scripts/plugin_catalog.py --find 'keywords'`; read only relevant manifests, READMEs, optional scoped SKILL.md, source and tests at the exact target ref. Map each requirement to an existing capability or a concrete framework gap. Verify signatures rather than inventing APIs.
 3. Choose the smallest sufficient execution model. Prefer the application facade, then existing plugins and core primitives. Pure synchronous business computations can remain plain Go functions.
 4. Implement by reuse and deletion: replace duplication with existing contracts and remove superseded paths, state fields, flags, adapters and dependencies. Do not copy example infrastructure.
 5. When a genuine gap exists, extend the closest existing contract. Put execution invariants in core, reusable policy/integration in an existing plugin, and business meaning in the application. A new public API or plugin needs a concrete independent purpose and a simpler caller, not merely a renamed helper.
@@ -29,6 +33,21 @@ For development, read [development reference](references/development.md), inspec
 - Extend an existing plugin before adding another. A plugin must remove actual duplication or provide an independent integration boundary. Core must not depend on domain-specific plugins.
 - Unpublished experimental functionality has one evolving design. Delete superseded implementations, use new version/run IDs for incompatible experimental checkpoints, and do not retain compatibility or migration machinery unless explicitly required. Protect released contracts and real user data; never delete stored data simply to reduce code.
 - Preserve idempotency, transaction boundaries, cancellation, bounded work and actual verification. Do not trade correctness or safety for fewer lines.
+
+## Plugin maintenance and progressive discovery
+
+- Global guidance owns framework invariants; `plugins/catalog.json` is the generated discovery index, not a second specification. Each top-level plugin owns one small `capability.json` and a README. Subpackages and nested Go modules are discovered automatically.
+- Search the catalog before introducing new capability. Load the relevant plugin documentation and inspect the actual API/test contracts. A complex plugin may provide its own scoped SKILL.md; do not create one for every small package or inject all plugin docs into hooks.
+- When a plugin's capabilities, status, package/module layout or guide paths change, update its local metadata and regenerate the catalog with `python3 scripts/plugin_catalog.py --write`. Review the exact staged diff. The shared maintenance gate checks coverage, paths and catalog consistency; it does not certify API signatures, semantic equivalence or dependency policy.
+- When retiring a plugin, migrate callers, remove exclusive metadata/docs/code, regenerate the catalog and record retirement in the ledger. Core remains independent of plugins.
+
+## Mandatory temporary-code retirement
+
+- Treat a stopgap, prototype, fallback, migration adapter or duplicated implementation as a lifecycle obligation. Read `docs/maintenance-retirements.json` on entry, and record any intentionally retained temporary path with its scope, rationale, exit condition and review trigger.
+- At each related task, and before merge, reassess the open obligations against actual acceptance evidence. Once the replacement satisfies the applicable contract, migrate every caller, remove the old path and its exclusive tests/configuration/docs/dependencies, and mark the retirement with evidence. Keep regression tests that protect the replacement's behavior.
+- No indefinite fallback just because it still works. Do not retain obsolete code under another name or move it to a plugin to avoid removal. For an unreleased prototype, explicitly version incompatible checkpoints; preserve actual stored data.
+- A released compatibility contract, deliberately independent validator, or not-yet-equivalent replacement may require retention. Explain why, identify remaining acceptance work and when to revisit it. Never remove live safety checks or claim stability from mocks alone.
+- Use the staged retirement check as a mechanical guard; inspect semantics and actual references separately. Do not alter or delete ledger entries to bypass a failure. Report completed, deferred and newly recorded retirements with the final diff.
 
 ## Mandatory post-implementation capability harvest
 
@@ -56,7 +75,7 @@ reuse case, ownership boundary, and disposition:
 Harvesting is a completion gate, not permission to create a plugin for every
 helper. An extracted capability must be used by the actual business path;
 delete its superseded local mechanism and avoid compatibility wrappers for
-unreleased experiments. Update the capability map and relevant plugin/example
+unreleased experiments. Update the owning plugin manifest, generated catalog and relevant plugin/example
 documentation so subsequent development can discover and reuse it. Verify the
 new boundary and report production Go LOC, public API and duplication changes
 across the repository. If a worthwhile extraction cannot safely be completed,
@@ -74,6 +93,9 @@ state the blocker and mark the harvest incomplete rather than claim convergence.
 - For iterative DAG candidate subgraphs, inspect plugins/search.IterationPlan and reuse src/search.Strategy. Do not write another plan/verify/join engine.
 
 ## Mandatory Go formatting gate — before every commit
+
+For a local clone, install the tracked hook once with `bash scripts/install-hooks.sh` and verify `git config --get core.hooksPath` is `.githooks`. The hook rejects unformatted or invalid staged Go files without changing the index or worktree. Do not bypass it with `--no-verify`. If a hook path is already configured, preserve it and integrate the checks explicitly. Remote GitHub API commits do not execute local hooks; use the actual formatter gate below before publishing them. CI must also pass before merging.
+
 
 For every added, modified or renamed Go file, including tests, run the actual Go formatter on the final file contents using the repository-supported toolchain:
 

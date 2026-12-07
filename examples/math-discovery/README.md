@@ -38,3 +38,182 @@ python3 examples/math-discovery/scripts/verify_real.py --output examples/math-di
 ```
 
 Real Ollama/Lean acceptance, optional vector/Copilot service verification, relevance ranking parity and original scenario parity are still outstanding at replacement. Replacement is explicitly approved before those gates; do not describe it as validated feature parity. The acceptance command requires a new output directory and may use --prepare for the primary model and Mathlib only.
+
+## Unified research and live progress
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py research study-001 --topic "integer power identities" --rounds 8 --budget 24 --lean-session
+```
+
+Research runs exploration, bounded arithmetic discovery (Lean checks), then a
+formalization draft. Each stage has its own checked JSON report and persistent
+DAG ID. The final manifest lists stage reports; human review is still required
+before proving a drafted Lean proposition. Offline runs omit the draft.
+Run IDs must be new; a failed stage can be inspected independently.
+
+Use `--model`, `--plan-model`, `--review-model`, `--draft-model` to select
+different installed Ollama models. Unspecified roles use the primary model;
+additional role models are never downloaded implicitly. Execution uses three DAG workers by default. Logs on stderr include stage, node, model, correction
+attempt, graph terminal counts every five seconds, and elapsed time. JSON on
+stdout remains machine-readable. `--quiet` disables Go progress.
+Enable the prepared optional services in actual topic research:
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py research study-003 --topic "integer powers" --rounds 8 --budget 24 --lean-session --lean-copilot --jev --vector-memory
+```
+
+These options are passed to the discovery stage (not unrelated benchmarks).
+JevAny selects a bounded direction and candidate width per round; invalid
+decisions fall back to the deterministic policy. Arithmetic vector memory
+loads a checked snapshot from a separate Qdrant collection at run start and
+publishes locally recomputed finite checks at run end. Prior checks are
+advisory, never proof claims. LeanCopilot is attempted for typed candidates
+without finite counterexamples, with ordinary Lean as fallback. Additional
+models/services must already be prepared. The free-text exploration and
+human-reviewed draft stages remain unchanged. Real service acceptance is
+separate from the mock integration tests.
+
+### Bounded heterogeneous parallelism
+
+`--workers 3 --gpu-parallel 1 --lean-parallel 2` is the conservative default.
+Independent exploration roles and candidate branches are eligible concurrently.
+The existing scheduler's fixed lanes bound Ollama, embeddings and LeanCopilot
+together (GPU), independent Lean subprocesses plus diagnostic operations
+(Lean), the mutable Lean session (one at a time), and JevAny (one at a time).
+This is process-local admission, not automatic GPU-memory measurement.
+Ollama already running keeps its server configuration; its own parallelism may
+be lower than the client limit. Copilot-enabled discovery requests unload the
+Ollama model when idle to reduce resident memory pressure. Dependencies, stage
+boundaries and per-round candidate budgets are unchanged. A new parallel run
+uses a distinct binding identity; use the same worker count when resuming,
+or `--workers 1` for older serial runs. Real throughput depends on hardware.
+
+### Evidence-grounded Fermat exploration
+
+Fermat-type topics use a curated baseline (Fermat's Last Theorem and
+a generalized Fermat survey) and distinct systematic power-equation sweeps.
+Each experiment enumerates 65,536 ordered positive pairs and checks z in
+the same bounded range using exact powers. The report checker independently
+recomputes counts and samples. Model prose is archived, not propagated as
+facts; the research pipeline hands off only checked sweeps (or the original
+topic for unsupported domains). Drafting requires at least one proved
+candidate. These are bounded exploratory computations, not an automated
+literature search, universal theorem verifier or novelty detector.
+The discovery grammar remains limited to two-variable arithmetic equalities.
+
+### Dual theorem search
+
+The proof mode now searches both the human-reviewed proposition P and its exact
+negation (not a model-written approximation) in the same durable iteration DAG.
+When budget permits, both polarities receive a candidate, even if model ranking
+prefers only one. A certified positive proof yields proved; a certified Lean
+proof of the full negation yields refuted; exhaustion yields unknown. Contradictory
+receipts fail the run. Fixed recipes add basic induction, cases and witness
+attempts. Optional --lean-copilot and --jev now also support proof; Copilot is a
+separate bounded candidate using the existing GPU lane and axiom check.
+JevAny preferences cannot eliminate a polarity when two slots are available.
+A proof/refutation does not cancel already admitted siblings; the next round
+is not admitted after a certified verdict. Arbitrary tactic generation and
+recursive auxiliary lemma discovery are not implemented. Use a new run ID for
+this checkpoint version. The independent report checker checks binding and
+receipt consistency, not Lean kernel semantics.
+
+### Optional SageMath experiments
+
+Install SageMath locally (Linux/WSL), then run:
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py explore ec-001 --topic "Study inverse doubling orbits on small elliptic curves over prime fields" --sage --rounds 3
+```
+
+--sage also works with research and is passed to its explore stage only.
+A planner selects at most one typed computation per round; the existing DAG
+executes it with SageMath and supplies independently checked evidence to the
+review and later discovery stage. No model-generated Python, no implicit
+install, no general proof or novelty verdict. Supported operations are documented
+in [plugins/sage](../../plugins/sage/README.md). The fixed Fermat sweep is retained
+as a separate existing experiment; the Sage option does not override it.
+General Lean theorem proof still uses proof with a reviewed proposition.
+
+Inspect the exact math tool catalog without Sage installed:
+
+```sh
+go run ./examples/math-discovery -math-tools
+```
+
+The planner consumes the same catalog. New operations include linear
+congruences, polynomial derivatives, finite-field roots and small integer
+matrix determinants. Add a trusted implementation and independent verifier
+in the plugin, not another application execution path.
+
+### Provider and MCP modes
+
+Use --provider openai-compatible with a full compatible chat-completions URL,
+model ID, and STEPHARBOR_LLM_API_KEY in the environment. The shared typed output
+policy validates JSON and performs at most two corrections. --chat-token-field
+can select max_completion_tokens instead of max_tokens. Cloud deployment does
+not start Ollama; the old Ollama embedding memory is not supported in cloud mode.
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py explore cloud-001 --topic "Study cyclic groups" --provider openai-compatible --endpoint 'https://YOUR_PROVIDER/v1/chat/completions' --model 'YOUR_MODEL_ID' --sage
+```
+
+For an external MCP agent, set a local STEPHARBOR_TOKEN (32–512 bytes) and start:
+
+```sh
+go run ./examples/math-discovery -serve-math -sage -db math-tools.db -lean-project examples/math-discovery/lean
+```
+
+Use -math-compute-only with Sage if Lean is not installed. The service never
+requires an LLM. General propositions are limited to a human-reviewed
+-theorem-file; external input may supply typed arithmetic and fixed recipes.
+The existing plugins/mcp stdio bridge (Go 1.25, build in that directory with
+ go build -o stepharbor-mcp .) connects using STEPHARBOR_URL and the same token.
+Discover registered capabilities with list_workflows and describe_workflow:
+math-catalog, math-compute, math-prove, math-refute, math-research. Submit tasks
+via submit_run and inspect get_status/get_result; math-research is a bounded
+external-agent-directed DAG using create_graph/append_nodes/seal_graph or
+submit_workflow, not an autonomous model loop. Use get_partial_result on an open graph before adding evidence-driven nodes. Dependencies enforce ordering;
+callers supply explicit inputs. The service is loopback-only, single operator,
+not a public multi-tenant endpoint. Cloud API compatibility and real Lean/Sage
+acceptance must be checked on the selected installation.
+
+### External proof iteration and memory
+
+math-proof-catalog describes allowed actions and fixed recipes. Proof receipts
+include bounded parsed goal displays and Mathlib find premise names when
+available, not a semantic AST. Append one action in math-research with a
+matching unfinished parent receipt; named apply/exact must have been retrieved
+from that parent. Lean rechecks the full path. math-memory retrieves verified
+initial recipes for the exact proposition and project from the existing SQLite
+knowledge catalog; successful receipts are saved automatically and replayed
+before certification. Operator -math-max-nodes sets the per-graph cap (1–128,
+default 24); the client can seal early but cannot raise it. New binding identity
+requires new run IDs; old data is retained. This is not an arbitrary Lean REPL
+or vector retrieval service.
+
+### Recursive lemma composition for external agents
+
+Discover ReviewedGoals via math-proof-catalog (conservative outer conjunction
+subtrees). A proof input selects Goal or typed Equality, not both. In
+math-research, prove subgoals and append Path=combine depending on 1–4
+certified positive parents. Recursive replay has depth <=4 and source <=32KiB.
+Only server-persisted parent proofs are replayed; no client source or receipts.
+Each parent is replayed in a distinct namespace before the root proof and axiom
+check. Exact conjunctions use And.intro; other goals try fixed tactics and may
+remain unknown. Copilot source replay, arbitrary contextual subgoal extraction,
+and composite recipe memory are not supported. Use fresh run IDs for this
+binding version. Set STEPHARBOR_LEAN_PROJECT to a prepared Mathlib directory
+and run go test -run TestRecursiveLemmaReplay -v ./examples/math-discovery
+for opt-in real acceptance.
+
+### Native Lean local goal closure
+
+The MCP verifier probes a single unfinished goal using a fixed Lean tactic,
+reading the live metavariable context and abstracting its local expressions
+with mkForallFVars. SemanticGoal is a bounded rendering, not serialized Expr
+or a certificate. The old Go arithmetic display parser is removed. LocalLemma
+is offered only when the rendering passes the existing syntax gate. Use
+LocalGoal=true and then close-context as before; the exact original theorem
+and axiom policy are independently rechecked. One goal, at most 16 locals and
+4096 bytes of rendering. Unsupported syntax is not executed. Use new run IDs.

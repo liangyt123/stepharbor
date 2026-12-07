@@ -1,0 +1,15 @@
+{
+  "description": "Scoped typed SQLite knowledge records",
+  "status": "active",
+  "capabilities": [
+    "knowledge-storage",
+    "exact-key-retrieval"
+  ],
+  "keywords": [
+    "sqlite",
+    "memory",
+    "proof-recipe",
+    "知识",
+    "记忆"
+  ]
+}

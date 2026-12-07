@@ -1,0 +1,94 @@
+import argparse
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch, MagicMock
+
+import deploy
+import deploy_mcp as mcp
+
+
+class MCPDeploymentTest(unittest.TestCase):
+    def test_entrypoint(self):
+        with patch.object(mcp, "main", return_value=0) as run:
+            self.assertEqual(deploy.main(["mcp", "--client", "doubao"]), 0)
+            run.assert_called_once_with(["--client", "doubao"])
+
+    def test_argument_guards(self):
+        for args in (["--hostname", "example.com"], ["--port", "8787"],
+                     ["--math-compute-only"], ["--id", "../escape"],
+                     ["--tunnel", "not-uuid", "--hostname", "example.com"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                mcp.arguments(args)
+        a = mcp.arguments(["--sage", "--math-compute-only"])
+        cmd = mcp.service_args(a, Path("/bin/math"), Path("/state"))
+        self.assertIn("-math-compute-only", cmd)
+        self.assertIn("-sage", cmd)
+        self.assertNotIn("-endpoint", cmd)
+
+    @unittest.skipUnless(os.name == "posix", "private POSIX token files")
+    def test_token_persistence_and_permissions(self):
+        with tempfile.TemporaryDirectory() as path:
+            p = Path(path) / "remote.token"
+            token = mcp.load_token(p)
+            self.assertEqual(len(token), 64)
+            self.assertEqual(token, mcp.load_token(p))
+            self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+            other = Path(path) / "internal.token"
+            self.assertNotEqual(token, mcp.load_token(other))
+            p.chmod(0o644)
+            with self.assertRaises(ValueError):
+                mcp.load_token(p)
+
+    def test_stop_reverse_order(self):
+        order = []
+        children = []
+        for name in ("math", "bridge", "tunnel"):
+            child = MagicMock()
+            child.poll.return_value = None
+            child.terminate.side_effect = lambda name=name: order.append(name)
+            children.append((name, child))
+        mcp.stop(children)
+        self.assertEqual(order, ["tunnel", "bridge", "math"])
+
+    def test_readiness_rejects_exited_child(self):
+        child = MagicMock()
+        child.poll.return_value = 1
+        child.returncode = 1
+        probe = MagicMock()
+        with self.assertRaisesRegex(RuntimeError, "exited"):
+            mcp.wait_for(probe, [("bridge", child)])
+        probe.assert_not_called()
+
+    def test_probe_actual_capability_and_public_tls(self):
+        def response(status, payload):
+            import json
+            result = MagicMock()
+            result.status = status
+            result.read.return_value = json.dumps(payload).encode()
+            return result
+        def replies(name):
+            return [
+                response(401, {}),
+                response(200, {"result": {"protocolVersion": "2025-11-25"}}),
+                response(202, {}),
+                response(200, {"result": {"tools": [{"name": x} for x in
+                    ("list_workflows", "describe_workflow", "submit_run")]}}),
+                response(200, {"result": {"isError": False,
+                    "structuredContent": {"data": [{"name": name}]}}}),
+            ]
+        with patch.object(mcp.cloudflare.http.client, "HTTPSConnection") as dial:
+            conn = dial.return_value
+            conn.getresponse.side_effect = replies("math-research")
+            mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                 capabilities=["math-research"])
+            dial.assert_called_with("mcp.example.com", 443, timeout=5)
+            conn.getresponse.side_effect = replies("sum")
+            with self.assertRaisesRegex(ValueError, "capability discovery"):
+                mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                     capabilities=["math-research"])
+
+
+if __name__ == "__main__":
+    unittest.main()

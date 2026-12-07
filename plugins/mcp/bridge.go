@@ -35,6 +35,7 @@ func newServer(client caller) *mcp.Server {
 		{name: "append_nodes", description: "Append distinct nodes depending only on earlier declarations.", operation: "append", capability: true, run: true, nodes: true},
 		{name: "seal_graph", description: "Seal topology; no further append is allowed.", operation: "seal", capability: true, run: true},
 		{name: "get_status", description: "Inspect persisted run state without waiting.", operation: "status", capability: true, run: true, readOnly: true},
+		{name: "get_partial_result", description: "Read a graph snapshot and persisted successful node outputs without waiting or sealing. Use before appending evidence-driven nodes.", operation: "partial_result", capability: true, run: true, readOnly: true},
 		{name: "get_result", description: "Read terminal results. For graphs inspect individual node statuses; not_ready means query status later.", operation: "result", capability: true, run: true, readOnly: true},
 		{name: "cancel_run", description: "Cancel the run only with operator authorization. Does not undo external effects.", operation: "cancel", capability: true, run: true, reason: true},
 	} {

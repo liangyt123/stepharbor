@@ -1,0 +1,16 @@
+{
+  "description": "Immutable content-addressed artifacts with digest and size verification",
+  "status": "active",
+  "capabilities": [
+    "artifact-storage",
+    "content-addressing",
+    "integrity-check"
+  ],
+  "keywords": [
+    "blob",
+    "sha256",
+    "file",
+    "产物",
+    "证据"
+  ]
+}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -84,5 +85,24 @@ func TestExplorationReplyValidation(t *testing.T) {
 	}
 	if err := validateExplorationReply(explorationReply{Text: "plan", Experiments: []PowerExample{{3, 4, 5, 2}}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExplorationRoleRouting(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := Config{DB: filepath.Join(t.TempDir(), "route.db"), ID: "route", Rounds: 1, Model: "reason", PlanModel: "planner", ReviewModel: "critic"}
+	models := map[string]int{}
+	var mu sync.Mutex
+	report, err := explore(ctx, c, "integer powers", nil, func(_ context.Context, model, _ string) (explorationReply, error) {
+		mu.Lock()
+		models[model]++
+		mu.Unlock()
+		return explorationReply{Text: "test"}, nil
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || len(report.Values) != 5 || models["planner"] != 1 || models["reason"] != 3 || models["critic"] != 1 {
+		t.Fatalf("models=%v err=%v", models, err)
 	}
 }

@@ -54,6 +54,11 @@ func orderPolynomials(ctx context.Context, ask proposer, candidates []Candidate)
 }
 
 func chooseCoverage(ctx context.Context, endpoint string, goals []string, limit int) (string, int, float64, error) {
+	return chooseResearch(ctx, endpoint, goals, limit, "bounded public polynomial comparison benchmark", "")
+}
+
+// Both benchmark and topic research share the bounded decision protocol.
+func chooseResearch(ctx context.Context, endpoint string, goals []string, limit int, task, outcomes string) (string, int, float64, error) {
 	if len(goals) == 0 || limit < 1 || limit > 8 {
 		return "", 0, 0, fmt.Errorf("invalid coverage bounds")
 	}
@@ -65,7 +70,7 @@ func chooseCoverage(ctx context.Context, endpoint string, goals []string, limit 
 	for i := 1; i <= limit; i++ {
 		widths[strconv.Itoa(i)] = fmt.Sprintf("Verify up to %d candidates", i)
 	}
-	body := map[string]any{"model": "jevany-latest", "state": map[string]any{"remaining_goals": goals, "round_candidate_limit": limit, "task": "bounded public polynomial comparison benchmark"}, "questions": map[string]any{"goal": map[string]any{"type": "choice", "instructions": "Choose one uncovered goal", "criteria": choices}, "width": map[string]any{"type": "choice", "instructions": "Choose an economical width", "criteria": widths}}}
+	body := map[string]any{"model": "jevany-latest", "state": map[string]any{"remaining_goals": goals, "round_candidate_limit": limit, "task": task, "prior_outcomes": outcomes}, "questions": map[string]any{"goal": map[string]any{"type": "choice", "instructions": "Choose one available research direction", "criteria": choices}, "width": map[string]any{"type": "choice", "instructions": "Choose an economical width", "criteria": widths}}}
 	client, err := httpkit.NewJSONClient(httpkit.JSONConfig{BaseURL: endpoint, Timeout: 30 * time.Second, MaxResponseBytes: 64 << 10, Client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
 	if err != nil {
 		return "", 0, 0, err
@@ -76,7 +81,7 @@ func chooseCoverage(ctx context.Context, endpoint string, goals []string, limit 
 		Probabilities map[string]float64
 	}
 	var result struct{ Answers map[string]choice }
-	if err = client.CallJSON(ctx, "/v1/systemone", body, &result); err != nil {
+	if _, err = resourceCall(ctx, "jev", func() (struct{}, error) { return struct{}{}, client.CallJSON(ctx, "/v1/systemone", body, &result) }); err != nil {
 		return "", 0, 0, err
 	}
 	g, w := result.Answers["goal"], result.Answers["width"]

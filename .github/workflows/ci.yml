@@ -34,6 +34,16 @@ jobs:
             gofmt -d .
             exit 1
           fi
+      - name: Code retirement and plugin catalog
+        run: python3 scripts/check-maintenance.py
+      - name: Plugin catalog regression
+        run: python3 scripts/test-plugin-catalog.py
+      - name: Cloudflare deployment regression
+        run: python3 scripts/test-cloudflare-deploy.py
+      - name: Git pre-commit hook regression
+        run: bash scripts/test-hooks.sh
+      - name: Agent policy context regression
+        run: python3 scripts/test-agent-context.py
       - name: Plugin dependency boundary
         run: |
           if git grep -n 'stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**'; then

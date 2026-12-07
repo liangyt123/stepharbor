@@ -1,0 +1,29 @@
+{
+  "description": "Stdio and authenticated Streamable HTTP MCP bridge for registered StepHarbor service capabilities",
+  "status": "active",
+  "capabilities": [
+    "mcp-bridge",
+    "capability-discovery",
+    "external-agent",
+    "remote-mcp-http",
+    "cloudflare-tunnel-deployment",
+    "cloudflare-oauth-gateway"
+  ],
+  "keywords": [
+    "mcp",
+    "codex",
+    "tool",
+    "agent",
+    "外部AI",
+    "工具",
+    "streamable-http",
+    "remote",
+    "远程",
+    "cloudflare",
+    "tunnel",
+    "隧道",
+    "oauth",
+    "github-login",
+    "授权"
+  ]
+}

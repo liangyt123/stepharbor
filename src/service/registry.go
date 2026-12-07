@@ -119,7 +119,7 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 		return errors.New("service: descriptor limits must match graph binding")
 	}
 	d.Kind = "dag"
-	d.Operations = []string{"validate", "submit", "create", "append", "seal", "status", "result", "cancel"}
+	d.Operations = []string{"validate", "submit", "create", "append", "seal", "status", "partial_result", "result", "cancel"}
 	d = cloneDescriptor(d)
 	c := capability{descriptor: d, call: func(ctx context.Context, req Request) Response {
 		if len(req.Input) != 0 {
@@ -187,6 +187,12 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 			if err := h.Cancel(ctx, req.RunID, req.Reason); err != nil {
 				return graphError(err)
 			}
+		case "partial_result":
+			result, err := h.PartialResult(ctx, req.RunID)
+			if err != nil {
+				return graphError(err)
+			}
+			return Response{Data: result}
 		case "status", "result":
 			s, err := h.Snapshot(ctx, req.RunID)
 			if err != nil {

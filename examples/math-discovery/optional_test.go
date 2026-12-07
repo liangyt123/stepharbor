@@ -134,3 +134,89 @@ func TestProofPruningAccounting(t *testing.T) {
 		t.Fatalf("planning %+v %v", s.Pruning, err)
 	}
 }
+
+func TestDiscoveryArithmeticMemory(t *testing.T) {
+	e := Equality{Domain: "Int", Left: "x+1", Right: "x", Path: "intro/ring"}
+	row, ok := arithmeticMemoryRow(e)
+	if !ok || row.Witness == nil || !validArithmeticMemory(row) {
+		t.Fatalf("row=%+v", row)
+	}
+	bad := row
+	bad.Witness = nil
+	if validArithmeticMemory(bad) {
+		t.Fatal("accepted false finite result")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/embed":
+			var req struct {
+				Input []string
+				Model string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != vectorModel {
+				t.Errorf("bad embed request: %v", err)
+			}
+			vectors := make([][]float32, len(req.Input))
+			for i := range vectors {
+				vectors[i] = make([]float32, 768)
+				vectors[i][0] = 1
+			}
+			json.NewEncoder(w).Encode(map[string]any{"embeddings": vectors})
+		case strings.HasSuffix(r.URL.Path, "/points/search"):
+			json.NewEncoder(w).Encode(map[string]any{"result": []any{map[string]any{"payload": row}, map[string]any{"payload": bad}}})
+		default:
+			w.Write([]byte("{}"))
+		}
+	}))
+	defer server.Close()
+	c := Config{Topic: "integer powers", Endpoint: server.URL + "/api/generate", VectorURL: server.URL}
+	rows, err := arithmeticMemory(context.Background(), c, nil, false)
+	if err != nil || len(rows) != 1 || !strings.Contains(arithmeticFeedback(rows), "counterexample") {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+	rows, err = arithmeticMemory(context.Background(), c, []Finding{{Candidate: Candidate{Equality: &e}}}, true)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("publish rows=%+v err=%v", rows, err)
+	}
+}
+
+func TestDiscoveryJevDecision(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"Answers":{"goal":{"Type":"choice","Choice":"identity","Probabilities":{"identity":0.9}},"width":{"Type":"choice","Choice":"1","Probabilities":{"1":0.9}}}}`))
+	}))
+	defer server.Close()
+	s := &State{}
+	out, err := generate(Config{Topic: "powers", JevURL: server.URL}, func(_ context.Context, prompt string) (modelReply, error) {
+		if !strings.Contains(prompt, "Research direction: identity") {
+			t.Errorf("missing decision")
+		}
+		return modelReply{Equalities: []Equality{{Domain: "Int", Left: "x+1", Right: "1+x", Path: "intro/ring"}, {Domain: "Int", Left: "x+2", Right: "2+x", Path: "intro/ring"}}}, nil
+	})(context.Background(), s, 3)
+	if err != nil || len(out) != 1 || len(s.Decisions) != 1 || s.Decisions[0].Source != "jevany" {
+		t.Fatalf("out=%v decision=%v err=%v", out, s.Decisions, err)
+	}
+}
+
+func TestDiscoveryCopilotProofAndRefutation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	dir := t.TempDir()
+	lake := filepath.Join(dir, "lake")
+	if err := os.WriteFile(lake, []byte("#!/bin/sh\necho \"'research_goal' depends on axioms: [propext]\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	project := &lean.Project{Dir: dir, Lake: lake}
+	check := discoveryCopilot(Config{}, project, verify(project, false))
+	for _, right := range []string{"1+x", "x"} {
+		e := Equality{Domain: "Int", Left: "x+1", Right: right, Path: "intro/ring"}
+		stmt, _, err := inspectEquality(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := checked(context.Background(), Candidate{Equality: &e, Statement: stmt, Path: e.Path}, check, false)
+		if err != nil || (right == "1+x" && (r.Status != "proved" || r.Search == nil)) || (right == "x" && (r.Status != "refuted" || r.Search != nil)) {
+			t.Fatalf("r=%+v err=%v", r, err)
+		}
+	}
+}

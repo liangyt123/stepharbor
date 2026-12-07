@@ -69,6 +69,50 @@ def check(report):
                 e = r["Input"]
                 require(all(type(e[k]) is int and 1 <= e[k] <= 10000 for k in ("X", "Y", "Z")) and type(e["N"]) is int and 1 <= e["N"] <= 32, "experiment bounds")
                 require(r["Equal"] == (e["X"]**e["N"] + e["Y"]**e["N"] == e["Z"]**e["N"]), "incorrect experiment")
+        # Independently enumerate the bounded domain; model prose is not
+        # trusted as evidence. Verify all expected sweeps, not just those present.
+        signatures = [(2,2,2),(2,3,4),(2,3,5),(2,3,7),(2,5,7),(3,3,4),(3,4,5),(4,4,5)]
+        from math import gcd
+        keys = ("fermat equation","fermat-type","fermat's last theorem","fermat last theorem","generalized fermat","generalised fermat","费马型","费马方程","费马大定理","費馬型","費馬方程","費馬大定理")
+        grounded = any(key in report["Topic"].lower() for key in keys)
+        if grounded:
+            rounds = len(ids) // 5
+            require(1 <= rounds <= 8 and len(ids) == rounds * 5, "invalid sweep rounds")
+            for i in range(1, rounds+1):
+                s = report["Values"][f"r{i:02d}-experiment"].get("Sweep")
+                require(isinstance(s, dict), "missing systematic experiment")
+                p, q, r = signatures[i-1]
+                b = 256
+                require((s["P"], s["Q"], s["R"], s["Bound"]) == (p,q,r,b), "invalid sweep signature or range")
+                z_index = {z**r: z for z in range(1,b+1)}
+                count, primitive, examples = 0, 0, []
+                for x in range(1,b+1):
+                    for y in range(1,b+1):
+                        z = z_index.get(x**p+y**q)
+                        if z is not None:
+                            count += 1
+                            primitive += gcd(gcd(x,y),z) == 1
+                            if len(examples) < 8:
+                                examples.append([x,y,z])
+                require((s["Pairs"],s["Solutions"],s["Primitive"],s["Examples"] or []) == (b*b,count,primitive,examples), "incorrect sweep evidence")
+        # Bind receipts to planner requests and recompute finite evidence.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "plugins" / "sage"))
+        from evidence import validate as validate_sage, verify as verify_sage
+        for key, value in report["Values"].items():
+            req, receipt = value.get("MathRequest"), value.get("MathEvidence")
+            if req is not None:
+                require(report.get("SageEnabled") is True and key.endswith("-plan") and not report["Offline"], "unexpected Sage request")
+                validate_sage(req)
+            if receipt is not None:
+                require(report.get("SageEnabled") is True and key.endswith(("-experiment","-review")) and not report["Offline"], "unexpected Sage receipt")
+                plan = report["Values"][key.split("-")[0]+"-plan"].get("MathRequest")
+                require(receipt["Request"] == plan and isinstance(receipt["Engine"], str) and receipt["Engine"].startswith("SageMath version "), "unbound Sage receipt")
+                verify_sage(plan, receipt["Result"])
+                if key.endswith("-review"):
+                    require(receipt == report["Values"][key.split("-")[0]+"-experiment"].get("MathEvidence"), "changed review evidence")
+            if key.endswith("-experiment") and report.get("SageEnabled") is True:
+                plan = report["Values"][key.split("-")[0]+"-plan"].get("MathRequest")
+                require((plan is None) == (receipt is None), "missing or unrequested Sage experiment")
         return {"kind": kind, "nodes": len(ids)}
     state, offline = report["State"], report["Offline"]
     stats = state["Pruning"]
@@ -84,6 +128,14 @@ def check(report):
         key = "=".join(sorted(json.dumps(list(side), separators=(",", ":")) for side in (a, b)))
         require(e["Key"] == key and e["Equal"] == (a == b) and key not in keys, "invalid remembered comparison")
         keys.add(key)
+    arithmetic = state.get("ArithmeticMemory") or []
+    require(len(arithmetic) <= 8 and (not arithmetic or (kind == "autonomous-discovery" and not offline)), "invalid arithmetic memory")
+    keys = set()
+    for row in arithmetic:
+        require(isinstance(row["Key"], str) and row["Key"] not in keys, "duplicate arithmetic memory")
+        keys.add(row["Key"])
+        if row.get("Witness"):
+            check_arithmetic_counterexample(row["Equality"], row["Witness"])
     covered, receipts = set(), set()
     for f in state["Findings"] or []:
         c, r = f["Candidate"], f["Receipt"]
@@ -110,7 +162,24 @@ def check(report):
     if report.get("Benchmark") == "coverage":
         require(set(report["MissingCoverage"] or []) == GOALS - covered, "incorrect coverage")
         require((state["Status"] == "converged") == (covered == GOALS), "false coverage convergence")
-    require((report["ProofStatus"] == "proved") == (kind == "theorem-research" and state["Status"] == "proved" and not offline), "invalid proof summary")
+    if kind == "theorem-research":
+        target = report["Statement"]
+        negated = "¬ (" + target + ")"
+        def certifies(f, goal, statement):
+            c, r = f["Candidate"], f["Receipt"]
+            return (c["Target"] == goal and c["Statement"] == statement and r["Status"] == "proved"
+                    and "theorem research_goal : (" + statement + ") := by" in r["Source"])
+        findings = state["Findings"] or []
+        positive = any(certifies(f, "g", target) for f in findings)
+        negative = any(certifies(f, "not", negated) for f in findings)
+        composition = state.get("Composition")
+        positive |= bool(composition and composition["Status"] == "proved" and "theorem research_goal : (" + target + ") := by" in composition["Source"])
+        require(not (positive and negative), "contradictory receipts")
+        expected = "proved" if positive else "refuted" if negative else "unknown"
+        require(report["ProofStatus"] == expected and (not offline or expected == "unknown"), "invalid theorem verdict")
+        require((state["Status"] in ("proved", "refuted")) == (expected != "unknown") and (expected == "unknown" or state["Status"] == expected), "inconsistent theorem state")
+    else:
+        require(report["ProofStatus"] == "unverified", "invalid proof summary")
     return {"kind": kind, "nodes": len(ids), "covered": sorted(covered), "status": state["Status"]}
 
 

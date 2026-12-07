@@ -172,10 +172,18 @@ func premises(raw string) []string {
 	}
 	return out
 }
-func unsolved(raw string) string {
+
+// GoalDisplay is a bounded rendering of Lean diagnostics, not a semantic AST.
+// Context includes local declarations and case labels in the displayed order.
+type GoalDisplay struct {
+	Context []string
+	Target  string
+}
+
+func goalLines(raw string) []string {
 	_, tail, ok := strings.Cut(raw, "unsolved goals")
 	if !ok || len(tail) > 16384 || strings.Count(raw, "unsolved goals") != 1 {
-		return ""
+		return nil
 	}
 	var lines []string
 	hasGoal := false
@@ -191,9 +199,39 @@ func unsolved(raw string) string {
 		lines = append(lines, line)
 	}
 	if !hasGoal {
+		return nil
+	}
+	return lines
+}
+
+func unsolved(raw string) string {
+	lines := goalLines(raw)
+	if len(lines) == 0 {
 		return ""
 	}
 	return digest(strings.Join(lines, "\n"))
+}
+
+func displayedGoals(raw string) []GoalDisplay {
+	lines := goalLines(raw)
+	var out []GoalDisplay
+	var local []string
+	for _, line := range lines {
+		if strings.HasPrefix(line, "⊢") {
+			if len(out) == 4 {
+				return nil
+			}
+			out = append(out, GoalDisplay{Context: local, Target: strings.TrimSpace(strings.TrimPrefix(line, "⊢"))})
+			local = nil
+		} else {
+			local = append(local, line)
+		}
+	}
+	// Do not mislabel trailing/multiline output as a new local context.
+	if len(local) > 0 {
+		return nil
+	}
+	return out
 }
 
 func diagnostics(ctx context.Context, session *lean.Session, src string) (string, []string, bool) {
@@ -228,7 +266,7 @@ func diagnostics(ctx context.Context, session *lean.Session, src string) (string
 	return "", nil, false
 }
 func probePremises(ctx context.Context, p *lean.Project, src string) []string {
-	raw, _ := p.Check(ctx, strings.TrimSuffix(src, footer)+"\n  find"+footer, 20*time.Second)
+	raw, _ := leanCheck(ctx, p, strings.TrimSuffix(src, footer)+"\n  find"+footer, 20*time.Second)
 	return premises(string(raw))
 }
 
@@ -241,6 +279,9 @@ func leafProved(g *goal, s *State) bool {
 	return false
 }
 func initialPath(path string) bool {
+	if _, ok := proofTemplate(path); ok {
+		return path != "copilot"
+	}
 	for _, p := range initialPaths {
 		if p == path {
 			return true
@@ -255,11 +296,11 @@ func checked(ctx context.Context, c Candidate, check verifier, offline bool) (Re
 	}
 	expected, err := source(c)
 	if err == nil && r.Search != nil {
-		if c.Polynomial == nil || offline || r.Search.Source != copilotSource(expected) || r.Search.SourceSHA256 != digest(r.Search.Source) || (r.Search.Status != "proved" && r.Search.Status != "unproved") {
+		if (c.Polynomial == nil && (c.Equality == nil || c.Auxiliary != nil || c.Parent != "" || len(c.Leaves) > 0)) || offline || r.Search.Source != copilotSource(expected) || r.Search.SourceSHA256 != digest(r.Search.Source) || (r.Search.Status != "proved" && r.Search.Status != "unproved") {
 			return r, fmt.Errorf("invalid Copilot receipt")
 		}
 		if r.Search.Status == "proved" {
-			if r.FormalStatus != "proved" {
+			if r.FormalStatus != "proved" || (c.Equality != nil && r.Status != "proved") {
 				return r, fmt.Errorf("missing Copilot certification")
 			}
 			expected = r.Search.Source
@@ -281,6 +322,9 @@ func checked(ctx context.Context, c Candidate, check verifier, offline bool) (Re
 }
 func checkContinuation(t task, c Candidate) error {
 	if c.Parent == "" {
+		if c.Path == "copilot" && (c.Target == "g" || c.Target == "not") {
+			return nil
+		}
 		if !initialPath(c.Path) && c.Equality == nil && c.Polynomial == nil {
 			return fmt.Errorf("unapproved initial path")
 		}
@@ -321,6 +365,26 @@ func used(s *State) int {
 	}
 	return n
 }
+func negation(statement string) string { return "¬ (" + statement + ")" }
+
+// These fixed proof recipes are verified as complete propositions by Lean.
+// A failed witness recipe remains unproved, never a refutation.
+func proofTemplate(path string) (string, bool) {
+	var recipes = map[string]string{
+		"copilot":          "search_proof",
+		"induct-simp":      "intro n\n  induction n <;> simp_all",
+		"induct-omega":     "intro n\n  induction n <;> omega",
+		"cases-simp":       "intro h\n  cases h <;> simp_all",
+		"neg-omega":        "push_neg\n  omega",
+		"witness-zero":     "push_neg\n  exact ⟨0, by norm_num⟩",
+		"witness-one":      "push_neg\n  exact ⟨1, by norm_num⟩",
+		"witness-neg-one":  "push_neg\n  exact ⟨-1, by norm_num⟩",
+		"witness-two-zero": "push_neg\n  exact ⟨0, 0, by norm_num⟩",
+	}
+	t, ok := recipes[path]
+	return t, ok
+}
+
 func canTryAuxiliary(s *State) bool {
 	failed := false
 	for _, f := range s.Findings {

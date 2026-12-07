@@ -27,6 +27,9 @@ func proofFrontier(s *State, leaf *goal, seen policy.Keys[string]) []Candidate {
 	})
 	widen := false
 	for _, f := range s.Findings {
+		if _, fixed := proofTemplate(f.Candidate.Path); fixed {
+			continue
+		}
 		if f.Candidate.Auxiliary != nil || f.Candidate.Target != leaf.ID || f.Receipt.Status != "unproved" || f.Receipt.Display == "" || len(strings.Split(f.Candidate.Path, "/")) >= 4 {
 			continue
 		}
