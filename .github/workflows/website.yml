@@ -1,10 +1,10 @@
 name: Website
 on:
   pull_request:
-    paths: ['website/**', 'tests/website/**', 'plugins/catalog.json', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'plugins/catalog.json', 'scripts/preview-website.py', '.github/workflows/website.yml']
   push:
     branches: [main]
-    paths: ['website/**', 'tests/website/**', 'plugins/catalog.json', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'plugins/catalog.json', 'scripts/preview-website.py', '.github/workflows/website.yml']
   workflow_dispatch:
 
 permissions:
@@ -76,14 +76,14 @@ jobs:
       - name: Test desktop and mobile touch interaction
         run: |
           node --check website/playground.js
-          cp plugins/catalog.json website/plugin-catalog.json
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory website > /tmp/stepharbor-website.log 2>&1 &
+          python3 scripts/preview-website.py --port 8765 > /tmp/stepharbor-website.log 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:8765/index.html >/dev/null; then break; fi
             sleep 1
           done
+          curl -fsS http://127.0.0.1:8765/plugin-catalog.json | cmp - plugins/catalog.json
           NODE_PATH="$RUNNER_TEMP/website-browser/node_modules" node tests/website/mobile.cjs
 
   deploy:
@@ -114,131 +114,3 @@ jobs:
         id: deployment
         with:
           artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
-
-  preview-artifact:
-    if: github.event_name == 'pull_request'
-    needs: [validate, browser]
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Prepare the tested static site
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BUILD_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          if find website -type l -print -quit | grep -q .; then
-            echo 'Symlinks are not supported in preview assets' >&2
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/preview"
-          cp -R website/. "$RUNNER_TEMP/preview/"
-          cp plugins/catalog.json "$RUNNER_TEMP/preview/plugin-catalog.json"
-          jq -n --arg pr "$PR_NUMBER" --arg head "$HEAD_SHA" --arg build "$BUILD_SHA" \
-            '{pr: $pr, head: $head, build: $build}' > "$RUNNER_TEMP/preview/preview-build.json"
-          printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > "$RUNNER_TEMP/preview/_headers"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: website-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-          path: ${{ runner.temp }}/preview
-          if-no-files-found: error
-          retention-days: 7
-      - name: Preview instructions
-        run: |
-          echo 'Download the website PR artifact from this run, extract it, and run python3 -m http.server 8080 in the extracted directory.' >> "$GITHUB_STEP_SUMMARY"
-
-  preview:
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      vars.WEBSITE_PREVIEWS_ENABLED == 'true'
-    needs: [preview-artifact]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-    concurrency:
-      group: website-preview-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
-    environment:
-      name: website-preview-pr-${{ github.event.pull_request.number }}
-      url: ${{ steps.publish.outputs.url }}
-    env:
-      PR_NUMBER: ${{ github.event.pull_request.number }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BUILD_SHA: ${{ github.sha }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: website-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-          path: ${{ runner.temp }}/preview-site
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Verify PR is still current and open
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
-          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
-          if jq -e --arg sha "$HEAD_SHA" '.state == "open" and .head.sha == $sha' <<< "$pr" >/dev/null; then
-            echo 'ready=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'PR closed or superseded; no deployment.' >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Publish isolated static Worker and check deployed revision
-        if: steps.current.outputs.ready == 'true'
-        id: publish
-        working-directory: ${{ runner.temp }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.WEBSITE_PREVIEW_CF_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.WEBSITE_PREVIEW_CF_ACCOUNT_ID }}
-          WORKERS_SUBDOMAIN: ${{ vars.WEBSITE_PREVIEW_CF_SUBDOMAIN }}
-        run: |
-          set -euo pipefail
-          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo 'Missing WEBSITE_PREVIEW_CF_API_TOKEN' >&2; exit 1; }
-          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]]
-          [[ "$WORKERS_SUBDOMAIN" =~ ^[a-z0-9][a-z0-9-]*[a-z0-9]$ ]]
-          name="stepharbor-preview-pr-$PR_NUMBER"
-          jq -n --arg name "$name" '{
-            name: $name, compatibility_date: "2026-12-05", workers_dev: true,
-            preview_urls: false, assets: {directory: "./preview-site"}
-          }' > preview-wrangler.json
-          # No checkout, repository npm scripts, Worker entrypoint or production routes in this job.
-          npx --yes wrangler@4.115.0 deploy --config preview-wrangler.json
-          url="https://$name.$WORKERS_SUBDOMAIN.workers.dev"
-          for i in $(seq 1 15); do
-            if curl --fail --silent --show-error --max-time 10 "$url/preview-build.json?build=$BUILD_SHA" |
-              jq -e --arg head "$HEAD_SHA" --arg build "$BUILD_SHA" '.head == $head and .build == $build' >/dev/null &&
-              curl --fail --silent --show-error --location --max-time 10 "$url/zh.html" -o /dev/null &&
-              curl --fail --silent --show-error --max-time 10 "$url/plugin-catalog.json" | jq -e '.version == 1' >/dev/null; then
-              echo "url=$url" >> "$GITHUB_OUTPUT"
-              printf '## Website PR preview\n\n[English](%s/) · [中文](%s/zh.html) · [Playground](%s/zh.html#playground)\n\nRevision: %s\n' "$url" "$url" "$url" "$HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            sleep 4
-          done
-          echo 'Public preview did not serve the expected revision.' >&2
-          exit 1
-      - name: Post or update PR preview link
-        if: steps.publish.outputs.url != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PREVIEW_URL: ${{ steps.publish.outputs.url }}
-        run: |
-          set -euo pipefail
-          marker='<!-- stepharbor-website-preview -->'
-          body="$(printf '%s\n### Website preview / 官网预览\n\n- [English](%s/)\n- [中文](%s/zh.html)\n- [编排试验台](%s/zh.html#playground)\n- [插件目录](%s/zh.html#plugins)\n\nVerified revision: `%s`\n\nPublic temporary static preview; closing this PR removes the preview Worker. Production GitHub Pages is unchanged.\n' "$marker" "$PREVIEW_URL" "$PREVIEW_URL" "$PREVIEW_URL" "$PREVIEW_URL" "$HEAD_SHA")"
-          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- stepharbor-website-preview -->"))) | .id' | head -n 1)"
-          if [[ -n "$id" ]]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
-          else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$body" >/dev/null
-          fi
