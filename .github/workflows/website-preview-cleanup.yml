@@ -1,0 +1,51 @@
+name: Website preview cleanup
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  cleanup:
+    # No checkout or execution of PR-controlled code. This workflow is loaded
+    # from the trusted base branch on close, including when the PR removes files.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.WEBSITE_PREVIEWS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: website-preview-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check closed PR and delete only its preview Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.WEBSITE_PREVIEW_CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.WEBSITE_PREVIEW_CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.state' | grep -qx closed; then
+            echo 'PR reopened; skipping cleanup.'
+            exit 0
+          fi
+          [[ -n "$CLOUDFLARE_API_TOKEN" ]] || { echo 'Missing WEBSITE_PREVIEW_CF_API_TOKEN' >&2; exit 1; }
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]]
+          name="stepharbor-preview-pr-$PR_NUMBER"
+          response="$(mktemp)"
+          trap 'rm -f "$response"' EXIT
+          url="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$name"
+          status="$(curl --silent --show-error --max-time 30 --output "$response" --write-out '%{http_code}' \
+            --request DELETE --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$url")"
+          if [[ "$status" == 404 ]] || jq -e '(.errors // []) | any(.code == 10007)' "$response" >/dev/null; then
+            echo 'Preview Worker already absent.'
+          elif [[ "$status" == 2* ]] && jq -e '.success == true' "$response" >/dev/null; then
+            echo "Removed $name."
+          else
+            echo "Preview cleanup failed (HTTP $status). Check Cloudflare permissions and retry." >&2
+            exit 1
+          fi
