@@ -59,3 +59,18 @@ refuted，耗尽预算仍未判定为 unknown。相互矛盾的证明回执使�
 新增固定归纳、分情况和反例尝试模板；--lean-copilot 与 --jev 支持 proof，
 沿用 GPU 限额和公理检查。已准入的同轮节点仍正常完成，结论产生后停止下一轮。
 尚未实现任意 tactic 生成及递归辅助引理搜索。检查点版本更新，请使用新 ID。
+
+### 可选 SageMath 数学计算
+
+在 Linux/WSL 安装 SageMath 并确保 sage 命令在 PATH 中：
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py explore ec-001 --topic "研究小素数域椭圆曲线倍点与逆倍点的循环结构" --sage --rounds 3
+```
+
+research 模式也支持 --sage，仅传给 explore 阶段。每轮规划最多一个类型化数学
+操作，由既有 DAG 节点执行；使用独立整数算法复算后才进入评审与后续研究。
+支持小整数分解、循环群乘数作用和小素数域椭圆曲线倍点映射；具体边界见
+[plugins/sage](../../plugins/sage/README.md)。不执行模型生成的 Python，
+不隐式下载，不把有限实验视为一般定理。原费马枚举仍保留；一般定理证明
+仍通过 proof 和人工审阅的命题完成。

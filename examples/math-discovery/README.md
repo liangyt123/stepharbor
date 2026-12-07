@@ -117,3 +117,20 @@ is not admitted after a certified verdict. Arbitrary tactic generation and
 recursive auxiliary lemma discovery are not implemented. Use a new run ID for
 this checkpoint version. The independent report checker checks binding and
 receipt consistency, not Lean kernel semantics.
+
+### Optional SageMath experiments
+
+Install SageMath locally (Linux/WSL), then run:
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py explore ec-001 --topic "Study inverse doubling orbits on small elliptic curves over prime fields" --sage --rounds 3
+```
+
+--sage also works with research and is passed to its explore stage only.
+A planner selects at most one typed computation per round; the existing DAG
+executes it with SageMath and supplies independently checked evidence to the
+review and later discovery stage. No model-generated Python, no implicit
+install, no general proof or novelty verdict. Supported operations are documented
+in [plugins/sage](../../plugins/sage/README.md). The fixed Fermat sweep is retained
+as a separate existing experiment; the Sage option does not override it.
+General Lean theorem proof still uses proof with a reviewed proposition.

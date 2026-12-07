@@ -95,6 +95,24 @@ def check(report):
                             if len(examples) < 8:
                                 examples.append([x,y,z])
                 require((s["Pairs"],s["Solutions"],s["Primitive"],s["Examples"] or []) == (b*b,count,primitive,examples), "incorrect sweep evidence")
+        # Bind receipts to planner requests and recompute finite evidence.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "plugins" / "sage"))
+        from evidence import validate as validate_sage, verify as verify_sage
+        for key, value in report["Values"].items():
+            req, receipt = value.get("MathRequest"), value.get("MathEvidence")
+            if req is not None:
+                require(report.get("SageEnabled") is True and key.endswith("-plan") and not report["Offline"], "unexpected Sage request")
+                validate_sage(req)
+            if receipt is not None:
+                require(report.get("SageEnabled") is True and key.endswith(("-experiment","-review")) and not report["Offline"], "unexpected Sage receipt")
+                plan = report["Values"][key.split("-")[0]+"-plan"].get("MathRequest")
+                require(receipt["Request"] == plan and isinstance(receipt["Engine"], str) and receipt["Engine"].startswith("SageMath version "), "unbound Sage receipt")
+                verify_sage(plan, receipt["Result"])
+                if key.endswith("-review"):
+                    require(receipt == report["Values"][key.split("-")[0]+"-experiment"].get("MathEvidence"), "changed review evidence")
+            if key.endswith("-experiment") and report.get("SageEnabled") is True:
+                plan = report["Values"][key.split("-")[0]+"-plan"].get("MathRequest")
+                require((plan is None) == (receipt is None), "missing or unrequested Sage experiment")
         return {"kind": kind, "nodes": len(ids)}
     state, offline = report["State"], report["Offline"]
     stats = state["Pruning"]

@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -29,6 +30,7 @@ def arguments(argv=None):
     p.add_argument("--lean-parallel", type=int, choices=range(1,9), default=2, help="Lean verification limit")
     p.add_argument("--rounds", type=int, choices=range(1, 9), default=3)
     p.add_argument("--budget", type=int, choices=range(1, 25), default=9)
+    p.add_argument("--sage", action="store_true", help="use installed SageMath for bounded experiments in explore/research")
     p.add_argument("--rank", action="store_true")
     p.add_argument("--vector-memory", action="store_true")
     p.add_argument("--lean-copilot", action="store_true", help="use a separately prepared LeanCopilot project; no implicit download")
@@ -52,6 +54,8 @@ def arguments(argv=None):
             p.error("theorem file not found")
     if a.mode == "draft" and (a.offline or a.resume):
         p.error("draft requires online inference and a new ID")
+    if a.sage and (a.offline or a.mode not in ("explore", "research")):
+        p.error("Sage requires online explore or research")
     if a.rank and (a.offline or a.mode not in ("coverage", "fixed")) or a.jev and (a.offline or a.mode not in ("coverage", "discover", "research", "proof")):
         p.error("rank requires online benchmark; JevAny requires online coverage or research")
     if a.vector_memory and (a.offline or a.mode not in ("coverage", "fixed", "discover", "research")) or a.lean_copilot and (a.offline or a.mode not in ("coverage", "fixed", "discover", "research", "proof")):
@@ -68,6 +72,8 @@ def needs_lean(a):
 
 
 def prepare(a, env):
+    if a.sage and not shutil.which("sage", path=env.get("PATH")):
+        raise RuntimeError("Install SageMath in the current Linux/WSL environment first; no implicit download")
     # Do not pull an embedding model or start vector storage implicitly.
     env[shared.MEMORY_ENV] = "required" if a.vector_memory else "off"
     env["OLLAMA_NUM_PARALLEL"] = str(a.gpu_parallel)
@@ -100,6 +106,8 @@ def run_args(a, env, output):
     if a.quiet:
         cmd.append("-progress=false")
     if a.mode == "explore":
+        if a.sage:
+            cmd.append("-sage")
         for flag, model in (("-plan-model", a.plan_model), ("-review-model", a.review_model)):
             if model:
                 cmd += [flag, model]
@@ -162,6 +170,7 @@ def research(a, env, output):
     def stage(mode, topic, model=None):
         child = copy.copy(a)
         child.mode, child.id, child.topic = mode, a.id + "-" + mode, topic
+        child.sage = a.sage and mode == "explore"
         child.lean_session = a.lean_session and mode == "discover"
         child.vector_memory = a.vector_memory and mode == "discover"
         child.lean_copilot = a.lean_copilot and mode == "discover"
@@ -185,6 +194,10 @@ def research(a, env, output):
     else:
         # No audited systematic experiment grammar for other topics yet.
         focus = a.topic
+    sage_evidence = [v["MathEvidence"] for key, v in sorted(report["Values"].items())
+                     if key.endswith("-experiment") and v.get("MathEvidence")]
+    if sage_evidence:
+        focus += "\nChecked Sage finite evidence (not proofs): " + json.dumps(sage_evidence, ensure_ascii=False, separators=(",", ":"))
     # Go's discovery topic limit is bytes, not characters.
     focus = focus.encode("utf-8")[:4000].decode("utf-8", errors="ignore")
     discovery, evidence = stage("discover", focus)

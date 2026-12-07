@@ -11,6 +11,7 @@ import (
 	"stepharbor"
 	"stepharbor/plugins/lean"
 	"stepharbor/plugins/llm/ollama"
+	"stepharbor/plugins/sage"
 	policy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
 	"stepharbor/src/scheduler"
@@ -55,6 +56,7 @@ type State struct {
 	ArithmeticMemory []ArithmeticMemory
 }
 type Config struct {
+	Sage                                      *sage.Client
 	DB, ID, Model, Endpoint, Statement, Topic string
 	Rounds, Budget                            int
 	Offline, Resume                           bool

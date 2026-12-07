@@ -18,6 +18,7 @@ Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant pa
 | Knowledge, retrieval, matching, cache | plugins/knowledge, retrieval (VectorStore, EmbedOllama for prepared vector services), matching, cache; src/rank, src/similarity | records, scopes, relevance, semantic revalidation |
 | External execution and evidence | plugins/executor, plugins/artifact | trusted operation and validation |
 | Lean | plugins/lean.OpenProject, Project.Check, OpenSession | trusted source, proof and axiom policy |
+| Bounded exact math | plugins/sage.Open, Client.Run | allowlisted integer parameters and interpretation of finite evidence |
 | Lifecycle and observation | App.Manage / App.Use, src/lifecycle, src/diagnostics, src/metrics, src/tracing | configuration and domain metrics |
 | Operator interface | src/service, plugins/mcp, cmd/stepharbor | registered typed capabilities |
 

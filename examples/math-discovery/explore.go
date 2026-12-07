@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"stepharbor/plugins/sage"
 	policy "stepharbor/plugins/search"
 	"stepharbor/src/dag"
 	"stepharbor/src/workflow"
@@ -34,11 +35,14 @@ func checkPower(e PowerExample) (PowerCheck, error) {
 type explorationReply struct {
 	Text        string `schema:"required"`
 	Experiments []PowerExample
+	Math        *sage.Request
 }
 type Exploration struct {
-	Text   string
-	Checks []PowerCheck
-	Sweep  *FermatSweep
+	Text         string
+	Checks       []PowerCheck
+	Sweep        *FermatSweep
+	MathRequest  *sage.Request
+	MathEvidence *sage.Receipt
 }
 type exploreInput struct {
 	Role   string
@@ -52,11 +56,17 @@ type ExplorationReport struct {
 	Graph                             dag.GraphSnapshot
 	Values                            map[string]Exploration
 	Dependencies                      map[string][]string
+	SageEnabled                       bool
 }
 
 func validateExplorationReply(reply explorationReply) error {
 	if strings.TrimSpace(reply.Text) == "" || !utf8.ValidString(reply.Text) || utf8.RuneCountInString(reply.Text) > 1500 || len(reply.Experiments) > 4 {
 		return fmt.Errorf("invalid exploration reply: expected nonempty Text up to 1500 characters and at most 4 Experiments")
+	}
+	if reply.Math != nil {
+		if err := reply.Math.Validate(); err != nil {
+			return err
+		}
 	}
 	for _, e := range reply.Experiments {
 		if _, err := checkPower(e); err != nil {
@@ -74,6 +84,10 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 		return ExplorationReport{}, fmt.Errorf("invalid exploration question or rounds")
 	}
 	grounded := fermatTopic(question)
+	if c.Sage != nil && c.Offline {
+		return ExplorationReport{}, fmt.Errorf("Sage research requires online planning")
+	}
+	useSage := c.Sage != nil && !grounded
 	roles := map[string]string{"plan": "Decompose the question and distinguish established and open results.", "background": "Explain relevant mathematical definitions and known results; do not invent citations.", "approach": "Suggest approaches and explicitly identify gaps.", "experiment": "Suggest bounded exact positive integer power-equation examples if relevant.", "review": "Critically synthesize parent findings; identify unsupported claims and next steps."}
 	nodes := policy.RoundNodes(c.Rounds, [][]string{{"plan"}, {"background", "approach", "experiment"}, {"review"}}, func(round int, role string) exploreInput { return exploreInput{Role: role, Round: round} })
 	plan, err := workflow.Flow("math-temp-explore-node", "1", func(t exploreTask) Exploration { return t.Input.Result }, workflow.Transform("investigate", func(ctx context.Context, t exploreTask) (exploreTask, error) {
@@ -91,11 +105,33 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 			progress(c, "round=%d systematic experiment pairs=%d solutions=%d primitive=%d", t.Input.Round, sweep.Pairs, sweep.Solutions, sweep.Primitive)
 			return t, nil
 		}
+		if useSage && t.Input.Role == "experiment" {
+			if len(t.Parents) != 1 {
+				return t, fmt.Errorf("missing experiment plan")
+			}
+			req := t.Parents[0].Value.MathRequest
+			if req == nil {
+				t.Input.Result.Text = "No supported Sage operation proposed"
+				return t, nil
+			}
+			progress(c, "Sage operation=%s args=%v", req.Operation, req.Args)
+			receipt, err := c.Sage.Run(ctx, *req)
+			if err != nil {
+				return t, err
+			}
+			raw, _ := json.Marshal(receipt)
+			t.Input.Result = Exploration{Text: "Independently checked finite computation: " + string(raw), MathEvidence: &receipt}
+			return t, nil
+		}
 		if c.Offline {
 			t.Input.Result = Exploration{Text: "Offline fixture: " + t.Input.Role}
 			return t, nil
 		}
 		prompt := "Explore public mathematics without asserting a proof or novelty. Return JSON Text (up to 1500 characters) and optional Experiments (at most 4 objects with X,Y,Z in 1..10000 and N in 1..32 for X^N+Y^N=Z^N). No code. All prose unverified. Question: " + question + "\nTask: " + roles[t.Input.Role]
+		if useSage {
+			prompt += "\nUse the original topic. Return Experiments empty. Only the plan role may propose one optional Math object with Operation and Args. If no operation is relevant, omit Math. Available operations: " + sage.Operations
+			prompt += "\nCycles are [length,count]; elliptic-double describes the entire finite group, not an arbitrary chosen subgroup. Finite evidence is not a general proof."
+		}
 		if grounded {
 			sig := fermatSignatures[t.Input.Round-1]
 			prompt += "\nCurated facts: " + fermatFacts
@@ -107,6 +143,17 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 		for _, p := range t.Parents {
 			// Only executable evidence crosses node boundaries; free-text
 			// hypotheses are archived but never promoted to facts.
+			if p.Value.MathEvidence != nil {
+				raw, _ := json.Marshal(p.Value.MathEvidence)
+				prompt += "\nChecked Sage evidence: " + string(raw)
+				if t.Input.Role == "review" {
+					t.Input.Result.MathEvidence = p.Value.MathEvidence
+				}
+			}
+			if p.Value.MathRequest != nil {
+				raw, _ := json.Marshal(p.Value.MathRequest)
+				prompt += "\nProposed experiment (not evidence): " + string(raw)
+			}
 			if p.Value.Sweep != nil {
 				prompt += "\nComputed evidence: " + sweepText(*p.Value.Sweep)
 				t.Input.Result.Sweep = p.Value.Sweep
@@ -130,6 +177,12 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 			return t, err
 		}
 		t.Input.Result.Text = reply.Text
+		if useSage {
+			if t.Input.Role == "plan" {
+				t.Input.Result.MathRequest = reply.Math
+			}
+			return t, nil
+		}
 		if grounded {
 			return t, nil
 		} // Random model-selected points cannot substitute for systematic experiments.
@@ -149,6 +202,9 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 	if c.PlanModel != "" || c.ReviewModel != "" {
 		version = "4-" + digest(fmt.Sprintf("%s/%q/%q", version, c.PlanModel, c.ReviewModel))
 	}
+	if c.Sage != nil {
+		version = "sage-" + digest(version+"/"+c.Sage.Identity())
+	}
 	result, err := policy.RunGraph(ctx, c.graphConfig(), policy.GraphRun[exploreInput]{Name: "math-temp-explore", Version: c.parallelVersion(version), ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: len(nodes), MaxParallel: max(1, c.Workers)}, Nodes: nodes}, plan)
 	if err != nil {
 		return ExplorationReport{}, err
@@ -165,5 +221,5 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 	for _, n := range nodes {
 		dependencies[n.ID] = n.DependsOn
 	}
-	return ExplorationReport{"topic-research", question, "unverified", "not-assessed", c.Offline, result.GraphSnapshot, result.Values, dependencies}, nil
+	return ExplorationReport{"topic-research", question, "unverified", "not-assessed", c.Offline, result.GraphSnapshot, result.Values, dependencies, useSage}, nil
 }

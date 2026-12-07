@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"stepharbor/plugins/lean"
+	"stepharbor/plugins/sage"
 )
 
 func main() {
@@ -35,6 +36,7 @@ func cli() error {
 	flag.StringVar(&c.VectorURL, "vector-url", "", "optional prepared Qdrant URL; existing nomic-embed-text required")
 	flag.BoolVar(&c.Copilot, "lean-copilot", false, "optional prepared LeanCopilot proof search")
 	flag.BoolVar(&c.PolynomialLean, "polynomial-lean", false, "optionally certify exact polynomial comparisons with Lean")
+	useSage := flag.Bool("sage", false, "use installed SageMath for bounded exploration experiments")
 	exploreTopic := flag.String("explore-topic", "", "exploratory research; no proof claims")
 	flag.IntVar(&c.Workers, "workers", 3, "parallel DAG workers (1..16)")
 	flag.IntVar(&c.GPUParallel, "gpu-parallel", 1, "shared Ollama/embedding/Copilot concurrency (1..8)")
@@ -78,6 +80,16 @@ func cli() error {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	ctx = c.parallelContext(ctx)
+	if *useSage {
+		if *exploreTopic == "" || c.Offline {
+			return fmt.Errorf("Sage requires online explore mode")
+		}
+		var err error
+		c.Sage, err = sage.Open(ctx, "sage")
+		if err != nil {
+			return err
+		}
+	}
 	if *draft != "" || *exploreTopic != "" {
 		if (*draft != "" && *exploreTopic != "") || c.Benchmark != "" || c.Topic != "" || *file != "" || c.PolynomialLean || c.Session || c.Rank || c.JevURL != "" || c.VectorURL != "" || c.Copilot {
 			return fmt.Errorf("choose exactly one research mode")
