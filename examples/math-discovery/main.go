@@ -93,10 +93,12 @@ func cli() error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if c.Copilot {
-		if c.Offline || c.Benchmark == "" {
-			return fmt.Errorf("LeanCopilot requires online benchmark")
+		if c.Offline || (c.Benchmark == "" && c.Topic == "") {
+			return fmt.Errorf("LeanCopilot requires online benchmark or discovery")
 		}
-		c.PolynomialLean = true
+		if c.Benchmark != "" {
+			c.PolynomialLean = true
+		}
 	}
 	if c.PolynomialLean && c.Benchmark == "" {
 		return fmt.Errorf("polynomial-lean requires benchmark mode")
@@ -127,7 +129,9 @@ func cli() error {
 		}
 	}
 	check := verify(project, c.Offline, session)
-	if c.Copilot {
+	if c.Copilot && c.Topic != "" {
+		check = discoveryCopilot(c, project, check)
+	} else if c.Copilot {
 		check = func(ctx context.Context, candidate Candidate) (Receipt, error) {
 			if candidate.Polynomial == nil {
 				return Receipt{}, fmt.Errorf("Copilot requires polynomial candidate")
@@ -144,7 +148,13 @@ func cli() error {
 		return err
 	}
 	if c.VectorURL != "" {
-		if _, err := vectorMemory(ctx, c, state.Findings, true); err != nil {
+		var err error
+		if c.Topic != "" {
+			_, err = arithmeticMemory(ctx, c, state.Findings, true)
+		} else {
+			_, err = vectorMemory(ctx, c, state.Findings, true)
+		}
+		if err != nil {
 			return err
 		}
 	}

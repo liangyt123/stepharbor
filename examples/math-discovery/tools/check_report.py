@@ -84,6 +84,14 @@ def check(report):
         key = "=".join(sorted(json.dumps(list(side), separators=(",", ":")) for side in (a, b)))
         require(e["Key"] == key and e["Equal"] == (a == b) and key not in keys, "invalid remembered comparison")
         keys.add(key)
+    arithmetic = state.get("ArithmeticMemory") or []
+    require(len(arithmetic) <= 8 and (not arithmetic or (kind == "autonomous-discovery" and not offline)), "invalid arithmetic memory")
+    keys = set()
+    for row in arithmetic:
+        require(isinstance(row["Key"], str) and row["Key"] not in keys, "duplicate arithmetic memory")
+        keys.add(row["Key"])
+        if row.get("Witness"):
+            check_arithmetic_counterexample(row["Equality"], row["Witness"])
     covered, receipts = set(), set()
     for f in state["Findings"] or []:
         c, r = f["Candidate"], f["Receipt"]

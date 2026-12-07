@@ -57,4 +57,19 @@ additional role models are never downloaded implicitly. Execution remains
 serial (one worker). Logs on stderr include stage, node, model, correction
 attempt, graph terminal counts every five seconds, and elapsed time. JSON on
 stdout remains machine-readable. `--quiet` disables Go progress.
-Vector memory, JevAny and LeanCopilot remain benchmark-only in this release.
+Enable the prepared optional services in actual topic research:
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py research study-003 --topic "integer powers" --rounds 8 --budget 24 --lean-session --lean-copilot --jev --vector-memory
+```
+
+These options are passed to the discovery stage (not unrelated benchmarks).
+JevAny selects a bounded direction and candidate width per round; invalid
+decisions fall back to the deterministic policy. Arithmetic vector memory
+loads a checked snapshot from a separate Qdrant collection at run start and
+publishes locally recomputed finite checks at run end. Prior checks are
+advisory, never proof claims. LeanCopilot is attempted for typed candidates
+without finite counterexamples, with ordinary Lean as fallback. Additional
+models/services must already be prepared. The free-text exploration and
+human-reviewed draft stages remain unchanged. Real service acceptance is
+separate from the mock integration tests.

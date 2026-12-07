@@ -31,4 +31,4 @@ python3 examples/math-discovery/scripts/deploy.py research study-001 --topic "�
 草稿必须人工审核才能执行 proof。离线不草拟。使用新的 ID。
 可使用 --model、--plan-model、--review-model、--draft-model 指定已安装的不同 Ollama 模型；未指定则共用主模型，串行执行。
 stderr 实时显示阶段、节点、模型重试和 DAG 进度，stdout 仍为 JSON。
---quiet 关闭 Go 进度。向量记忆、JevAny、LeanCopilot 暂仍限于基准模式。
+--quiet 关闭 Go 进度。在线 research/discover 支持 --vector-memory --jev --lean-copilot（实际用于 discover 阶段）。JevAny 每轮选择有界方向与预算；nomic-embed-text + Qdrant 在开始时检索有限检查、结束时保存可复算结果；LeanCopilot 对没有有限反例的类型化候选搜索证明，失败回退普通 Lean。未找到反例不等于证明，草稿仍需人工审核。

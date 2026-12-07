@@ -49,11 +49,11 @@ def arguments(argv=None):
             p.error("theorem file not found")
     if a.mode == "draft" and (a.offline or a.resume):
         p.error("draft requires online inference and a new ID")
-    if a.rank and (a.offline or a.mode not in ("coverage", "fixed")) or a.jev and (a.offline or a.mode != "coverage"):
-        p.error("rank requires online benchmark; JevAny requires online coverage")
-    if (a.vector_memory or a.lean_copilot) and (a.offline or a.mode not in ("coverage", "fixed")):
-        p.error("vector memory and LeanCopilot require online benchmark")
-    if a.lean_copilot:
+    if a.rank and (a.offline or a.mode not in ("coverage", "fixed")) or a.jev and (a.offline or a.mode not in ("coverage", "discover", "research")):
+        p.error("rank requires online benchmark; JevAny requires online coverage or research")
+    if (a.vector_memory or a.lean_copilot) and (a.offline or a.mode not in ("coverage", "fixed", "discover", "research")):
+        p.error("vector memory and LeanCopilot require online benchmark or research")
+    if a.lean_copilot and a.mode in ("coverage", "fixed"):
         a.polynomial_lean = True
     if a.polynomial_lean and (a.offline or a.mode not in ("coverage", "fixed")) or a.lean_session and (a.offline or a.mode not in ("discover", "proof", "research")):
         p.error("invalid Lean options")
@@ -158,10 +158,13 @@ def research(a, env, output):
         child = copy.copy(a)
         child.mode, child.id, child.topic = mode, a.id + "-" + mode, topic
         child.lean_session = a.lean_session and mode == "discover"
+        child.vector_memory = a.vector_memory and mode == "discover"
+        child.lean_copilot = a.lean_copilot and mode == "discover"
+        child.jev = a.jev and mode == "discover"
         child_env = dict(env)
         if model:
             child_env[shared.MODEL_ENV] = model
-        shared.log("Research stage: " + mode)
+        shared.log("Research stage: " + mode + f" (vector={child.vector_memory}, jev={child.jev}, copilot={child.lean_copilot})")
         path = publish(child, child_env, output)
         return path, json.loads(path.read_text(encoding="utf-8"))
 

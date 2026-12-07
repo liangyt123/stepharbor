@@ -81,6 +81,28 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(manifest["ProofStatus"], "unverified")
             self.assertEqual(manifest["Next"], "human-review")
 
+    def test_research_optional_services_reach_discovery_only(self):
+        import json
+        a = deploy.arguments(["research", "full", "--topic", "powers", "--vector-memory", "--jev", "--lean-copilot", "--lean-session"])
+        env = {deploy.shared.OLLAMA: "http://localhost:11434", deploy.shared.QDRANT: "http://localhost:6333", deploy.shared.JEV: "http://localhost:8008"}
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            seen = []
+            def publish(child, child_env, output):
+                cmd = deploy.run_args(child, child_env, output)
+                enabled = child.mode == "discover"
+                for flag in ("-jev-url", "-vector-url", "-lean-copilot", "-lean-session"):
+                    self.assertEqual(flag in cmd, enabled)
+                self.assertNotIn("-polynomial-lean", cmd)
+                seen.append(child.mode)
+                target = output / (child.id + ".json")
+                payload = {"Values": {"r03-review": {"Text": "review"}}} if child.mode == "explore" else {"State": {"Findings": []}}
+                target.write_text(json.dumps(payload))
+                return target
+            with patch.object(deploy, "publish", side_effect=publish):
+                deploy.research(a, env, out)
+            self.assertEqual(seen, ["explore", "discover", "draft"])
+
     def test_failed_checker_preserves_report(self):
         a = deploy.arguments(["fixed", "ci", "--offline"])
         with tempfile.TemporaryDirectory() as path:

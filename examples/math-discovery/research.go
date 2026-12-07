@@ -43,14 +43,15 @@ type Finding struct {
 	Receipt   Receipt
 }
 type State struct {
-	Round          int
-	Status         string
-	Findings       []Finding
-	Memory         []Hint
-	Composition    *Receipt
-	Decisions      []BenchmarkDecision
-	Pruning        ProofPruningStats
-	SharedEvidence []VectorEvidence
+	Round            int
+	Status           string
+	Findings         []Finding
+	Memory           []Hint
+	Composition      *Receipt
+	Decisions        []BenchmarkDecision
+	Pruning          ProofPruningStats
+	SharedEvidence   []VectorEvidence
+	ArithmeticMemory []ArithmeticMemory
 }
 type Config struct {
 	DB, ID, Model, Endpoint, Statement, Topic string
@@ -244,10 +245,24 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 		}
 		if c.Topic != "" {
 			var proposals []Equality
+			direction := "Explore the original topic."
+			if c.JevURL != "" {
+				goal, width, probability, err := chooseResearch(ctx, c.JevURL, []string{"identity", "counterexample", "boundary-case"}, limit, c.Topic, feedback(s))
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				d := BenchmarkDecision{Round: s.Round + 1, Width: limit, Source: "research-rules-fallback", Ranking: "rules"}
+				if err == nil {
+					limit, d.Width, d.Goal, d.Probability, d.Source = width, width, goal, probability, "jevany"
+					direction = "Research direction: " + goal
+				}
+				s.Decisions = append(s.Decisions, d)
+				progress(c, "JevAny round=%d direction=%s width=%d decision=%s", d.Round, d.Goal, d.Width, d.Source)
+			}
 			if c.Offline {
 				proposals = []Equality{{Domain: "Int", Left: fmt.Sprintf("x+%d", s.Round+1), Right: fmt.Sprintf("%d+x", s.Round+1), Path: "intro/ring"}, {Domain: "Nat", Left: fmt.Sprintf("x+%d", s.Round+1), Right: "x", Path: "intro/omega"}}
 			} else {
-				reply, err := ask(ctx, "Propose public arithmetic equalities about: "+c.Topic+". Return JSON with Equalities (at most "+fmt.Sprint(limit)+") containing Domain Nat or Int, Left, Right using x,y, decimal 0..1000, +,-,*, pow(base, exponent 0..8), Path one of intro/ring, intro/omega, intro/simp. At least one variable. Do not emit Lean source. Prior outcomes: "+feedback(s))
+				reply, err := ask(ctx, "Propose public arithmetic equalities about: "+c.Topic+". Return JSON with Equalities (at most "+fmt.Sprint(limit)+") containing Domain Nat or Int, Left, Right using x,y, decimal 0..1000, +,-,*, pow(base, exponent 0..8), Path one of intro/ring, intro/omega, intro/simp. At least one variable. Do not emit Lean source. Prior outcomes: "+feedback(s)+arithmeticFeedback(s.ArithmeticMemory)+"\n"+direction)
 				if err != nil {
 					return nil, err
 				}
@@ -387,11 +402,11 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	if c.Rounds < 1 || c.Rounds > 8 || c.Budget < 1 || c.Budget > 24 || c.ID == "" || modes != 1 || (c.Benchmark != "" && c.Benchmark != "fixed" && c.Benchmark != "coverage") {
 		return dag.Result[output]{}, fmt.Errorf("choose one theorem, topic or benchmark (fixed/coverage); rounds 1–8, budget 1–24")
 	}
-	if (c.Rank && (c.Offline || c.Benchmark == "")) || (c.JevURL != "" && (c.Offline || c.Benchmark != "coverage")) {
-		return dag.Result[output]{}, fmt.Errorf("ranking requires online benchmark; JevAny requires online coverage")
+	if (c.Rank && (c.Offline || c.Benchmark == "")) || (c.JevURL != "" && (c.Offline || (c.Benchmark != "coverage" && c.Topic == ""))) {
+		return dag.Result[output]{}, fmt.Errorf("ranking requires online benchmark; JevAny requires online coverage or discovery")
 	}
-	if (c.VectorURL != "" || c.Copilot) && (c.Offline || c.Benchmark == "") || c.Copilot && !c.PolynomialLean {
-		return dag.Result[output]{}, fmt.Errorf("vector memory and LeanCopilot require online benchmark; Copilot requires polynomial-lean")
+	if (c.VectorURL != "" || c.Copilot) && (c.Offline || (c.Benchmark == "" && c.Topic == "")) || c.Copilot && c.Benchmark != "" && !c.PolynomialLean {
+		return dag.Result[output]{}, fmt.Errorf("vector memory and LeanCopilot require online benchmark or discovery; benchmark Copilot requires polynomial-lean")
 	}
 	if c.Statement != "" {
 		if err := validateStatement(c.Statement); err != nil {
@@ -405,7 +420,11 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	seed := &State{}
 	if c.VectorURL != "" && !c.Resume {
 		var err error
-		seed.SharedEvidence, err = vectorMemory(ctx, c, nil, false)
+		if c.Topic != "" {
+			seed.ArithmeticMemory, err = arithmeticMemory(ctx, c, nil, false)
+		} else {
+			seed.SharedEvidence, err = vectorMemory(ctx, c, nil, false)
+		}
 		if err != nil {
 			return dag.Result[output]{}, err
 		}

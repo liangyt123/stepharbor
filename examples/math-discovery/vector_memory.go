@@ -69,61 +69,125 @@ func vectorClients(c Config) (*httpkit.JSONClient, *httpkit.JSONClient, error) {
 	}
 	return embed, store, nil
 }
-func vectorMemory(ctx context.Context, c Config, findings []Finding, publish bool) ([]VectorEvidence, error) {
+
+// Exchange typed, locally checked records using one bounded vector transport.
+// Domain callers supply admission, stable identity and embedding text.
+func exchangeMemory[T any](ctx context.Context, c Config, collection, query string, rows []T, publish bool, key func(T) string, valid func(T) bool, describe func(T) string) ([]T, error) {
 	embed, client, err := vectorClients(c)
 	if err != nil {
 		return nil, err
 	}
 	defer embed.Close()
 	defer client.Close()
-	store := retrieval.VectorStore[VectorEvidence]{Client: client, Collection: "math_discovery_temp_nomic_v1", Dimension: 768}
+	store := retrieval.VectorStore[T]{Client: client, Collection: collection, Dimension: 768}
 	if err = store.Ensure(ctx); err != nil {
 		return nil, err
 	}
-	seen := policy.Keys[string]{}
 	if !publish {
-		vectors, err := retrieval.EmbedOllama(ctx, embed, vectorModel, []string{"search_query: " + vectorQuery}, 768)
+		progress(c, "embedding query and retrieving Qdrant memory collection=%s", collection)
+		vectors, err := retrieval.EmbedOllama(ctx, embed, vectorModel, []string{"search_query: " + query}, 768)
 		if err != nil {
 			return nil, err
 		}
-		rows, err := store.Search(ctx, vectors[0], 8)
+		rows, err = store.Search(ctx, vectors[0], 8)
 		if err != nil {
 			return nil, err
 		}
-		var out []VectorEvidence
-		for _, e := range rows {
-			if verifiedVectorEvidence(e) && seen.Admit(e.Key) {
-				out = append(out, e)
-			}
-		}
-		return out, nil
 	}
-	var rows []VectorEvidence
-	for _, f := range findings {
-		if p := f.Candidate.Polynomial; p != nil && f.Receipt.Polynomial != nil {
-			e, ok := vectorEvidence(*p)
-			if ok && e.Equal == f.Receipt.Polynomial.Equal && seen.Admit(e.Key) {
-				rows = append(rows, e)
-			}
+	seen := policy.Keys[string]{}
+	var checked []T
+	for _, row := range rows {
+		if valid(row) && seen.Admit(key(row)) {
+			checked = append(checked, row)
 		}
 	}
-	for start := 0; start < len(rows); start += 16 {
-		batch := rows[start:min(start+16, len(rows))]
+	progress(c, "Qdrant memory collection=%s accepted=%d publish=%t", collection, len(checked), publish)
+	if !publish {
+		return checked, nil
+	}
+	for start := 0; start < len(checked); start += 16 {
+		batch := checked[start:min(start+16, len(checked))]
 		texts := make([]string, len(batch))
 		for i, e := range batch {
-			texts[i] = "search_document: " + vectorText(e)
+			texts[i] = "search_document: " + describe(e)
 		}
 		vectors, err := retrieval.EmbedOllama(ctx, embed, vectorModel, texts, 768)
 		if err != nil {
 			return nil, err
 		}
-		points := make([]retrieval.VectorPoint[VectorEvidence], len(batch))
+		points := make([]retrieval.VectorPoint[T], len(batch))
 		for i, e := range batch {
-			points[i] = retrieval.VectorPoint[VectorEvidence]{ID: vectorPointID(e.Key), Vector: vectors[i], Payload: e}
+			points[i] = retrieval.VectorPoint[T]{ID: vectorPointID(key(e)), Vector: vectors[i], Payload: e}
 		}
 		if err = store.Upsert(ctx, points); err != nil {
 			return nil, err
 		}
 	}
-	return rows, nil
+	return checked, nil
+}
+
+func vectorMemory(ctx context.Context, c Config, findings []Finding, publish bool) ([]VectorEvidence, error) {
+	var rows []VectorEvidence
+	for _, f := range findings {
+		if p := f.Candidate.Polynomial; p != nil && f.Receipt.Polynomial != nil {
+			e, ok := vectorEvidence(*p)
+			if ok && e.Equal == f.Receipt.Polynomial.Equal {
+				rows = append(rows, e)
+			}
+		}
+	}
+	return exchangeMemory(ctx, c, "math_discovery_temp_nomic_v1", vectorQuery, rows, publish, func(e VectorEvidence) string { return e.Key }, verifiedVectorEvidence, vectorText)
+}
+
+// Arithmetic memory never treats lack of a finite witness as a proof.
+type ArithmeticMemory struct {
+	Equality Equality
+	Key      string
+	Witness  *Witness
+}
+
+func arithmeticMemoryRow(e Equality) (ArithmeticMemory, bool) {
+	_, witness, err := inspectEquality(e)
+	if err != nil || !initialPath(e.Path) {
+		return ArithmeticMemory{}, false
+	}
+	return ArithmeticMemory{Equality: e, Key: equalityKey(e), Witness: witness}, true
+}
+
+func validArithmeticMemory(e ArithmeticMemory) bool {
+	actual, ok := arithmeticMemoryRow(e.Equality)
+	if !ok || actual.Key != e.Key || (actual.Witness == nil) != (e.Witness == nil) {
+		return false
+	}
+	return actual.Witness == nil || *actual.Witness == *e.Witness
+}
+
+func arithmeticMemoryText(e ArithmeticMemory) string {
+	statement, _, _ := inspectEquality(e.Equality)
+	if e.Witness != nil {
+		return fmt.Sprintf("%s; counterexample x=%d y=%d left=%s right=%s", statement, e.Witness.X, e.Witness.Y, e.Witness.Left, e.Witness.Right)
+	}
+	return statement + "; no counterexample in bounded sample (not a proof)"
+}
+
+func arithmeticFeedback(rows []ArithmeticMemory) string {
+	var b strings.Builder
+	for _, row := range rows[:min(8, len(rows))] {
+		if validArithmeticMemory(row) {
+			fmt.Fprintf(&b, "\nPreviously checked example (advisory, not a new result): %s", arithmeticMemoryText(row))
+		}
+	}
+	return b.String()
+}
+
+func arithmeticMemory(ctx context.Context, c Config, findings []Finding, publish bool) ([]ArithmeticMemory, error) {
+	var rows []ArithmeticMemory
+	for _, f := range findings {
+		if e := f.Candidate.Equality; e != nil {
+			if row, ok := arithmeticMemoryRow(*e); ok {
+				rows = append(rows, row)
+			}
+		}
+	}
+	return exchangeMemory(ctx, c, "math_discovery_arithmetic_v1", c.Topic, rows, publish, func(e ArithmeticMemory) string { return e.Key }, validArithmeticMemory, arithmeticMemoryText)
 }

@@ -255,11 +255,11 @@ func checked(ctx context.Context, c Candidate, check verifier, offline bool) (Re
 	}
 	expected, err := source(c)
 	if err == nil && r.Search != nil {
-		if c.Polynomial == nil || offline || r.Search.Source != copilotSource(expected) || r.Search.SourceSHA256 != digest(r.Search.Source) || (r.Search.Status != "proved" && r.Search.Status != "unproved") {
+		if (c.Polynomial == nil && (c.Equality == nil || c.Auxiliary != nil || c.Parent != "" || len(c.Leaves) > 0)) || offline || r.Search.Source != copilotSource(expected) || r.Search.SourceSHA256 != digest(r.Search.Source) || (r.Search.Status != "proved" && r.Search.Status != "unproved") {
 			return r, fmt.Errorf("invalid Copilot receipt")
 		}
 		if r.Search.Status == "proved" {
-			if r.FormalStatus != "proved" {
+			if r.FormalStatus != "proved" || (c.Equality != nil && r.Status != "proved") {
 				return r, fmt.Errorf("missing Copilot certification")
 			}
 			expected = r.Search.Source
