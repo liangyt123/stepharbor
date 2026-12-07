@@ -76,3 +76,5 @@ STEPHARBOR_SCENARIO_LOAD=1 go test -v -run TestAgentHarnessScenario ./examples/a
 The serve command registers the durable workflow with Engine and shares its resource coordinator. Enqueue, approve and result remain independent storage clients with unchanged task IDs and cross-process protocol.
 
 For a new database, complete schema initialization in one process before starting additional CLI commands or workers. Do not run automatic migrations concurrently. Production deployments should perform DDL in a separate migration step.
+
+The reusable agent loop, tool policy and durable approval are supplied by [plugins/harness](../../plugins/harness/README.md). This example configures the business policy and mock model/tools. DeepSeek interoperability remains a proposal.
