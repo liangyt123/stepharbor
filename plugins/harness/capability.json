@@ -4,7 +4,8 @@
   "capabilities": [
     "agent-loop",
     "tool-policy",
-    "durable-approval"
+    "durable-approval",
+    "deepseek-workspace-tool"
   ],
   "keywords": [
     "agent",
@@ -12,6 +13,8 @@
     "tool",
     "approval",
     "智能体",
-    "审批"
+    "审批",
+    "deepseek",
+    "cordis"
   ]
 }
