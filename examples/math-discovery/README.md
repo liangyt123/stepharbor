@@ -87,3 +87,16 @@ Ollama model when idle to reduce resident memory pressure. Dependencies, stage
 boundaries and per-round candidate budgets are unchanged. A new parallel run
 uses a distinct binding identity; use the same worker count when resuming,
 or `--workers 1` for older serial runs. Real throughput depends on hardware.
+
+### Evidence-grounded Fermat exploration
+
+Fermat-type topics use a curated baseline (Fermat's Last Theorem and
+a generalized Fermat survey) and distinct systematic power-equation sweeps.
+Each experiment enumerates 65,536 ordered positive pairs and checks z in
+the same bounded range using exact powers. The report checker independently
+recomputes counts and samples. Model prose is archived, not propagated as
+facts; the research pipeline hands off only checked sweeps (or the original
+topic for unsupported domains). Drafting requires at least one proved
+candidate. These are bounded exploratory computations, not an automated
+literature search, universal theorem verifier or novelty detector.
+The discovery grammar remains limited to two-variable arithmetic equalities.

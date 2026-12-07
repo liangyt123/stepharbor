@@ -176,22 +176,29 @@ def research(a, env, output):
     # Never execute model-drafted Lean statements without human review.
     # Preserve the original topic; only use bounded unverified review as guidance.
     exploration, report = stage("explore", a.topic)
-    review = report["Values"][f"r{a.rounds:02d}-review"]["Text"]
-    focus = a.topic + "\nUnverified exploration guidance: " + review
+    sweeps = [v["Sweep"] for key, v in sorted(report["Values"].items())
+              if key.endswith("-experiment") and v.get("Sweep")]
+    if sweeps:
+        # Every sweep was independently recomputed by the report checker.
+        compact = [f"{s['P']},{s['Q']},{s['R']} bound={s['Bound']} pairs={s['Pairs']} solutions={s['Solutions']} primitive={s['Primitive']} samples={s['Examples']}" for s in sweeps]
+        focus = a.topic + "\nChecked bounded power-equation sweeps (not proofs or novelty): " + "; ".join(compact)
+    else:
+        # No audited systematic experiment grammar for other topics yet.
+        focus = a.topic
     # Go's discovery topic limit is bytes, not characters.
     focus = focus.encode("utf-8")[:4000].decode("utf-8", errors="ignore")
     discovery, evidence = stage("discover", focus)
     stages = {"explore": exploration.name, "discover": discovery.name}
-    if not a.offline:
-        # Draft from checked findings where available; never turn a draft into a proof.
-        found = (evidence["State"].get("Findings") or [])[:3]
-        notes = "; ".join(f["Candidate"]["Statement"] + " [" + f["Receipt"]["Status"] + "]" for f in found)
+    found = [f for f in (evidence["State"].get("Findings") or [])
+             if f["Receipt"]["Status"] == "proved"][:3]
+    if not a.offline and found:
+        notes = "; ".join(f["Candidate"]["Statement"] + " [proved; novelty not assessed]" for f in found)
         topic = (" ".join((a.topic + " | Checked candidate outcomes: " + notes).split()))[:1000]
         draft, _ = stage("draft", topic, a.draft_model)
         stages["draft"] = draft.name
     manifest = {"Kind": "research-pipeline", "Topic": a.topic, "Stages": stages,
                 "ProofStatus": "unverified", "Novelty": "not-assessed",
-                "Offline": a.offline, "Next": "human-review" if not a.offline else "online-validation"}
+                "Offline": a.offline, "Next": "online-validation" if a.offline else "human-review" if found else "no-proved-candidate"}
     target = output / (a.id + ".json")
     temp = None
     try:

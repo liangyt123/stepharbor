@@ -249,6 +249,9 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 		if c.Topic != "" {
 			var proposals []Equality
 			direction := "Explore the original topic."
+			if fermatTopic(c.Topic) {
+				direction += "\n" + fermatFacts + "\nThe current equality grammar has only x,y and fixed powers; propose relevant derived identities, not a claim to represent or solve the full three-variable equation."
+			}
 			if c.JevURL != "" {
 				goal, width, probability, err := chooseResearch(ctx, c.JevURL, []string{"identity", "counterexample", "boundary-case"}, limit, c.Topic, feedback(s))
 				if ctx.Err() != nil {
@@ -257,7 +260,7 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 				d := BenchmarkDecision{Round: s.Round + 1, Width: limit, Source: "research-rules-fallback", Ranking: "rules"}
 				if err == nil {
 					limit, d.Width, d.Goal, d.Probability, d.Source = width, width, goal, probability, "jevany"
-					direction = "Research direction: " + goal
+					direction += "\nResearch direction: " + goal
 				}
 				s.Decisions = append(s.Decisions, d)
 				progress(c, "JevAny round=%d direction=%s width=%d decision=%s", d.Round, d.Goal, d.Width, d.Source)
@@ -277,7 +280,7 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 				if err != nil {
 					continue
 				}
-				if !initialPath(e.Path) || !seen.Admit(equalityKey(e)) {
+				if strings.Join(strings.Fields(e.Left), "") == strings.Join(strings.Fields(e.Right), "") || !initialPath(e.Path) || !seen.Admit(equalityKey(e)) {
 					continue
 				}
 				copy := e

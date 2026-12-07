@@ -69,6 +69,32 @@ def check(report):
                 e = r["Input"]
                 require(all(type(e[k]) is int and 1 <= e[k] <= 10000 for k in ("X", "Y", "Z")) and type(e["N"]) is int and 1 <= e["N"] <= 32, "experiment bounds")
                 require(r["Equal"] == (e["X"]**e["N"] + e["Y"]**e["N"] == e["Z"]**e["N"]), "incorrect experiment")
+        # Independently enumerate the bounded domain; model prose is not
+        # trusted as evidence. Verify all expected sweeps, not just those present.
+        signatures = [(2,2,2),(2,3,4),(2,3,5),(2,3,7),(2,5,7),(3,3,4),(3,4,5),(4,4,5)]
+        from math import gcd
+        keys = ("fermat equation","fermat-type","fermat's last theorem","fermat last theorem","generalized fermat","generalised fermat","费马型","费马方程","费马大定理","費馬型","費馬方程","費馬大定理")
+        grounded = any(key in report["Topic"].lower() for key in keys)
+        if grounded:
+            rounds = len(ids) // 5
+            require(1 <= rounds <= 8 and len(ids) == rounds * 5, "invalid sweep rounds")
+            for i in range(1, rounds+1):
+                s = report["Values"][f"r{i:02d}-experiment"].get("Sweep")
+                require(isinstance(s, dict), "missing systematic experiment")
+                p, q, r = signatures[i-1]
+                b = 256
+                require((s["P"], s["Q"], s["R"], s["Bound"]) == (p,q,r,b), "invalid sweep signature or range")
+                z_index = {z**r: z for z in range(1,b+1)}
+                count, primitive, examples = 0, 0, []
+                for x in range(1,b+1):
+                    for y in range(1,b+1):
+                        z = z_index.get(x**p+y**q)
+                        if z is not None:
+                            count += 1
+                            primitive += gcd(gcd(x,y),z) == 1
+                            if len(examples) < 8:
+                                examples.append([x,y,z])
+                require((s["Pairs"],s["Solutions"],s["Primitive"],s["Examples"] or []) == (b*b,count,primitive,examples), "incorrect sweep evidence")
         return {"kind": kind, "nodes": len(ids)}
     state, offline = report["State"], report["Offline"]
     stats = state["Pruning"]

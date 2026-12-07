@@ -38,6 +38,7 @@ type explorationReply struct {
 type Exploration struct {
 	Text   string
 	Checks []PowerCheck
+	Sweep  *FermatSweep
 }
 type exploreInput struct {
 	Role   string
@@ -72,6 +73,7 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 	if !validText(question, 1000) || c.Rounds < 1 || c.Rounds > 8 || c.ID == "" {
 		return ExplorationReport{}, fmt.Errorf("invalid exploration question or rounds")
 	}
+	grounded := fermatTopic(question)
 	roles := map[string]string{"plan": "Decompose the question and distinguish established and open results.", "background": "Explain relevant mathematical definitions and known results; do not invent citations.", "approach": "Suggest approaches and explicitly identify gaps.", "experiment": "Suggest bounded exact positive integer power-equation examples if relevant.", "review": "Critically synthesize parent findings; identify unsupported claims and next steps."}
 	nodes := policy.RoundNodes(c.Rounds, [][]string{{"plan"}, {"background", "approach", "experiment"}, {"review"}}, func(round int, role string) exploreInput { return exploreInput{Role: role, Round: round} })
 	plan, err := workflow.Flow("math-temp-explore-node", "1", func(t exploreTask) Exploration { return t.Input.Result }, workflow.Transform("investigate", func(ctx context.Context, t exploreTask) (exploreTask, error) {
@@ -79,15 +81,40 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 		start := time.Now()
 		progress(c, "round=%d/%d node=%s role=%s model=%s started", t.Input.Round, c.Rounds, t.ID, t.Input.Role, roleModel(c, t.Input.Role))
 		defer func() { progress(c, "node=%s returned after %s", t.ID, elapsed(start)) }()
+		if grounded && t.Input.Role == "experiment" {
+			sig := fermatSignatures[t.Input.Round-1]
+			sweep, err := fermatSweep(ctx, sig[0], sig[1], sig[2], 256)
+			if err != nil {
+				return t, err
+			}
+			t.Input.Result = Exploration{Text: sweepText(sweep), Sweep: &sweep}
+			progress(c, "round=%d systematic experiment pairs=%d solutions=%d primitive=%d", t.Input.Round, sweep.Pairs, sweep.Solutions, sweep.Primitive)
+			return t, nil
+		}
 		if c.Offline {
 			t.Input.Result = Exploration{Text: "Offline fixture: " + t.Input.Role}
 			return t, nil
 		}
 		prompt := "Explore public mathematics without asserting a proof or novelty. Return JSON Text (up to 1500 characters) and optional Experiments (at most 4 objects with X,Y,Z in 1..10000 and N in 1..32 for X^N+Y^N=Z^N). No code. All prose unverified. Question: " + question + "\nTask: " + roles[t.Input.Role]
+		if grounded {
+			sig := fermatSignatures[t.Input.Round-1]
+			prompt += "\nCurated facts: " + fermatFacts
+			prompt += fmt.Sprintf("\nThis round covers signature (%d,%d,%d). Discuss concrete falsifiable questions about that signature; do not claim it is open without literature evidence. Experiments must be omitted or empty; the program performs the systematic bounded sweep.", sig[0], sig[1], sig[2])
+			if t.Input.Role == "review" {
+				prompt += "\nAudit the computed counts and samples; distinguish observations, limitations, and unverified conjectures. Do not paraphrase other agents."
+			}
+		}
 		for _, p := range t.Parents {
-			r := []rune(p.Value.Text)
-			raw, _ := json.Marshal(p.Value.Checks)
-			prompt += "\nParent " + p.ID + ": " + string(r[:min(len(r), 800)]) + "\nFinite checks: " + string(raw)
+			// Only executable evidence crosses node boundaries; free-text
+			// hypotheses are archived but never promoted to facts.
+			if p.Value.Sweep != nil {
+				prompt += "\nComputed evidence: " + sweepText(*p.Value.Sweep)
+				t.Input.Result.Sweep = p.Value.Sweep
+			}
+			if len(p.Value.Checks) > 0 {
+				raw, _ := json.Marshal(p.Value.Checks)
+				prompt += "\nFinite checks from " + p.ID + ": " + string(raw)
+			}
 		}
 		var reply explorationReply
 		var err error
@@ -103,6 +130,9 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 			return t, err
 		}
 		t.Input.Result.Text = reply.Text
+		if grounded {
+			return t, nil
+		} // Random model-selected points cannot substitute for systematic experiments.
 		for _, e := range reply.Experiments {
 			r, err := checkPower(e)
 			if err != nil {
@@ -115,9 +145,9 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 	if err != nil {
 		return ExplorationReport{}, err
 	}
-	version := "1-" + digest(fmt.Sprintf("%q/%q/%q/%d/%t", question, c.Model, c.Endpoint, c.Rounds, c.Offline))
+	version := "3-" + digest(fmt.Sprintf("%q/%q/%q/%d/%t", question, c.Model, c.Endpoint, c.Rounds, c.Offline))
 	if c.PlanModel != "" || c.ReviewModel != "" {
-		version = "2-" + digest(fmt.Sprintf("%s/%q/%q", version, c.PlanModel, c.ReviewModel))
+		version = "4-" + digest(fmt.Sprintf("%s/%q/%q", version, c.PlanModel, c.ReviewModel))
 	}
 	result, err := policy.RunGraph(ctx, c.graphConfig(), policy.GraphRun[exploreInput]{Name: "math-temp-explore", Version: c.parallelVersion(version), ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: len(nodes), MaxParallel: max(1, c.Workers)}, Nodes: nodes}, plan)
 	if err != nil {

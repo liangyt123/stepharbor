@@ -65,7 +65,7 @@ class DeployTest(unittest.TestCase):
             def publish(child, child_env, output):
                 calls.append((child.mode, child.topic, deploy.shared.selected_model(child_env)))
                 target = output / (child.id + ".json")
-                payload = {"Values": {"r03-review": {"Text": "review guidance"}}} if child.mode == "explore" else {"State": {"Findings": []}}
+                payload = {"Values": {"r03-review": {"Text": "review guidance"}}} if child.mode == "explore" else {"State": {"Findings": [{"Candidate": {"Statement": "x + 1 = 1 + x"}, "Receipt": {"Status": "proved"}}]}}
                 target.write_text(json.dumps(payload))
                 if child.mode == "explore":
                     cmd = deploy.run_args(child, child_env, output)
@@ -75,7 +75,7 @@ class DeployTest(unittest.TestCase):
             with patch.object(deploy, "publish", side_effect=publish):
                 manifest = json.loads(deploy.research(a, env, out).read_text())
             self.assertEqual([c[0] for c in calls], ["explore", "discover", "draft"])
-            self.assertIn("review guidance", calls[1][1])
+            self.assertNotIn("review guidance", calls[1][1])
             self.assertEqual(calls[2][2], "formalizer")
             self.assertNotIn("\n", calls[2][1])
             self.assertEqual(manifest["ProofStatus"], "unverified")
@@ -96,12 +96,34 @@ class DeployTest(unittest.TestCase):
                 self.assertNotIn("-polynomial-lean", cmd)
                 seen.append(child.mode)
                 target = output / (child.id + ".json")
-                payload = {"Values": {"r03-review": {"Text": "review"}}} if child.mode == "explore" else {"State": {"Findings": []}}
+                payload = {"Values": {"r03-review": {"Text": "review"}}} if child.mode == "explore" else {"State": {"Findings": [{"Candidate": {"Statement": "x + 1 = 1 + x"}, "Receipt": {"Status": "proved"}}]}}
                 target.write_text(json.dumps(payload))
                 return target
             with patch.object(deploy, "publish", side_effect=publish):
                 deploy.research(a, env, out)
             self.assertEqual(seen, ["explore", "discover", "draft"])
+
+    def test_research_ignores_narrative_and_skips_draft_without_proof(self):
+        import json
+        a = deploy.arguments(["research", "grounded", "--topic", "探索费马型方程", "--rounds", "1"])
+        seen = []
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            def publish(child, child_env, output):
+                seen.append(child.mode)
+                target = output / (child.id + ".json")
+                if child.mode == "explore":
+                    payload = {"Values": {"r01-review": {"Text": "INVENTED_TERM"}, "r01-experiment": {"Sweep": {"P": 2, "Q": 2, "R": 2, "Bound": 256, "Pairs": 65536, "Solutions": 2, "Primitive": 2, "Examples": [[3,4,5]]}}}}
+                else:
+                    self.assertIn("pairs=65536", child.topic)
+                    self.assertNotIn("INVENTED_TERM", child.topic)
+                    payload = {"State": {"Findings": []}}
+                target.write_text(json.dumps(payload))
+                return target
+            with patch.object(deploy, "publish", side_effect=publish):
+                result = json.loads(deploy.research(a, {}, out).read_text())
+            self.assertEqual(seen, ["explore", "discover"])
+            self.assertEqual(result["Next"], "no-proved-candidate")
 
     def test_parallel_configuration(self):
         a = deploy.arguments(["research", "parallel", "--topic", "powers", "--workers", "4", "--gpu-parallel", "2", "--lean-parallel", "3"])
