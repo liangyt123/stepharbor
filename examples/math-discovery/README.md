@@ -191,3 +191,18 @@ before certification. Operator -math-max-nodes sets the per-graph cap (1–128,
 default 24); the client can seal early but cannot raise it. New binding identity
 requires new run IDs; old data is retained. This is not an arbitrary Lean REPL
 or vector retrieval service.
+
+### Recursive lemma composition for external agents
+
+Discover ReviewedGoals via math-proof-catalog (conservative outer conjunction
+subtrees). A proof input selects Goal or typed Equality, not both. In
+math-research, prove subgoals and append Path=combine depending on 1–4
+certified positive parents. Recursive replay has depth <=4 and source <=32KiB.
+Only server-persisted parent proofs are replayed; no client source or receipts.
+Each parent is replayed in a distinct namespace before the root proof and axiom
+check. Exact conjunctions use And.intro; other goals try fixed tactics and may
+remain unknown. Copilot source replay, arbitrary contextual subgoal extraction,
+and composite recipe memory are not supported. Use fresh run IDs for this
+binding version. Set STEPHARBOR_LEAN_PROJECT to a prepared Mathlib directory
+and run go test -run TestRecursiveLemmaReplay -v ./examples/math-discovery
+for opt-in real acceptance.

@@ -21,6 +21,7 @@ import (
 // unreviewed MCP input. Typed arithmetic has a separate audited grammar.
 type MathProofInput struct {
 	Equality *Equality
+	Goal     string // reviewed conjunction subtree ID, or empty for root
 	Path     string
 }
 type MathJob struct {
@@ -34,6 +35,7 @@ type MathResult struct {
 	Compute     *sage.Receipt
 	Proof       *Receipt
 	Statement   string
+	ProofDepth  int `json:",omitempty"`
 }
 
 type mathTools struct {
@@ -44,8 +46,17 @@ type mathTools struct {
 	maxNodes       int
 }
 
-func (t mathTools) statement(e *Equality) (string, error) {
+func (t mathTools) statement(e *Equality, goalID string) (string, error) {
 	statement := t.config.Statement
+	if goalID != "" {
+		if e != nil {
+			return "", fmt.Errorf("choose typed equality or reviewed goal")
+		}
+		statement = reviewedGoals(statement)[goalID]
+		if statement == "" {
+			return "", fmt.Errorf("unknown reviewed goal")
+		}
+	}
 	if e != nil {
 		if e.Path != "" {
 			return "", fmt.Errorf("use the top-level Path")
@@ -69,10 +80,12 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 	if in.Path == "copilot" && !t.config.Copilot {
 		return Candidate{}, fmt.Errorf("Copilot not enabled")
 	}
-	if _, err := tacticPath(in.Path); err != nil {
-		return Candidate{}, err
+	if in.Path != "combine" {
+		if _, err := tacticPath(in.Path); err != nil {
+			return Candidate{}, err
+		}
 	}
-	statement, err := t.statement(in.Equality)
+	statement, err := t.statement(in.Equality, in.Goal)
 	if err != nil {
 		return Candidate{}, err
 	}
@@ -83,6 +96,9 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 		e := *in.Equality
 		e.Path = in.Path
 		c.Equality = &e
+	}
+	if c.Path == "combine" {
+		return c, validateStatement(c.Statement)
 	}
 	_, err = source(c)
 	return c, err
@@ -119,7 +135,13 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 	if err != nil {
 		return MathResult{}, err
 	}
-	if !initialPath(c.Path) {
+	depth := 1
+	if c.Path == "combine" {
+		depth, err = replayParents(&c, parents)
+		if err != nil {
+			return MathResult{}, err
+		}
+	} else if !initialPath(c.Path) {
 		if _, fixed := proofTemplate(c.Path); !fixed {
 			if err := continuationEvidence(c, parents); err != nil {
 				return MathResult{}, err
@@ -140,19 +162,16 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 	} else if j.Operation == "prove" && r.Status == "refuted" && r.Counterexample != nil {
 		status = "refuted"
 	}
-	statement := c.Statement
-	if j.Operation == "refute" {
-		statement = t.config.Statement
-		if j.Proof.Equality != nil {
-			statement, _, _ = inspectEquality(*j.Proof.Equality)
-		}
+	statement, err := t.statement(j.Proof.Equality, j.Proof.Goal)
+	if err != nil {
+		return MathResult{}, err
 	}
 	if r.Status == "proved" && t.memoryIdentity != "" {
 		if err := saveHints(ctx, t.config.DB, t.memoryIdentity, State{Findings: []Finding{{Candidate: c, Receipt: r}}}); err != nil {
 			return MathResult{}, err
 		}
 	}
-	return MathResult{ProofStatus: status, Proof: &r, Statement: statement}, nil
+	return MathResult{ProofStatus: status, Proof: &r, Statement: statement, ProofDepth: depth}, nil
 }
 
 // A continuation can only use an actual successful parent node's unproved
@@ -207,11 +226,12 @@ func (t mathTools) standalone(p MathProofInput, op string) error {
 
 type MathMemoryInput struct {
 	Equality *Equality
+	Goal     string
 	Negative bool
 }
 
 func (t mathTools) memory(ctx context.Context, p MathMemoryInput) ([]Hint, error) {
-	stmt, err := t.statement(p.Equality)
+	stmt, err := t.statement(p.Equality, p.Goal)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +264,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		return nil, err
 	}
 	const computeSchema = `{"type":"object","additionalProperties":false,"required":["Operation","Args"],"properties":{"Operation":{"type":"string"},"Args":{"type":"array","items":{"type":"integer"},"maxItems":17}}}`
-	const proofSchema = `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"Equality":{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int"]},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}}}`
+	const proofSchema = `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"Goal":{"type":"string","maxLength":4},"Equality":{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int"]},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}}}`
 	if t.sage != nil {
 		h, err := stepharbor.BindTask(app, "math-compute", identity, func(ctx context.Context, r sage.Request) (sage.Receipt, error) { return t.sage.Run(ctx, r) })
 		if err != nil {
@@ -260,7 +280,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			if t.config.Copilot {
 				templates = append(templates, "copilot")
 			}
-			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != ""}, nil
+			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents}, nil
 		})
 		if err != nil {
 			return nil, err
@@ -273,8 +293,8 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			if err != nil {
 				return nil, err
 			}
-			const memorySchema = `{"type":"object","additionalProperties":false,"properties":{"Negative":{"type":"boolean"},"Equality":{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int"]},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}}}`
-			if err = service.RegisterHandle(reg, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", memorySchema), h, func(p MathMemoryInput) error { _, err := t.statement(p.Equality); return err }); err != nil {
+			const memorySchema = `{"type":"object","additionalProperties":false,"properties":{"Negative":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int"]},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}}}`
+			if err = service.RegisterHandle(reg, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", memorySchema), h, func(p MathMemoryInput) error { _, err := t.statement(p.Equality, p.Goal); return err }); err != nil {
 				return nil, err
 			}
 		}
@@ -320,7 +340,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		return nil, err
 	}
 	schema := fmt.Sprintf(`{"type":"object","additionalProperties":false,"required":["Operation"],"properties":{"Operation":{"enum":["compute","prove","refute"]},"Compute":%s,"Proof":%s}}`, computeSchema, proofSchema)
-	err = service.RegisterGraph(reg, service.Descriptor{Name: "math-research", Description: "External agent-directed graph of bounded mathematical computations and proof attempts. Append after inspecting get_partial_result; proof continuations require a matching unfinished parent receipt. Other dependencies enforce ordering, not automatic value substitution. Seal before reading final result. No LLM required.", InputSchema: json.RawMessage(schema), MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}, h, t.validate)
+	err = service.RegisterGraph(reg, service.Descriptor{Name: "math-research", Description: "External agent-directed graph of bounded mathematical computations and proof attempts. Append after inspecting get_partial_result; proof continuations require a matching unfinished parent receipt; Path=combine replays 1..4 proved lemma parents, with bounded recursive depth. Other dependencies enforce ordering, not automatic value substitution. Seal before reading final result. No LLM required.", InputSchema: json.RawMessage(schema), MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}, h, t.validate)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +355,7 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 		return fmt.Errorf("math-max-nodes must be 1..128")
 	}
 	t := mathTools{config: c, maxNodes: maxNodes}
-	identity := fmt.Sprintf("tools-v2/%d/%d", maxNodes, c.Workers)
+	identity := fmt.Sprintf("tools-v3/%d/%d", maxNodes, c.Workers)
 	if useSage {
 		client, err := sage.Open(ctx, "sage")
 		if err != nil {

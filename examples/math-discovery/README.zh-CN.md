@@ -106,3 +106,7 @@ go run ./examples/math-discovery -serve-math -sage -db math-tools.db -lean-proje
 ### 外部 AI 证明迭代与记忆
 
 math-proof-catalog 返回受控证明动作、固定模板及路径限制。math-prove/math-refute 回执返回未解决目标的显示结构 Goals、Mathlib find 返回的 Premises（若可获得）；这是显示解析，不是语义 AST。外部 AI 在 math-research 中可追加依赖上一条未解决回执的证明节点，每次延长一个动作，最多四步；apply:name / exact:name 必须来自该父节点的引理查询。完整路径由 Lean 重新验证，不能提交外部自报的回执。math-memory 按精确命题及 Lean 项目读取已验证的初始证明配方，自动保存成功回执，复用 SQLite knowledge 目录；复用时仍需重新验证。操作员用 -math-max-nodes（1–128，默认24）设定每个研究 DAG 上限，客户端可提前 seal，不可自行放宽限制。调整限制需要新研究 ID；旧绑定的数据不会删除。不是任意 Lean REPL 或向量检索。
+
+### 递归引理组合（外部 AI）
+
+math-proof-catalog 返回 ReviewedGoals（保守的外层合取拆分，g/gl/gr 等 ID）。math-prove/math-refute 可选择 Goal 或类型化 Equality，两者互斥。外部 AI 可在 math-research 中为子命题建立证明节点，再追加 Path=combine、依赖 1–4 个已证明正命题的节点；允许递归组合，最大深度4、完整 Lean 源码最大32 KiB。服务仅重放自己持久化的父回执，不接收源码或自报证据。组合时在独立 namespace 重放每个父证明，再证明当前目标并检查公理。已知合取用 And.intro；其他目标尝试受控 tactic，失败仍为 unknown。暂不重放 Copilot 源码，不自动抽取带局部上下文的任意子目标，也不将复合证明配方写入旧记忆目录。绑定升级后使用新 run ID；旧数据保留。可设置 STEPHARBOR_LEAN_PROJECT 指向已准备的 Mathlib 项目，运行 go test -run TestRecursiveLemmaReplay -v ./examples/math-discovery 进行真实验收。

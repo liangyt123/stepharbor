@@ -22,3 +22,5 @@ The local installer in scripts/install-ai.sh creates a private token file and wr
 For an open DAG, get_partial_result (wire operation partial_result) reads the current snapshot and only persisted successful node outputs without waiting or sealing. Use it before appending evidence-driven nodes. The final get_result contract is unchanged: seal and wait for terminal status.
 
 Math service: discover math-proof-catalog, submit initial math-prove or math-refute, inspect Goals and Premises; for a continuation create math-research and append a one-action extension depending on the unfinished parent. Use math-memory for advisory previously verified initial recipes. Do not submit fabricated receipts or arbitrary code. Respect operator-set graph limits.
+
+For recursive math proofs, discover ReviewedGoals in math-proof-catalog. Select a reviewed Goal or typed Equality, prove it, then append a math-research node with Path=combine and dependencies on the certified positive lemma nodes. The service replays complete proofs and verifies the new target. Depth, source, graph and resource limits remain enforced. A failed composition is not a refutation.
