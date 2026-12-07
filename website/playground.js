@@ -158,8 +158,8 @@
   const models = {
     Task: {
       why: tr("One durable task, retry and fenced result. Boxes show the lifecycle of the same task, not four jobs.", "单个持久任务、重试和围栏结果；方框是同一个任务的生命周期，不是四个独立任务。"),
-      nodes: [[tr("Submit","提交"),180,38],[tr("Attempt","执行尝试"),180,110],[tr("Retry","重试"),90,185],[tr("Result","结果"),270,185]],
-      edges: [[0,1],[1,2],[1,3],[2,3]], doc: "examples/quickstart/task/main.go",
+      nodes: [[tr("Submit","提交"),180,30],[tr("Attempt","执行尝试"),180,100],[tr("Retry","重试"),180,170],[tr("Result","结果"),180,240]],
+      edges: [[0,1],[1,2],[2,3]], doc: "examples/quickstart/task/main.go",
       frames: [
         frame("done ready waiting waiting","Submit one typed operation.","提交一个类型化操作。"),
         frame("done running waiting waiting","A worker claims the task.","Worker 领取任务。"),
@@ -280,7 +280,7 @@
       graph.append(group);
     });
     $("lab-nodes").replaceChildren(graph);
-    $("lab-phase").textContent = phases[current.phase];
+    $("lab-phase").textContent = model === models.DAG && ["done","failed"].includes(current.phase) ? "SEALED · " + phases[current.phase] : phases[current.phase];
     $("lab-phase").dataset.phase = current.phase;
     $("lab-stats").textContent = tr("Visible / running / completed: ","可见 / 执行中 / 已完成：")+
       [current.states.filter(s=>s!=="-").length,current.states.filter(s=>s==="running").length,current.states.filter(s=>s==="done").length].join(" / ");
