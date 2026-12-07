@@ -72,6 +72,19 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		}
 		tools.native = runner.Run
 	}
+	// Admission and persisted execution must reject the same invalid jobs.
+	for _, job := range []MathJob{
+		{Operation: "prove"},
+		{Operation: "compute"},
+		{Operation: "prove", Proof: &MathProofInput{Path: "simp", Proposition: &proposition, Goal: "g"}},
+		{Operation: "prove", Proof: &MathProofInput{Path: "decide"}, Result: &MathResult{ProofStatus: "proved"}},
+	} {
+		admission := tools.validate(job)
+		_, execution := tools.execute(ctx, job)
+		if admission == nil || execution == nil || admission.Error() != execution.Error() {
+			t.Fatalf("inconsistent validation: admission=%v execution=%v", admission, execution)
+		}
+	}
 	reg, err := registerMath(app, tools, "fixture")
 	if err != nil {
 		t.Fatal(err)

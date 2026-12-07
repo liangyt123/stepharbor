@@ -92,7 +92,7 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 		return Candidate{}, service.InputError("Copilot not enabled on the server")
 	}
 	if in.LocalGoal {
-		if negative || in.Equality != nil || in.Proposition != nil || in.Goal != "" || !initialPath(in.Path) {
+		if negative || in.Equality != nil || in.Goal != "" || !initialPath(in.Path) {
 			return Candidate{}, service.InputError("LocalGoal requires a positive initial recipe and one parent")
 		}
 		return Candidate{Path: in.Path, Target: "g"}, nil
@@ -121,36 +121,45 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 	return c, err
 }
 
-func (t mathTools) validate(j MathJob) error {
+// prepare is the single validation and construction path for both admission
+// and execution. Execution rechecks persisted input without rebuilding a proof
+// candidate twice in the same invocation.
+func (t mathTools) prepare(j MathJob) (c Candidate, in lean.NativeInput, err error) {
 	if j.Result != nil {
-		return service.InputError("caller cannot supply Result")
+		return c, in, service.InputError("caller cannot supply Result")
 	}
 	switch j.Operation {
 	case "compute":
 		if t.sage == nil {
-			return service.InputError("Sage backend not configured on the server")
+			return c, in, service.InputError("Sage backend not configured on the server")
 		}
 		if j.Compute != nil && j.Proof == nil {
 			if err := j.Compute.Validate(); err != nil {
-				return service.InputError("invalid Compute.Operation or Args; consult math-catalog")
+				return c, in, service.InputError("invalid Compute.Operation or Args; consult math-catalog")
 			}
-			return nil
+			return c, in, nil
 		}
 	case "prove", "refute":
 		if j.Compute == nil && j.Proof != nil {
 			if j.Proof.Proposition != nil {
-				_, err := t.nativeProof(*j.Proof, j.Operation)
-				return err
+				in, err = t.nativeProof(*j.Proof, j.Operation)
+			} else {
+				c, err = t.candidate(*j.Proof, j.Operation == "refute")
 			}
-			_, err := t.candidate(*j.Proof, j.Operation == "refute")
-			return err
+			return c, in, err
 		}
 	}
-	return service.InputError("Operation must be compute, prove or refute, with exactly its matching Compute or Proof object")
+	return c, in, service.InputError("Operation must be compute, prove or refute, with exactly its matching Compute or Proof object")
+}
+
+func (t mathTools) validate(j MathJob) error {
+	_, _, err := t.prepare(j)
+	return err
 }
 
 func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult) (MathResult, error) {
-	if err := t.validate(j); err != nil {
+	c, in, err := t.prepare(j)
+	if err != nil {
 		return MathResult{}, err
 	}
 	ctx = t.config.parallelContext(ctx)
@@ -159,19 +168,11 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 		return MathResult{ProofStatus: "unverified", Compute: &r}, err
 	}
 	if j.Proof.Proposition != nil {
-		in, err := t.nativeProof(*j.Proof, j.Operation)
-		if err != nil {
-			return MathResult{}, err
-		}
 		r, err := t.runNative(ctx, in)
 		if err != nil {
 			return MathResult{}, err
 		}
 		return MathResult{ProofStatus: "unverified", Statement: in.Statement, Native: &r}, nil
-	}
-	c, err := t.candidate(*j.Proof, j.Operation == "refute")
-	if err != nil {
-		return MathResult{}, err
 	}
 	depth := 1
 	if j.Proof.LocalGoal {
@@ -362,16 +363,23 @@ func formalizeEquality(e Equality) (map[string]any, error) {
 	return map[string]any{"Statement": statement, "StatementSHA256": digest(statement), "ProofStatus": "unverified", "Equality": e}, nil
 }
 
+// Bind and expose a task together; the existing durable handle still owns
+// execution and the service registry still owns admission validation.
+func registerMathTask[Q, R any](app *stepharbor.App, reg *service.Registry, version string, d service.Descriptor, run func(context.Context, Q) (R, error), validate func(Q) error) error {
+	h, err := stepharbor.BindTask(app, d.Name, version, run)
+	if err != nil {
+		return err
+	}
+	return service.RegisterHandle(reg, d, h, validate)
+}
+
 func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.Registry, error) {
 	reg := service.NewRegistry()
 	desc := func(name, description, schema string) service.Descriptor {
 		return service.Descriptor{Name: name, Kind: "task", Description: description, InputSchema: json.RawMessage(schema)}
 	}
-	catalog, err := stepharbor.BindTask(app, "math-catalog", identity, func(context.Context, struct{}) (json.RawMessage, error) { return json.RawMessage(sage.Catalog()), nil })
-	if err != nil {
-		return nil, err
-	}
-	if err := service.RegisterHandle(reg, desc("math-catalog", "Return the exact Sage operation directory. Compute requires configured Sage.", "{\"type\":\"object\",\"additionalProperties\":false}"), catalog, func(struct{}) error { return nil }); err != nil {
+	const emptySchema = `{"type":"object","additionalProperties":false}`
+	if err := registerMathTask(app, reg, identity, desc("math-catalog", "Return the exact Sage operation directory. Compute requires configured Sage.", emptySchema), func(context.Context, struct{}) (json.RawMessage, error) { return json.RawMessage(sage.Catalog()), nil }, func(struct{}) error { return nil }); err != nil {
 		return nil, err
 	}
 	const computeSchema = `{"type":"object","additionalProperties":false,"required":["Operation","Args"],"properties":{"Operation":{"type":"string"},"Args":{"type":"array","items":{"type":"integer"},"maxItems":17}}}`
@@ -385,11 +393,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 	}
 	proofSchema += `}}`
 	if t.sage != nil {
-		h, err := stepharbor.BindTask(app, "math-compute", identity, func(ctx context.Context, r sage.Request) (sage.Receipt, error) { return t.sage.Run(ctx, r) })
-		if err != nil {
-			return nil, err
-		}
-		if err := service.RegisterHandle(reg, desc("math-compute", "Bounded exact Sage computation; obtain operation directory using math-catalog.", computeSchema), h, func(r sage.Request) error {
+		if err := registerMathTask(app, reg, identity, desc("math-compute", "Bounded exact Sage computation; obtain operation directory using math-catalog.", computeSchema), t.sage.Run, func(r sage.Request) error {
 			if err := r.Validate(); err != nil {
 				return service.InputError("invalid Operation or Args; consult math-catalog")
 			}
@@ -399,44 +403,28 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		}
 	}
 	if t.check != nil {
-		formalizer, err := stepharbor.BindTask(app, "math-formalize", identity, t.formalize)
-		if err != nil {
+		if err := registerMathTask(app, reg, identity, desc("math-formalize", "Translate a bounded equality or elaborate a native Lean proposition if enabled; always unverified.", formalizeSchema), t.formalize, t.validateFormalize); err != nil {
 			return nil, err
 		}
-		if err := service.RegisterHandle(reg, desc("math-formalize", "Translate a bounded equality or elaborate a native Lean proposition if enabled; always unverified.", formalizeSchema), formalizer, t.validateFormalize); err != nil {
-			return nil, err
-		}
-		proofCatalog, err := stepharbor.BindTask(app, "math-proof-catalog", identity, func(context.Context, struct{}) (map[string]any, error) {
+		if err := registerMathTask(app, reg, identity, desc("math-proof-catalog", "Discover proof actions, templates and continuation rules.", emptySchema), func(context.Context, struct{}) (map[string]any, error) {
 			templates := []string{"induct-simp", "induct-omega", "cases-simp", "neg-omega", "witness-zero", "witness-one", "witness-neg-one", "witness-two-zero"}
 			if t.config.Copilot {
 				templates = append(templates, "copilot")
 			}
 			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "ReviewedRootConfigured": t.config.Statement != "", "SageConfigured": t.sage != nil, "EqualityGrammar": "Domain: Nat or Int, or ZMod with Modulus 2..257; expressions use x, y (at least one variable), integer literals 0..1000, +, -, *, parentheses and pow(base, exponent 0..8); no raw Lean source", "Examples": mathInputExamples(), "NativeEnabled": t.native != nil, "NativeRecipes": []string{"simp", "omega", "aesop", "decide", "exact"}, "NativeStatus": "unverified; native DAG edges enforce ordering only; no certified parent or memory reuse", "PremiseDiscovery": "For trusted Equality or reviewed Goal submit math-prove with Path=intros (or intro). If Lean leaves goals, its native find query returns bounded Mathlib premise names in Proof.Premises. Use math-research with the unfinished parent receipt and append apply:name or exact:name; Lean checks the complete proof again. An empty list is not evidence of impossibility.", "NativeExample": map[string]any{"Path": "simp", "Proposition": "∀ n : ℕ, n + 0 = n"}, "FiniteCyclicExample": map[string]any{"Path": "decide", "Equality": map[string]any{"Domain": "ZMod", "Modulus": 7, "Left": "2*(4*x)", "Right": "x"}}, "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. One semantic goal abstracted by Lean; only propositions accepted by the reviewed syntax gate can be replayed."}, nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		if err = service.RegisterHandle(reg, desc("math-proof-catalog", "Discover proof actions, templates and continuation rules.", `{"type":"object","additionalProperties":false}`), proofCatalog, func(struct{}) error { return nil }); err != nil {
+		}, func(struct{}) error { return nil }); err != nil {
 			return nil, err
 		}
 		if t.memoryIdentity != "" {
-			h, err := stepharbor.BindTask(app, "math-memory", identity, t.memory)
-			if err != nil {
-				return nil, err
-			}
 			const memorySchema = `{"type":"object","additionalProperties":false,"properties":{"Negative":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema + `}}`
-			if err = service.RegisterHandle(reg, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", memorySchema), h, func(p MathMemoryInput) error { _, err := t.statement(p.Equality, p.Goal); return err }); err != nil {
+			if err := registerMathTask(app, reg, identity, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", memorySchema), t.memory, func(p MathMemoryInput) error { _, err := t.statement(p.Equality, p.Goal); return err }); err != nil {
 				return nil, err
 			}
 		}
 		for _, op := range []string{"prove", "refute"} {
-			h, err := stepharbor.BindTask(app, "math-"+op, identity, func(ctx context.Context, p MathProofInput) (MathResult, error) {
+			if err := registerMathTask(app, reg, identity, desc("math-"+op, "Check one initial proof recipe. Returns diagnostic goal displays and Mathlib premise names when available. Failure is unknown, never a refutation.", proofSchema), func(ctx context.Context, p MathProofInput) (MathResult, error) {
 				return t.execute(ctx, MathJob{Operation: op, Proof: &p})
-			})
-			if err != nil {
-				return nil, err
-			}
-			if err := service.RegisterHandle(reg, desc("math-"+op, "Check one initial proof recipe. Returns diagnostic goal displays and Mathlib premise names when available. Failure is unknown, never a refutation.", proofSchema), h, func(p MathProofInput) error { return t.standalone(p, op) }); err != nil {
+			}, func(p MathProofInput) error { return t.standalone(p, op) }); err != nil {
 				return nil, err
 			}
 		}

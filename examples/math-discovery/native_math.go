@@ -47,11 +47,11 @@ func (t mathTools) validateFormalize(in MathFormalizeInput) error {
 }
 
 func (t mathTools) formalize(ctx context.Context, in MathFormalizeInput) (map[string]any, error) {
-	if err := t.validateFormalize(in); err != nil {
-		return nil, err
-	}
 	if in.Proposition == nil {
 		return formalizeEquality(in.Equality)
+	}
+	if err := t.validateFormalize(in); err != nil {
+		return nil, err
 	}
 	r, err := t.runNative(ctx, lean.NativeInput{Statement: *in.Proposition, Operation: "formalize"})
 	if err != nil {

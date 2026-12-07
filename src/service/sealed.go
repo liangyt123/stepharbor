@@ -62,28 +62,25 @@ func RunSealedGraph(ctx context.Context, c *Client, capability, key string, inpu
 		}
 		return true
 	}
-	status, err := c.Call(ctx, req)
-	if err != nil {
-		return run, err
-	}
-	if status.Error != nil && status.Error.Code == "not_found" {
-		response, err := c.Call(ctx, Request{Capability: capability, RunID: run.RunID, Operation: "submit", Nodes: nodes})
+	for first := true; ; first = false {
+		status, err := c.Call(ctx, req)
 		if err != nil {
 			return run, err
 		}
-		if response.Error != nil && response.Error.Code != "already_exists" {
-			if response.Error.Code == "invalid_input" || response.Error.Code == "invalid_graph" {
-				run.Fault = response.Error
-				return run, nil
+		if status.Error != nil && status.Error.Code == "not_found" && first {
+			response, err := c.Call(ctx, Request{Capability: capability, RunID: run.RunID, Operation: "submit", Nodes: nodes})
+			if err != nil {
+				return run, err
 			}
-			return run, fmt.Errorf("graph submission: %s", response.Error.Code)
+			if response.Error != nil && response.Error.Code != "already_exists" {
+				if response.Error.Code == "invalid_input" || response.Error.Code == "invalid_graph" {
+					run.Fault = response.Error
+					return run, nil
+				}
+				return run, fmt.Errorf("graph submission: %s", response.Error.Code)
+			}
+			continue
 		}
-		status, err = c.Call(ctx, req)
-		if err != nil {
-			return run, err
-		}
-	}
-	for {
 		if status.Error != nil {
 			return run, fmt.Errorf("graph status: %s", status.Error.Code)
 		}
@@ -100,10 +97,6 @@ func RunSealedGraph(ctx context.Context, c *Client, capability, key string, inpu
 		case <-ctx.Done():
 			return run, ctx.Err()
 		case <-time.After(time.Second):
-		}
-		status, err = c.Call(ctx, req)
-		if err != nil {
-			return run, err
 		}
 	}
 	req.Operation = "result"

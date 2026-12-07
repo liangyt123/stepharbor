@@ -136,22 +136,20 @@ func RunService(ctx context.Context, c ServiceConfig, id, task string, turns int
 	if err != nil {
 		return AgentResult{}, err
 	}
-	app, err := stepharbor.Open(ctx, c.App)
-	if err != nil {
-		return AgentResult{}, err
-	}
-	defer app.Close()
-	h, err := stepharbor.Bind(app, plan)
-	if err != nil {
-		return AgentResult{}, err
-	}
-	if err = app.Start(ctx); err != nil {
-		return AgentResult{}, err
-	}
 	if !resume {
-		if err = h.Submit(ctx, id, AgentState{Task: task, MaxTurns: turns}); err != nil {
-			return AgentResult{}, err
-		}
+		return stepharbor.RunFlow(ctx, c.App, plan, id, AgentState{Task: task, MaxTurns: turns})
 	}
-	return h.Await(ctx, id)
+	var result AgentResult
+	err = stepharbor.WithApp(ctx, c.App, func(app *stepharbor.App) error {
+		h, err := stepharbor.Bind(app, plan)
+		if err != nil {
+			return err
+		}
+		if err := app.Start(ctx); err != nil {
+			return err
+		}
+		result, err = h.Await(ctx, id)
+		return err
+	})
+	return result, err
 }

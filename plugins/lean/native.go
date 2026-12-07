@@ -25,13 +25,8 @@ type NativeInput struct {
 }
 
 func (in NativeInput) Validate() error {
-	if !utf8.ValidString(in.Statement) || len(in.Statement) > 8192 || strings.TrimSpace(in.Statement) == "" {
-		return fmt.Errorf("Native proposition must contain 1..8192 UTF-8 bytes")
-	}
-	for _, r := range in.Statement {
-		if r < 32 && r != '\t' && r != '\r' && r != '\n' || r == 127 {
-			return fmt.Errorf("unsupported native proposition control character")
-		}
+	if err := validateNativeTerm(in.Statement, 8192); err != nil {
+		return err
 	}
 	switch in.Operation {
 	case "formalize":
@@ -85,37 +80,38 @@ func OpenNative(image string) (*Native, error) {
 	return &Native{run: box.Run, image: image, Identity: fmt.Sprintf("executor-v1/%s/%x/%x", image, sha256.Sum256([]byte(nativeProbe)), sha256.Sum256([]byte(nativeCommand)))}, nil
 }
 
-func nativeLiteral(s string, limit int) (string, error) {
+func validateNativeTerm(s string, limit int) error {
 	if !utf8.ValidString(s) || len(s) > limit || strings.TrimSpace(s) == "" {
-		return "", fmt.Errorf("invalid native term length")
+		return fmt.Errorf("native term must contain 1..%d UTF-8 bytes", limit)
 	}
 	for _, r := range s {
 		if r < 32 && r != '\t' && r != '\r' && r != '\n' || r == 127 {
-			return "", fmt.Errorf("unsupported native term control character")
+			return fmt.Errorf("unsupported native term control character")
 		}
 	}
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s) + `"`, nil
+	return nil
+}
+
+// Only call after validateNativeTerm (or NativeInput.Validate).
+func quoteNativeTerm(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s) + `"`
 }
 
 func nativeSource(in NativeInput, mode, data string) ([]byte, error) {
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	target, err := nativeLiteral(in.Statement, 8192)
-	if err != nil {
-		return nil, err
-	}
+	target := quoteNativeTerm(in.Statement)
 	if in.Operation == "formalize" {
 		return []byte(nativeProbe + "\nstepharbor_native_probe " + target + "\n"), nil
 	}
 	if mode != "search" && mode != "replay" {
 		return nil, fmt.Errorf("invalid native mode")
 	}
-	term, err := nativeLiteral(data, 48*1024)
-	if err != nil {
+	if err := validateNativeTerm(data, 48*1024); err != nil {
 		return nil, err
 	}
-	return []byte(nativeProbe + "\nstepharbor_native_check " + target + ` "` + in.Operation + `" "` + mode + `" ` + term + "\n"), nil
+	return []byte(nativeProbe + "\nstepharbor_native_check " + target + ` "` + in.Operation + `" "` + mode + `" ` + quoteNativeTerm(data) + "\n"), nil
 }
 
 type nativeMessage struct {
@@ -149,7 +145,7 @@ func decodeNativeMessage(raw []byte, proof bool) (nativeMessage, error) {
 	if err := json.Unmarshal(fields["Statement"], &m.Statement); err != nil {
 		return m, err
 	}
-	if _, err := nativeLiteral(m.Statement, 48*1024); err != nil {
+	if err := validateNativeTerm(m.Statement, 48*1024); err != nil {
 		return m, err
 	}
 	if !proof {
@@ -158,7 +154,7 @@ func decodeNativeMessage(raw []byte, proof bool) (nativeMessage, error) {
 	if err := json.Unmarshal(fields["Proof"], &m.Proof); err != nil {
 		return m, err
 	}
-	if _, err := nativeLiteral(m.Proof, 48*1024); err != nil {
+	if err := validateNativeTerm(m.Proof, 48*1024); err != nil {
 		return m, err
 	}
 	if err := json.Unmarshal(fields["Axioms"], &m.Axioms); err != nil || m.Axioms == nil {
