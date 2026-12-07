@@ -68,3 +68,5 @@ STEPHARBOR_SCENARIO_LOAD=1 go test -v -run TestAgentHarnessScenario ./examples/a
 serve 通过 Engine 注册持久化工作流并使用统一资源协调器；enqueue、approve、result 仍是独立存储客户端，保留原始任务 ID 和跨进程协议。
 
 首次使用空数据库时，应先完成单进程建表，再运行其他 CLI 或 Worker；不要让多个进程并发执行自动迁移。生产部署应由独立迁移步骤完成 DDL。
+
+通用 Agent Loop、工具授权及持久化审批已迁入 [plugins/harness](../../plugins/harness/README.md)，本例仅配置业务策略和模拟模型/工具。DeepSeek 兼容仍处于设计阶段。
