@@ -57,6 +57,11 @@ with open(sys.argv[1]) as f:
 assert data["Values"]["b"] == 3, data
 PY
 
+# Optional upstream DeepSeek client integration; no model credentials required.
+if [[ "${STEPHARBOR_EVAL_DEEPSEEK:-0}" == 1 ]]; then
+  bash "$root/plugins/harness/deepseek/run-smoke.sh"
+fi
+
 # Optional real-model evaluation uses the same fresh service; never pull a
 # model automatically or send private data. Ollama must already be running.
 if [[ -n "${STEPHARBOR_EVAL_MODEL:-}" ]]; then

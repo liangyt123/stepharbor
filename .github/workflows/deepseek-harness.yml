@@ -1,0 +1,32 @@
+name: DeepSeek Harness compatibility
+on:
+  pull_request:
+    paths: ['plugins/harness/**', 'plugins/mcp/**', 'src/service/**', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', '.github/workflows/deepseek-harness.yml']
+  push:
+    branches: [main]
+    paths: ['plugins/harness/**', 'plugins/mcp/**', 'src/service/**', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', '.github/workflows/deepseek-harness.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deepseek-harness-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: plugins/mcp/go.mod
+          cache-dependency-path: |
+            go.sum
+            plugins/mcp/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify real upstream MCP plugin with disposable StepHarbor service
+        env:
+          STEPHARBOR_EVAL_DEEPSEEK: '1'
+        run: bash .github/scripts/ai-smoke.sh

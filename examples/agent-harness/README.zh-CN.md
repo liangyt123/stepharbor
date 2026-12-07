@@ -1,70 +1,102 @@
 # 智能体执行框架
 
-[English](README.md)
+[English](README.md) · [示例索引](../README.zh-CN.md) · [Harness 插件](../../plugins/harness/README.md)
 
-[示例索引](../README.zh-CN.md) · [总体架构](../../ARCHITECTURE.zh-CN.md)
+## 一条命令体验
 
-## 概述
+在仓库根目录运行，需要 Go 1.24+、CGO、C 编译器、Bash 和 Python 3（推荐 Linux/WSL）：
 
-模型提出动作，工作流执行白名单、最大轮次限制和发布前人工审批；模拟工具通过持久回执实现幂等。
+```sh
+bash examples/agent-harness/demo.sh yes "分析 Go Worker 调度"
+bash examples/agent-harness/demo.sh no
+```
 
-## 架构
+脚本每次只编译一次，在独立临时 SQLite 数据库提交模拟任务，
+等待审批请求后停止 Worker，通过新 App 提交模拟审批决定，再由另一个
+App 等待并校验持久化结果。批准应得到 `completed` 和两条工具输出；
+拒绝应得到 `denied` 和一条工具输出。
+退出时清理临时数据，不使用你已有的 AGENT_DB，不会实际对外发布，
+不需要模型 API Key。CI 与本地使用同一个演示脚本。
+
+## 最简应用层调用
+
+一次性任务直接组合 [harness.Build](../../plugins/harness/README.md)
+与 [stepharbor.RunFlow](../../docs/APPLICATION.md)：
+
+```go
+plan, err := harness.Build(harness.Config{
+    Name: "research", Version: "1",
+    Model: model, Tool: tool,
+    Tools: map[string]bool{"lookup": false},
+    Ask: requestApproval, ApprovalTimeout: time.Minute,
+})
+if err != nil {
+    return err
+}
+result, err := stepharbor.RunFlow(ctx, config, plan, id,
+    harness.AgentState{Task: task, MaxTurns: 8})
+```
+
+这是接口组合片段，不是独立可运行程序。调用方提供模型、工具实现、
+审批回调和存储配置；本片段只允许模型选择 lookup 或 answer。
+循环、检查点、调度、恢复由框架负责。实际 CLI 使用 Open、Bind、Start、
+Submit、Signal、Await、Close，不再直接操作队列或 Worker。
+
+## 执行流程
 
 ```mermaid
 flowchart TD
-  N0["模型提议"]
-  N1["检查动作白名单"]
-  N2["审批或工具执行"]
-  N3["记录回执"]
-  N4["下一轮或结束"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
+  A[模型提议] --> B{动作校验}
+  B -->|查询| D[执行工具]
+  B -->|发布| C[持久化审批]
+  C -->|批准| D
+  C -->|拒绝或超时| E[结束]
+  D --> A
+  B -->|回答或轮次耗尽| E
 ```
 
-**复用模块：** workflow, worker, queue, callbacks.
+通用 Harness 负责工具权限、逻辑轮次和审批等待。本例只提供确定性模拟模型及
+SQL/Redis 工具回执。回执是模拟副作用的全部，不代表任意外部 API 的 exactly-once 保证。
 
-## 运行
+## 可选：引用 DeepSeek 插件
 
-在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+已验证的 DeepSeek 只读 Host 同样实现 harness.Tool。
+参考[配置和真实集成测试](../../plugins/harness/deepseek/INTEGRATION.md)，
+通过 Profile 引用经过审核的兼容工具，无须为每个插件编写独立 Go Adapter。
+真实 LLM 驱动示例及完整 Context/Session 尚未实现，默认演示仍为确定性模拟。
 
-```sh
-go test -v -run TestAgentHarnessScenario ./examples/agent-harness
-```
+## 进阶：手动审批与跨进程恢复
 
-启动 serve 后另开终端 enqueue；日志中获取审批 key，用 approve 指令显式批准，再用 result 查询。所有命令使用同一 AGENT_DB 文件，重启可恢复。每次提交使用新 ID。发布必须审批，拒绝或超时均结束；工具回执是模拟副作用的全部。真实工具需持久幂等和鉴权。
-
-### 详细命令
-
-按顺序执行以下命令，服务与客户端使用不同终端。根据日志和响应替换示例 ID、key 或地址。
-
-```sh
-go run ./examples/agent-harness serve
-```
+使用新数据库（默认 agent-v2.db），两个终端设置相同 AGENT_DB。
+先提交完成单进程初始化，再启动 Worker。每条命令均启动绑定的 App，
+可能处理待执行任务；审批日志可能出现在 enqueue 或 serve，job 是物理 ID，
+CLI 始终使用原逻辑 ID：
 
 ```sh
 go run ./examples/agent-harness enqueue demo-1 "Research Go worker scheduling"
-# 复制 serve 输出的审批 key
-go run ./examples/agent-harness approve demo-1 <KEY> yes
+go run ./examples/agent-harness serve
+```
+
+在第二个终端使用该任务打印的审批 key：
+
+```sh
+go run ./examples/agent-harness approve demo-1 YOUR_KEY yes
 go run ./examples/agent-harness result demo-1
 ```
+
+等待终态结果；停止并重启 serve，使用同一数据库即可恢复。
+新任务使用新 ID，提交结果不确定时用原 ID 核对。
+版本 2 使用 Handle 的隔离物理 ID 和默认队列表，不恢复旧版原始 ID 任务；
+不删除或迁移历史数据库。模拟 SQL 工具回执仍由业务拥有。
+生产环境应独立执行 DDL；该 CLI 是本地可信操作入口，不是公开鉴权服务。
+
+## 验证
 
 ```sh
 go test -v -run TestAgentHarnessScenario ./examples/agent-harness
 STEPHARBOR_SCENARIO_LOAD=1 go test -v -run TestAgentHarnessScenario ./examples/agent-harness
 ```
 
-## 预期结果
-
-集成测试覆盖审批、拒绝、超时、重启与重复工具回执。
-
-## 能力边界
-
-模拟模型与工具；轮次限制不是 token 或资金预算。
-
-## 运行时与退出契约
-
-serve 通过 Engine 注册持久化工作流并使用统一资源协调器；enqueue、approve、result 仍是独立存储客户端，保留原始任务 ID 和跨进程协议。
-
-首次使用空数据库时，应先完成单进程建表，再运行其他 CLI 或 Worker；不要让多个进程并发执行自动迁移。生产部署应由独立迁移步骤完成 DDL。
+集成测试覆盖审批、拒绝、超时、重启、回执重复及响应丢失。
+SQLite 默认可运行，其他存储后端见[场景验证](../SCENARIOS.zh-CN.md)。
+逻辑轮次限制不是 token、费用或模型实际请求次数预算。

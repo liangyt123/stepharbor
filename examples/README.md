@@ -10,7 +10,7 @@ Nineteen executable examples demonstrate distinct computation patterns. Each inc
 | [Room recommendation](room-recommendation/README.md) | Recall and rerank | `go run ./examples/room-recommendation` |
 | [Voice matching](voice-matching/README.md) | Mutual matching | `go run ./examples/voice-matching` |
 | [Activity task](activity-task/README.md) | Transactional awards | `go run ./examples/activity-task` |
-| [Agent harness](agent-harness/README.md) | Tool loop and approval | `go run ./examples/agent-harness serve` |
+| [Agent harness](agent-harness/README.md) | Tool loop and approval | `bash examples/agent-harness/demo.sh` |
 | [Durable review](durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` |
 | [Postmatch](postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [Voice room](voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |

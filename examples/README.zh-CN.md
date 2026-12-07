@@ -10,7 +10,7 @@
 | [房间推荐](room-recommendation/README.zh-CN.md) | 召回精排 | `go run ./examples/room-recommendation` |
 | [语音匹配](voice-matching/README.zh-CN.md) | 双向匹配 | `go run ./examples/voice-matching` |
 | [活动任务](activity-task/README.zh-CN.md) | 事务积分 | `go run ./examples/activity-task` |
-| [智能体](agent-harness/README.zh-CN.md) | 工具循环与审批 | `go run ./examples/agent-harness serve` |
+| [智能体](agent-harness/README.zh-CN.md) | 工具循环与审批 | `bash examples/agent-harness/demo.sh` |
 | [持久化审批](durable-review/README.zh-CN.md) | 回调与重启 | `go run ./examples/durable-review serve` |
 | [帖子匹配](postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
 | [语音房](voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` |

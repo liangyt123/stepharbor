@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"stepharbor/plugins/harness"
 )
 
 // The ledger IS the mock tool side effect. This demonstrates a durable
@@ -22,7 +23,7 @@ func (toolReceipt) TableName() string { return "agent_tool_receipts" }
 
 type SQLTool struct{ DB *gorm.DB }
 
-func toolOutput(a Action) (string, error) {
+func toolOutput(a harness.Action) (string, error) {
 	switch a.Kind {
 	case "lookup":
 		return "research: " + a.Input, nil
@@ -33,7 +34,7 @@ func toolOutput(a Action) (string, error) {
 	}
 }
 
-func (t SQLTool) Execute(ctx context.Context, key string, a Action) (string, error) {
+func (t SQLTool) Execute(ctx context.Context, key string, a harness.Action) (string, error) {
 	input, err := json.Marshal(a)
 	if err != nil {
 		return "", err
@@ -58,32 +59,4 @@ func (t SQLTool) Execute(ctx context.Context, key string, a Action) (string, err
 		return nil
 	})
 	return out, err
-}
-
-type RedisTool struct {
-	Client *redis.Client
-	Prefix string
-}
-
-var toolScript = redis.NewScript(`
-local existing=redis.call('HGET',KEYS[1],ARGV[1])
-if existing then
- local old=cjson.decode(existing)
- if old.input~=ARGV[2] then return redis.error_reply('TOOL_CONFLICT') end
- return old.output
-end
-redis.call('HSET',KEYS[1],ARGV[1],cjson.encode({input=ARGV[2],output=ARGV[3]}))
-return ARGV[3]
-`)
-
-func (t RedisTool) Execute(ctx context.Context, key string, a Action) (string, error) {
-	input, err := json.Marshal(a)
-	if err != nil {
-		return "", err
-	}
-	out, err := toolOutput(a)
-	if err != nil {
-		return "", err
-	}
-	return toolScript.Run(ctx, t.Client, []string{t.Prefix + ":tool-receipts"}, key, string(input), out).Text()
 }
