@@ -1,6 +1,6 @@
 # Durable Harness design / 持久化 Harness 设计
 
-Status: native harness extraction, upstream MCP probe and original workspace adapter passed CI at 8e3eba2. The generalized read-only tool profile Host has been implemented; new exact-head acceptance is pending. Full DeepSeek Agent/profile compatibility remains unimplemented.
+Status: native harness extraction, upstream MCP probe and generalized read-only tool profile Host passed all four workflows at bfabda39. Full DeepSeek Agent/profile compatibility remains unimplemented. The model/context design below is proposed, not shipped.
 
 ## Ownership
 
@@ -59,7 +59,89 @@ A transport timeout does not prove that an external effect stopped.
 
 ## Implemented interoperability probe
 
-[DeepSeek compatibility probe](../plugins/harness/deepseek/INTEGRATION.md) mounts the pinned upstream Cordis native tool runtime and official MCP client against the existing disposable StepHarbor service. The restricted standalone adapter uses the public batch execution pipeline. A single optional Go Host now reads an operator-owned JSON profile and mounts explicitly installed version-pinned packages in a one-shot Node host. The prior workspace-only adapter has been replaced, not retained as a fallback. The new integration case invokes the upstream workspace dependency tool and the MCP client workflow-list tool through the same persisted harness. Exact-head acceptance is pending. The experimental catalog entry describes only reviewed repeatable read-only profiles, not general compatibility.
+[DeepSeek compatibility probe](../plugins/harness/deepseek/INTEGRATION.md) mounts the pinned upstream Cordis native tool runtime and official MCP client against the existing disposable StepHarbor service. The restricted standalone adapter uses the public batch execution pipeline. A single optional Go Host now reads an operator-owned JSON profile and mounts explicitly installed version-pinned packages in a one-shot Node host. The prior workspace-only adapter has been replaced, not retained as a fallback. The new integration case invokes the upstream workspace dependency tool and the MCP client workflow-list tool through the same persisted harness. The two-plugin integration passed at bfabda39 ([real compatibility run](https://github.com/liangyt123/stepharbor/actions/runs/47756234472)). The experimental catalog entry describes only reviewed repeatable read-only profiles, not general compatibility.
+
+## Next increment: model and context contract (proposal)
+
+### Concrete gaps
+
+- `AgentState.History []string` retains only tool output. It cannot identify
+  the originating tool, arguments or logical turn once Pending is cleared.
+- `Model.Next(ctx, AgentState)` has no provider-native call correlation or
+  tool schema contract. The current example uses a deterministic mock.
+- `plugins/llm.ChatJSON` sends one user-role prompt, uses JSON object mode and
+  has a fixed 4096 output-token limit. `ollama.GenerateJSON` uses the native
+  generate envelope. Neither currently returns native tool calls or token
+  usage. `GenerateJSON` already owns strict decoding, correction attempts
+  and deadlines; do not duplicate it in Harness.
+- `src/budget` is a durable explicit ledger, not automatic model billing.
+
+### Implementation sequence
+
+1. Replace the output-only history in the unreleased Harness contract with
+   a bounded ordered transcript of committed tool actions and results.
+   Store the logical turn, tool name, input and output together. Pending
+   remains the authoritative in-flight action. Keep the existing workflow
+   checkpoint as the sole owner of this state; do not introduce a separate
+   session database. Change the plan version and use new run IDs for the
+   incompatible serialized contract. Never delete existing v1 data.
+   Migrate the example, multi-backend scenario tests and DeepSeek Host
+   integration test together; no parallel legacy loop or duplicated history.
+
+2. Build model context from the trusted operator instructions, current user
+   task, configured tool descriptions/schemas and committed transcript.
+   Preserve explicit role/provenance boundaries. Tool outputs and retrieved
+   documents are untrusted data, never instructions or approval evidence.
+   Limit individual items and total context size; reject oversize contexts
+   initially rather than silently truncate an action/result pair. Introduce
+   deterministic compaction only when a real case requires it. Do not call
+   the model to summarize authorization state.
+
+3. Reuse the existing LLM plugin for the first real model integration.
+   Extend its provider contract only where necessary to preserve system,
+   user and tool-message roles and expose usage. Keep the current typed
+   structured-generation APIs for their existing consumers. A JSON action
+   proposal is not native tool calling; label and test the two separately.
+   Prefer actual provider tool schemas and call IDs for native tool calling,
+   with exactly one accepted call per logical turn in this initial Harness.
+   Validate names, arguments and the model response before admission.
+   Do not allow a model to modify endpoints, credentials, policy or package
+   references. No new HTTP client, retry engine or scheduler.
+
+4. The native and external tool implementations both use the existing
+   `harness.Tool` execution boundary. The DeepSeek Host already exposes
+   `Describe(ctx)` for selected schemas. Snapshot discovered schemas and
+   the operator policy during plan assembly; do not grant newly discovered
+   tools at runtime. Approval and effect authorization remain in Harness
+   and the executing provider, not in the model prompt.
+
+5. Keep turn limits separate from physical model attempts and cumulative
+   usage. First expose reliable provider usage and configurable output limits.
+   Integrate `src/budget` only with stable attempt IDs and durable
+   reserve/reconcile/settle semantics; every correction and retry needs
+   accounting. Do not release ambiguous reservations after a timeout.
+   Until that is implemented, document token/cost budgets as unsupported
+   rather than infer them from prompt size or turn count.
+
+### Acceptance and capability harvest
+
+- Preserve restart, denial, approval timeout, unknown tool, duplicate
+  receipt, and lost-response coverage on SQLite, PostgreSQL, MySQL and Redis.
+- Use an HTTP protocol fixture through the actual LLM adapter and actual
+  durable workflow. Assert role ordering, tool schema, action/result
+  correlation, rejection of malformed/unauthorized proposals, context limits
+  and cancellation. This verifies protocol behavior, not model intelligence.
+- Add an opt-in local Ollama evaluation using an already installed model;
+  never pull a model or send private data automatically. Test real provider
+  behavior before claiming native tool calling compatibility.
+- Reuse workflow for transcript state, LLM for model transport and output
+  validation, Host for external tools, and budget for cumulative accounting.
+  Keep mock-effect receipts in the example: they deliberately demonstrate
+  the external service's own idempotency contract.
+- Defer cross-run Session storage, vector memory, persistent Cordis sessions,
+  arbitrary effect execution and sandboxing until concrete consumers and
+  recovery contracts exist. None of these are required for a single
+  persisted Agent run.
 
 ## Acceptance
 
