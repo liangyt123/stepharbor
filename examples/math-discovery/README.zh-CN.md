@@ -114,3 +114,71 @@ math-proof-catalog 返回 ReviewedGoals（保守的外层合取拆分，g/gl/gr 
 ### Lean 原生局部目标闭合与回填
 
 MCP 未解决证明可以返回 SemanticGoal：固定 Lean tactic 在实际 metavariable 上读取局部上下文，使用 mkForallFVars 闭合表达式，再输出命题显示。旧 Go 算术诊断解析已移除。LocalLemma 只在该命题通过现有安全语法门槛后提供。LocalGoal=true 独立证明，Path=close-context 仍按原证明及已验证引理回填并检查公理。支持单目标、最多16个绑定、最多4096字节显示；复杂语法、未解 metavariable 和不支持的目标会被拒绝或仅返回显示。不是任意 Lean 源码入口，也不保证任意 Expr 可以无损重新解析。使用新研究 ID。
+
+## 豆包工作桌面端：外部 AI 主导实验（不使用 ChatGPT 额度）
+
+这是上面的外部 AI 模式，不是另一个研究引擎。豆包负责提出猜想、选择下一步和解释证据；本地 StepHarbor 执行持久化 DAG，Sage/Lean 计算与验证。数学 MCP 服务本身不调用 Ollama 或商业模型 API；自主 Ollama research 模式仍是另一种运行方式。豆包自身的使用限制另计。
+
+### 1. 本地启动（Linux / WSL）
+
+先按本例准备 Lean/Mathlib；只有需要 Sage 计算时才安装 Sage 并添加 `-sage`。建议用三个终端，分别运行数学服务、MCP bridge、Tunnel。在受保护的环境配置中生成两份不同的高熵 token（例如分别使用 openssl rand -hex 32）；不要把真实 token 写入 Git、URL、命令行参数或聊天记录。
+
+终端 A：设置私有 STEPHARBOR_TOKEN，再从仓库根目录运行：
+
+```sh
+go run ./examples/math-discovery -serve-math -db math-tools.db -lean-project examples/math-discovery/lean -math-max-nodes 24
+```
+
+需要 Sage 计算则添加 `-sage`；只有 Sage 而没有 Lean 时使用 `-sage -math-compute-only`，此时不能执行 Lean 证明。任意一般命题仍需操作者先审阅并通过 `-theorem-file` 提供；不要允许远程模型写入或替换该文件。
+
+终端 B：设置相同的内部 STEPHARBOR_TOKEN 和另一份私有 STEPHARBOR_MCP_TOKEN，再运行：
+
+```sh
+export STEPHARBOR_URL=http://127.0.0.1:8787
+export STEPHARBOR_MCP_TRANSPORT=http
+export STEPHARBOR_MCP_LISTEN=127.0.0.1:8790
+(cd plugins/mcp && go build -o ../../stepharbor-mcp .)
+./stepharbor-mcp
+```
+
+如果豆包客户端能够访问本机的 loopback（包括 WSL 端口转发），可先测试 `http://127.0.0.1:8790/mcp`；如果客户端通过云端访问或拒绝本地地址，再使用下面的 HTTPS 隧道。不要改成 0.0.0.0。
+
+### 2. 可选 Cloudflare Tunnel
+
+依照 [MCP 插件部署说明](../../plugins/mcp/README.md#cloudflare-tunnel-optional-deployment) 创建独立的 named tunnel、DNS 和私有凭据。终端 C 仅需远程 STEPHARBOR_MCP_TOKEN，运行：
+
+```sh
+python3 scripts/deploy-cloudflare.py --tunnel YOUR_TUNNEL_UUID --hostname mcp.example.com
+```
+
+替换 UUID 与域名。脚本检查本地鉴权、initialize 和 tools/list 后启动隧道；不代表公网或真实豆包已通过验收。无需公网 IP 或开放入站端口。Cloudflare 会终止 HTTPS，勿缓存 /mcp；只暴露 MCP 路径，不暴露数据库、Ollama 或内部服务。
+
+### 3. 配置豆包
+
+使用支持自定义连接器的豆包工作桌面端，而不是默认假设普通网页/手机聊天支持。第三方接入文档示例见 [flomo](https://help.flomoapp.com/advance/mcp/connect-doubao.html)；界面名称随版本变化。
+
+在插件/连接器页面新建自定义连接器：
+
+| 字段 | 配置 |
+| --- | --- |
+| 名称 | StepHarbor |
+| 传输 | HTTP（Streamable HTTP） |
+| URL | https://mcp.example.com/mcp（或经过验证的本地地址） |
+| Header 名称 | Authorization |
+| Header 值 | Bearer 加一个空格，再加私有 STEPHARBOR_MCP_TOKEN |
+
+不要使用内部 STEPHARBOR_TOKEN。若客户端强制 OAuth，按 [已有 OAuth 网关说明](../../deploy/cloudflare/oauth/README.md) 部署并使用网关的公网 /mcp 地址，按 GitHub 登录授权，不要将 origin token 配入 OAuth 客户端。拒绝鉴权失败，不关闭服务认证。当前为单操作者信任域，授权客户端具有共享运行空间的操作权限。
+
+### 4. 从只读发现到数学实验
+
+先在新对话中发送：
+
+> 使用 StepHarbor 连接器调用 list_workflows，并通过 describe_workflow 查看 math-catalog、math-proof-catalog、math-prove 和 math-research 中实际可用的能力。只报告真实工具返回及限制，不启动研究任务，不猜测未注册工具。
+
+确认返回的是本地数学服务而非 sum/double 演示服务，再发送：
+
+> 使用 StepHarbor 对二变量整数恒等式进行一个小规模验证实验。先读取实际能力及输入 schema，读取 math-proof-catalog 的模板，然后为一个简单受支持的恒等式使用新的 run_id 验证输入并提交初始证明。检查 get_status 和 get_result 的结构化证据。若初始配方失败且服务返回可继续的目标，再使用 math-research 开放 DAG 逐步追加证据驱动节点；遵守服务预算，结束时 seal 并读取最终结果。只有服务认证的证明才称为 proved；不能证明或反证则报告 unknown。不要生成任意 Lean 源码，不要伪造证据，不要取消其他任务。
+
+Sage-only 服务应改用 math-catalog 和 math-compute 做有限计算，不能声称证明。遇到网络中断先以原 run_id 查询状态，不重新提交另一 ID；任务已持久化后，客户端断开不会自动取消。每次实验采用新的 ID，保留已存在的数据库和报告。
+
+验收顺序：连接器发现 → 实际 math 能力发现 → 一次有界真实计算/证明 → 按需开放 DAG 追加与封闭 → 检查本地持久化证据。若连接失败，先区分 401（令牌/授权）、404（域名/路径）、502（隧道或 bridge）及协议协商问题。当前未完成真实豆包、用户 Cloudflare 域名及本地 Lean/Sage 联合验收，不承诺客户端一定可用。
