@@ -38,9 +38,7 @@ Replace the branch with the branch you want to preview. For an existing
 worktree, update it explicitly after checking for uncommitted changes rather
 than creating it again.
 
-The existing [Website workflow](../.github/workflows/website.yml) uses the
-same local preview script for Playwright tests and checks that the catalog
-response matches the repository source. Only main can publish the production
+The [Website workflow](../.github/workflows/website.yml) calls `go run ./examples/self-ci --target website` to orchestrate static checks and three browser profiles. Each browser check reuses the local preview handler on a separate ephemeral port and verifies that the catalog response matches the repository source. See [Self-CI setup](../examples/self-ci/README.md) for local test dependencies. Only main can publish the production
 GitHub Pages site; the deploy job copies the authoritative catalog into the
 static artifact. No per-PR public website, remote preview infrastructure,
 preview secrets or cleanup jobs are needed.
