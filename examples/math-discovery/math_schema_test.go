@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -43,8 +45,25 @@ func TestMathSchemaBackends(t *testing.T) {
 			if strings.Contains(string(schemas["proof"]), `"Proposition":`) != tc.native || strings.Contains(string(schemas["formalize"]), `"Proposition":`) != tc.native {
 				t.Fatalf("wrong native schema: %s %s", schemas["proof"], schemas["formalize"])
 			}
-			if !strings.Contains(string(schemas["compute"]), `"matrix-det"`) || !strings.Contains(string(schemas["compute"]), `"maxItems":17`) {
-				t.Fatalf("missing catalog constraints: %s", schemas["compute"])
+			var catalog map[string]struct{ MaxArgs int }
+			if err := json.Unmarshal([]byte(sage.Catalog()), &catalog); err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			maxArgs := 0
+			for name, d := range catalog {
+				names = append(names, name)
+				maxArgs = max(maxArgs, d.MaxArgs)
+			}
+			sort.Strings(names)
+			var schema struct {
+				Properties struct {
+					Operation struct{ Enum []string }
+					Args      struct{ MaxItems int }
+				}
+			}
+			if err := json.Unmarshal(schemas["compute"], &schema); err != nil || !reflect.DeepEqual(schema.Properties.Operation.Enum, names) || schema.Properties.Args.MaxItems != maxArgs {
+				t.Fatalf("missing catalog constraints: %s (%v)", schemas["compute"], err)
 			}
 		})
 	}
