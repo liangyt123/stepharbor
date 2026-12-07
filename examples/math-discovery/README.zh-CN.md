@@ -142,7 +142,11 @@ python3 examples/math-discovery/scripts/deploy.py mcp --client doubao \
 MCP 初始化、工具发现、实际 list_workflows 调用和数学能力；
 指定域名时还检查公网 HTTPS。成功后输出连接器 URL 和私有 remote.token 文件路径，
 不会在日志输出密钥。仅在本机读取该文件，将内容填入豆包 Authorization Header。
-Ctrl-C 或任一子进程退出时停止本次启动的服务，保留数据库，不删除历史运行。
+数学服务的证明、形式化、计算和研究节点 Worker 单次执行预算为 4 分钟，
+Lean/Sage 与隔离复查仍保留自身较短的限时；每项真实证明启动预检最多等待
+5 分钟，不因 Worker 重试而延长。预检失败会查询已有任务状态，显示有限的
+故障码、状态、尝试次数和已识别的原因，不输出任意后端错误文本或密钥。
+Ctrl-C、预检失败或任一子进程退出时停止本次启动的服务，保留数据库，不删除历史运行。
 不自动安装 Sage、cloudflared，不创建 Cloudflare 账号、Tunnel 或 DNS。
 不会启动 Ollama 或调用商业模型。真实豆包客户端兼容性仍需验证。
 

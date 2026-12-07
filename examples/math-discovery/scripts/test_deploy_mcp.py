@@ -136,6 +136,38 @@ class MCPDeploymentTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "did not certify"):
                 mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
                                      capabilities=["math-research"], proof_checks=proof)
+            # A cold Lean import may take longer than the previous 90s
+            # deployment deadline. No actual sleep is needed for this check.
+            accepted = response(200, {"result": {"structuredContent": {"data": {"accepted": True}}}})
+            certified = response(200, {"result": {"structuredContent": {"data": {"value": {
+                "ProofStatus": "proved", "Proof": {"Status": "proved"}}}}}})
+            conn.getresponse.side_effect = replies("math-research") + [accepted, certified]
+            with patch.object(mcp.cloudflare.time, "monotonic", side_effect=[0, 91]):
+                mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                     capabilities=["math-research"], proof_checks=proof)
+
+            failure = response(200, {"result": {"isError": True, "structuredContent": {
+                "error": {"code": "job_failed", "message": "inspect status"}}}})
+            failed_status = response(200, {"result": {"structuredContent": {"data": {"job": {
+                "State": "failed", "Attempt": 3,
+                "LastError": "context deadline exceeded; PRIVATE_DIAGNOSTIC"}}}}})
+            conn.getresponse.side_effect = replies("math-research") + [accepted, failure, failed_status]
+            with self.assertRaisesRegex(ValueError, "fault=job_failed; state=failed; attempt=3; cause=context deadline exceeded") as err:
+                mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                     capabilities=["math-research"], proof_checks=proof)
+            self.assertNotIn("PRIVATE_DIAGNOSTIC", str(err.exception))
+
+            conn.getresponse.side_effect = replies("math-research") + [accepted, failed_status]
+            with patch.object(mcp.cloudflare.time, "monotonic", side_effect=[0, 301]):
+                with self.assertRaisesRegex(ValueError, "timed out.*state=failed"):
+                    mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                         capabilities=["math-research"], proof_checks=proof)
+
+            conn.getresponse.side_effect = replies("math-research") + [accepted, failure, OSError("PRIVATE_TRANSPORT")]
+            with self.assertRaisesRegex(ValueError, "execution failed.*status unavailable") as err:
+                mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                     capabilities=["math-research"], proof_checks=proof)
+            self.assertNotIn("PRIVATE_TRANSPORT", str(err.exception))
             conn.getresponse.side_effect = replies("sum")
             with self.assertRaisesRegex(ValueError, "capability discovery"):
                 mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",

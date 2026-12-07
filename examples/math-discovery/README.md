@@ -148,6 +148,16 @@ in the plugin, not another application execution path.
 
 ### Provider and MCP modes
 
+The registered math proof, formalization, computation and research-node
+workers use a four-minute per-attempt budget rather than the core default
+of 20 seconds. Lean/Sage and isolated replay retain their own shorter limits.
+Deployment waits up to five minutes per actual smoke proof; this is a hard
+startup budget, not a guarantee that all worker retries can finish. On failure
+it queries the existing durable job status, reports bounded fault/state/attempt
+and known cause classifications, then stops its children without deleting
+the database. Inspect the persisted job locally for full diagnostics; do not
+bypass proof acceptance or print private backend output.
+
 Use --provider openai-compatible with a full compatible chat-completions URL,
 model ID, and STEPHARBOR_LLM_API_KEY in the environment. The shared typed output
 policy validates JSON and performs at most two corrections. --chat-token-field
