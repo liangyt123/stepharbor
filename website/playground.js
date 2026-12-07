@@ -254,7 +254,7 @@
   function render() {
     const model = models[$("lab-model").value];
     const scenario = $("lab-scenario");
-    scenario.disabled = !model.failure;
+    scenario.hidden = scenario.disabled = !model.failure;
     if (scenario.disabled) scenario.value = "normal";
     const frames = scenario.value === "failure" ? model.failure : model.frames;
     const current = frames[step];
