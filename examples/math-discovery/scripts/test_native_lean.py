@@ -1,4 +1,6 @@
 import os
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +20,9 @@ class NativeLeanTest(unittest.TestCase):
                 native.source_for(bad)
 
     def test_isolated_command(self):
-        args = native.command(IMAGE, "stepharbor-native-" + "b" * 32)
+        args = native.command(IMAGE, "stepharbor-native-" + "b" * 32, "/isolated/config")
+        self.assertEqual(args[args.index("--config") + 1], "/isolated/config")
+        self.assertEqual(args[args.index("--log-driver") + 1], "none")
         for flag, value in (("--network", "none"), ("--cap-drop", "ALL"),
                             ("--pull", "never"), ("--user", "65534:65534"),
                             ("--memory", "4g"), ("--pids-limit", "128")):
@@ -32,7 +36,14 @@ class NativeLeanTest(unittest.TestCase):
         self.assertIn('"$prefix/bin/lean"', args[-1])
         for bad in ("latest", "image:tag", "sha256:bad"):
             with self.assertRaises(ValueError):
-                native.command(bad, "stepharbor-native-" + "b" * 32)
+                native.command(bad, "stepharbor-native-" + "b" * 32, "/isolated/config")
+
+    def test_client_does_not_inherit_secrets(self):
+        with patch.dict(os.environ, {"HTTP_PROXY": "private", "DOCKER_CONFIG": "/private",
+                                     "DOCKER_HOST": "remote", "API_TOKEN": "private"}):
+            env = native.client_environment()
+            self.assertEqual(set(env), {"PATH", "LANG"})
+            self.assertNotIn("private", repr(env))
 
     def test_advisory_not_proof(self):
         raw = 'Probe.lean:1:1: info: STEPHARBOR_NATIVE {"Statement":"True"}'
@@ -73,6 +84,31 @@ class NativeLeanTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("STEPHARBOR_NATIVE_LEAN_IMAGE"),
                      "requires operator-built Lean container")
 class RealNativeLeanTest(unittest.TestCase):
+    def test_real_container_boundary(self):
+        image = os.environ["STEPHARBOR_NATIVE_LEAN_IMAGE"]
+        name = "stepharbor-native-" + "c" * 32
+        with tempfile.TemporaryDirectory() as config:
+            args = native.command(image, name, config)
+            # Fixed test fixture only; never expose shell input to the agent.
+            args[-1] = (
+                'test "$(id -u)" = 65534; '
+                'grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status; '
+                'grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status; '
+                'test ! -S /var/run/docker.sock; '
+                'test -z "$(env | grep -iE \\\'^(https?_proxy|all_proxy|API_TOKEN)=\\\' || true)"; '
+                'test ! -w /opt/math; '
+                'test "$(wc -l < /proc/net/route)" -eq 1; '
+                'test -w /tmp'
+            )
+            try:
+                proc = subprocess.run(args, input=b"", capture_output=True,
+                                      env=native.client_environment(), timeout=90)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            finally:
+                subprocess.run(native.docker_client(config) + ["rm", "-f", name],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env=native.client_environment(), timeout=15, check=True)
+
     def test_real_mathlib_and_rejections(self):
         image = os.environ["STEPHARBOR_NATIVE_LEAN_IMAGE"]
         for statement in (

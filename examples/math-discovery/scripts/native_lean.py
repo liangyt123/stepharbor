@@ -6,6 +6,7 @@ No host mounts, host environment forwarding, network, or trusted-runner fallback
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,6 +20,16 @@ PROBE = ROOT / "plugins/lean/native_probe.lean"
 MAX_INPUT = 8192
 MAX_OUTPUT = 64 * 1024
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
+
+
+def docker_client(config):
+    # A fresh config prevents Docker from injecting host proxy settings
+    # or loading user-configured client credentials and plugins.
+    return DOCKER + ["--config", config]
+
+
+def client_environment():
+    return {"PATH": os.defpath + os.pathsep + "/usr/local/bin", "LANG": "C.UTF-8"}
 
 
 MAX_PROOF = 48 * 1024
@@ -54,13 +65,14 @@ def check_source(statement, polarity, mode, data):
             "\nstepharbor_native_check " + " ".join(args) + "\n").encode("utf-8")
 
 
-def command(image, name):
+def command(image, name, config):
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
         raise ValueError("use the immutable local operator-built image ID")
     if not re.fullmatch(r"stepharbor-native-[0-9a-f]{32}", name):
         raise ValueError("invalid execution identity")
-    return DOCKER + [
+    return docker_client(config) + [
         "run", "--name", name, "--pull", "never", "--network", "none",
+        "--log-driver", "none",
         "--read-only", "--cap-drop", "ALL", "--security-opt",
         "no-new-privileges=true", "--ipc", "none", "--memory", "4g",
         "--memory-swap", "4g", "--cpus", "2", "--pids-limit", "128",
@@ -76,7 +88,13 @@ def command(image, name):
 
 def execute(image, source, timeout=90):
     name = "stepharbor-native-" + uuid.uuid4().hex
-    args = command(image, name)
+    with tempfile.TemporaryDirectory(prefix="stepharbor-docker-") as config:
+        return execute_isolated(image, name, config, source, timeout)
+
+
+def execute_isolated(image, name, config, source, timeout):
+    args = command(image, name, config)
+    env = client_environment()
     output = bytearray()
     overflow = threading.Event()
     proc = None
@@ -97,7 +115,7 @@ def execute(image, source, timeout=90):
             stdin.write(source)
             stdin.seek(0)
             proc = subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT)
+                                    stderr=subprocess.STDOUT, env=env)
             reader = threading.Thread(target=drain, daemon=True)
             reader.start()
             try:
@@ -120,9 +138,9 @@ def execute(image, source, timeout=90):
                 proc.wait(timeout=5)
             proc.stdout.close()
             # Killing the Docker client alone does not stop its container.
-            cleanup = subprocess.run(DOCKER + ["rm", "-f", name],
+            cleanup = subprocess.run(docker_client(config) + ["rm", "-f", name],
                                      stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, timeout=15)
+                                     stderr=subprocess.DEVNULL, timeout=15, env=env)
             if cleanup.returncode:
                 raise RuntimeError("isolated container cleanup failed; inspect " + name)
 

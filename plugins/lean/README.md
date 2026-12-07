@@ -55,3 +55,10 @@ created during elaboration are not replayed. Formalization and proof share
 one term parser. This reduces the dependency trust surface but does not
 establish a security boundary against arbitrary elaborator execution; the
 whole process must remain isolated and results remain unverified.
+
+Native execution uses an empty temporary Docker client config, a minimal
+client environment and no persistent container log driver. The integration
+suite checks the actual non-root identity, effective capabilities, no-new-
+privileges flag, absence of the Docker socket and proxy variables, read-only
+project directory and absence of IPv4 routes. These are acceptance checks,
+not a claim that Docker provides complete isolation against every threat.
