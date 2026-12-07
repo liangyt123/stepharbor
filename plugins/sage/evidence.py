@@ -2,23 +2,45 @@
 from math import gcd, isqrt
 
 
+import json
+from pathlib import Path
+
+# Embedded by the Go client; loaded from the same file for report checking.
+if "CATALOG" not in globals():
+    CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding="utf-8"))
+
+
+def prime(n):
+    return n >= 2 and all(n % d for d in range(2, isqrt(n)+1))
+
+
 def validate(request):
     if not isinstance(request, dict) or set(request) != {"Operation", "Args"}:
         raise ValueError("invalid request shape")
     op, args = request["Operation"], request["Args"]
-    if not isinstance(args, list) or any(type(x) is not int for x in args):
-        raise ValueError("expected integer arguments")
-    if op == "integer-factor" and len(args) == 1 and 2 <= args[0] <= 1000000:
-        return
-    if op == "cyclic-action" and len(args) == 2:
+    if not isinstance(op, str) or op not in CATALOG or not isinstance(args, list) or any(type(x) is not int for x in args):
+        raise ValueError("unsupported operation or argument type")
+    d = CATALOG[op]
+    if not d["MinArgs"] <= len(args) <= d["MaxArgs"]:
+        raise ValueError("invalid argument count")
+    for i, value in enumerate(args):
+        lo, hi = d["Bounds"][min(i, len(d["Bounds"])-1)]
+        if not lo <= value <= hi:
+            raise ValueError("argument outside bounds")
+    rule = d["Rule"]
+    valid = rule == ""
+    if rule == "unit":
         n, k = args
-        if 2 <= n <= 4096 and 1 <= k < n and gcd(n, k) == 1:
-            return
-    if op == "elliptic-double" and len(args) == 3:
+        valid = k < n and gcd(n,k) == 1
+    elif rule == "curve":
         p, a, b = args
-        if 5 <= p <= 257 and all(p % d for d in range(2, isqrt(p)+1)) and 0 <= a < p and 0 <= b < p and (4*a**3+27*b**2) % p:
-            return
-    raise ValueError("unsupported operation or bounds")
+        valid = prime(p) and a < p and b < p and (4*a**3+27*b**2) % p != 0
+    elif rule == "prime":
+        valid = prime(args[0])
+    elif rule == "square":
+        valid = len(args) == 1 + args[0]**2
+    if not valid:
+        raise ValueError("operation constraint failed")
 
 
 def cycles(mapping):
@@ -68,6 +90,27 @@ def expected(request):
             v = v*k % n
             order += 1
         return result(n, 1, n, order, cycles(mapping))
+    if op == "linear-congruence":
+        a,b,m = args
+        return {"Solutions": [x for x in range(m) if (a*x-b) % m == 0]}
+    if op == "polynomial-derivative":
+        return {"Coefficients": [i*args[i] for i in range(1,len(args))] or [0]}
+    if op == "polynomial-roots":
+        p, *coefficients = args
+        return {"Roots": [x for x in range(p)
+                          if sum(c*pow(x,i,p) for i,c in enumerate(coefficients)) % p == 0]}
+    if op == "matrix-det":
+        from itertools import permutations
+        n, *entries = args
+        total = 0
+        for perm in permutations(range(n)):
+            term = (-1)**sum(perm[i] > perm[j] for i in range(n) for j in range(i+1,n))
+            for i,j in enumerate(perm):
+                term *= entries[i*n+j]
+            total += term
+        return {"Determinant": total}
+    if op != "elliptic-double":
+        raise ValueError("missing independent operation implementation")
     p, a, b = args
     roots = {}
     for y in range(p):
@@ -88,6 +131,5 @@ def expected(request):
 
 
 def verify(request, actual):
-    import json
     if json.dumps(actual, sort_keys=True) != json.dumps(expected(request), sort_keys=True):
         raise ValueError("Sage result does not match independent exact evidence")

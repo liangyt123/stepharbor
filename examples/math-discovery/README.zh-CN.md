@@ -74,3 +74,11 @@ research 模式也支持 --sage，仅传给 explore 阶段。每轮规划最多�
 [plugins/sage](../../plugins/sage/README.md)。不执行模型生成的 Python，
 不隐式下载，不把有限实验视为一般定理。原费马枚举仍保留；一般定理证明
 仍通过 proof 和人工审阅的命题完成。
+
+数学工具目录可离线查看：
+
+```sh
+go run ./examples/math-discovery -math-tools
+```
+
+规划模型读取同一 catalog.json，新增同余方程、整数多项式求导、有限域求根和小矩阵行列式。新增操作须同时注册 Sage 实现和独立验证算法，无需更改应用调度器。

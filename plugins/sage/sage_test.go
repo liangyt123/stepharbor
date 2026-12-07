@@ -2,6 +2,7 @@ package sage
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -35,7 +36,7 @@ func TestLocalProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := c.Run(context.Background(), Request{"cyclic-action", []int{7, 4}})
-	if err != nil || r.Result.Order != 3 || c.Identity() == "" {
+	if err != nil || string(r.Result["Order"]) != "3" || c.Identity() == "" {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if _, err := c.Run(context.Background(), Request{"eval", nil}); err == nil {
@@ -57,7 +58,7 @@ func TestRealSage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, req := range []Request{{"integer-factor", []int{84}}, {"cyclic-action", []int{7, 4}}, {"elliptic-double", []int{5, 1, 1}}, {"elliptic-double", []int{7, 0, 1}}} {
+	for _, req := range []Request{{"integer-factor", []int{84}}, {"cyclic-action", []int{7, 4}}, {"elliptic-double", []int{5, 1, 1}}, {"elliptic-double", []int{7, 0, 1}}, {"linear-congruence", []int{6, 4, 10}}, {"polynomial-derivative", []int{3, 2, 5}}, {"polynomial-roots", []int{7, -1, 0, 1}}, {"polynomial-roots", []int{5, 0, 0}}, {"matrix-det", []int{2, 1, 2, 3, 4}}} {
 		r, err := c.Run(context.Background(), req)
 		if err != nil {
 			t.Fatalf("%+v: %v", req, err)
@@ -71,5 +72,35 @@ func TestCaptureBound(t *testing.T) {
 	n, err := b.Write(make([]byte, 65537))
 	if err != nil || n != 65537 || !b.overflow || b.buffer.Len() != 65536 {
 		t.Fatal("output capture is not bounded")
+	}
+}
+
+func TestCatalogContract(t *testing.T) {
+	var d map[string]descriptor
+	if err := json.Unmarshal([]byte(Catalog()), &d); err != nil || len(d) != 7 {
+		t.Fatalf("%v %+v", err, d)
+	}
+	for _, r := range []Request{{"linear-congruence", []int{6, 4, 10}}, {"polynomial-derivative", []int{1}}, {"polynomial-roots", []int{7, -1, 0, 1}}, {"matrix-det", []int{2, 1, 2, 3, 4}}} {
+		if err := r.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []Request{{"linear-congruence", []int{1, 2, 4097}}, {"polynomial-derivative", []int{1001}}, {"polynomial-roots", []int{9, 1}}, {"matrix-det", []int{2, 1, 2, 3}}, {"matrix-det", []int{4, 1}}} {
+		if r.Validate() == nil {
+			t.Fatalf("accepted %+v", r)
+		}
+	}
+	for _, raw := range []string{`{"Solutions":[null]}`, `{"Solutions":[1.0]}`, `{"Solutions":null}`, `{"Roots":[]}`, `{"Solutions":[],"Extra":1}`} {
+		var v Result
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			t.Fatal(err)
+		}
+		if validateResult("linear-congruence", v) == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+	var v Result
+	if err := json.Unmarshal([]byte(`{"Solutions":[4,9]}`), &v); err != nil || validateResult("linear-congruence", v) != nil {
+		t.Fatalf("valid result rejected: %v", err)
 	}
 }

@@ -1,0 +1,150 @@
+{
+  "integer-factor": {
+    "Description": "Factor positive integer n. Args [n]. Factors are [prime,exponent].",
+    "MinArgs": 1,
+    "MaxArgs": 1,
+    "Bounds": [
+      [
+        2,
+        1000000
+      ]
+    ],
+    "Rule": "",
+    "Outputs": {
+      "Size": "int",
+      "Kernel": "int",
+      "Image": "int",
+      "Order": "int",
+      "Cycles": "pairs",
+      "Factors": "pairs"
+    }
+  },
+  "cyclic-action": {
+    "Description": "Multiplication by unit k on Z/nZ. Args [n,k]. Cycles are [length,count]; Order is multiplicative order.",
+    "MinArgs": 2,
+    "MaxArgs": 2,
+    "Bounds": [
+      [
+        2,
+        4096
+      ],
+      [
+        1,
+        4095
+      ]
+    ],
+    "Rule": "unit",
+    "Outputs": {
+      "Size": "int",
+      "Kernel": "int",
+      "Image": "int",
+      "Order": "int",
+      "Cycles": "pairs",
+      "Factors": "pairs"
+    }
+  },
+  "elliptic-double": {
+    "Description": "Doubling on the entire nonsingular finite curve y^2=x^3+a*x+b. Args [prime p,a,b]. Cycles [length,count] only for bijective doubling; no global inverse if Kernel>1.",
+    "MinArgs": 3,
+    "MaxArgs": 3,
+    "Bounds": [
+      [
+        5,
+        257
+      ],
+      [
+        0,
+        256
+      ],
+      [
+        0,
+        256
+      ]
+    ],
+    "Rule": "curve",
+    "Outputs": {
+      "Size": "int",
+      "Kernel": "int",
+      "Image": "int",
+      "Order": "int",
+      "Cycles": "pairs",
+      "Factors": "pairs"
+    }
+  },
+  "linear-congruence": {
+    "Description": "All canonical residues x satisfying a*x=b mod m. Args [a,b,m]. Empty Solutions means no solution in Z/mZ.",
+    "MinArgs": 3,
+    "MaxArgs": 3,
+    "Bounds": [
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        2,
+        4096
+      ]
+    ],
+    "Rule": "",
+    "Outputs": {
+      "Solutions": "ints"
+    }
+  },
+  "polynomial-derivative": {
+    "Description": "Formal derivative over integers. Args coefficients [c0,c1,...] ascending degree <=8. Output padded to max(1,input length-1).",
+    "MinArgs": 1,
+    "MaxArgs": 9,
+    "Bounds": [
+      [
+        -1000,
+        1000
+      ]
+    ],
+    "Rule": "",
+    "Outputs": {
+      "Coefficients": "ints"
+    }
+  },
+  "polynomial-roots": {
+    "Description": "All distinct roots over F_p. Args [prime p,c0,c1,...], ascending degree <=8. Zero polynomial has all p roots.",
+    "MinArgs": 2,
+    "MaxArgs": 10,
+    "Bounds": [
+      [
+        2,
+        257
+      ],
+      [
+        -1000,
+        1000
+      ]
+    ],
+    "Rule": "prime",
+    "Outputs": {
+      "Roots": "ints"
+    }
+  },
+  "matrix-det": {
+    "Description": "Exact integer determinant. Args [n,entries row-major]; 1<=n<=4, exactly n*n entries.",
+    "MinArgs": 2,
+    "MaxArgs": 17,
+    "Bounds": [
+      [
+        1,
+        4
+      ],
+      [
+        -50,
+        50
+      ]
+    ],
+    "Rule": "square",
+    "Outputs": {
+      "Determinant": "int"
+    }
+  }
+}

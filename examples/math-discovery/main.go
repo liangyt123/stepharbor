@@ -22,6 +22,7 @@ func main() {
 }
 func cli() error {
 	var c Config
+	mathTools := flag.Bool("math-tools", false, "print the bounded math operation catalog without installing Sage")
 	flag.StringVar(&c.DB, "db", "math-discovery-v5.db", "SQLite database")
 	flag.StringVar(&c.ID, "id", "math-001", "run ID")
 	flag.StringVar(&c.Model, "model", "openbmb/minicpm5-2b", "installed local model")
@@ -51,6 +52,10 @@ func cli() error {
 	projectPath := flag.String("lean-project", "examples/math-discovery/lean", "prepared Mathlib project")
 	timeout := flag.Duration("timeout", 60*time.Minute, "run deadline")
 	flag.Parse()
+	if *mathTools {
+		fmt.Println(sage.Catalog())
+		return nil
+	}
 	if c.Workers < 1 || c.GPUParallel < 1 || c.LeanParallel < 1 {
 		return fmt.Errorf("parallel limits must be positive")
 	}

@@ -27,6 +27,10 @@ func TestSageEvidenceFlowsThroughExistingDAG(t *testing.T) {
 	ask := func(_ context.Context, prompt string) (explorationReply, error) {
 		reply := explorationReply{Text: "unverified narrative"}
 		if strings.Contains(prompt, "Task: Decompose") {
+			if !strings.Contains(prompt, "polynomial-roots") || !strings.Contains(prompt, "matrix-det") {
+				t.Error("catalog missing from planner")
+			}
+
 			reply.Math = &sage.Request{Operation: "cyclic-action", Args: []int{7, 4}}
 		}
 		if strings.Contains(prompt, "Task: Critically") && !strings.Contains(prompt, "Checked Sage evidence:") {
@@ -42,7 +46,7 @@ func TestSageEvidenceFlowsThroughExistingDAG(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := report.Values["r01-experiment"].MathEvidence
-	if !report.SageEnabled || got == nil || got.Result.Order != 3 || report.Values["r01-review"].MathEvidence == nil {
+	if !report.SageEnabled || got == nil || string(got.Result["Order"]) != "3" || report.Values["r01-review"].MathEvidence == nil {
 		t.Fatalf("%+v", report)
 	}
 	c.Resume = true

@@ -134,3 +134,14 @@ install, no general proof or novelty verdict. Supported operations are documente
 in [plugins/sage](../../plugins/sage/README.md). The fixed Fermat sweep is retained
 as a separate existing experiment; the Sage option does not override it.
 General Lean theorem proof still uses proof with a reviewed proposition.
+
+Inspect the exact math tool catalog without Sage installed:
+
+```sh
+go run ./examples/math-discovery -math-tools
+```
+
+The planner consumes the same catalog. New operations include linear
+congruences, polynomial derivatives, finite-field roots and small integer
+matrix determinants. Add a trusted implementation and independent verifier
+in the plugin, not another application execution path.

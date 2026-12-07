@@ -129,8 +129,8 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 		}
 		prompt := "Explore public mathematics without asserting a proof or novelty. Return JSON Text (up to 1500 characters) and optional Experiments (at most 4 objects with X,Y,Z in 1..10000 and N in 1..32 for X^N+Y^N=Z^N). No code. All prose unverified. Question: " + question + "\nTask: " + roles[t.Input.Role]
 		if useSage {
-			prompt += "\nUse the original topic. Return Experiments empty. Only the plan role may propose one optional Math object with Operation and Args. If no operation is relevant, omit Math. Available operations: " + sage.Operations
-			prompt += "\nCycles are [length,count]; elliptic-double describes the entire finite group, not an arbitrary chosen subgroup. Finite evidence is not a general proof."
+			prompt += "\nUse the original topic. Return Experiments empty. Only the plan role may propose one optional Math object with Operation and Args. If no operation is relevant, omit Math. Available operations: " + sage.Catalog()
+			prompt += "\nUse only operations relevant to the original question. Finite evidence is not a general proof."
 		}
 		if grounded {
 			sig := fermatSignatures[t.Input.Round-1]

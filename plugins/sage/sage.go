@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"reflect"
 	"strings"
 	"time"
 )
@@ -22,51 +21,128 @@ var evidence string
 //go:embed worker.py
 var worker string
 
+//go:embed catalog.json
+var catalogJSON string
+
 type Request struct {
 	Operation string `schema:"required"`
 	Args      []int  `schema:"required"`
 }
 
-const Operations = "integer-factor: Args [n], 2<=n<=1000000; cyclic-action: Args [n,k], 2<=n<=4096, 1<=k<n, gcd(n,k)=1; elliptic-double: Args [p,a,b], prime 5<=p<=257, 0<=a,b<p, 4*a^3+27*b^2 nonzero mod p, curve y^2=x^3+a*x+b."
+// Catalog returns the trusted JSON directory independently of Sage installation.
+func Catalog() string { return catalogJSON }
 
-func (r Request) Validate() error {
-	gcd := func(a, b int) int {
-		for b != 0 {
-			a, b = b, a%b
-		}
-		return a
-	}
-	switch r.Operation {
-	case "integer-factor":
-		if len(r.Args) == 1 && r.Args[0] >= 2 && r.Args[0] <= 1000000 {
-			return nil
-		}
-	case "cyclic-action":
-		if len(r.Args) == 2 {
-			n, k := r.Args[0], r.Args[1]
-			if n >= 2 && n <= 4096 && k >= 1 && k < n && gcd(n, k) == 1 {
-				return nil
-			}
-		}
-	case "elliptic-double":
-		if len(r.Args) == 3 {
-			p, a, b := r.Args[0], r.Args[1], r.Args[2]
-			if p >= 5 && p <= 257 && a >= 0 && a < p && b >= 0 && b < p && (4*a*a*a+27*b*b)%p != 0 {
-				for d := 2; d*d <= p; d++ {
-					if p%d == 0 {
-						return fmt.Errorf("sage: field must be prime")
-					}
-				}
-				return nil
-			}
-		}
-	}
-	return fmt.Errorf("sage: invalid bounded operation")
+type descriptor struct {
+	Description      string
+	MinArgs, MaxArgs int
+	Bounds           [][2]int
+	Rule             string
+	Outputs          map[string]string
 }
 
-type Result struct {
-	Size, Kernel, Image, Order int
-	Cycles, Factors            [][2]int
+var operations = func() map[string]descriptor {
+	var v map[string]descriptor
+	if err := json.Unmarshal([]byte(catalogJSON), &v); err != nil {
+		panic(err)
+	}
+	return v
+}()
+
+func prime(n int) bool {
+	if n < 2 {
+		return false
+	}
+	for d := 2; d*d <= n; d++ {
+		if n%d == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (r Request) Validate() error {
+	d, ok := operations[r.Operation]
+	if !ok || len(r.Args) < d.MinArgs || len(r.Args) > d.MaxArgs {
+		return fmt.Errorf("sage: invalid operation or argument count")
+	}
+	for i, v := range r.Args {
+		b := d.Bounds[min(i, len(d.Bounds)-1)]
+		if v < b[0] || v > b[1] {
+			return fmt.Errorf("sage: argument outside bounds")
+		}
+	}
+	a := r.Args
+	valid := false
+	switch d.Rule {
+	case "":
+		valid = true
+	case "unit":
+		n, k := a[0], a[1]
+		x, y := n, k
+		for y != 0 {
+			x, y = y, x%y
+		}
+		valid = k < n && x == 1
+	case "curve":
+		p, x, y := a[0], a[1], a[2]
+		valid = prime(p) && x < p && y < p && (4*x*x*x+27*y*y)%p != 0
+	case "prime":
+		valid = prime(a[0])
+	case "square":
+		valid = len(a) == 1+a[0]*a[0]
+	}
+	if !valid {
+		return fmt.Errorf("sage: operation constraint failed")
+	}
+	return nil
+}
+
+// Result holds operation-specific JSON; adding an operation need not change
+// application DTOs. Only declared integer fields and arrays are accepted.
+type Result map[string]json.RawMessage
+
+func validateResult(op string, r Result) error {
+	d, ok := operations[op]
+	if !ok || len(r) != len(d.Outputs) {
+		return fmt.Errorf("sage: wrong result shape")
+	}
+	for key, kind := range d.Outputs {
+		raw, ok := r[key]
+		if !ok {
+			return fmt.Errorf("sage: missing result field %s", key)
+		}
+		var target any
+		switch kind {
+		case "int":
+			target = new(int64)
+		case "ints":
+			target = new([]int64)
+		case "pairs":
+			target = new([][]int64)
+		default:
+			return fmt.Errorf("sage: unsupported result type")
+		}
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, target) != nil {
+			return fmt.Errorf("sage: invalid result field %s", key)
+		}
+		if rows, ok := target.(*[][]int64); ok {
+			for _, row := range *rows {
+				if len(row) != 2 {
+					return fmt.Errorf("sage: invalid pair")
+				}
+			}
+		}
+		// Reject null elements, noninteger encodings and malformed pairs.
+		canonical, err := json.Marshal(target)
+		if err != nil {
+			return err
+		}
+		var compact bytes.Buffer
+		if json.Compact(&compact, raw) != nil || !bytes.Equal(canonical, compact.Bytes()) {
+			return fmt.Errorf("sage: noncanonical result field %s", key)
+		}
+	}
+	return nil
 }
 
 type Receipt struct {
@@ -92,7 +168,7 @@ func Open(ctx context.Context, executable string) (*Client, error) {
 	if !strings.HasPrefix(version, "SageMath version ") || len(version) > 200 || strings.ContainsAny(version, "\r\n") {
 		return nil, fmt.Errorf("sage: unexpected version")
 	}
-	return &Client{path, version, fmt.Sprintf("%x", sha256.Sum256([]byte(path+"\n"+version+"\n"+evidence+"\n"+worker)))}, nil
+	return &Client{path, version, fmt.Sprintf("%x", sha256.Sum256([]byte(path+"\n"+version+"\n"+catalogJSON+"\n"+evidence+"\n"+worker)))}, nil
 }
 
 func (c *Client) Identity() string { return c.identity }
@@ -107,7 +183,8 @@ func (c *Client) Run(ctx context.Context, r Request) (Receipt, error) {
 	if err != nil {
 		return Receipt{}, err
 	}
-	out, err := command(ctx, c.executable, raw, "-python", "-c", evidence+"\n"+worker)
+	literal, _ := json.Marshal(catalogJSON)
+	out, err := command(ctx, c.executable, raw, "-python", "-c", "import json\nCATALOG = json.loads("+string(literal)+")\n"+evidence+"\n"+worker)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -120,16 +197,8 @@ func (c *Client) Run(ctx context.Context, r Request) (Receipt, error) {
 	if dec.Decode(new(any)) != io.EOF {
 		return Receipt{}, fmt.Errorf("sage: trailing result data")
 	}
-	var shape map[string]json.RawMessage
-	if json.Unmarshal(out, &shape) != nil || len(shape) != 6 || result.Cycles == nil || result.Factors == nil {
-		return Receipt{}, fmt.Errorf("sage: incomplete result")
-	}
-	canonical, _ := json.Marshal(result)
-	var want, got any
-	_ = json.Unmarshal(canonical, &want)
-	_ = json.Unmarshal(out, &got)
-	if !reflect.DeepEqual(want, got) {
-		return Receipt{}, fmt.Errorf("sage: noncanonical result")
+	if err := validateResult(r.Operation, result); err != nil {
+		return Receipt{}, err
 	}
 	return Receipt{r, result, c.version}, nil
 }

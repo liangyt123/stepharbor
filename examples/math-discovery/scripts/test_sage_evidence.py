@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "plugins" / "sage"))
-from evidence import expected, verify
+from evidence import CATALOG, expected, verify
 
 
 class SageEvidenceTest(unittest.TestCase):
@@ -32,3 +32,27 @@ class SageEvidenceTest(unittest.TestCase):
                     {"Operation":"cyclic-action","Args":[8,2]}, {"Operation":"integer-factor","Args":[True]}):
             with self.assertRaises(ValueError):
                 expected(req)
+
+    def test_catalog_exact_symbolic_and_finite_results(self):
+        cases = [
+            ("linear-congruence", [6,4,10], {"Solutions":[4,9]}),
+            ("linear-congruence", [2,1,6], {"Solutions":[]}),
+            ("polynomial-derivative", [3,2,5], {"Coefficients":[2,10]}),
+            ("polynomial-derivative", [3], {"Coefficients":[0]}),
+            ("polynomial-roots", [7,-1,0,1], {"Roots":[1,6]}),
+            ("polynomial-roots", [5,0,0], {"Roots":[0,1,2,3,4]}),
+            ("matrix-det", [2,1,2,3,4], {"Determinant":-2}),
+            ("matrix-det", [2,1,2,2,4], {"Determinant":0}),
+        ]
+        for op,args,want in cases:
+            with self.subTest(op=op,args=args):
+                req = {"Operation":op,"Args":args}
+                self.assertEqual(expected(req),want)
+                self.assertEqual(set(CATALOG[op]["Outputs"]),set(want))
+                verify(req,want)
+                with self.assertRaises(ValueError):
+                    verify(req, {})
+        for op,args in (("polynomial-roots",[9,1]),("matrix-det",[2,1,2,3]),
+                        ("linear-congruence",[1,2,4097]),("polynomial-derivative",[1001])):
+            with self.assertRaises(ValueError):
+                expected({"Operation":op,"Args":args})
