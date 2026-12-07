@@ -1,10 +1,11 @@
 {
-  "description": "Stdio MCP bridge for registered StepHarbor service capabilities",
+  "description": "Stdio and authenticated Streamable HTTP MCP bridge for registered StepHarbor service capabilities",
   "status": "active",
   "capabilities": [
     "mcp-bridge",
     "capability-discovery",
-    "external-agent"
+    "external-agent",
+    "remote-mcp-http"
   ],
   "keywords": [
     "mcp",
@@ -12,6 +13,9 @@
     "tool",
     "agent",
     "外部AI",
-    "工具"
+    "工具",
+    "streamable-http",
+    "remote",
+    "远程"
   ]
 }

@@ -13,7 +13,7 @@ The bundled sum capability is a demonstration, not an arbitrary computation exec
 
 ## MCP
 
-If the stdio adapter is configured, prefer list_workflows, describe_workflow, validate_graph, submit_workflow, create_graph, append_nodes, seal_graph, get_status, get_result and cancel_run. They map to the same service operations. Inspect both isError and structured content. The adapter is a client of the running local service, not a scheduler.
+If the stdio or authenticated Streamable HTTP adapter is configured, prefer list_workflows, describe_workflow, validate_graph, submit_workflow, create_graph, append_nodes, seal_graph, get_status, get_result and cancel_run. They map to the same service operations. Inspect both isError and structured content. The adapter is a client of the running local service, not a scheduler.
 
 For ordinary Task/Workflow/Search/Tree/FanOut capabilities use input instead of nodes, and MCP validate_input / submit_run. Use the same status, result, cancel tools. Describe returns kind and allowed operations; never assume every capability is a DAG. A successful ordinary result has data.value.
 
@@ -27,3 +27,7 @@ For recursive math proofs, discover ReviewedGoals in math-proof-catalog. Select 
 
 For one supported native Lean goal, an unfinished proof may expose LocalLemma. Append a prove node with LocalGoal=true and an initial path, depending only on that unfinished node. After proof succeeds append close-context targeting the original proposition with both nodes as parents. The server rechecks the complete original proof.
 
+
+## Remote MCP
+
+Use the same MCP bridge in HTTP mode for explicitly authorized server-to-server clients. Follow [MCP deployment instructions](../../../plugins/mcp/README.md) for separate remote and internal tokens, loopback listener, TLS proxy, limits and the single-operator trust boundary. The remote endpoint does not provide OAuth or tenant isolation. Do not send secrets through chat, bypass authorization, or infer that a particular external AI client supports static bearer authentication.

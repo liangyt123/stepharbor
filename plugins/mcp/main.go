@@ -22,7 +22,15 @@ func main() {
 	}
 	client, err := wire.NewClient(endpoint, os.Getenv("STEPHARBOR_TOKEN"))
 	if err == nil {
-		err = newServer(client).Run(ctx, &mcp.StdioTransport{MaxLineLength: wire.MaxRequest + 4096})
+		server := newServer(client)
+		switch os.Getenv("STEPHARBOR_MCP_TRANSPORT") {
+		case "", "stdio":
+			err = server.Run(ctx, &mcp.StdioTransport{MaxLineLength: wire.MaxRequest + 4096})
+		case "http":
+			err = serveHTTP(ctx, server, os.Getenv("STEPHARBOR_MCP_LISTEN"), os.Getenv("STEPHARBOR_MCP_TOKEN"), os.Getenv("STEPHARBOR_TOKEN"))
+		default:
+			err = fmt.Errorf("MCP transport must be stdio or http")
+		}
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, err)

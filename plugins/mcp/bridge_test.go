@@ -15,6 +15,12 @@ import (
 )
 
 func TestMCPBridge(t *testing.T) {
+	for _, mode := range []string{"stdio-contract", "http"} {
+		t.Run(mode, func(t *testing.T) { exerciseMCPBridge(t, mode == "http") })
+	}
+}
+
+func exerciseMCPBridge(t *testing.T, remote bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	token := strings.Repeat("a", 32)
@@ -41,14 +47,27 @@ func TestMCPBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, ct := mcp.NewInMemoryTransports()
 	server := newServer(client)
-	ss, err := server.Connect(ctx, st, nil)
-	if err != nil {
-		t.Fatal(err)
+	var transport mcp.Transport
+	if remote {
+		remoteToken := strings.Repeat("b", 32)
+		handler, err := remoteHandler(server, remoteToken, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gateway := httptest.NewServer(handler)
+		defer gateway.Close()
+		transport = &mcp.StreamableClientTransport{Endpoint: gateway.URL + "/mcp", HTTPClient: &http.Client{Transport: bearerTransport{token: remoteToken}}}
+	} else {
+		st, ct := mcp.NewInMemoryTransports()
+		ss, err := server.Connect(ctx, st, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ss.Close()
+		transport = ct
 	}
-	defer ss.Close()
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, transport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
