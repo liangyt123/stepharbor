@@ -1,0 +1,21 @@
+{
+  "description": "Bounded durable model and tool loop with explicit tool policy and approval",
+  "status": "experimental",
+  "capabilities": [
+    "agent-loop",
+    "tool-policy",
+    "durable-approval",
+    "deepseek-readonly-tool-profile",
+    "deepseek-container-host"
+  ],
+  "keywords": [
+    "agent",
+    "harness",
+    "tool",
+    "approval",
+    "智能体",
+    "审批",
+    "deepseek",
+    "cordis"
+  ]
+}

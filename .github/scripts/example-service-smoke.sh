@@ -3,6 +3,9 @@ set -euo pipefail
 
 demo="${1:?example name required}"
 root="$(pwd)"
+if [[ "$demo" == agent-harness ]]; then
+  exec bash "$root/examples/agent-harness/demo.sh" yes
+fi
 dir="$(mktemp -d)"
 pid=""
 cleanup() {
@@ -35,22 +38,6 @@ stop() {
   pid=""
 }
 case "$demo" in
-  agent-harness)
-    export AGENT_DB="$dir/agent.db"
-    start serve
-    retry "$dir/demo" enqueue demo-1 "Research Go scheduling"
-    retry grep -q 'approval requested: id=demo-1 key=' server.log
-    key="$(sed -n 's/.*approval requested: id=demo-1 key=\([^ ]*\).*/\1/p' server.log | head -n1)"
-    test -n "$key"
-    stop
-    start serve
-    "$dir/demo" approve demo-1 "$key" yes
-    agent_done() {
-      "$dir/demo" result demo-1 > result.json 2>/dev/null && jq -e '.Status == "completed" and (.History | length == 2)' result.json >/dev/null
-    }
-    retry agent_done
-    cat result.json
-    ;;
   durable-review)
     # Initialize the schema before starting the worker process; otherwise
     # concurrent SQLite migrations can race on the first table creation.

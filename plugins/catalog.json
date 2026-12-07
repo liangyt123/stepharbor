@@ -87,7 +87,8 @@
       "capabilities": [
         "external-execution",
         "execution-reconciliation",
-        "sql-ledger"
+        "sql-ledger",
+        "docker-isolation"
       ],
       "keywords": [
         "remote",
@@ -104,6 +105,37 @@
       "modules": [],
       "documentation": [
         "plugins/executor/README.md"
+      ]
+    },
+    {
+      "name": "harness",
+      "description": "Bounded durable model and tool loop with explicit tool policy and approval",
+      "status": "experimental",
+      "capabilities": [
+        "agent-loop",
+        "tool-policy",
+        "durable-approval",
+        "deepseek-readonly-tool-profile",
+        "deepseek-container-host"
+      ],
+      "keywords": [
+        "agent",
+        "harness",
+        "tool",
+        "approval",
+        "智能体",
+        "审批",
+        "deepseek",
+        "cordis"
+      ],
+      "manifest": "plugins/harness/capability.json",
+      "packages": [
+        "plugins/harness",
+        "plugins/harness/deepseek"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/harness/README.md"
       ]
     },
     {
