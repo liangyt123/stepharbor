@@ -1,8 +1,7 @@
 # Optional DeepSeek integration
 
 Target: upstream [dsh-v0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4), an explicitly selected prerelease.
-This is a narrow integration probe, not general compatibility with every
-DeepSeek plugin. The official MCP client probe passed CI at e8bda016; the native workspace adapter below requires new exact-head acceptance.
+The official MCP client and original native workspace adapter passed CI at 8e3eba2. The generalized standalone tool profile below requires new exact-head acceptance; it does not imply full plugin compatibility.
 
 ## Run the real compatibility test
 
@@ -59,58 +58,71 @@ no extra environment is needed. The client's discovered tool names use the
 mcp__stepharbor__ prefix. Configure permissions separately; the example
 service remains a single trusted operator environment.
 
-## Call an upstream native plugin from Go
+## Reference upstream plugins from Go
 
-The optional Workspace adapter implements harness.Tool using a one-shot
-local Node subprocess and the actual upstream
-@deepseek-ai/dsh-tool-workspace-dependencies plugin. It configures only
-the absolute source path and never sets the installation root. The
-upstream plugin validates runtime metadata in place and does not execute
-the interpreter or copy the payload.
+The optional Host implements harness.Tool with a single local Node/Cordis
+boundary. The application selects a trusted JSON profile, not a plugin-specific
+Go adapter. The profile specifies preinstalled package references, their
+configuration and an explicit list of callable tools. Each referenced package
+must be declared as an exact-version direct dependency in the host's
+package.json and expose matching installed package metadata. Installation
+and configuration are explicit operator actions, never model actions.
 
-Prepare a trusted Node 24 host in a separate directory, then install
-its optional dependencies explicitly:
+Prepare a trusted Node 24 host in a separate directory:
 
 ```sh
 mkdir -p /absolute/path/to/deepseek-host
-cp plugins/harness/deepseek/{package.json,guarded.mjs,workspace-host.mjs} /absolute/path/to/deepseek-host/
+cp plugins/harness/deepseek/{package.json,guarded.mjs,host.mjs,profile.example.json} /absolute/path/to/deepseek-host/
 (cd /absolute/path/to/deepseek-host && npm install --ignore-scripts)
 ```
 
-Use the actual operator-prepared DeepSeek primary-runtime directory.
-Keep it immutable for the workflow version. The application configures
-the absolute Node executable, trusted host and payload paths, not the model.
+Edit a private copy of the [example profile](profile.example.json) to select
+the actual prepared immutable primary-runtime directory. The workspace
+dependency plugin must be configured with source only (no installation root).
+It reads metadata in place and never executes the interpreter.
 
 ```go
-tool, err := deepseek.NewWorkspace(nodePath, hostPath, payloadPath)
-// Check err; the tool can be used in harness.Config.Tool.
-// Tools: map[string]bool{deepseek.WorkspaceTool: false}
-// Model action: harness.Action{Kind: deepseek.WorkspaceTool, Input: "{}"}
+tool, err := deepseek.Open(nodePath, hostPath, profilePath)
+// Check err; assign tool to harness.Config.Tool.
+// Tools: map[string]bool{"load_workspace_dependencies": false}
+// Model action: harness.Action{Kind: "load_workspace_dependencies", Input: "{}"}
 ```
 
-Import stepharbor/plugins/harness/deepseek. Describe(ctx) obtains the
-upstream schema. Execute uses a fixed operation, a correlated call ID,
-strict empty-object arguments, bounded streams and a 20-second deadline.
-No ambient credentials are forwarded; no model-controlled package name,
-path or command is accepted. Only trusted local code and data should be
-used: this process boundary is not a sandbox.
+Import stepharbor/plugins/harness/deepseek. Describe(ctx) returns the upstream
+schemas of all explicitly configured tools. The Go host reads a bounded snapshot
+of the profile once. The Node host mounts the configured plugins in order
+and routes the selected invocation through the existing guarded pipeline.
+Both boundaries validate tool names and bounded JSON object arguments;
+upstream schema validation remains authoritative. The local process has a
+20-second deadline, bounded streams, a correlated call ID and no implicit
+credential forwarding. The outer harness owns approvals and logical turns.
 
-The optional smoke test now also drives a real SQLite RunFlow through
-harness.Build and this adapter, checks the upstream result, and covers
-invalid arguments and pre-cancellation. The synthetic payload contains
-metadata and a placeholder interpreter file; the plugin is real, but
-Python execution and a complete Office runtime are not tested.
+The compatibility suite now uses the same Go Host for two real upstream
+references (workspace-dependencies and MCP client) in one SQLite workflow,
+checks both tool results and rejects invalid profiles, forbidden tools and
+pre-cancelled calls. The original standalone MCP test independently checks
+the upstream guard. The metadata fixture is not a full Python installation.
 
-## Not yet implemented
+## Supported boundary and limitations
 
-This is one experimental, read-only native tool integration, not a
-generic plugin exporter or an arbitrary DeepSeek host. No external
-effect ledger, shared Agent/Session, sandbox, streaming or automatic
-plugin installation is implemented. Repeated metadata queries are safe
-only for the configured immutable payload; the call ID is not a durable
-receipt. Stateful plugins need a separately verified execution and
-reconciliation contract. Cancellation bounds the local process but
-cannot establish that arbitrary external effects have stopped.
+Only operator-reviewed, repeatable read-only tool profiles are supported.
+Package names and tool allowlists do not prove that a plugin is read-only:
+review mounting behavior, tool semantics, all dependencies and configuration
+before enabling them. Do not give untrusted users control over the host
+files, profile or dependency manifest. This process is not a sandbox.
+Do not put secrets in the profile; explicit child configuration can still
+grant access to operator resources.
+
+The host starts and disposes a Cordis context per invocation. This trades
+startup cost for a small failure domain, not maximum throughput. It is
+not a shared Agent/Session, a generic full DeepSeek profile loader or a
+durable external effect ledger. Tool calls may be replayed and call IDs
+are not durable receipts. Mutable tools, Agent/session-dependent plugins,
+streaming, arbitrary code execution and interactive approval inside an
+external Agent require separate verified contracts. A cancelled local
+process does not prove that descendant processes or remote effects stopped.
+Transitive npm dependencies are not yet locked by a checked-in lockfile;
+production use requires dependency pinning and independent review.
 
 Upstream contracts:
 [Tool runtime](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/core/tools/README.md),
