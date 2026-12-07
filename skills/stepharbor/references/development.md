@@ -125,6 +125,17 @@ layers under the CI platform's isolated cache scopes; never replace the
 real test with a cached success marker. The exact head must be checked before
 merge. Avoid unrelated commits while an important integration is running.
 
+## Autonomous review-fix loop
+
+Use the existing Self-CI execution matrix for an independent finding pass:
+
+```sh
+# After staging the intended changes, with an authorized configured model:
+go run ./examples/self-ci --target review --base HEAD
+```
+
+For a branch review, use the intended base commit rather than HEAD. The target reads the immutable base and staged trees, chooses actual source ranges, verifies quoted evidence, and writes independent role reports. A completed pass may contain findings; it does not decide whether they are true. The development agent independently inspects the actual implementation and callers, confirms defects using source invariants or reproducible tests, fixes only confirmed issues, and dismisses false positives with reasons. Restage the corrected code and rerun review only as needed, for at most three rounds total. Stop early when resolved; report unresolved findings after the third round. If no model is configured, the agent follows the same review-fix sequence directly. Do not create another repair scheduler or let arbitrary reviewer text execute commands. No human involvement or review credential is required before the PR; report dispositions, rounds, limitations and actual verification there.
+
 ## Mandatory capability harvest after implementation
 
 Reinspect the implemented business flow against the current capability map.

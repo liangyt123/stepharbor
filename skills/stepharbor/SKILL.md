@@ -25,6 +25,18 @@ Apply root AGENTS.md before every new development task or delegated task. In a l
 6. After implementing the feature, perform the mandatory capability harvest below. Reuse or extract eligible capabilities and simplify the actual caller before declaring the feature complete.
 7. Format, test and review the actual diff before committing. Explain what became simpler and identify remaining limitations.
 
+## Autonomous review-fix loop (maximum three rounds)
+
+The development agent owns this loop; do not ask the user to approve individual reviews, fill forms or confirm routine fixes. Before implementation inspect existing modules, their actual API, tests and callers. A missing method in an existing module is a reason to evaluate extension, not permission to duplicate the module.
+
+After implementation, perform at most three rounds per task, without resetting the counter just because a reviewer finds another issue:
+
+1. Review the current actual diff independently as a framework maintainer, concurrency/reliability engineer, security/correctness reviewer and test engineer. Find concrete source-backed hypotheses, including existing capabilities that could replace new generic mechanisms.
+2. Independently verify each finding against full relevant source, contracts, callers and tests. Reproduce with a focused test or trace the violated invariant when practical. A quoted source line alone is not a confirmed defect. Distinguish confirmed, false positive, and unresolved. Ignore disproved findings and retain a concise reason; never blindly apply a review suggestion or invent defects.
+3. Repair confirmed findings yourself, run actual relevant checks, format Go, and inspect the resulting diff. Repeat only if another review round is needed. Stop early when all findings are resolved or disproved and checks support completion. On the third round, finish justified repairs and focused verification, then report remaining uncertainty or confirmed unresolved issues instead of starting a fourth review or declaring a false clean result.
+
+Use the read-only Self-CI review target for independent perspectives when an authorized model is configured; otherwise perform the same perspectives directly. The developer, not the reviewer model, owns verification and edits. Model findings are advisory; a completed review can contain findings. Do not send source to an unauthorized provider. Keep the existing deterministic checks, but add no manual approval, review-token scheme or per-finding user interaction during development. Include the final round count, confirmed fixes, dismissed findings with reasons, unresolved issues and actual test results in the PR. Human participation is deferred to normal PR review.
+
 ## Responsibility-first architecture (mandatory)
 
 Correctness and safety > cohesive responsibility and dependency ownership >

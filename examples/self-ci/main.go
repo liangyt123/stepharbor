@@ -43,6 +43,12 @@ func matrix(target string) ([]check, error) {
 	switch target {
 	case "go":
 		return []check{{Name: "vet"}, {Name: "core-tests"}, {Name: "api-tests"}}, nil
+	case "review":
+		checks := make([]check, len(reviewRoles))
+		for i, role := range reviewRoles {
+			checks[i] = check{Name: role.name}
+		}
+		return checks, nil
 	case "website":
 		return []check{{Name: "website-static"}, {Name: "website-desktop"}, {Name: "website-mobile390"}, {Name: "website-mobile320"}}, nil
 	default:
@@ -155,13 +161,13 @@ func approved(s search.State[report, input]) bool {
 	return true
 }
 
-func run(ctx context.Context, dir string, checks []check) error {
+func run(ctx context.Context, dir string, checks []check, runner func(context.Context, check, string) verdict) error {
 	// Build the reusable child workflow that executes one real check.
 	child, err := workflow.Build(workflow.Spec[input, verdict]{
 		Name: "self-ci-check", Version: "1", Start: "execute",
 		Result: func(s input) verdict { return s.Result },
 		Steps: map[string]workflow.Step[input]{"execute": {Run: func(ctx context.Context, _ workflow.StepContext, s input) (workflow.Outcome[input], error) {
-			s.Result = execute(ctx, s.Check, dir)
+			s.Result = runner(ctx, s.Check, dir)
 			return workflow.Complete(s), nil
 		}}},
 	})
@@ -186,14 +192,14 @@ func run(ctx context.Context, dir string, checks []check) error {
 		fmt.Printf("SELF_CI check=%s passed=%t detail=%q\n", v.Name, v.Passed, v.Detail)
 	}
 	if !approved(result) {
-		return errors.New("self-CI gate: BLOCKED")
+		return errors.New("self-CI checks unsuccessful or incomplete; inspect artifacts")
 	}
-	fmt.Println("SELF_CI gate=APPROVED")
 	return nil
 }
 
 func main() {
-	target := flag.String("target", "go", "check matrix: go or website")
+	target := flag.String("target", "go", "check matrix: go, website or review")
+	base := flag.String("base", "HEAD", "review base; compare with the current staged tree")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("unexpected positional arguments")
@@ -210,8 +216,27 @@ func main() {
 	fmt.Println("Self-CI artifacts:", dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	if err := run(ctx, dir, checks); err != nil {
+	runner := execute
+	if *target == "review" {
+		model, err := openReviewModel()
+		if err != nil {
+			log.Fatal(err)
+		}
+		snapshot, err := snapshotReview(ctx, ".", *base)
+		if err != nil {
+			log.Fatal(err)
+		}
+		runner = func(ctx context.Context, c check, dir string) verdict {
+			return snapshot.execute(ctx, c, dir, model)
+		}
+	}
+	if err := run(ctx, dir, checks, runner); err != nil {
 		log.Print(err)
 		os.Exit(1)
+	}
+	if *target == "review" {
+		fmt.Println("SELF_CI review=COMPLETED (findings require independent verification)")
+	} else {
+		fmt.Println("SELF_CI gate=APPROVED")
 	}
 }
