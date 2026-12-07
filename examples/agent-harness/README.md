@@ -1,14 +1,54 @@
 # AI Agent Harness
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [Examples](../README.md) · [Harness plugin](../../plugins/harness/README.md)
 
-[Examples](../README.md) · [Architecture](../../ARCHITECTURE.md)
+## Start here: one command
 
-## Overview
+From the repository root, with Go 1.24+, CGO, a C compiler, Bash and Python 3
+(Linux/WSL recommended):
 
-A model proposes actions; the workflow enforces a whitelist, maximum turns and human approval for publish. Tool receipts provide the mock side-effect boundary.
+```sh
+bash examples/agent-harness/demo.sh yes "Research Go worker scheduling"
+bash examples/agent-harness/demo.sh no
+```
 
-## Architecture
+The demo builds once per run, initializes an isolated temporary SQLite database,
+submits a mock research task, stops the worker at its approval request,
+delivers the selected mock decision, restarts the worker, and prints the
+persisted result. Approval yields `completed` with two tool outputs;
+denial yields `denied` with one output. The script verifies both outcomes
+and cleans up its temporary data. It never publishes to a real service,
+uses your existing AGENT_DB, or requires a model API key. CI runs the same
+script; there is no separate demo implementation.
+
+## Minimal application API
+
+For a one-shot task, use the existing
+[harness.Build](../../plugins/harness/README.md) and
+[stepharbor.RunFlow](../../docs/APPLICATION.md) APIs.
+
+```go
+plan, err := harness.Build(harness.Config{
+    Name: "research", Version: "1",
+    Model: model, Tool: tool,
+    Tools: map[string]bool{"lookup": false},
+    Ask: requestApproval, ApprovalTimeout: time.Minute,
+})
+if err != nil {
+    return err
+}
+result, err := stepharbor.RunFlow(ctx, config, plan, id,
+    harness.AgentState{Task: task, MaxTurns: 8})
+```
+
+This is a composition fragment, not a standalone executable. Supply your
+model, tool implementation, approval callback and storage configuration.
+The model must select only lookup or answer in this read-only example.
+The runtime owns the loop, checkpoints, scheduling and recovery. The
+existing cross-process demo below deliberately exercises a separate,
+explicit approval delivery interface.
+
+## How it works
 
 ```mermaid
 flowchart TD
@@ -21,60 +61,51 @@ flowchart TD
   B -->|Answer or limit| E
 ```
 
-**Reusable packages:** workflow, worker, queue, callbacks.
+The reusable harness owns the action policy, bounded logical turns and
+approval waits. The example supplies a deterministic mock model and
+SQL/Redis-backed tool receipts. Receipts are the entire mock effect, not
+proof of exactly-once execution for arbitrary external APIs.
 
-## Run
+## External plugins (optional)
 
-From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+The same harness.Tool boundary accepts the verified DeepSeek read-only Host.
+See [configuration and real integration tests](../../plugins/harness/deepseek/INTEGRATION.md).
+No dedicated Go adapter is needed for each reviewed compatible plugin.
+A real LLM-driven example and full session/context integration are not yet
+implemented; the default demo remains deterministic.
 
-```sh
-go test -v -run TestAgentHarnessScenario ./examples/agent-harness
-```
+## Advanced: operate and restart manually
 
-## Expected behavior
-
-Approval, rejection, timeout, restart and duplicate tool receipts are checked in integration tests.
-
-## Boundaries
-
-Mock model and tool. Turn limit is not a token or financial budget.
-
-## Detailed instructions
-
-A small durable model/tool loop. The model proposes actions, but the harness
-enforces a whitelist, turn budget and human approval before publishing.
-The mock tool's durable receipt is its entire side effect; real tools must
-implement their own idempotency contract. No API key or live model required.
-
-Open two terminals from the repository root (Go 1.24+, CGO for SQLite):
-
-```sh
-go run ./examples/agent-harness serve
-```
+Use one new database for this exercise. Set the same AGENT_DB path in both
+terminals, and initialize the database by submitting before starting serve.
 
 ```sh
 go run ./examples/agent-harness enqueue demo-1 "Research Go worker scheduling"
-# Copy the approval key printed by serve.
-go run ./examples/agent-harness approve demo-1 <KEY> yes
+go run ./examples/agent-harness serve
+```
+
+In the second terminal, use the callback key printed by serve:
+
+```sh
+go run ./examples/agent-harness approve demo-1 YOUR_KEY yes
 go run ./examples/agent-harness result demo-1
 ```
 
-Stop/restart serve with the same AGENT_DB file to resume. Use a fresh ID for
-each new task. The CLI is a local trusted operator interface, not a public
-authenticated service. The example uses SQLite; the tests exercise SQLite,
-PostgreSQL, MySQL and Redis. Implement Model and Tool to connect a real
-provider; never execute arbitrary model-generated commands as tools.
-The turn limit is not a token or spending limit.
+Wait for the terminal result. Stop/restart serve with the same database to
+resume. Use a fresh ID for each new task; reconcile an ambiguous submission
+with its original ID. The trusted local CLI preserves raw task IDs,
+queue tables and tool receipt identities; do not replace it with an
+application handle that hashes physical IDs without a migration.
+Initialize schema in one process before starting others; production DDL
+belongs to a separate migration step. This is not an authenticated service.
+
+## Verify behavior
 
 ```sh
 go test -v -run TestAgentHarnessScenario ./examples/agent-harness
 STEPHARBOR_SCENARIO_LOAD=1 go test -v -run TestAgentHarnessScenario ./examples/agent-harness
 ```
 
-## Runtime and shutdown contract
-
-The serve command registers the durable workflow with Engine and shares its resource coordinator. Enqueue, approve and result remain independent storage clients with unchanged task IDs and cross-process protocol.
-
-For a new database, complete schema initialization in one process before starting additional CLI commands or workers. Do not run automatic migrations concurrently. Production deployments should perform DDL in a separate migration step.
-
-The reusable agent loop, tool policy and durable approval are supplied by [plugins/harness](../../plugins/harness/README.md). This example configures the business policy and mock model/tools. DeepSeek interoperability remains a proposal.
+Integration tests exercise approval, denial, timeout, restart, lost responses
+and duplicate receipts on SQLite and configured PostgreSQL, MySQL and Redis.
+A turn limit is not a token, money or physical model attempt budget.
