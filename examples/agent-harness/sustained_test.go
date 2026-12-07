@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"stepharbor/internal/scenariotest"
+	"stepharbor/plugins/harness"
 	"stepharbor/src/queue"
 	"stepharbor/src/worker"
 )
@@ -30,7 +31,7 @@ func TestAgentHarnessSustained(t *testing.T) {
 			store, tool, count := agentFixture(t, backend)
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 			defer cancel()
-			plan, err := buildHarness(MockModel{}, tool, func(ctx context.Context, id, key string, _ Action) error {
+			plan, err := buildHarness(MockModel{}, tool, func(ctx context.Context, id, key string, _ harness.Action) error {
 				return store.Transact(ctx, func(tx queue.Transaction) error {
 					return store.EmitEvent(ctx, tx, id, key, []byte(`{"approved":true}`))
 				})
@@ -100,7 +101,7 @@ func TestAgentHarnessSustained(t *testing.T) {
 							issued := time.Now()
 							id := fmt.Sprintf("steady-%d", ids.Add(1))
 							r.err = store.Transact(ctx, func(tx queue.Transaction) error {
-								return plan.Enqueue(ctx, store, tx, id, "sustained", AgentState{Task: "research", MaxTurns: 8}, issued)
+								return plan.Enqueue(ctx, store, tx, id, "sustained", harness.AgentState{Task: "research", MaxTurns: 8}, issued)
 							})
 							if r.err != nil {
 								return

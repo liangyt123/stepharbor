@@ -13,17 +13,12 @@ import (
 	"time"
 
 	"stepharbor/examples/internal/demoruntime"
+	"stepharbor/plugins/harness"
 	"stepharbor/src/engine"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	"stepharbor/src/worker"
 )
-
-type agentStore interface {
-	queue.Store
-	queue.Events
-	queue.ResultReader
-}
 
 func main() {
 	if err := run(); err != nil {
@@ -55,7 +50,7 @@ func run() error {
 		return err
 	}
 	// Provide the mock model, SQL-backed tool and approval notification callback.
-	plan, err := buildHarness(MockModel{}, SQLTool{db}, func(_ context.Context, id, key string, a Action) error {
+	plan, err := buildHarness(MockModel{}, SQLTool{db}, func(_ context.Context, id, key string, a harness.Action) error {
 		log.Printf("approval requested: id=%s key=%s action=%s input=%q", id, key, a.Kind, a.Input)
 		return nil
 	}, 10*time.Minute)
@@ -73,11 +68,11 @@ func run() error {
 	// Persist the initial agent state and its turn budget.
 	case args[0] == "enqueue" && len(args) == 3:
 		return store.Transact(ctx, func(tx queue.Transaction) error {
-			return plan.Enqueue(ctx, store, tx, args[1], "local", AgentState{Task: args[2], MaxTurns: 8}, time.Now())
+			return plan.Enqueue(ctx, store, tx, args[1], "local", harness.AgentState{Task: args[2], MaxTurns: 8}, time.Now())
 		})
 	// Deliver a decision using the callback key issued for the waiting job.
 	case args[0] == "approve" && len(args) == 4 && (args[3] == "yes" || args[3] == "no"):
-		payload, _ := json.Marshal(map[string]bool{"approved": args[3] == "yes"})
+		payload := []byte(fmt.Sprintf("{\"approved\":%t}", args[3] == "yes"))
 		return store.Transact(ctx, func(tx queue.Transaction) error { return store.EmitEvent(ctx, tx, args[1], args[2], payload) })
 	// Read the persisted final result without executing the agent again.
 	case args[0] == "result" && len(args) == 2:
@@ -85,12 +80,9 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		out, err := json.MarshalIndent(result, "", "  ")
-		if err != nil {
-			return err
-		}
-		fmt.Println(string(out))
-		return nil
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(result)
 	default:
 		return errors.New("usage: serve | enqueue ID TASK | approve ID KEY yes/no | result ID")
 	}

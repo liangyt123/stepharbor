@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"stepharbor/internal/scenariotest"
+	"stepharbor/plugins/harness"
 	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
 	redisqueue "stepharbor/src/queue/redis"
@@ -20,16 +22,24 @@ import (
 	"stepharbor/src/worker"
 )
 
-type modelFunc func(context.Context, AgentState) (Action, error)
+type agentStore interface {
+	queue.Store
+	queue.Events
+	queue.ResultReader
+}
 
-func (f modelFunc) Next(ctx context.Context, s AgentState) (Action, error) { return f(ctx, s) }
+type modelFunc func(context.Context, harness.AgentState) (harness.Action, error)
+
+func (f modelFunc) Next(ctx context.Context, s harness.AgentState) (harness.Action, error) {
+	return f(ctx, s)
+}
 
 type retryTool struct {
-	Tool
+	harness.Tool
 	injected atomic.Int64
 }
 
-func (t *retryTool) Execute(ctx context.Context, key string, a Action) (string, error) {
+func (t *retryTool) Execute(ctx context.Context, key string, a harness.Action) (string, error) {
 	out, err := t.Tool.Execute(ctx, key, a)
 	if err == nil && strings.HasPrefix(key, "retry:") && a.Kind == "publish" && t.injected.Add(1) == 1 {
 		return "", errors.New("simulated lost tool response after durable commit")
@@ -37,7 +47,7 @@ func (t *retryTool) Execute(ctx context.Context, key string, a Action) (string, 
 	return out, err
 }
 
-func agentFixture(t *testing.T, backend string) (agentStore, Tool, func() int64) {
+func agentFixture(t *testing.T, backend string) (agentStore, harness.Tool, func() int64) {
 	t.Helper()
 	if backend == "redis" {
 		addr := os.Getenv("STEPHARBOR_REDIS_TEST_ADDR")
@@ -107,17 +117,17 @@ func TestAgentHarnessScenario(t *testing.T) {
 			defer cancel()
 			rt := &retryTool{Tool: tool}
 			requested := make(chan [2]string, 256)
-			model := modelFunc(func(ctx context.Context, s AgentState) (Action, error) {
+			model := modelFunc(func(ctx context.Context, s harness.AgentState) (harness.Action, error) {
 				switch s.Task {
 				case "blocked":
-					return Action{Kind: "shell", Input: "not allowed"}, nil
+					return harness.Action{Kind: "shell", Input: "not allowed"}, nil
 				case "budget":
-					return Action{Kind: "lookup", Input: "again"}, nil
+					return harness.Action{Kind: "lookup", Input: "again"}, nil
 				default:
 					return (MockModel{}).Next(ctx, s)
 				}
 			})
-			ask := func(_ context.Context, id, key string, _ Action) error {
+			ask := func(_ context.Context, id, key string, _ harness.Action) error {
 				select {
 				case requested <- [2]string{id, key}:
 				default:
@@ -143,12 +153,12 @@ func TestAgentHarnessScenario(t *testing.T) {
 			enqueue := func(id, task string, turns int) {
 				t.Helper()
 				if err := store.Transact(ctx, func(tx queue.Transaction) error {
-					return plan.Enqueue(ctx, store, tx, id, "test", AgentState{Task: task, MaxTurns: turns}, time.Now())
+					return plan.Enqueue(ctx, store, tx, id, "test", harness.AgentState{Task: task, MaxTurns: turns}, time.Now())
 				}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			result := func(id, want string) AgentResult {
+			result := func(id, want string) harness.AgentResult {
 				t.Helper()
 				out, err := plan.AwaitResult(ctx, store, id, 500*time.Millisecond)
 				if err != nil || out.Status != want {
@@ -246,4 +256,32 @@ func TestAgentHarnessScenario(t *testing.T) {
 			t.Logf("SCENARIO_REPORT scenario=agent-harness backend=%s jobs=%d elapsed=%s jobs_per_second=%.2f", backend, n, elapsed, float64(n)/elapsed.Seconds())
 		})
 	}
+}
+
+type RedisTool struct {
+	Client *redis.Client
+	Prefix string
+}
+
+var toolScript = redis.NewScript(`
+local existing=redis.call('HGET',KEYS[1],ARGV[1])
+if existing then
+ local old=cjson.decode(existing)
+ if old.input~=ARGV[2] then return redis.error_reply('TOOL_CONFLICT') end
+ return old.output
+end
+redis.call('HSET',KEYS[1],ARGV[1],cjson.encode({input=ARGV[2],output=ARGV[3]}))
+return ARGV[3]
+`)
+
+func (t RedisTool) Execute(ctx context.Context, key string, a harness.Action) (string, error) {
+	input, err := json.Marshal(a)
+	if err != nil {
+		return "", err
+	}
+	out, err := toolOutput(a)
+	if err != nil {
+		return "", err
+	}
+	return toolScript.Run(ctx, t.Client, []string{t.Prefix + ":tool-receipts"}, key, string(input), out).Text()
 }

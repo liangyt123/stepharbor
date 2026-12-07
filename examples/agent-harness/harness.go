@@ -8,18 +8,7 @@ import (
 	"stepharbor/src/workflow"
 )
 
-// Local aliases keep the demo's model, tool and test signatures readable.
-// State and execution semantics have a single owner in the harness plugin.
-type (
-	Model           = harness.Model
-	Action          = harness.Action
-	Tool            = harness.Tool
-	AgentState      = harness.AgentState
-	AgentResult     = harness.AgentResult
-	ApprovalRequest = harness.ApprovalRequest
-)
-
-func buildHarness(model Model, tool Tool, ask ApprovalRequest, timeout time.Duration) (*workflow.Plan[AgentState, AgentResult], error) {
+func buildHarness(model harness.Model, tool harness.Tool, ask harness.ApprovalRequest, timeout time.Duration) (*workflow.Plan[harness.AgentState, harness.AgentResult], error) {
 	return harness.Build(harness.Config{
 		Name: "agent", Version: "1", Model: model, Tool: tool,
 		Tools: map[string]bool{"lookup": false, "publish": true},
@@ -31,13 +20,13 @@ func buildHarness(model Model, tool Tool, ask ApprovalRequest, timeout time.Dura
 // deterministic and uses no network or API key.
 type MockModel struct{}
 
-func (MockModel) Next(_ context.Context, s AgentState) (Action, error) {
+func (MockModel) Next(_ context.Context, s harness.AgentState) (harness.Action, error) {
 	switch len(s.History) {
 	case 0:
-		return Action{Kind: "lookup", Input: s.Task}, nil
+		return harness.Action{Kind: "lookup", Input: s.Task}, nil
 	case 1:
-		return Action{Kind: "publish", Input: s.History[0]}, nil
+		return harness.Action{Kind: "publish", Input: s.History[0]}, nil
 	default:
-		return Action{Kind: "answer", Input: s.History[len(s.History)-1]}, nil
+		return harness.Action{Kind: "answer", Input: s.History[len(s.History)-1]}, nil
 	}
 }
