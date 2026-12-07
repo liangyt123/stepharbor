@@ -39,7 +39,9 @@ acceptance require real CI verification.
 
 ## External plugins
 
-See [Harness design](../../docs/HARNESS-DESIGN.md). A DeepSeek/Cordis host
-would be an optional adapter behind the tool boundary. No native DeepSeek
-plugin loading, Node dependency, real model provider, full session/context
-management, sandbox or automatic budget metering is implemented here.
+See [Harness design](../../docs/HARNESS-DESIGN.md) and the optional
+[DeepSeek integration probe](deepseek/INTEGRATION.md). The probe mounts an
+actual upstream MCP client and uses the guarded tool pipeline; CI acceptance
+is pending. Go-to-Node production transport, arbitrary native plugin loading,
+real model provider, full session/context management, sandbox and automatic
+budget metering are not implemented. The root Go module has no Node dependency.
