@@ -117,11 +117,15 @@ test("workerd OAuth discovery, consent, operator identity, token exchange and MC
     assert.equal(forwardedHeaders.get("authorization"),"Bearer "+originToken);
     assert.deepEqual(await forwardedBody,rpc);
     // Origin redirects must not be followed or exposed to the client.
-    mock.get(upstream).intercept({ path: "/mcp", method: "POST",
-      headers: { authorization: "Bearer " + originToken } })
-      .reply(302, "", { headers: { Location: "https://evil.example.com/" } });
+    let redirectRequest;
+    mock.get(upstream).intercept({ path: "/mcp", method: "POST" })
+      .reply(opts => {
+        redirectRequest = opts;
+        return { statusCode: 302, data: "", responseOptions: { headers: { Location: "https://evil.example.com/" } } };
+      });
     res = await requestMCP(token.access_token);
-    assert.equal(res.status, 502);
+    assert.equal(res.status, 502, await res.clone().text());
+    assert.equal(new Headers(redirectRequest.headers).get("authorization"), "Bearer " + originToken);
     assert.equal(res.headers.get("Location"), null);
     assert.ok(token.refresh_token, "refresh grant");
     res = await post("/oauth/token", { grant_type: "refresh_token", client_id,
