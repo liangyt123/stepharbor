@@ -6,8 +6,8 @@ Status: native harness extraction, upstream MCP probe and generalized read-only 
 
 The existing agent-harness example already implements a bounded model/tool loop,
 durable approval and stable tool receipt keys using workflow.Plan. Its reusable behavior now lives in plugins/harness and the example uses that plan rather than
-introducing another worker, scheduler, state store or agent loop. Preserve its
-checkpoint and tool receipt identities unless a versioned migration is needed.
+introducing another worker, scheduler, state store or agent loop. The example now uses application Handle identities in plan version 2 and
+an independent default database; no legacy raw-ID compatibility path is kept.
 
 The harness owns tool selection policy, approval and logical turn boundaries.
 The StepHarbor runtime owns leases, checkpoints, admission, retry and recovery.

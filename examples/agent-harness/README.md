@@ -14,8 +14,8 @@ bash examples/agent-harness/demo.sh no
 
 The demo builds once per run, initializes an isolated temporary SQLite database,
 submits a mock research task, stops the worker at its approval request,
-delivers the selected mock decision, restarts the worker, and prints the
-persisted result. Approval yields `completed` with two tool outputs;
+delivers the selected mock decision in a fresh application, then starts
+another application to await and print the persisted result. Approval yields `completed` with two tool outputs;
 denial yields `denied` with one output. The script verifies both outcomes
 and cleans up its temporary data. It never publishes to a real service,
 uses your existing AGENT_DB, or requires a model API key. CI runs the same
@@ -45,8 +45,8 @@ This is a composition fragment, not a standalone executable. Supply your
 model, tool implementation, approval callback and storage configuration.
 The model must select only lookup or answer in this read-only example.
 The runtime owns the loop, checkpoints, scheduling and recovery. The
-existing cross-process demo below deliberately exercises a separate,
-explicit approval delivery interface.
+actual CLI uses the same typed application API: Open, Bind, Start, Submit,
+Signal, Await and Close. No direct queue or worker operation remains.
 
 ## How it works
 
@@ -76,15 +76,18 @@ implemented; the default demo remains deterministic.
 
 ## Advanced: operate and restart manually
 
-Use one new database for this exercise. Set the same AGENT_DB path in both
-terminals, and initialize the database by submitting before starting serve.
+Use a fresh database (default agent-v2.db). Set the same AGENT_DB path in
+both terminals and complete initial schema setup before starting concurrent
+commands. Every command starts a bound application and may process pending
+jobs. The approval log can appear during enqueue or serve; its job field is
+a physical ID, while CLI commands always use your logical ID.
 
 ```sh
 go run ./examples/agent-harness enqueue demo-1 "Research Go worker scheduling"
 go run ./examples/agent-harness serve
 ```
 
-In the second terminal, use the callback key printed by serve:
+In the second terminal, use the callback key printed for your task:
 
 ```sh
 go run ./examples/agent-harness approve demo-1 YOUR_KEY yes
@@ -93,11 +96,11 @@ go run ./examples/agent-harness result demo-1
 
 Wait for the terminal result. Stop/restart serve with the same database to
 resume. Use a fresh ID for each new task; reconcile an ambiguous submission
-with its original ID. The trusted local CLI preserves raw task IDs,
-queue tables and tool receipt identities; do not replace it with an
-application handle that hashes physical IDs without a migration.
-Initialize schema in one process before starting others; production DDL
-belongs to a separate migration step. This is not an authenticated service.
+with its original ID. Version 2 uses scoped Handle job IDs and the default
+queue tables; it does not resume legacy raw-ID tasks. Existing databases
+are not deleted or migrated. The mock SQL receipt remains application-owned.
+Production DDL belongs to a separate migration step. This is a trusted local
+CLI, not an authenticated service.
 
 ## Verify behavior
 

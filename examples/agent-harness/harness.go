@@ -10,7 +10,7 @@ import (
 
 func buildHarness(model harness.Model, tool harness.Tool, ask harness.ApprovalRequest, timeout time.Duration) (*workflow.Plan[harness.AgentState, harness.AgentResult], error) {
 	return harness.Build(harness.Config{
-		Name: "agent", Version: "1", Model: model, Tool: tool,
+		Name: "agent", Version: "2", Model: model, Tool: tool,
 		Tools: map[string]bool{"lookup": false, "publish": true},
 		Ask:   ask, ApprovalTimeout: timeout,
 	})

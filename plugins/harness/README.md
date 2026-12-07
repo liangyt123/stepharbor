@@ -30,8 +30,10 @@ limits logical model turns (1–32) and task/action/output text (8192 bytes);
 it does not bound all physical model attempts, tokens, spending or wall
 clock time. Use the existing resource and budget contracts where needed.
 
-The migrated [agent-harness example](../../examples/agent-harness/README.md)
-uses the same plan name/version, step names, serialized fields and tool keys.
+The [agent-harness example](../../examples/agent-harness/README.md)
+uses the typed application Handle for submission, approval and result reads.
+Its version 2 plan intentionally uses new scoped job IDs and a new demo database;
+legacy raw-ID jobs are not migrated.
 The mock model and SQL/Redis mock-effect receipts remain example-owned.
 Existing scenario tests cover approval, denial, unknown tools, budget,
 timeouts, duplicate receipts and restart. Compatibility and regression

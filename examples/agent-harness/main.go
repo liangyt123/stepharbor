@@ -1,4 +1,4 @@
-// Run a durable mock agent with bounded turns, tool receipts, and human approval.
+// Run a durable mock agent through the typed application API.
 package main
 
 import (
@@ -12,71 +12,69 @@ import (
 	"syscall"
 	"time"
 
+	"stepharbor"
 	"stepharbor/examples/internal/demoruntime"
 	"stepharbor/plugins/harness"
-	"stepharbor/src/engine"
-	"stepharbor/src/queue"
 	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/worker"
 )
+
+const usage = "usage: serve | enqueue ID TASK | approve ID KEY yes/no | result ID"
 
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
-func run() error {
-	// Separate worker serving, task submission, approval delivery, and result retrieval.
+
+func run() (err error) {
 	args := os.Args[1:]
 	if len(args) == 0 {
-		return errors.New("usage: serve | enqueue ID TASK | approve ID KEY yes/no | result ID")
+		return errors.New(usage)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	path := os.Getenv("AGENT_DB")
 	if path == "" {
-		path = "agent.db"
+		path = "agent-v2.db"
 	}
 	db, closeDB, err := demoruntime.OpenSQLite(path)
 	if err != nil {
 		return err
 	}
 	defer closeDB()
-	store := gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "agent_jobs", Events: "agent_events", Results: "agent_results"}}
-	if err := store.EnsureTables(ctx); err != nil {
-		return err
-	}
 	if err := db.AutoMigrate(&toolReceipt{}); err != nil {
 		return err
 	}
-	// Provide the mock model, SQL-backed tool and approval notification callback.
 	plan, err := buildHarness(MockModel{}, SQLTool{db}, func(_ context.Context, id, key string, a harness.Action) error {
-		log.Printf("approval requested: id=%s key=%s action=%s input=%q", id, key, a.Kind, a.Input)
+		log.Printf("approval requested: job=%s key=%s action=%s input=%q", id, key, a.Kind, a.Input)
 		return nil
 	}, 10*time.Minute)
 	if err != nil {
 		return err
 	}
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "agent_v2"), OnError: func(err error) { log.Print(err) }})
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, app.Close()) }()
+	handle, err := stepharbor.Bind(app, plan)
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
 	switch {
-	// Start workers; persisted jobs survive the serving process.
 	case args[0] == "serve" && len(args) == 1:
-		app := engine.New(engine.Config{})
-		if err := app.Use(engine.WithWorkflow("agent", plan, store, store, worker.Config{Concurrency: 4, Performance: worker.Throughput, Poll: 20 * time.Millisecond, OnError: func(err error) { log.Print(err) }})); err != nil {
-			return err
-		}
-		return app.Run(ctx)
-	// Persist the initial agent state and its turn budget.
+		return app.Wait()
 	case args[0] == "enqueue" && len(args) == 3:
-		return store.Transact(ctx, func(tx queue.Transaction) error {
-			return plan.Enqueue(ctx, store, tx, args[1], "local", harness.AgentState{Task: args[2], MaxTurns: 8}, time.Now())
-		})
-	// Deliver a decision using the callback key issued for the waiting job.
+		return handle.Submit(ctx, args[1], harness.AgentState{Task: args[2], MaxTurns: 8})
 	case args[0] == "approve" && len(args) == 4 && (args[3] == "yes" || args[3] == "no"):
-		payload := []byte(fmt.Sprintf("{\"approved\":%t}", args[3] == "yes"))
-		return store.Transact(ctx, func(tx queue.Transaction) error { return store.EmitEvent(ctx, tx, args[1], args[2], payload) })
-	// Read the persisted final result without executing the agent again.
+		return handle.Signal(ctx, args[1], args[2], []byte(fmt.Sprintf("{\"approved\":%t}", args[3] == "yes")))
 	case args[0] == "result" && len(args) == 2:
-		result, err := plan.LoadResult(ctx, store, args[1])
+		wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		result, err := handle.Await(wait, args[1])
 		if err != nil {
 			return err
 		}
@@ -84,6 +82,6 @@ func run() error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(result)
 	default:
-		return errors.New("usage: serve | enqueue ID TASK | approve ID KEY yes/no | result ID")
+		return errors.New(usage)
 	}
 }

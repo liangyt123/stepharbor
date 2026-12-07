@@ -37,23 +37,21 @@ retry() {
   return 1
 }
 # Finish schema setup before starting any concurrent process.
-"$agent" enqueue demo-1 "$task"
+if ! "$agent" enqueue demo-1 "$task" >"$dir/server.log" 2>&1; then
+  cat "$dir/server.log" >&2
+  exit 1
+fi
 start
-retry grep -q 'approval requested: id=demo-1 key=' "$dir/server.log"
-key="$(sed -n 's/.*approval requested: id=demo-1 key=\([^ ]*\).*/\1/p' "$dir/server.log" | head -n1)"
+retry grep -q 'approval requested: job=[0-9a-f]\{64\} key=' "$dir/server.log"
+key="$(sed -n 's/.*approval requested: job=[0-9a-f]\{64\} key=\([^ ]*\).*/\1/p' "$dir/server.log" | head -n1)"
 test -n "$key"
 echo "Approval requested; restarting worker before mock decision: $decision" >&2
 stop
 "$agent" approve demo-1 "$key" "$decision"
-start
 expected=completed
 count=2
 if [[ "$decision" == no ]]; then expected=denied; count=1; fi
-agent_done() {
-  "$agent" result demo-1 >"$dir/result.json" 2>/dev/null &&
-    python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (r["Status"]==sys.argv[1] and len(r["History"])==int(sys.argv[2])))' "$expected" "$count" <"$dir/result.json"
-}
-retry agent_done
+"$agent" result demo-1 >"$dir/result.json"
+python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (r["Status"]==sys.argv[1] and len(r["History"])==int(sys.argv[2])))' "$expected" "$count" <"$dir/result.json"
 cat "$dir/result.json"
-stop
 echo "SERVICE_SMOKE agent-harness passed ($decision)"

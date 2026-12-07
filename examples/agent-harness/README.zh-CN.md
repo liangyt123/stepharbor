@@ -12,8 +12,8 @@ bash examples/agent-harness/demo.sh no
 ```
 
 脚本每次只编译一次，在独立临时 SQLite 数据库提交模拟任务，
-等待审批请求后停止 Worker，提交指定的模拟审批决定，再重启 Worker，
-读取并校验持久化结果。批准应得到 `completed` 和两条工具输出；
+等待审批请求后停止 Worker，通过新 App 提交模拟审批决定，再由另一个
+App 等待并校验持久化结果。批准应得到 `completed` 和两条工具输出；
 拒绝应得到 `denied` 和一条工具输出。
 退出时清理临时数据，不使用你已有的 AGENT_DB，不会实际对外发布，
 不需要模型 API Key。CI 与本地使用同一个演示脚本。
@@ -39,7 +39,8 @@ result, err := stepharbor.RunFlow(ctx, config, plan, id,
 
 这是接口组合片段，不是独立可运行程序。调用方提供模型、工具实现、
 审批回调和存储配置；本片段只允许模型选择 lookup 或 answer。
-循环、检查点、调度、恢复由框架负责。下面的跨进程演示刻意保留显式审批入口。
+循环、检查点、调度、恢复由框架负责。实际 CLI 使用 Open、Bind、Start、
+Submit、Signal、Await、Close，不再直接操作队列或 Worker。
 
 ## 执行流程
 
@@ -66,14 +67,17 @@ SQL/Redis 工具回执。回执是模拟副作用的全部，不代表任意外�
 
 ## 进阶：手动审批与跨进程恢复
 
-准备新的数据库，两个终端设置相同 AGENT_DB。先提交完成单进程初始化，再启动 Worker：
+使用新数据库（默认 agent-v2.db），两个终端设置相同 AGENT_DB。
+先提交完成单进程初始化，再启动 Worker。每条命令均启动绑定的 App，
+可能处理待执行任务；审批日志可能出现在 enqueue 或 serve，job 是物理 ID，
+CLI 始终使用原逻辑 ID：
 
 ```sh
 go run ./examples/agent-harness enqueue demo-1 "Research Go worker scheduling"
 go run ./examples/agent-harness serve
 ```
 
-在第二个终端使用 serve 打印的审批 key：
+在第二个终端使用该任务打印的审批 key：
 
 ```sh
 go run ./examples/agent-harness approve demo-1 YOUR_KEY yes
@@ -82,9 +86,9 @@ go run ./examples/agent-harness result demo-1
 
 等待终态结果；停止并重启 serve，使用同一数据库即可恢复。
 新任务使用新 ID，提交结果不确定时用原 ID 核对。
-本地可信 CLI 保留原始任务 ID、队列表及工具回执标识；
-不能在没有迁移的情况下换成使用哈希物理 ID 的应用 Handle。
-先完成单进程建表，生产环境应独立执行 DDL；该 CLI 不是公开鉴权服务。
+版本 2 使用 Handle 的隔离物理 ID 和默认队列表，不恢复旧版原始 ID 任务；
+不删除或迁移历史数据库。模拟 SQL 工具回执仍由业务拥有。
+生产环境应独立执行 DDL；该 CLI 是本地可信操作入口，不是公开鉴权服务。
 
 ## 验证
 
