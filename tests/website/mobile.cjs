@@ -27,6 +27,21 @@ const assert = require("node:assert/strict");
           const p = panel.getBoundingClientRect();
           return p.left >= -1 && p.right <= innerWidth+1 && panel.scrollWidth <= panel.clientWidth+1;
         }), "Playground overflows viewport");
+        // The catalog is a publication-time copy, never a second hand-maintained inventory.
+        const catalog = require("../../plugins/catalog.json");
+        await page.waitForFunction(count => document.querySelectorAll("#plugin-catalog .card").length === count, catalog.plugins.length);
+        assert.deepEqual(await page.locator("#plugin-catalog h3").allTextContents(), catalog.plugins.map(p => p.name));
+        assert.equal(await page.locator("#examples .case-icon").count(), 20);
+        for (const model of ["Task", "Workflow", "DAG", "Tree", "Search", "FanOut"]) {
+          await page.locator("#lab-model").selectOption(model);
+          assert(await page.locator("#lab-reset").isDisabled());
+          for (let i = 0; i < 4; i++) await click(page.locator("#lab-step"));
+          assert(await page.locator("#lab-step").isDisabled());
+          assert((await page.locator("#lab-event").textContent()).startsWith("4 / 4"));
+          await click(page.locator("#lab-reset"));
+          assert(await page.locator("#lab-step").isEnabled());
+        }
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "Lab/catalog overflows viewport");
         await page.locator("#pg-parallel").selectOption("4");
         await page.locator("#pg-mode").selectOption("retry");
         await click(start);
