@@ -83,6 +83,9 @@ func TestReviewEvidenceAndFailure(t *testing.T) {
 					if !strings.Contains(prompt, "first-time application developer") || !strings.Contains(prompt, "minimal executable call") || !strings.Contains(prompt, "another facade just to simplify navigation") {
 						t.Fatal("missing first-use review")
 					}
+					if !strings.Contains(prompt, "canonical business entry point") || !strings.Contains(prompt, "retire superseded unpublished entry points") {
+						t.Fatal("missing canonical entry-point review")
+					}
 					return selection, validate(selection)
 				},
 				inspect: func(_ context.Context, prompt string, validate func(reviewAnswer) error) (reviewAnswer, error) {
