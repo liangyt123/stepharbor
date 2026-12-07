@@ -102,37 +102,47 @@ func NewClient(endpoint, token string) (*Client, error) {
 }
 
 func (c *Client) Call(ctx context.Context, req Request) (Response, error) {
+	data, fault, err := Call[any](ctx, c, req)
+	return Response{Data: data, Error: fault}, err
+}
+
+// Call decodes the response directly into T using the same bounded transport.
+// The method Client.Call retains the legacy any-valued response contract.
+func Call[T any](ctx context.Context, c *Client, req Request) (T, *Fault, error) {
+	var out struct {
+		Data  T      `json:"data,omitempty"`
+		Error *Fault `json:"error,omitempty"`
+	}
 	raw, err := json.Marshal(req)
 	if err != nil || len(raw) > MaxRequest {
-		return Response{}, errors.New("service: invalid or oversized request")
+		return out.Data, nil, errors.New("service: invalid or oversized request")
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return Response{}, err
+		return out.Data, nil, err
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+c.token)
 	res, err := c.http.Do(r)
 	if err != nil {
-		return Response{}, err
+		return out.Data, nil, err
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, MaxResponse+1))
 	if err != nil || len(body) > MaxResponse {
-		return Response{}, errors.New("service: invalid or oversized response")
+		return out.Data, nil, errors.New("service: invalid or oversized response")
 	}
-	var out Response
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&out); err != nil {
-		return out, err
+		return out.Data, out.Error, err
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		return Response{}, errors.New("service: trailing response data")
+		return out.Data, nil, errors.New("service: trailing response data")
 	}
 	if res.StatusCode != 200 && out.Error == nil {
-		return Response{}, errors.New("service: HTTP request failed")
+		return out.Data, nil, errors.New("service: HTTP request failed")
 	}
-	return out, nil
+	return out.Data, out.Error, nil
 }

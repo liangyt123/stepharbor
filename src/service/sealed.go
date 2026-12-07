@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"stepharbor/src/dag"
+	"stepharbor/src/service/wire"
 )
 
 // SealedResult refers to one durable graph; a validation fault is not a result.
@@ -17,12 +18,28 @@ type SealedResult struct {
 	Fault *Fault                       `json:",omitempty"`
 }
 
-func decodeData(data any, dst any) error {
-	raw, err := json.Marshal(data)
-	if err != nil {
-		return err
+func sealedRunID(key string) string { return fmt.Sprintf("agent-%x", sha256.Sum256([]byte(key))) }
+
+// ReadSealedGraph reads the terminal receipt associated with a stable caller
+// key, without submitting or changing work. A fault remains separate from data.
+func ReadSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key string) (SealedResult, error) {
+	run := SealedResult{RunID: sealedRunID(key)}
+	if ctx == nil || c == nil || key == "" || descriptor.Kind != "dag" || !dag.ValidID(descriptor.Name) || descriptor.BindingID == "" {
+		return run, fmt.Errorf("invalid sealed graph request")
 	}
-	return json.Unmarshal(raw, dst)
+	graph, fault, err := wire.Call[dag.Result[json.RawMessage]](ctx, c, Request{Capability: descriptor.Name, BindingID: descriptor.BindingID, RunID: run.RunID, Operation: "result"})
+	if err != nil {
+		return run, err
+	}
+	if fault != nil {
+		run.Fault = fault
+		return run, nil
+	}
+	if !graph.Done() {
+		return run, fmt.Errorf("invalid sealed graph receipt")
+	}
+	run.Graph = &graph
+	return run, nil
 }
 
 // RunSealedGraph submits independent jobs using a caller-owned stable key.
@@ -40,7 +57,7 @@ func RunSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key s
 	if err != nil || len(raw) > MaxRequest {
 		return SealedResult{}, fmt.Errorf("invalid sealed graph input")
 	}
-	run := SealedResult{RunID: fmt.Sprintf("agent-%x", sha256.Sum256([]byte(key)))}
+	run := SealedResult{RunID: sealedRunID(key)}
 	req := Request{Capability: descriptor.Name, BindingID: descriptor.BindingID, RunID: run.RunID, Operation: "status"}
 	nodes := make([]Node, len(inputs))
 	expected := make(map[string]bool, len(inputs))
@@ -64,11 +81,14 @@ func RunSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key s
 		return true
 	}
 	for first := true; ; first = false {
-		status, err := c.Call(ctx, req)
+		snapshot, fault, err := wire.Call[struct {
+			Done  bool              `json:"done"`
+			Graph dag.GraphSnapshot `json:"graph"`
+		}](ctx, c, req)
 		if err != nil {
 			return run, err
 		}
-		if status.Error != nil && status.Error.Code == "not_found" && first {
+		if fault != nil && fault.Code == "not_found" && first {
 			response, err := c.Call(ctx, Request{Capability: descriptor.Name, BindingID: descriptor.BindingID, RunID: run.RunID, Operation: "submit", Nodes: nodes})
 			if err != nil {
 				return run, err
@@ -82,13 +102,10 @@ func RunSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key s
 			}
 			continue
 		}
-		if status.Error != nil {
-			return run, fmt.Errorf("graph status: %s", status.Error.Code)
+		if fault != nil {
+			return run, fmt.Errorf("graph status: %s", fault.Code)
 		}
-		var snapshot struct {
-			Graph dag.GraphSnapshot `json:"graph"`
-		}
-		if decodeData(status.Data, &snapshot) != nil || !matches(snapshot.Graph) {
+		if !matches(snapshot.Graph) || snapshot.Done != snapshot.Graph.Done() {
 			return run, fmt.Errorf("sealed graph identity conflict")
 		}
 		if snapshot.Graph.Done() {
@@ -100,18 +117,15 @@ func RunSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key s
 		case <-time.After(time.Second):
 		}
 	}
-	req.Operation = "result"
-	response, err := c.Call(ctx, req)
+	result, err := ReadSealedGraph(ctx, c, descriptor, key)
 	if err != nil {
 		return run, err
 	}
-	if response.Error != nil {
-		return run, fmt.Errorf("graph result: %s", response.Error.Code)
+	if result.Fault != nil {
+		return run, fmt.Errorf("graph result: %s", result.Fault.Code)
 	}
-	var graph dag.Result[json.RawMessage]
-	if decodeData(response.Data, &graph) != nil || !graph.Done() || !matches(graph.GraphSnapshot) {
+	if !matches(result.Graph.GraphSnapshot) {
 		return run, fmt.Errorf("invalid sealed graph receipt")
 	}
-	run.Graph = &graph
-	return run, nil
+	return result, nil
 }

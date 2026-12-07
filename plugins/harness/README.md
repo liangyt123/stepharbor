@@ -62,6 +62,15 @@ The operator selects one DAG; model actions cannot select another service or
 capability. Each action contains one to three independent job values conforming to the registered node schema, capped
 by the discovered descriptor. Model context is bounded, and oversized tool
 results explicitly reference the persisted graph instead of truncating JSON.
+The read-evidence action accepts a JSON string with an earlier tool Turn and
+Offset (start at 0, then use NextOffset). It returns at most 1024 bytes of the
+canonical graph JSON, with UTF-8 boundaries preserved, explicit Done and
+NextOffset. Reads use the current agent's stable job/turn key and pinned
+service binding, never a model-supplied run ID. No separate evidence store or
+scheduler is introduced. Each read consumes an ordinary logical tool turn;
+the overall model context limit and service response size limit still apply.
+Large graphs may not fit the agent's remaining turn/context budget. The
+experimental agent version changes; retain old databases and use a new run ID.
 The service owns input validation, graph admission and scheduling; Harness
 owns decisions and checkpointing. The adapter does not confer approval to
 arbitrary side-effecting services: select only operator-authorized repeatable
@@ -74,6 +83,9 @@ request, rejects a changed binding or mismatched sealed graph, and retrieves
 terminal results. The caller must provide a deadline;
 waiting does not cancel remote work. A validation fault is separate from a
 terminal graph receipt. Do not treat graph completion as success of all nodes.
+Service.ReadSealedGraph shares the same stable graph identity and reads only
+the terminal receipt. The existing wire.Call[T] transport decodes directly
+into typed responses; Client.Call remains compatible with any-valued callers.
 
 Version must cover model settings. The discovered descriptor (including its
 binding_id), endpoint, task and turn count are incorporated into the workflow
