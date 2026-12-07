@@ -1,12 +1,11 @@
 # Durable Harness design / 持久化 Harness 设计
 
-Status: proposal; no DeepSeek plugin compatibility is claimed until integration tests pass.
+Status: native workflow extraction implemented; CI acceptance pending. DeepSeek compatibility remains a proposal until real integration tests pass.
 
 ## Ownership
 
 The existing agent-harness example already implements a bounded model/tool loop,
-durable approval and stable tool receipt keys using workflow.Plan. Extract its
-reusable behavior into plugins/harness and migrate the example rather than
+durable approval and stable tool receipt keys using workflow.Plan. Its reusable behavior now lives in plugins/harness and the example uses that plan rather than
 introducing another worker, scheduler, state store or agent loop. Preserve its
 checkpoint and tool receipt identities unless a versioned migration is needed.
 
