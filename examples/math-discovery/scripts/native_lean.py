@@ -128,8 +128,8 @@ def execute_isolated(image, name, config, source, timeout):
             if reader.is_alive() or overflow.is_set():
                 raise RuntimeError("isolated Lean output limit or unfinished stream")
             if code:
-                raise RuntimeError("isolated Lean failed: " +
-                                   output.decode("utf-8", errors="replace")[:2048])
+                diagnostic = output.decode("utf-8", errors="replace")[:2048]
+                raise RuntimeError(f"isolated Lean exit {code}: {diagnostic}")
             return output.decode("utf-8", errors="strict")
     finally:
         if proc is not None:
@@ -153,7 +153,9 @@ def native_message(raw, marker):
     payloads = [line[len(prefix):] for line in raw.splitlines()
                 if line.startswith(prefix)]
     if len(payloads) != 1:
-        raise ValueError("missing or ambiguous native Lean output: " + marker)
+        # Bounded diagnostic for operator-only debugging; not a proof receipt.
+        raise ValueError(f"expected one {marker} message, got {len(payloads)}; "
+                         f"output prefix: {raw[:512]!r}")
     return json.loads(payloads[0])
 
 

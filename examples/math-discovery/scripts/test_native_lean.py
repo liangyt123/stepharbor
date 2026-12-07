@@ -113,17 +113,28 @@ class RealNativeLeanTest(unittest.TestCase):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                env=native.client_environment(), timeout=15, check=True)
 
+    def assert_lean_rejected(self, image, source):
+        # A missing image, timeout, output decoding error or sandbox failure
+        # is NOT evidence that Lean rejected the mathematical input.
+        with self.assertRaisesRegex(
+            RuntimeError, r"(?s)isolated Lean exit 1: .*Probe\.lean:\d+:\d+: error:"
+        ):
+            native.execute(image, source)
+
     def test_real_mathlib_and_rejections(self):
         image = os.environ["STEPHARBOR_NATIVE_LEAN_IMAGE"]
         for statement in (
             "∀ n : ℕ, n + 0 = n",
             "∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H",
             "∀ (f : ℕ → ℕ), Function.Injective f → Function.Injective f",
+            "∀ (F : Type) [Field F] [DecidableEq F] (W : WeierstrassCurve F)"
+            " (P : WeierstrassCurve.Affine.Point (WeierstrassCurve.toAffine W)), P + 0 = P",
         ):
-            self.assertEqual(native.probe(image, statement)["ProofStatus"], "unverified")
+            with self.subTest(statement=statement):
+                self.assertEqual(native.probe(image, statement)["ProofStatus"], "unverified")
         for bad in ("Nat", "UnknownNativeConstant", "by sorry", 'True\n#check Nat'):
-            with self.assertRaises((RuntimeError, ValueError)):
-                native.probe(image, bad)
+            with self.subTest(rejected=bad):
+                self.assert_lean_rejected(image, native.source_for(bad))
 
     def test_real_proof_and_refutation_replay(self):
         image = os.environ["STEPHARBOR_NATIVE_LEAN_IMAGE"]
@@ -133,17 +144,19 @@ class RealNativeLeanTest(unittest.TestCase):
              "prove", "simp"),
             ("(1 : ℕ) = 0", "refute", "decide"),
         ):
-            result = native.attempt(image, statement, polarity, recipe)
-            self.assertEqual(result["ReplayStatus"], "matched")
-            self.assertEqual(result["ProofStatus"], "unverified")
-        with self.assertRaises((RuntimeError, ValueError)):
-            native.attempt(image, "False", "prove", "simp")
-        with self.assertRaises((RuntimeError, ValueError)):
-            native.execute(image, native.check_source("False", "prove", "replay", "True.intro"))
-        with self.assertRaises((RuntimeError, ValueError)):
-            native.execute(image, native.check_source("False", "prove", "replay", "by sorry"))
-        with self.assertRaises((RuntimeError, ValueError)):
-            native.execute(image, native.check_source("True", "prove", "replay", "by native_decide"))
+            with self.subTest(statement=statement, polarity=polarity):
+                result = native.attempt(image, statement, polarity, recipe)
+                self.assertEqual(result["ReplayStatus"], "matched")
+                self.assertEqual(result["ProofStatus"], "unverified")
+        for statement, mode, data in (
+            ("False", "search", "simp"),
+            ("False", "replay", "True.intro"),
+            ("False", "replay", "by sorry"),
+            ("True", "replay", "by native_decide"),
+        ):
+            with self.subTest(rejected=data, statement=statement):
+                self.assert_lean_rejected(
+                    image, native.check_source(statement, "prove", mode, data))
 
 
 if __name__ == "__main__":
