@@ -84,7 +84,7 @@ function redirect(headers, location) {
 // is never persisted, returned to the MCP client, or forwarded to StepHarbor.
 async function githubIdentity(env, cfg, code, verifier) {
   const exchange = await fetch("https://github.com/login/oauth/access_token", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET,
       code, redirect_uri: cfg.callback, code_verifier: verifier }),
@@ -95,7 +95,7 @@ async function githubIdentity(env, cfg, code, verifier) {
     throw new Error("identity exchange failed");
   }
   const identity = await fetch("https://api.github.com/user", {
-    redirect: "error", signal: AbortSignal.timeout(10000),
+    redirect: "manual", signal: AbortSignal.timeout(10000),
     headers: { Authorization: "Bearer " + data.access_token, Accept: "application/vnd.github+json",
       "User-Agent": "StepHarbor-OAuth", "X-GitHub-Api-Version": "2022-11-28" },
   });
@@ -155,7 +155,7 @@ function authorizeHandler(cfg) {
         }
         let userId;
         try { userId = await githubIdentity(env, cfg, code, data.verifier); }
-        catch (error) { console.error("Fixture identity diagnostic", error.name, error.message); return localError(502, "GitHub identity verification failed; restart authorization"); }
+        catch { return localError(502, "GitHub identity verification failed; restart authorization"); }
         if (userId !== cfg.operator) {
           return redirect(headers, authorizationErrorRedirect(original, "access_denied"));
         }

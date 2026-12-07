@@ -108,6 +108,21 @@ test("workerd OAuth discovery, consent, operator identity, token exchange and MC
     res = await requestMCP(token.access_token);
     assert.equal(res.status, 200, await res.clone().text());
     assert.equal((await res.json()).result.tools[0].name, "list_workflows");
+    // Origin redirects must not be followed or exposed to the client.
+    mock.get(upstream).intercept({ path: "/mcp", method: "POST",
+      headers: { authorization: "Bearer " + originToken } })
+      .reply(302, "", { headers: { Location: "https://evil.example.com/" } });
+    res = await requestMCP(token.access_token);
+    assert.equal(res.status, 502);
+    assert.equal(res.headers.get("Location"), null);
+    assert.ok(token.refresh_token, "refresh grant");
+    res = await post("/oauth/token", { grant_type: "refresh_token", client_id,
+      refresh_token: token.refresh_token, resource: origin + "/mcp" });
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.ok((await res.json()).access_token);
+    res = await post("/oauth/token", { grant_type: "authorization_code", client_id, redirect_uri: callback,
+      code, code_verifier: verifier, resource: origin + "/mcp" });
+    assert.ok(res.status >= 400, "authorization code cannot be reused");
     mock.assertNoPendingInterceptors();
   } finally { await mf.dispose(); }
 });
