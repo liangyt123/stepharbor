@@ -78,6 +78,37 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		}
 	}
 	require(call(service.Request{Operation: "list"}), "")
+	for name, example := range mathInputExamples() {
+		raw, err := json.Marshal(example)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := service.Request{Operation: "validate", Capability: name, Input: raw}
+		if name == "math-research" {
+			req.Input = nil
+			req.Nodes = []service.Node{{ID: "example", Input: raw}}
+		}
+		require(call(req), "")
+	}
+	for _, tc := range []struct {
+		input, message string
+	}{
+		{`{"Path":"decide","Statement":"True"}`, "invalid JSON or argument types"},
+		{`{"Path":"sorry"}`, "invalid Path"},
+		{`{"Path":"decide","Goal":"bad"}`, "unknown Goal"},
+		{`{"Path":"decide","Equality":{"Domain":"Bad","Left":"1","Right":"1"}}`, "invalid Equality"},
+	} {
+		r := call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(tc.input)})
+		require(r, "invalid_input")
+		if !strings.Contains(r.Error.Message, tc.message) {
+			t.Fatalf("diagnostic=%q want=%q", r.Error.Message, tc.message)
+		}
+	}
+	r := call(service.Request{Operation: "validate", Capability: "math-research", Nodes: []service.Node{{ID: "bad", Input: json.RawMessage(`{"Operation":"compute","Compute":{"Operation":"gcd","Args":[1,2]}}`)}}})
+	require(r, "invalid_input")
+	if !strings.Contains(r.Error.Message, "Sage backend not configured") || !strings.Contains(r.Error.Message, "bad") {
+		t.Fatalf("missing graph diagnostic: %+v", r.Error)
+	}
 	require(call(service.Request{Operation: "describe", Capability: "math-research"}), "")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"sorry"}`)}), "invalid_input")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"decide","Statement":"True"}`)}), "invalid_input")

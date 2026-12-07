@@ -97,12 +97,28 @@ func (r *Registry) register(c capability) error {
 	return nil
 }
 
-func decodeInput[Q any](raw json.RawMessage, validate func(Q) error) (Q, bool) {
+// InputError marks an intentionally public, non-sensitive validation diagnostic.
+// Validators must use fixed messages; arbitrary internal errors remain private.
+type InputError string
+
+func (e InputError) Error() string { return string(e) }
+
+func decodeInput[Q any](raw json.RawMessage, validate func(Q) error) (Q, string) {
 	var input Q
-	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || Decode(bytes.NewReader(raw), &input) != nil || validate(input) != nil {
-		return input, false
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return input, "input is required and cannot be null"
 	}
-	return input, true
+	if err := Decode(bytes.NewReader(raw), &input); err != nil {
+		return input, "invalid JSON or argument types; check input_schema and unknown fields"
+	}
+	if err := validate(input); err != nil {
+		var public InputError
+		if errors.As(err, &public) {
+			return input, public.Error()
+		}
+		return input, "input does not match registered capability"
+	}
+	return input, ""
 }
 
 // RegisterGraph adapts an existing typed GraphHandle. InputSchema documents
@@ -155,9 +171,9 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 					}
 					parents[p] = true
 				}
-				input, ok := decodeInput(n.Input, validate)
-				if !ok {
-					return Failure("invalid_input", fmt.Sprintf("node %q has invalid input", n.ID))
+				input, message := decodeInput(n.Input, validate)
+				if message != "" {
+					return Failure("invalid_input", fmt.Sprintf("node %q: %s", n.ID, message))
 				}
 				seen[n.ID] = true
 				nodes = append(nodes, dag.Node[Q]{ID: n.ID, Input: input, DependsOn: n.DependsOn})

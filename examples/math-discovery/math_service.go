@@ -55,45 +55,45 @@ func (t mathTools) statement(e *Equality, goalID string) (string, error) {
 	statement := t.config.Statement
 	if goalID != "" {
 		if e != nil {
-			return "", fmt.Errorf("choose typed equality or reviewed goal")
+			return "", service.InputError("choose either Equality or Goal, not both")
 		}
 		statement = reviewedGoals(statement)[goalID]
 		if statement == "" {
-			return "", fmt.Errorf("unknown reviewed goal")
+			return "", service.InputError("unknown Goal; consult ReviewedGoals in math-proof-catalog")
 		}
 	}
 	if e != nil {
 		if e.Path != "" {
-			return "", fmt.Errorf("use the top-level Path")
+			return "", service.InputError("use the top-level Path, not Equality.Path")
 		}
 		var err error
 		statement, _, err = inspectEquality(*e)
 		if err != nil {
-			return "", err
+			return "", service.InputError("invalid Equality: Domain must be Nat or Int; Left and Right must use the bounded arithmetic grammar in math-proof-catalog")
 		}
 	}
 	if statement == "" {
-		return "", fmt.Errorf("supply typed arithmetic or configure a reviewed theorem")
+		return "", service.InputError("supply Equality with Domain, Left and Right, or configure a reviewed theorem on the server")
 	}
 	return statement, nil
 }
 
 func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error) {
 	if t.check == nil {
-		return Candidate{}, fmt.Errorf("Lean capability not configured")
+		return Candidate{}, service.InputError("Lean backend not configured on the server")
 	}
 	if in.Path == "copilot" && !t.config.Copilot {
-		return Candidate{}, fmt.Errorf("Copilot not enabled")
+		return Candidate{}, service.InputError("Copilot not enabled on the server")
 	}
 	if in.LocalGoal {
 		if negative || in.Equality != nil || in.Goal != "" || !initialPath(in.Path) {
-			return Candidate{}, fmt.Errorf("local goal requires a positive initial recipe and one parent")
+			return Candidate{}, service.InputError("LocalGoal requires a positive initial recipe and one parent")
 		}
 		return Candidate{Path: in.Path, Target: "g"}, nil
 	}
 	if in.Path != "combine" && in.Path != "close-context" {
 		if _, err := tacticPath(in.Path); err != nil {
-			return Candidate{}, err
+			return Candidate{}, service.InputError("invalid Path; choose InitialPaths or Templates from math-proof-catalog")
 		}
 	}
 	statement, err := t.statement(in.Equality, in.Goal)
@@ -117,12 +117,18 @@ func (t mathTools) candidate(in MathProofInput, negative bool) (Candidate, error
 
 func (t mathTools) validate(j MathJob) error {
 	if j.Result != nil {
-		return fmt.Errorf("caller cannot supply a result")
+		return service.InputError("caller cannot supply Result")
 	}
 	switch j.Operation {
 	case "compute":
-		if t.sage != nil && j.Compute != nil && j.Proof == nil {
-			return j.Compute.Validate()
+		if t.sage == nil {
+			return service.InputError("Sage backend not configured on the server")
+		}
+		if j.Compute != nil && j.Proof == nil {
+			if err := j.Compute.Validate(); err != nil {
+				return service.InputError("invalid Compute.Operation or Args; consult math-catalog")
+			}
+			return nil
 		}
 	case "prove", "refute":
 		if j.Compute == nil && j.Proof != nil {
@@ -130,7 +136,7 @@ func (t mathTools) validate(j MathJob) error {
 			return err
 		}
 	}
-	return fmt.Errorf("unavailable operation or invalid arguments")
+	return service.InputError("Operation must be compute, prove or refute, with exactly its matching Compute or Proof object")
 }
 
 func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult) (MathResult, error) {
@@ -262,7 +268,7 @@ func continuationEvidence(c Candidate, parents []MathResult) error {
 
 func (t mathTools) standalone(p MathProofInput, op string) error {
 	if p.LocalGoal || p.Path == "close-context" {
-		return fmt.Errorf("contextual proofs require math-research DAG parents")
+		return service.InputError("contextual proofs require math-research DAG parents")
 	}
 	if err := t.validate(MathJob{Operation: op, Proof: &p}); err != nil {
 		return err
@@ -273,7 +279,7 @@ func (t mathTools) standalone(p MathProofInput, op string) error {
 	if _, fixed := proofTemplate(p.Path); fixed {
 		return nil
 	}
-	return fmt.Errorf("continue proof using math-research and a verified parent node")
+	return service.InputError("continue proof using math-research and a verified parent node")
 }
 
 type MathMemoryInput struct {
@@ -303,6 +309,18 @@ func (t mathTools) memory(ctx context.Context, p MathMemoryInput) ([]Hint, error
 	return proved, nil
 }
 
+// Examples are capability inputs, not the surrounding MCP submit_run arguments.
+func mathInputExamples() map[string]any {
+	equality := Equality{Domain: "Nat", Left: "2+2", Right: "4"}
+	falseEquality := Equality{Domain: "Nat", Left: "x", Right: "0"}
+	return map[string]any{
+		"math-prove": map[string]any{"Path": "decide", "Equality": map[string]string{"Domain": equality.Domain, "Left": equality.Left, "Right": equality.Right}},
+		"math-refute": map[string]any{"Path": "witness-one", "Equality": map[string]string{"Domain": falseEquality.Domain, "Left": falseEquality.Left, "Right": falseEquality.Right}},
+		"math-memory": map[string]any{"Equality": map[string]string{"Domain": equality.Domain, "Left": equality.Left, "Right": equality.Right}},
+		"math-research": map[string]any{"Operation": "prove", "Proof": map[string]any{"Path": "decide", "Equality": map[string]string{"Domain": equality.Domain, "Left": equality.Left, "Right": equality.Right}}},
+	}
+}
+
 func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.Registry, error) {
 	reg := service.NewRegistry()
 	desc := func(name, description, schema string) service.Descriptor {
@@ -322,7 +340,12 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		if err != nil {
 			return nil, err
 		}
-		if err := service.RegisterHandle(reg, desc("math-compute", "Bounded exact Sage computation; obtain operation directory using math-catalog.", computeSchema), h, func(r sage.Request) error { return r.Validate() }); err != nil {
+		if err := service.RegisterHandle(reg, desc("math-compute", "Bounded exact Sage computation; obtain operation directory using math-catalog.", computeSchema), h, func(r sage.Request) error {
+			if err := r.Validate(); err != nil {
+				return service.InputError("invalid Operation or Args; consult math-catalog")
+			}
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -332,7 +355,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			if t.config.Copilot {
 				templates = append(templates, "copilot")
 			}
-			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. One semantic goal abstracted by Lean; only propositions accepted by the reviewed syntax gate can be replayed."}, nil
+			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "ReviewedRootConfigured": t.config.Statement != "", "SageConfigured": t.sage != nil, "EqualityGrammar": "Domain: Nat or Int; expressions use x, y, integer literals 0..1000, +, -, *, parentheses and pow(base, exponent 0..8); no raw Lean source", "Examples": mathInputExamples(), "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. One semantic goal abstracted by Lean; only propositions accepted by the reviewed syntax gate can be replayed."}, nil
 		})
 		if err != nil {
 			return nil, err
