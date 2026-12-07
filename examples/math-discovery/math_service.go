@@ -69,7 +69,7 @@ func (t mathTools) statement(e *Equality, goalID string) (string, error) {
 		var err error
 		statement, _, err = inspectEquality(*e)
 		if err != nil {
-			return "", service.InputError("invalid Equality: Domain must be Nat or Int; Left and Right must use the bounded arithmetic grammar in math-proof-catalog")
+			return "", service.InputError("invalid Equality: use Nat, Int or ZMod with a modulus 2..257; Left and Right must use the bounded grammar in math-proof-catalog and contain x or y")
 		}
 	}
 	if statement == "" {
@@ -311,14 +311,28 @@ func (t mathTools) memory(ctx context.Context, p MathMemoryInput) ([]Hint, error
 
 // Examples are capability inputs, not the surrounding MCP submit_run arguments.
 func mathInputExamples() map[string]any {
-	equality := Equality{Domain: "Nat", Left: "2+2", Right: "4"}
-	falseEquality := Equality{Domain: "Nat", Left: "x", Right: "0"}
+	equality := map[string]any{"Domain": "Nat", "Left": "x+0", "Right": "x"}
+	falseEquality := map[string]any{"Domain": "Nat", "Left": "x", "Right": "0"}
+	proof := map[string]any{"Path": "intro/simp", "Equality": equality}
 	return map[string]any{
-		"math-prove": map[string]any{"Path": "decide", "Equality": map[string]string{"Domain": equality.Domain, "Left": equality.Left, "Right": equality.Right}},
-		"math-refute": map[string]any{"Path": "witness-one", "Equality": map[string]string{"Domain": falseEquality.Domain, "Left": falseEquality.Left, "Right": falseEquality.Right}},
-		"math-memory": map[string]any{"Equality": map[string]string{"Domain": equality.Domain, "Left": equality.Left, "Right": equality.Right}},
-		"math-research": map[string]any{"Operation": "prove", "Proof": map[string]any{"Path": "decide", "Equality": map[string]string{"Domain": equality.Domain, "Left": equality.Left, "Right": equality.Right}}},
+		"math-formalize": equality,
+		"math-prove":     proof,
+		"math-refute":    map[string]any{"Path": "witness-one", "Equality": falseEquality},
+		"math-memory":    map[string]any{"Equality": equality},
+		"math-research":  map[string]any{"Operation": "prove", "Proof": proof},
 	}
+}
+
+// Formalize only typed data. The resulting proposition is not a proof.
+func formalizeEquality(e Equality) (map[string]any, error) {
+	if e.Path != "" {
+		return nil, service.InputError("formalization accepts Equality data without Path")
+	}
+	statement, _, err := inspectEquality(e)
+	if err != nil {
+		return nil, service.InputError("invalid Equality; consult math-proof-catalog for the typed grammar")
+	}
+	return map[string]any{"Statement": statement, "StatementSHA256": digest(statement), "ProofStatus": "unverified", "Equality": e}, nil
 }
 
 func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.Registry, error) {
@@ -334,7 +348,8 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		return nil, err
 	}
 	const computeSchema = `{"type":"object","additionalProperties":false,"required":["Operation","Args"],"properties":{"Operation":{"type":"string"},"Args":{"type":"array","items":{"type":"integer"},"maxItems":17}}}`
-	const proofSchema = `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"LocalGoal":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int"]},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}}}`
+	const equalitySchema = `{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int","ZMod"]},"Modulus":{"type":"integer","minimum":2,"maximum":257},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}`
+	const proofSchema = `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"LocalGoal":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema + `}}`
 	if t.sage != nil {
 		h, err := stepharbor.BindTask(app, "math-compute", identity, func(ctx context.Context, r sage.Request) (sage.Receipt, error) { return t.sage.Run(ctx, r) })
 		if err != nil {
@@ -350,12 +365,24 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		}
 	}
 	if t.check != nil {
+		formalizer, err := stepharbor.BindTask(app, "math-formalize", identity, func(_ context.Context, e Equality) (map[string]any, error) {
+			return formalizeEquality(e)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := service.RegisterHandle(reg, desc("math-formalize", "Translate a bounded typed equality to an exact Lean proposition and hash; unverified until proof succeeds.", equalitySchema), formalizer, func(e Equality) error {
+			_, err := formalizeEquality(e)
+			return err
+		}); err != nil {
+			return nil, err
+		}
 		proofCatalog, err := stepharbor.BindTask(app, "math-proof-catalog", identity, func(context.Context, struct{}) (map[string]any, error) {
 			templates := []string{"induct-simp", "induct-omega", "cases-simp", "neg-omega", "witness-zero", "witness-one", "witness-neg-one", "witness-two-zero"}
 			if t.config.Copilot {
 				templates = append(templates, "copilot")
 			}
-			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "ReviewedRootConfigured": t.config.Statement != "", "SageConfigured": t.sage != nil, "EqualityGrammar": "Domain: Nat or Int; expressions use x, y, integer literals 0..1000, +, -, *, parentheses and pow(base, exponent 0..8); no raw Lean source", "Examples": mathInputExamples(), "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. One semantic goal abstracted by Lean; only propositions accepted by the reviewed syntax gate can be replayed."}, nil
+			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "ReviewedRootConfigured": t.config.Statement != "", "SageConfigured": t.sage != nil, "EqualityGrammar": "Domain: Nat or Int, or ZMod with Modulus 2..257; expressions use x, y (at least one variable), integer literals 0..1000, +, -, *, parentheses and pow(base, exponent 0..8); no raw Lean source", "Examples": mathInputExamples(), "FiniteCyclicExample": map[string]any{"Path": "decide", "Equality": map[string]any{"Domain": "ZMod", "Modulus": 7, "Left": "2*(4*x)", "Right": "x"}}, "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. One semantic goal abstracted by Lean; only propositions accepted by the reviewed syntax gate can be replayed."}, nil
 		})
 		if err != nil {
 			return nil, err
@@ -368,7 +395,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			if err != nil {
 				return nil, err
 			}
-			const memorySchema = `{"type":"object","additionalProperties":false,"properties":{"Negative":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int"]},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}}}`
+			const memorySchema = `{"type":"object","additionalProperties":false,"properties":{"Negative":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema + `}}`
 			if err = service.RegisterHandle(reg, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", memorySchema), h, func(p MathMemoryInput) error { _, err := t.statement(p.Equality, p.Goal); return err }); err != nil {
 				return nil, err
 			}

@@ -130,6 +130,30 @@ def service_args(a, binary, directory):
     return cmd
 
 
+def validation_checks(a):
+    checks = []
+    if not a.math_compute_only:
+        equality = {"Domain": "Nat", "Left": "x+0", "Right": "x"}
+        proof = {"Path": "intro/simp", "Equality": equality}
+        checks.extend([
+            ("validate_input", {"capability": "math-formalize", "input": equality}),
+            ("validate_input", {"capability": "math-prove", "input": proof}),
+            ("validate_input", {"capability": "math-refute", "input": {
+                "Path": "witness-one", "Equality": {"Domain": "Nat", "Left": "x", "Right": "0"}}}),
+            ("validate_input", {"capability": "math-memory", "input": {"Equality": equality}}),
+            ("validate_graph", {"capability": "math-research", "nodes": [
+                {"id": "proof", "input": {"Operation": "prove", "Proof": proof}}]}),
+        ])
+    if a.sage:
+        computation = {"Operation": "cyclic-action", "Args": [7, 2]}
+        checks.extend([
+            ("validate_input", {"capability": "math-compute", "input": computation}),
+            ("validate_graph", {"capability": "math-research", "nodes": [
+                {"id": "compute", "input": {"Operation": "compute", "Compute": computation}}]}),
+        ])
+    return checks
+
+
 def run(a):
     if os.name != "posix":
         raise RuntimeError("Use Linux or WSL for this foreground deployment")
@@ -148,6 +172,8 @@ def run(a):
             env["PATH"] = str(Path.home() / ".elan/bin") + os.pathsep + env.get("PATH", "")
             if not shutil.which("lake", path=env["PATH"]):
                 raise RuntimeError("Lean lake missing; use --prepare or prepare Lean first")
+            if not (EXAMPLE / "lean" / "lake-manifest.json").is_file():
+                raise RuntimeError("Lean project is not initialized; rerun with --prepare to initialize Mathlib")
     base = a.state_dir.expanduser().absolute()
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     cloudflare.private(base, directory=True)
@@ -196,18 +222,21 @@ def run(a):
             if a.sage:
                 capabilities.append("math-compute")
             if not a.math_compute_only:
-                capabilities += ["math-proof-catalog", "math-prove", "math-refute"]
-            wait_for(lambda: cloudflare.probe(a.port, remote, capabilities=capabilities), children)
+                capabilities += ["math-proof-catalog", "math-formalize", "math-prove", "math-refute", "math-memory"]
+            checks = validation_checks(a)
+            wait_for(lambda: cloudflare.probe(a.port, remote, capabilities=capabilities,
+                                               validations=checks), children)
             url = f"http://127.0.0.1:{a.port}/mcp"
             if tunnel_cmd:
                 start("Cloudflare tunnel", tunnel_cmd, tunnel_env)
                 wait_for(lambda: cloudflare.probe(443, remote, hostname=a.hostname.lower(),
-                                                   capabilities=capabilities), children)
+                                                   capabilities=capabilities, validations=checks), children)
                 url = f"https://{a.hostname.lower()}/mcp"
             print(json.dumps({"client": a.client, "name": "StepHarbor", "transport": "streamable-http",
                   "url": url, "header": "Authorization", "value": "Bearer <remote.token contents>",
                   "token_file": str(directory / "remote.token"), "database": str(directory / "math-tools.db"),
                   "capabilities": capabilities, "preflight": "passed",
+                  "typed_input_preflight": "passed", "proof_execution": "not yet verified",
                   "client_compatibility": "not yet verified"}, ensure_ascii=False, indent=2), flush=True)
             while True:
                 ensure_alive(children)

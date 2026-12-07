@@ -61,6 +61,13 @@ class MCPDeploymentTest(unittest.TestCase):
             mcp.wait_for(probe, [("bridge", child)])
         probe.assert_not_called()
 
+    def test_math_validation_checks(self):
+        checks = mcp.validation_checks(mcp.arguments([]))
+        self.assertEqual({args["capability"] for _, args in checks},
+                         {"math-formalize", "math-prove", "math-refute", "math-memory", "math-research"})
+        compute = mcp.validation_checks(mcp.arguments(["--sage", "--math-compute-only"]))
+        self.assertEqual({args["capability"] for _, args in compute}, {"math-compute", "math-research"})
+
     def test_probe_actual_capability_and_public_tls(self):
         def response(status, payload):
             import json
@@ -84,6 +91,17 @@ class MCPDeploymentTest(unittest.TestCase):
             mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
                                  capabilities=["math-research"])
             dial.assert_called_with("mcp.example.com", 443, timeout=5)
+            validation = [("validate_graph", {"capability": "math-research", "nodes": []})]
+            conn.getresponse.side_effect = replies("math-research") + [
+                response(200, {"result": {"structuredContent": {"data": {"valid": True}}}})]
+            mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                 capabilities=["math-research"], validations=validation)
+            conn.getresponse.side_effect = replies("math-research") + [
+                response(200, {"result": {"isError": True, "structuredContent": {
+                    "error": {"code": "invalid_input", "message": "bad node"}}}})]
+            with self.assertRaisesRegex(ValueError, "typed validation failed"):
+                mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",
+                                     capabilities=["math-research"], validations=validation)
             conn.getresponse.side_effect = replies("sum")
             with self.assertRaisesRegex(ValueError, "capability discovery"):
                 mcp.cloudflare.probe(443, "a" * 64, hostname="mcp.example.com",

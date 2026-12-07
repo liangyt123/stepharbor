@@ -66,7 +66,7 @@ def configure(args):
     return tunnel, hostname, path
 
 
-def probe(port, token, *, hostname=None, capabilities=()):
+def probe(port, token, *, hostname=None, capabilities=(), validations=()):
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", token):
         raise ValueError("set STEPHARBOR_MCP_TOKEN via private environment configuration")
     if token == os.environ.get("STEPHARBOR_TOKEN"):
@@ -118,6 +118,17 @@ def probe(port, token, *, hostname=None, capabilities=()):
                 raise ValueError()
     except (KeyError, ValueError, TypeError):
         raise ValueError("MCP protocol, tool or capability discovery failed") from None
+    for request_id, (tool, arguments) in enumerate(validations, start=4):
+        status, raw = request({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                               "params": {"name": tool, "arguments": arguments}}, version=version)
+        try:
+            result = json.loads(raw)["result"]
+            body = result["structuredContent"]
+            if (status != 200 or len(raw) > 1 << 20 or result.get("isError")
+                    or body.get("error") or body["data"]["valid"] is not True):
+                raise ValueError()
+        except (KeyError, ValueError, TypeError, AttributeError):
+            raise ValueError(f"MCP typed validation failed for {tool}/{arguments['capability']}") from None
 
 
 def main():

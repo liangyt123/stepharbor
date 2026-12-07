@@ -110,6 +110,8 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		t.Fatalf("missing graph diagnostic: %+v", r.Error)
 	}
 	require(call(service.Request{Operation: "describe", Capability: "math-research"}), "")
+	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"decide","Equality":{"Domain":"ZMod","Modulus":7,"Left":"2*(4*x)","Right":"x"}}`)}), "")
+	require(call(service.Request{Operation: "submit", Capability: "math-formalize", RunID: "formalize", Input: json.RawMessage(`{"Domain":"ZMod","Modulus":7,"Left":"2*(4*x)","Right":"x"}`)}), "")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"sorry"}`)}), "invalid_input")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"decide","Statement":"True"}`)}), "invalid_input")
 	submit := service.Request{Operation: "submit", Capability: "math-prove", RunID: "proof", Input: json.RawMessage(`{"Path":"decide"}`)}
@@ -130,6 +132,9 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 			case <-time.After(20 * time.Millisecond):
 			}
 		}
+	}
+	if got := await("math-formalize", "formalize"); !strings.Contains(got, `"ProofStatus":"unverified"`) || !strings.Contains(got, "ZMod 7") {
+		t.Fatal(got)
 	}
 	if got := await("math-prove", "proof"); !strings.Contains(got, `"ProofStatus":"proved"`) {
 		t.Fatal(got)
