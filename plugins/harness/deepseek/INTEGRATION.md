@@ -1,7 +1,7 @@
 # Optional DeepSeek integration
 
 Target: upstream [dsh-v0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4), an explicitly selected prerelease.
-The official MCP client and original native workspace adapter passed CI at 8e3eba2. The generalized standalone tool profile below requires new exact-head acceptance; it does not imply full plugin compatibility.
+The official MCP client and original native workspace adapter passed CI at 8e3eba2. The generalized standalone tool profile passed the real two-plugin integration at bfabda39; it does not imply full plugin compatibility.
 
 ## Run the real compatibility test
 
