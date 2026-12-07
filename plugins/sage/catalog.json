@@ -273,5 +273,183 @@
       "Coefficients": "ints",
       "Roots": "ints"
     }
+  },
+  "polynomial-multivariate": {
+    "Description": "Args [p, 10 coefficients of f, 10 coefficients of g] in F_p[x,y], total degree <=3. Each block order: 1,y,y^2,y^3,x,xy,xy^2,x^2,x^2*y,x^3. Append mode 0:add, 1:subtract, 2:multiply. Polynomial lists encoded as term count followed by descending lex triples [x exponent,y exponent,coefficient] flattened; coefficients canonical modulo p. ",
+    "MinArgs": 22,
+    "MaxArgs": 22,
+    "Bounds": [
+      [
+        2,
+        257
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        -1000,
+        1000
+      ],
+      [
+        0,
+        2
+      ]
+    ],
+    "Rule": "prime",
+    "Outputs": {
+      "Polynomial": "ints"
+    }
+  },
+  "polynomial-resultant": {
+    "Description": "Args [p, 10 coefficients of f, 10 coefficients of g] in F_p[x,y], total degree <=3. Each block order: 1,y,y^2,y^3,x,xy,xy^2,x^2,x^2*y,x^3. Resultant eliminating x, ascending y coefficients; zero input returns [0], two nonzero x-constant inputs return [1].",
+    "MinArgs": 21,
+    "MaxArgs": 21,
+    "Bounds": [
+      [
+        2,
+        257
+      ],
+      [
+        -1000,
+        1000
+      ]
+    ],
+    "Rule": "prime",
+    "Outputs": {
+      "Coefficients": "ints"
+    }
+  },
+  "polynomial-groebner": {
+    "Description": "Args [p, 10 coefficients of f, 10 coefficients of g] in F_p[x,y], total degree <=3. Each block order: 1,y,y^2,y^3,x,xy,xy^2,x^2,x^2*y,x^3. Reduced lex basis x>y of ideal (f,g), without field equations. Polynomial lists encoded as term count followed by descending lex triples [x exponent,y exponent,coefficient] flattened; coefficients canonical modulo p. Witnesses contains two membership polynomials per basis element, in f,g order.",
+    "MinArgs": 21,
+    "MaxArgs": 21,
+    "Bounds": [
+      [
+        2,
+        257
+      ],
+      [
+        -1000,
+        1000
+      ]
+    ],
+    "Rule": "prime",
+    "Outputs": {
+      "Basis": "ints",
+      "Witnesses": "ints"
+    }
+  },
+  "polynomial-elimination": {
+    "Description": "Args [p, 10 coefficients of f, 10 coefficients of g] in F_p[x,y], total degree <=3. Each block order: 1,y,y^2,y^3,x,xy,xy^2,x^2,x^2*y,x^3. Reduced lex basis x>y of ideal (f,g), and its elimination ideal in F_p[y]. Polynomial lists encoded as term count followed by descending lex triples [x exponent,y exponent,coefficient] flattened; coefficients canonical modulo p. Witnesses contains two membership polynomials per basis element.",
+    "MinArgs": 21,
+    "MaxArgs": 21,
+    "Bounds": [
+      [
+        2,
+        257
+      ],
+      [
+        -1000,
+        1000
+      ]
+    ],
+    "Rule": "prime",
+    "Outputs": {
+      "Basis": "ints",
+      "Witnesses": "ints",
+      "Eliminated": "ints"
+    }
+  },
+  "polynomial-system": {
+    "Description": "Args [p, 10 coefficients of f, 10 coefficients of g] in F_p[x,y], total degree <=3. Each block order: 1,y,y^2,y^3,x,xy,xy^2,x^2,x^2*y,x^3. All rational solutions in F_p^2, sorted pairs [x,y], not solutions over the algebraic closure.",
+    "MinArgs": 21,
+    "MaxArgs": 21,
+    "Bounds": [
+      [
+        2,
+        31
+      ],
+      [
+        -1000,
+        1000
+      ]
+    ],
+    "Rule": "prime",
+    "Outputs": {
+      "Solutions": "pairs"
+    }
   }
 }

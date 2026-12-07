@@ -155,9 +155,172 @@ def reference_division(p, a, b, m):
     return polynomial
 
 
+# Bounded bivariate input: total degree <= 3, dense ascending x then y powers.
+BIVARIATE_TERMS = [(i,j) for i in range(4) for j in range(4-i)]
+SYMBOLIC_OPERATIONS = ("polynomial-multivariate", "polynomial-resultant",
+                       "polynomial-groebner", "polynomial-elimination", "polynomial-system")
+
+
+def symbolic_inputs(args):
+    p = args[0]
+    return p, [{m:c % p for m,c in zip(BIVARIATE_TERMS, a) if c % p}
+               for a in (args[1:11], args[11:21])]
+
+
+def encode_polys(polys):
+    # Each polynomial: count followed by (x exponent, y exponent, coefficient).
+    out = []
+    for f in polys:
+        out.append(len(f))
+        for (i,j), c in sorted(f.items(), reverse=True):
+            out.extend((i,j,c))
+    return out
+
+
+def decode_polys(raw, p, count):
+    if not isinstance(raw,list) or len(raw) > 8192 or any(type(v) is not int for v in raw):
+        raise ValueError("invalid symbolic evidence array")
+    out, pos = [], 0
+    while pos < len(raw):
+        n = raw[pos]
+        pos += 1
+        if not 0 <= n <= 128 or pos+3*n > len(raw) or len(out) >= count:
+            raise ValueError("symbolic evidence exceeds bounds")
+        f = {}
+        for _ in range(n):
+            i,j,c = raw[pos:pos+3]
+            pos += 3
+            if min(i,j) < 0 or i+j > 32 or not 0 < c < p or (i,j) in f:
+                raise ValueError("invalid polynomial term")
+            f[i,j] = c
+        out.append(f)
+    if encode_polys(out) != raw:
+        raise ValueError("noncanonical symbolic evidence")
+    return out
+
+
+def add_terms(f, g, p, shift=(0,0), scale=1):
+    out = dict(f)
+    for (i,j), c in g.items():
+        m = (i+shift[0],j+shift[1])
+        value = (out.get(m,0)+scale*c) % p
+        if value:
+            out[m] = value
+        else:
+            out.pop(m,None)
+    return out
+
+
+def multiply_terms(f, g, p):
+    out = {}
+    for m,c in f.items():
+        out = add_terms(out,g,p,m,c)
+    return out
+
+
+def divides(a,b):
+    return a[0] <= b[0] and a[1] <= b[1]
+
+
+def reduce_terms(f, basis, p):
+    # We only check normal forms; never construct a second Groebner engine.
+    f = dict(f)
+    for _ in range(4096):
+        if not f:
+            return True
+        m = max(f)
+        for g in basis:
+            n = max(g)
+            if divides(n,m):
+                f = add_terms(f,g,p,(m[0]-n[0],m[1]-n[1]),-f[m])
+                if len(f) > 4096 or any(i+j > 128 for i,j in f):
+                    raise ValueError("normal form verification budget exceeded")
+                break
+        else:
+            return False
+    raise ValueError("normal form verification budget exceeded")
+
+
+def verify_groebner(request, actual):
+    p, inputs = symbolic_inputs(request["Args"])
+    elimination = request["Operation"] == "polynomial-elimination"
+    if not isinstance(actual,dict) or set(actual) != ({"Basis","Witnesses","Eliminated"} if elimination else {"Basis","Witnesses"}):
+        raise ValueError("wrong symbolic result shape")
+    basis = decode_polys(actual["Basis"],p,16)
+    lifts = decode_polys(actual["Witnesses"],p,32)
+    if len(lifts) != 2*len(basis) or any(not f for f in basis):
+        raise ValueError("invalid basis or witness count")
+    leaders = [max(f) for f in basis]
+    if leaders != sorted(set(leaders),reverse=True):
+        raise ValueError("noncanonical basis order")
+    for k,f in enumerate(basis):
+        m = leaders[k]
+        if f[m] != 1 or any(divides(n,t) for t in f for j,n in enumerate(leaders)
+                            if j != k or t != m):
+            raise ValueError("basis is not monic and reduced")
+        combined = add_terms(multiply_terms(lifts[2*k],inputs[0],p),
+                             multiply_terms(lifts[2*k+1],inputs[1],p),p)
+        if combined != f:
+            raise ValueError("basis membership witness failed")
+    if any(not reduce_terms(f,basis,p) for f in inputs):
+        raise ValueError("input ideal not contained in basis ideal")
+    for k,f in enumerate(basis):
+        a = leaders[k]
+        for j in range(k):
+            b = leaders[j]
+            lcm = (max(a[0],b[0]),max(a[1],b[1]))
+            s = add_terms({},f,p,(lcm[0]-a[0],lcm[1]-a[1]))
+            s = add_terms(s,basis[j],p,(lcm[0]-b[0],lcm[1]-b[1]),-1)
+            if not reduce_terms(s,basis,p):
+                raise ValueError("Buchberger criterion failed")
+    if elimination and decode_polys(actual["Eliminated"],p,16) != [f for f in basis if all(i == 0 for i,j in f)]:
+        raise ValueError("incorrect elimination basis")
+
+
+def reference_resultant(f,g,p):
+    from itertools import permutations
+    if not f or not g:
+        return [0]
+    m,n = max(i for i,j in f),max(i for i,j in g)
+    def blocks(poly,degree):
+        return [[poly.get((i,j),0) for j in range(4)] for i in range(degree,-1,-1)]
+    rows = []
+    for poly,degree,repeats in ((f,m,n),(g,n,m)):
+        for i in range(repeats):
+            rows.append([[0]]*i+blocks(poly,degree)+[[0]]*(repeats-1-i))
+    total = [0]
+    for perm in permutations(range(m+n)):
+        term = [(-1)**sum(perm[i]>perm[j] for i in range(m+n) for j in range(i+1,m+n))]
+        for i,j in enumerate(perm):
+            term = poly_mul(term,rows[i][j],p)
+        total = poly_add(total,term,p)
+    while len(total)>1 and total[-1] == 0:
+        total.pop()
+    return total
+
+
+def expected_symbolic(request):
+    op,args = request["Operation"],request["Args"]
+    p,(f,g) = symbolic_inputs(args)
+    if op == "polynomial-multivariate":
+        value = (add_terms(f,g,p) if args[-1] == 0 else
+                 add_terms(f,g,p,scale=-1) if args[-1] == 1 else multiply_terms(f,g,p))
+        return {"Polynomial":encode_polys([value])}
+    if op == "polynomial-resultant":
+        return {"Coefficients":reference_resultant(f,g,p)}
+    if op == "polynomial-system":
+        def evaluate(poly,x,y):
+            return sum(c*pow(x,i,p)*pow(y,j,p) for (i,j),c in poly.items()) % p
+        return {"Solutions":[[x,y] for x in range(p) for y in range(p)
+                             if not evaluate(f,x,y) and not evaluate(g,x,y)]}
+    raise ValueError("Groebner evidence requires membership witnesses")
+
+
 def expected(request):
     validate(request)
     op, args = request["Operation"], request["Args"]
+    if op in SYMBOLIC_OPERATIONS:
+        return expected_symbolic(request)
     if op == "integer-factor":
         n = args[0]
         factors = []
@@ -261,5 +424,9 @@ def expected(request):
 
 
 def verify(request, actual):
+    validate(request)
+    if request["Operation"] in ("polynomial-groebner", "polynomial-elimination"):
+        verify_groebner(request, actual)
+        return
     if json.dumps(actual, sort_keys=True) != json.dumps(expected(request), sort_keys=True):
         raise ValueError("Sage result does not match independent exact evidence")

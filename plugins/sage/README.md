@@ -3,8 +3,9 @@
 Install SageMath separately (Linux/WSL recommended) and make sage available
 on PATH. Open checks the installed version and identifies the trusted
 embedded worker. Run accepts typed bounded integer arguments, not code.
-The worker uses Sage APIs and independently recomputes the result with
-ordinary Python integer arithmetic before returning it. The same independent
+The worker uses Sage APIs and independently checks the result with
+ordinary Python integer arithmetic before returning it (recomputation or
+exact algebraic membership and normal-form checks). The same independent
 checker can revalidate persisted receipts without Sage installed.
 
 The embedded catalog.json is the single directory for planner descriptions,
@@ -58,7 +59,53 @@ identity: use new run IDs; existing persisted results are retained.
 - polynomial-roots [p,c0,...,cd]: all distinct roots over prime field p<=257.
 - matrix-det [n,entries...]: exact determinant, integer matrices 1..4.
 
-These are finite computations, not general theorem proofs or novelty
+## Bounded symbolic polynomial systems
+
+The following operations accept arbitrary coefficients of two bivariate
+polynomials f,g of total degree at most 3 over a prime field F_p. Input
+is [p, ten coefficients of f, ten coefficients of g], in this order:
+1,y,y^2,y^3,x,xy,xy^2,x^2,x^2*y,x^3. Coefficients are integers in
+[-1000,1000], reduced modulo p. This is mathematical data, not executable
+source. The existing math-compute contract and catalog are unchanged.
+
+- polynomial-multivariate: append mode 0 (add), 1 (subtract), or 2
+  (multiply); returns Polynomial.
+- polynomial-resultant: eliminate x via the resultant; Coefficients
+  are ascending powers of y, canonical modulo p. Zero input yields [0];
+  two nonzero inputs constant in x yield [1]. Verified independently with
+  the Sylvester determinant.
+- polynomial-groebner: reduced lexicographic Groebner basis (x>y) of
+  the actual ideal (f,g), with no implicit field equations. Uses Sage's
+  native ideal.groebner_basis and polynomial.lift for witnesses.
+- polynomial-elimination: same basis plus the generators of (f,g)
+  intersect F_p[y], derived by the lex elimination theorem.
+- polynomial-system: all F_p-rational solution pairs, verified by exact
+  independent enumeration. This is not an algebraic-closure solver.
+
+Polynomial, Basis, Witnesses and Eliminated use a flat sequence of
+polynomials: each starts with term count followed by that many triples
+[x exponent,y exponent,coefficient], in descending lex order. [0] encodes
+a zero polynomial; [] encodes an empty polynomial list. Basis is ordered
+by descending leading monomial; Witnesses has two polynomials A,B for
+each basis element H, satisfying H=A*f+B*g. The independent checker
+verifies those identities, reducedness, monicity, reduction of original
+generators and Buchberger's S-polynomial criterion. It rejects an invalid
+or oversized certificate rather than claiming an unverified basis.
+Eliminated contains precisely the basis elements independent of x.
+
+The algebraic operations use prime p<=257; rational enumeration p<=31.
+The certificate checker bounds each packed array to 8192 integers, 128
+terms per polynomial, degree 32, 16 basis elements, and each normal form
+check to 4096 steps with bounded intermediate size/degree. Existing process
+deadline/output limits also apply. A bound failure is an execution failure,
+not a claim that an ideal has no solution. This is not an arbitrary
+variable-count, degree or characteristic-zero CAS interface.
+
+For example, f=x-y, g=x^2-1 over F_7 has lex basis x-y, y^2-1,
+elimination generator y^2-1, and rational solutions (1,1),(6,6).
+Discover the catalog and submit via math-compute; no new transport API.
+
+These are exact bounded computations, not general theorem proofs or novelty
 assessments. The worker is fixed source, not a sandbox for arbitrary Python.
 Execution is bounded to 30 seconds and 64 KiB per stream; the operator
 must trust the installed Sage runtime. The DAG owns durable execution;

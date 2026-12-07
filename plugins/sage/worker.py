@@ -7,6 +7,41 @@ from sage.all import ZZ, Zmod, GF, EllipticCurve, PolynomialRing, matrix
 def compute(request):
     validate(request)
     op, args = request["Operation"], request["Args"]
+    if op in SYMBOLIC_OPERATIONS:
+        p, inputs = symbolic_inputs(args)
+        ring = PolynomialRing(GF(p),names=("x","y"),order="lex")
+        x,y = ring.gens()
+        f,g = [ring(terms) for terms in inputs]
+        def pack(polys):
+            return encode_polys([{tuple(map(int,m)):int(c) for m,c in h.dict().items()} for h in polys])
+        if op == "polynomial-multivariate":
+            return {"Polynomial":pack([f+g if args[-1] == 0 else f-g if args[-1] == 1 else f*g])}
+        if op == "polynomial-resultant":
+            if not f or not g:
+                return {"Coefficients":[0]}
+            if f.degree(x) == 0:
+                h = f**int(g.degree(x))
+            elif g.degree(x) == 0:
+                h = g**int(f.degree(x))
+            else:
+                h = ring(f.resultant(g,x))
+            terms = h.dict()
+            if any(i != 0 for i,j in terms):
+                raise ValueError("resultant did not eliminate x")
+            return {"Coefficients":[int(terms.get((0,j),0)) for j in range(max((j for i,j in terms),default=0)+1)]}
+        if op == "polynomial-system":
+            return {"Solutions":[[i,j] for i in range(p) for j in range(p) if f(i,j)==0 and g(i,j)==0]}
+        generators = [h for h in (f,g) if h]
+        basis = [] if not generators else sorted((h for h in ring.ideal(generators).groebner_basis() if h),
+                                                key=lambda h:max(tuple(map(int,m)) for m in h.dict()),reverse=True)
+        witnesses = []
+        for h in basis:
+            lift = iter(h.lift(generators))
+            witnesses.extend(next(lift) if original else ring.zero() for original in (f,g))
+        out = {"Basis":pack(basis),"Witnesses":pack(witnesses)}
+        if op == "polynomial-elimination":
+            out["Eliminated"] = pack([h for h in basis if h.degree(x)==0])
+        return out
     if op == "integer-factor":
         return result(factors=[[int(p), int(e)] for p, e in ZZ(args[0]).factor()])
     if op == "cyclic-action":

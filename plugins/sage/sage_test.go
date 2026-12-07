@@ -77,7 +77,7 @@ func TestCaptureBound(t *testing.T) {
 
 func TestCatalogContract(t *testing.T) {
 	var d map[string]descriptor
-	want := []string{"integer-factor", "cyclic-action", "elliptic-double", "linear-congruence", "polynomial-derivative", "polynomial-roots", "matrix-det", "elliptic-subgroup", "elliptic-inverse-polynomial", "elliptic-division", "elliptic-double-fiber"}
+	want := []string{"integer-factor", "cyclic-action", "elliptic-double", "linear-congruence", "polynomial-derivative", "polynomial-roots", "matrix-det", "elliptic-subgroup", "elliptic-inverse-polynomial", "elliptic-division", "elliptic-double-fiber", "polynomial-multivariate", "polynomial-resultant", "polynomial-groebner", "polynomial-elimination", "polynomial-system"}
 	if err := json.Unmarshal([]byte(Catalog()), &d); err != nil || len(d) != len(want) {
 		t.Fatalf("%v %+v", err, d)
 	}
