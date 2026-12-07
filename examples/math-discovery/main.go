@@ -112,7 +112,7 @@ func cli() error {
 		c.Statement = strings.TrimSpace(string(raw))
 	}
 	if *serveMath {
-		if *agentTopic != "" || *draft != "" || *exploreTopic != "" || c.Topic != "" || c.Benchmark != "" || c.Offline || c.Resume || c.Session || c.VectorURL != "" || c.JevURL != "" {
+		if *agentTopic != "" || *draft != "" || *exploreTopic != "" || c.Topic != "" || c.Benchmark != "" || c.Offline || c.Resume || c.VectorURL != "" || c.JevURL != "" {
 			return fmt.Errorf("serve-math is a separate tool mode")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

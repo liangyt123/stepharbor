@@ -36,6 +36,9 @@ def arguments(argv):
     p.add_argument("--math-max-nodes", type=int, choices=range(1, 129), default=24)
     p.add_argument("--workers", type=int, choices=range(1, 17), default=3)
     p.add_argument("--sage", action="store_true")
+    p.add_argument("--lean-project", type=Path, help="prepared Mathlib project (use WSL Linux filesystem)")
+    p.add_argument("--lean-session", action="store_true", help="prewarm a reusable advisory Lean diagnostic session")
+    p.add_argument("--lean-parallel", type=int, choices=range(1, 9), default=2)
     p.add_argument("--math-compute-only", action="store_true")
     p.add_argument("--theorem-file", type=Path)
     p.add_argument("--native-lean-image", help="operator-built immutable local Lean image ID; experimental local MCP only")
@@ -55,8 +58,12 @@ def arguments(argv):
         p.error("ports must be distinct and in 1..65535")
     if a.native_lean_image and (not re.fullmatch(r"sha256:[0-9a-f]{64}", a.native_lean_image) or a.tunnel or a.math_compute_only):
         p.error("native Lean requires an immutable image ID and local proof mode (no tunnel)")
-    if a.math_compute_only and (not a.sage or a.theorem_file or a.prepare):
+    if a.math_compute_only and (not a.sage or a.theorem_file or a.prepare or a.lean_project or a.lean_session):
         p.error("compute-only requires Sage and excludes Lean settings")
+    if a.lean_project:
+        a.lean_project = a.lean_project.expanduser().resolve()
+        if not a.lean_project.is_dir():
+            p.error("Lean project directory not found")
     if a.theorem_file:
         a.theorem_file = a.theorem_file.resolve()
         if not a.theorem_file.is_file():
@@ -123,7 +130,10 @@ def stop(children):
 def service_args(a, binary, directory):
     cmd = [str(binary), "-serve-math", "-listen", f"127.0.0.1:{a.service_port}",
            "-db", str(directory / "math-tools.db"), "-math-max-nodes", str(a.math_max_nodes),
-           "-workers", str(a.workers), "-lean-project", str(EXAMPLE / "lean")]
+           "-workers", str(a.workers), "-lean-project", str(a.lean_project or EXAMPLE / "lean"),
+           "-lean-parallel", str(a.lean_parallel)]
+    if a.lean_session:
+        cmd.append("-lean-session")
     if a.sage:
         cmd.append("-sage")
     if a.math_compute_only:
@@ -197,12 +207,12 @@ def run(a):
         raise RuntimeError("Install SageMath explicitly first")
     if not a.math_compute_only:
         if a.prepare:
-            shared.prepare_lean(env, "research")
+            shared.prepare_lean(env, "research", project=a.lean_project)
         else:
             env["PATH"] = str(Path.home() / ".elan/bin") + os.pathsep + env.get("PATH", "")
             if not shutil.which("lake", path=env["PATH"]):
                 raise RuntimeError("Lean lake missing; use --prepare or prepare Lean first")
-            if not (EXAMPLE / "lean" / "lake-manifest.json").is_file():
+            if not ((a.lean_project or EXAMPLE / "lean") / "lake-manifest.json").is_file():
                 raise RuntimeError("Lean project is not initialized; rerun with --prepare to initialize Mathlib")
     base = a.state_dir.expanduser().absolute()
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -255,7 +265,7 @@ def run(a):
                 capabilities += ["math-proof-catalog", "math-formalize", "math-prove", "math-refute", "math-memory"]
             checks = validation_checks(a)
             wait_for(lambda: cloudflare.probe(a.port, remote, capabilities=capabilities,
-                                               validations=checks), children, seconds=300 if a.native_lean_image else 90)
+                                               validations=checks), children, seconds=900 if a.native_lean_image and a.lean_session else 300 if a.native_lean_image or a.lean_session else 90)
             proofs = proof_checks(a)
             native = native_checks(a)
             if native:

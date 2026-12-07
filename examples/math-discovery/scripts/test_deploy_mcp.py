@@ -32,6 +32,16 @@ class MCPDeploymentTest(unittest.TestCase):
         self.assertIn("-sage", cmd)
         self.assertNotIn("-endpoint", cmd)
 
+    def test_prepared_project_and_warm_session(self):
+        with tempfile.TemporaryDirectory() as folder:
+            a = mcp.arguments(["--lean-project", folder, "--lean-session", "--lean-parallel", "1"])
+            cmd = mcp.service_args(a, Path("/bin/math"), Path("/state"))
+            self.assertEqual(cmd[cmd.index("-lean-project") + 1], str(Path(folder).resolve()))
+            self.assertIn("-lean-session", cmd)
+            self.assertEqual(cmd[cmd.index("-lean-parallel") + 1], "1")
+        with self.assertRaises(SystemExit):
+            mcp.arguments(["--sage", "--math-compute-only", "--lean-session"])
+
     @unittest.skipUnless(os.name == "posix", "private POSIX token files")
     def test_token_persistence_and_permissions(self):
         with tempfile.TemporaryDirectory() as path:
