@@ -1,10 +1,10 @@
 name: Website
 on:
   pull_request:
-    paths: ['website/**', 'tests/website/**', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'plugins/catalog.json', '.github/workflows/website.yml']
   push:
     branches: [main]
-    paths: ['website/**', 'tests/website/**', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'plugins/catalog.json', '.github/workflows/website.yml']
   workflow_dispatch:
 
 permissions:
@@ -76,6 +76,7 @@ jobs:
       - name: Test desktop and mobile touch interaction
         run: |
           node --check website/playground.js
+          cp plugins/catalog.json website/plugin-catalog.json
           python3 -m http.server 8765 --bind 127.0.0.1 --directory website > /tmp/stepharbor-website.log 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
@@ -103,6 +104,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Publish authoritative plugin catalog
+        run: cp plugins/catalog.json website/plugin-catalog.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: website
