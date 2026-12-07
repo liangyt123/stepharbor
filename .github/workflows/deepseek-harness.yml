@@ -30,3 +30,13 @@ jobs:
         env:
           STEPHARBOR_EVAL_DEEPSEEK: '1'
         run: bash .github/scripts/ai-smoke.sh
+  full-agent-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify real SDK Agent and cross-process Session recovery
+        run: bash plugins/harness/deepseek/agent/run-smoke.sh

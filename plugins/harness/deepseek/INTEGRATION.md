@@ -156,3 +156,10 @@ production use requires dependency pinning and independent review.
 Upstream contracts:
 [Tool runtime](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/core/tools/README.md),
 [MCP client](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/mcp/mcp-client/README.md).
+
+## Complete external Agent
+
+For Agent-level integration rather than individual Tool calls, see the separate
+[official SDK acceptance path](agent/INTEGRATION.md). The full Agent keeps
+its own upstream Session and loop. The durable Executor adapter is not yet
+implemented; the direct SDK is not itself an idempotent executor.
