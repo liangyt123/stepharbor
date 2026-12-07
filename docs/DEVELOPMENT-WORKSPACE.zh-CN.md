@@ -6,7 +6,7 @@
 
 ## 1. 固定框架源码版本
 
-当前根模块为 `module stepharbor`，需要 Go 1.24；独立 MCP 模块需要 Go 1.25。由于当前模块名称不是标准远程路径，暂不支持直接 `go get github.com/liangyt123/stepharbor` 安装。先使用以下源码接入方式，标准远程模块迁移需另行验证。
+根模块为 `module github.com/liangyt123/stepharbor`，需要 Go 1.24；独立 MCP 模块需要 Go 1.25。普通业务依赖可使用 `go get github.com/liangyt123/stepharbor@<version-or-commit>`（替换为包含标准模块路径的可信发布版本或提交）。远程安装仍需在该实际版本上验证，本次迁移不代表已经发布版本。联合开发采用以下源码接入方式。
 
 在工作区父目录中：
 
@@ -19,7 +19,7 @@ git -C stepharbor rev-parse HEAD
 go work init ./stepharbor ./business
 ```
 
-已有 go.work 时改用 `go work use ./stepharbor ./business`，不要覆盖原有配置。业务模块使用框架时在 go.mod 声明 `require stepharbor v0.0.0`；这是本地集成占位版本，不是可下载发布版本。需要 MCP 时使用 Go 1.25 或以上并执行 `go work use ./stepharbor/plugins/mcp`。
+已有 go.work 时改用 `go work use ./stepharbor ./business`，不要覆盖原有配置。业务模块使用框架时在 go.mod 声明 `require github.com/liangyt123/stepharbor v0.0.0`；这是本地集成占位版本，不是可下载发布版本。需要 MCP 时使用 Go 1.25 或以上并执行 `go work use ./stepharbor/plugins/mcp`。
 
 ## 2. AI 开发接入
 
@@ -62,9 +62,9 @@ python3 scripts/plugin_catalog.py --find '批处理 缓存'
 
 ## 4. CI 与可重复发布
 
-团队各自配置 CI 和必要分支检查。当前模块路径下，CI 应检出相同的可信框架提交至约定的相邻目录并使用同一 Workspace，或显式使用本地 replace。仅记录本地路径不足以保证可重复构建。
+团队各自配置 CI 和必要分支检查。源码联合开发时，CI 应检出相同的可信框架提交至约定的相邻目录并使用同一 Workspace，或显式使用本地 replace。仅记录本地路径不足以保证可重复构建。
 
-如部署环境明确提供相邻框架目录，可在 business/ 内执行 `go mod edit -replace=stepharbor=../stepharbor`，再用 `GOWORK=off go test ./...` 验证脱离 Workspace 的构建。此方式仍依赖固定源码，不代表支持远程 Go Module 发布。标准模块路径及真实版本发布后，应固定发布版本、移除本地 replace，并用 GOWORK=off 验证正式依赖。
+如部署环境明确提供相邻框架目录，可在 business/ 内执行 `go mod edit -replace=github.com/liangyt123/stepharbor=../stepharbor`，再用 `GOWORK=off go test ./...` 验证脱离 Workspace 的构建。此方式仍依赖固定源码，不能验证远程依赖解析。普通远程依赖应固定包含标准模块路径且经过验证的发布版本或提交、移除本地 replace，并用 GOWORK=off 验证正式依赖。
 
 不要提交个人机器绝对路径，不静默修改已有工作区。除非团队明确采用可移植布局，否则 go.work 保持本地。分支保护只约束可确定验证的规则，不要求每次开发都进行 AI Review。公共检查有真实跨工程复用需求时再提取。
 

@@ -3,8 +3,8 @@ module github.com/liangyt123/stepharbor/plugins/mcp
 go 1.25.0
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/liangyt123/stepharbor v0.0.0
+	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
 
 require (

@@ -6,7 +6,7 @@ Use one engineering method across framework and application repositories. Keep d
 
 ## 1. Start with a pinned source checkout
 
-The current root module declares `module stepharbor` and Go 1.24. The separate MCP module requires Go 1.25. Ordinary remote module installation via `go get github.com/liangyt123/stepharbor` is not supported by this module identity. Use the source integration below until a separately validated module-path migration is available.
+The root module declares `module github.com/liangyt123/stepharbor` and Go 1.24. The separate MCP module requires Go 1.25. For ordinary dependency use, pin a reviewed published version or commit containing the canonical module path with `go get github.com/liangyt123/stepharbor@<version-or-commit>` (replace the placeholder). Remote installation must be verified against that actual revision; no release is implied by this migration. For joint development use the source integration below.
 
 From a directory that will contain both repositories, clone the framework and place your existing Go application next to it:
 
@@ -19,7 +19,7 @@ git -C stepharbor rev-parse HEAD
 go work init ./stepharbor ./business
 ```
 
-If a workspace already exists, use `go work use ./stepharbor ./business` instead. Run from the workspace parent, or explicitly select the intended GOWORK. In business/go.mod, declare `require stepharbor v0.0.0` if the application imports the framework. The workspace selects the checked-out module; v0.0.0 is only a local integration placeholder, not a downloadable release. Use Go 1.25 or later when adding the optional MCP module with `go work use ./stepharbor/plugins/mcp`.
+If a workspace already exists, use `go work use ./stepharbor ./business` instead. Run from the workspace parent, or explicitly select the intended GOWORK. In business/go.mod, declare `require github.com/liangyt123/stepharbor v0.0.0` if the application imports the framework. The workspace selects the checked-out module; v0.0.0 is only a local integration placeholder, not a downloadable release. Use Go 1.25 or later when adding the optional MCP module with `go work use ./stepharbor/plugins/mcp`.
 
 ## 2. Agent discovery and version alignment
 
@@ -63,9 +63,9 @@ Commit and open PRs in the owning repositories separately. Record the exact fram
 
 ## 4. Reproducible CI and deployment
 
-Each team controls its own CI and required branch checks. For the current local module identity, provision the same trusted framework commit at the expected sibling path in CI and use the same Go Workspace, or explicitly configure a local replacement. Verify both repositories at the recorded commits. A local checkout path alone is not a reproducible dependency.
+Each team controls its own CI and required branch checks. For source-based joint development, provision the same trusted framework commit at the expected sibling path in CI and use the same Go Workspace, or explicitly configure a local replacement. Verify both repositories at the recorded commits. A local checkout path alone is not a reproducible dependency.
 
-For an independent build using the current source layout, add a local replacement in the application module (`go mod edit -replace=stepharbor=../stepharbor`) only when the deployment and CI intentionally provision that path. Then test with `GOWORK=off go test ./...` from business/. Do not claim a remotely installable release from this test. Once a validated canonical remote module path and published version exist, pin that real version and verify with GOWORK=off and no local replacement.
+For an independent build using the current source layout, add a local replacement in the application module (`go mod edit -replace=github.com/liangyt123/stepharbor=../stepharbor`) only when the deployment and CI intentionally provision that path. Then test with `GOWORK=off go test ./...` from business/. A local replacement test does not verify remote dependency resolution. For ordinary remote dependency use, pin a verified published version or commit containing the canonical module path and verify with GOWORK=off and no local replacement.
 
 Never commit developer-specific absolute paths or silently change existing workspaces. Keep workspace files local unless the team intentionally versions a portable layout. Use branch protection for necessary checks; do not require independent model review for every edit. Reusable checks can be extracted from demonstrated common needs, not copied wholesale from the framework's internal catalog rules.
 
