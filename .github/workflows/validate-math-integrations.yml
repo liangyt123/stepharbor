@@ -1,0 +1,56 @@
+name: Contextual math lemma pre-publication validation
+on:
+  push:
+    branches: [verify/math-context-mcp]
+permissions:
+  contents: read
+jobs:
+  format-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Apply and format candidate on disposable checkout
+        run: |
+          go version
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          data = json.loads(pathlib.Path(".validation/math-integrations.json").read_text())
+          go = []
+          for name, content in data["files"].items():
+              p = pathlib.Path(name)
+              assert not p.is_absolute() and ".." not in p.parts
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(content, encoding="utf-8")
+              if p.suffix == ".go":
+                  go.append(name)
+          root = [p for p in go if not p.startswith("plugins/mcp/")]
+          nested = [p for p in go if p.startswith("plugins/mcp/")]
+          subprocess.run(["gofmt", "-w", *root], check=True)
+          assert not subprocess.check_output(["gofmt", "-l", *root])
+          if nested:
+              goroot = subprocess.check_output(["go", "env", "GOROOT"], cwd="plugins/mcp", text=True).strip()
+              formatter = str(pathlib.Path(goroot) / "bin" / "gofmt")
+              subprocess.run([formatter, "-w", *nested], check=True)
+              assert not subprocess.check_output([formatter, "-l", *nested])
+          PY
+      - name: Emit exact formatted bytes
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, hashlib, base64
+          data = json.loads(pathlib.Path(".validation/math-integrations.json").read_text())
+          for name in data["files"]:
+              content = pathlib.Path(name).read_bytes()
+              print("MATH_SIZE " + json.dumps([name, len(content), hashlib.sha256(content).hexdigest()]))
+              for i in range(0, len(content), 1200):
+                  print("MATH_BYTES " + json.dumps([name, i, base64.b64encode(content[i:i+1200]).decode("ascii")]))
+          PY
+      - name: Focused tests
+        run: |
+          go test -race -count=1 -timeout=4m ./plugins/llm/... ./plugins/sage ./examples/math-discovery ./src/service
+          python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
+          (cd plugins/mcp && go test -race -count=1 -timeout=4m ./...)
