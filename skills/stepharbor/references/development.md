@@ -101,6 +101,10 @@ A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. B
 
 For candidate subgraphs inspect plugins/search.IterationPlan before creating a new orchestration abstraction. It owns the generic iteration using src/search.Strategy. Candidate data belongs in the planning result; branch nodes read their inputs from authoritative parents. Domain-specific validation and final composition remain explicit. Use native DAG directly when a template is unsuitable. Deterministic expansion reconciliation assumes stable node identities and payloads. Automatic terminal sealing is only valid for node-owned expansion, not external producers. Runtime failure is different from a valid negative result. A display fingerprint is not proof of semantic equivalence.
 
+## Parameter-first API review
+
+Before introducing a new public abstraction, trace the actual call path and compare direct use of the existing generic API, a typed policy at its owner, and a separate contract. Choose the smallest safe option. A parameterized mode is useful when the same responsibility has genuine behavioral variants; do not encode unrelated responsibilities as flag combinations or create a facade that only forwards calls. Inspect the default hot path, initialization and ownership, cancellation, deletion/disposal, and invalid configurations. In particular, a managed-resource cache must protect an active borrow from deletion; do not expose an unrestricted raw value in that mode just to unify signatures. Reuse existing lookup/load/fill and scheduling mechanisms where they preserve those semantics. When a separate boundary is needed, name the invariant that cannot be preserved by extending the existing owner. At post-implementation review compare actual application and framework code, public entry points and duplicated state; remove obsolete unpublished implementations and verify the affected modes. The developer owns the decision and fixes, with no additional approval before PR.
+
 ## Contract and data-flow review
 
 For an externally registered capability, use the same authoritative structural

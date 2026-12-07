@@ -77,6 +77,9 @@ func TestReviewEvidenceAndFailure(t *testing.T) {
 					if !strings.Contains(prompt, "framework maintainer") || !strings.Contains(prompt, "plugins/cache/store.go") {
 						t.Fatal("missing role or source discovery")
 					}
+					if !strings.Contains(prompt, "typed policy/option on the existing contract") || !strings.Contains(prompt, "forced unification of independent responsibilities") {
+						t.Fatal("missing parameter-first convergence review")
+					}
 					return selection, validate(selection)
 				},
 				inspect: func(_ context.Context, prompt string, validate func(reviewAnswer) error) (reviewAnswer, error) {

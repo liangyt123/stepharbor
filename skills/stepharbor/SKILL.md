@@ -37,6 +37,14 @@ After implementation, perform at most three rounds per task, without resetting t
 
 Use the read-only Self-CI review target for independent perspectives when an authorized model is configured; otherwise perform the same perspectives directly. The developer, not the reviewer model, owns verification and edits. Model findings are advisory; a completed review can contain findings. Do not send source to an unauthorized provider. Keep the existing deterministic checks, but add no manual approval, review-token scheme or per-finding user interaction during development. Include the final round count, confirmed fixes, dismissed findings with reasons, unresolved issues and actual test results in the PR. Human participation is deferred to normal PR review.
 
+## Parameter-first API convergence (mandatory)
+
+For each proposed public type, constructor, interface, wrapper, mode or execution path, review the actual owning generic API, callers and tests. Compare these alternatives in order: direct reuse; a typed policy/option or minimal method on the existing contract; a separate abstraction only for a demonstrated independent responsibility or incompatible invariant. Moving duplication from an application into a plugin is not convergence. A different backend or resource policy alone does not justify another public facade.
+
+Prefer behavior selected at construction with typed policies and explicit defaults, not string modes, speculative interfaces, cross-product boolean flags or repeated forwarding layers. Keep one authoritative owner of each state transition, resource lifetime and execution mechanism. Do not introduce runtime allocation, locking or dynamic dispatch on existing hot paths without a justified need and appropriate checks. Configuration must reject invalid combinations; the same operation must keep consistent semantics. If ownership, cancellation, disposal, security or error behavior cannot be expressed safely by the existing contract, keep that boundary rather than forcing superficially uniform signatures. For example, a cached immutable value may be returned directly; an owned live resource needs a borrow whose lifetime prevents deletion during use. A raw Get must not bypass that guarantee.
+
+In the autonomous review-fix loop, challenge every newly exported API and intermediate layer against these alternatives. Verify real source and failure/performance implications, not just similar names. Count net public entry points, production LOC, state and execution owners for the whole change. Remove superseded unpublished paths, adapters and flags in the same change; protect released contracts and real user data. Report any necessary additional boundary and its concrete invariant in the PR, not in a separate manual approval process.
+
 ## Responsibility-first architecture (mandatory)
 
 Correctness and safety > cohesive responsibility and dependency ownership >
