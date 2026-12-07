@@ -144,7 +144,24 @@ def check(report):
     if report.get("Benchmark") == "coverage":
         require(set(report["MissingCoverage"] or []) == GOALS - covered, "incorrect coverage")
         require((state["Status"] == "converged") == (covered == GOALS), "false coverage convergence")
-    require((report["ProofStatus"] == "proved") == (kind == "theorem-research" and state["Status"] == "proved" and not offline), "invalid proof summary")
+    if kind == "theorem-research":
+        target = report["Statement"]
+        negated = "¬ (" + target + ")"
+        def certifies(f, goal, statement):
+            c, r = f["Candidate"], f["Receipt"]
+            return (c["Target"] == goal and c["Statement"] == statement and r["Status"] == "proved"
+                    and "theorem research_goal : (" + statement + ") := by" in r["Source"])
+        findings = state["Findings"] or []
+        positive = any(certifies(f, "g", target) for f in findings)
+        negative = any(certifies(f, "not", negated) for f in findings)
+        composition = state.get("Composition")
+        positive |= bool(composition and composition["Status"] == "proved" and "theorem research_goal : (" + target + ") := by" in composition["Source"])
+        require(not (positive and negative), "contradictory receipts")
+        expected = "proved" if positive else "refuted" if negative else "unknown"
+        require(report["ProofStatus"] == expected and (not offline or expected == "unknown"), "invalid theorem verdict")
+        require((state["Status"] in ("proved", "refuted")) == (expected != "unknown") and (expected == "unknown" or state["Status"] == expected), "inconsistent theorem state")
+    else:
+        require(report["ProofStatus"] == "unverified", "invalid proof summary")
     return {"kind": kind, "nodes": len(ids), "covered": sorted(covered), "status": state["Status"]}
 
 

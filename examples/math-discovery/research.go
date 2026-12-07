@@ -84,12 +84,16 @@ type modelReply struct {
 type proposer func(context.Context, string) (modelReply, error)
 type verifier func(context.Context, Candidate) (Receipt, error)
 
-var actions = []string{"intro", "constructor", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "linarith", "nlinarith", "rfl", "assumption"}
-var initialPaths = []string{"intro/simp", "intro/ring", "intro/omega", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "intro", "constructor", "linarith", "nlinarith", "rfl", "assumption"}
+var actions = []string{"decide", "push_neg", "simp_all", "intro", "constructor", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "linarith", "nlinarith", "rfl", "assumption"}
+var initialPaths = []string{"intro/simp", "intro/ring", "intro/omega", "simp", "ring", "omega", "norm_num", "exact?", "aesop", "intro", "constructor", "linarith", "nlinarith", "rfl", "assumption", "decide", "induct-simp", "induct-omega", "cases-simp"}
 
 func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
 func tacticPath(path string) (string, error) {
+	// Fixed templates only; no arbitrary model-produced Lean code.
+	if tactic, ok := proofTemplate(path); ok {
+		return tactic, nil
+	}
 	steps := strings.Split(path, "/")
 	if len(steps) > 4 {
 		return "", fmt.Errorf("path too long")
@@ -155,7 +159,11 @@ func source(c Candidate) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return header + declaration("research_goal", c.Statement, tactics) + strings.TrimPrefix(footer, "\n"), nil
+	src := header + declaration("research_goal", c.Statement, tactics) + strings.TrimPrefix(footer, "\n")
+	if c.Path == "copilot" {
+		src = copilotSource(src)
+	}
+	return src, nil
 }
 func allowedAxioms(output string) bool {
 	for _, line := range strings.Split(output, "\n") {
@@ -201,6 +209,14 @@ func verify(project *lean.Project, offline bool, sessions ...*lean.Session) veri
 		if offline {
 			r.Diagnostic = "offline fixture; Lean not executed"
 			return r, nil
+		}
+		if c.Path == "copilot" {
+			attempt, err := copilotCheck(ctx, project, strings.TrimPrefix(s, "import LeanCopilot\n"))
+			r.Status, r.Diagnostic = attempt.Status, attempt.Diagnostic
+			if attempt.Source != s || attempt.SourceSHA256 != r.SourceSHA256 {
+				return r, fmt.Errorf("Copilot target mismatch")
+			}
+			return r, err
 		}
 		if len(sessions) > 0 && len(c.Leaves) == 0 {
 			if msg, matches, ok := parallelDiagnostics(ctx, sessions[0], s); ok {
@@ -295,11 +311,24 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 		s.Pruning.PlanningCalls++
 		var groups [][]Candidate
 		tree := goals(c.Statement, "g", 0)
-		for _, leaf := range tree.leaves() {
+		leaves := tree.leaves()
+		if c.Copilot && tree.Left != nil {
+			leaves = append([]*goal{{ID: "g", Statement: c.Statement}}, leaves...)
+		}
+		leaves = append(leaves, &goal{ID: "not", Statement: negation(c.Statement)})
+		for _, leaf := range leaves {
 			if leafProved(leaf, s) {
 				continue
 			}
 			candidates := proofFrontier(s, leaf, seen)
+			if c.Copilot && (leaf.ID == "g" || leaf.ID == "not") {
+				candidates = append([]Candidate{{Statement: leaf.Statement, Target: leaf.ID, Path: "copilot"}}, candidates...)
+			}
+			if leaf.ID == "not" {
+				for _, path := range []string{"norm_num", "simp", "decide", "neg-omega", "witness-zero", "witness-one", "witness-neg-one", "witness-two-zero"} {
+					candidates = append(candidates, Candidate{Statement: leaf.Statement, Target: leaf.ID, Path: path})
+				}
+			}
 			for _, hint := range s.Memory {
 				if hint.Statement == leaf.Statement && hint.Proved && initialPath(hint.Path) {
 					candidates = append(candidates, Candidate{Statement: leaf.Statement, Target: leaf.ID, Path: hint.Path})
@@ -330,7 +359,7 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 			for i, v := range available {
 				options[i] = v.Target + ":" + v.Path
 			}
-			reply, err := ask(ctx, "Choose at most "+fmt.Sprint(limit)+" exact options from "+strings.Join(options, ", ")+" for the trusted theorem "+c.Statement+". Return JSON {Paths:[...]}. Prior outcomes: "+feedback(s))
+			reply, err := ask(ctx, "Choose at most "+fmt.Sprint(limit)+" exact options from "+strings.Join(options, ", ")+" for the trusted theorem "+c.Statement+". Target not means prove the exact negation of the original statement. Other targets are positive proof goals. Return JSON {Paths:[...]}. Prior outcomes: "+feedback(s))
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -345,8 +374,27 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 			allowed[key] = candidate
 			keys = append(keys, key)
 		}
+		// Both polarities must receive budget when two slots are available.
+		preferNegative := s.Round%2 == 1
+		if c.JevURL != "" && len(available) > 0 {
+			choice, width, prob, err := chooseResearch(ctx, c.JevURL, []string{"prove", "refute"}, limit, c.Statement, feedback(s))
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			d := BenchmarkDecision{Round: s.Round + 1, Width: limit, Source: "proof-rules-fallback", Ranking: "rules"}
+			if err == nil {
+				preferNegative = choice == "refute"
+				// Never let a learned policy starve either direction.
+				if limit >= 2 {
+					width = max(2, width)
+				}
+				limit = width
+				d.Width, d.Goal, d.Probability, d.Source = width, choice, prob, "jevany"
+			}
+			s.Decisions = append(s.Decisions, d)
+		}
 		var out []Candidate
-		if !c.Offline && tree.Left == nil && limit >= 2 && canTryAuxiliary(s) {
+		if !c.Offline && tree.Left == nil && limit >= 3 && canTryAuxiliary(s) {
 			var aux *Equality
 			for _, h := range s.Memory {
 				if h.Auxiliary != nil && h.Proved {
@@ -374,14 +422,35 @@ func generate(c Config, ask proposer) func(context.Context, *State, int) ([]Cand
 				}
 			}
 		}
-		for _, key := range append(selected, keys...) {
+		order := append(selected, keys...)
+		take := func(negative bool) {
+			if len(out) >= limit {
+				return
+			}
+			for _, key := range order {
+				candidate, ok := allowed[key]
+				if ok && (candidate.Target == "not") == negative {
+					out = append(out, candidate)
+					s.Pruning.SelectedOptions++
+					delete(allowed, key)
+					return
+				}
+			}
+		}
+		if len(out) == 0 {
+			take(preferNegative)
+		}
+		if len(out) == 1 {
+			take(out[0].Target != "not")
+		}
+		for _, key := range order {
+			if len(out) >= limit {
+				break
+			}
 			if candidate, ok := allowed[key]; ok {
 				out = append(out, candidate)
 				s.Pruning.SelectedOptions++
 				delete(allowed, key)
-				if len(out) == limit {
-					break
-				}
 			}
 		}
 		return out, nil
@@ -412,21 +481,24 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	if c.Rounds < 1 || c.Rounds > 8 || c.Budget < 1 || c.Budget > 24 || c.ID == "" || modes != 1 || (c.Benchmark != "" && c.Benchmark != "fixed" && c.Benchmark != "coverage") {
 		return dag.Result[output]{}, fmt.Errorf("choose one theorem, topic or benchmark (fixed/coverage); rounds 1–8, budget 1–24")
 	}
-	if (c.Rank && (c.Offline || c.Benchmark == "")) || (c.JevURL != "" && (c.Offline || (c.Benchmark != "coverage" && c.Topic == ""))) {
-		return dag.Result[output]{}, fmt.Errorf("ranking requires online benchmark; JevAny requires online coverage or discovery")
+	if (c.Rank && (c.Offline || c.Benchmark == "")) || (c.JevURL != "" && (c.Offline || (c.Benchmark != "coverage" && c.Topic == "" && c.Statement == ""))) {
+		return dag.Result[output]{}, fmt.Errorf("ranking requires online benchmark; JevAny requires online coverage, discovery or proof")
 	}
-	if (c.VectorURL != "" || c.Copilot) && (c.Offline || (c.Benchmark == "" && c.Topic == "")) || c.Copilot && c.Benchmark != "" && !c.PolynomialLean {
-		return dag.Result[output]{}, fmt.Errorf("vector memory and LeanCopilot require online benchmark or discovery; benchmark Copilot requires polynomial-lean")
+	if c.VectorURL != "" && (c.Offline || (c.Benchmark == "" && c.Topic == "")) || c.Copilot && (c.Offline || (c.Benchmark != "" && !c.PolynomialLean)) {
+		return dag.Result[output]{}, fmt.Errorf("vector memory requires online benchmark or discovery; Copilot requires online mode and polynomial-lean for benchmarks")
 	}
 	if c.Statement != "" {
 		if err := validateStatement(c.Statement); err != nil {
 			return dag.Result[output]{}, err
 		}
+		if err := validateStatement(negation(c.Statement)); err != nil {
+			return dag.Result[output]{}, fmt.Errorf("negated theorem exceeds proposition limits: %w", err)
+		}
 	} else if len(c.Topic) > 4000 {
 		return dag.Result[output]{}, fmt.Errorf("topic too long")
 	}
 	limits := search.Limits{MaxRounds: c.Rounds, MaxPerRound: 3, MaxCandidates: c.Budget}
-	version := "5-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q/%q/%t/%t/%q/%q/%t", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session), c.Benchmark, c.PolynomialLean, c.Rank, c.JevURL, c.VectorURL, c.Copilot))
+	version := "6-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q/%q/%t/%t/%q/%q/%t", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session), c.Benchmark, c.PolynomialLean, c.Rank, c.JevURL, c.VectorURL, c.Copilot))
 	seed := &State{}
 	if c.VectorURL != "" && !c.Resume {
 		var err error
@@ -448,18 +520,33 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	}
 	tree := goals(c.Statement, "g", 0)
 	return policy.RunExpandingGraph(ctx, c.graphConfig(), policy.GraphRun[input]{Name: "math-temp", Version: c.parallelVersion(version), ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: max(1, c.Workers)}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
-		return policy.IterationPlan("math-temp-node", "5", policy.Iteration[State, Candidate, Receipt]{
+		return policy.IterationPlan("math-temp-node", "6", policy.Iteration[State, Candidate, Receipt]{
 			Strategy: search.Strategy[*State, Candidate, Receipt]{Generate: func(ctx context.Context, s *State, limit int) ([]Candidate, error) {
 				return generate(c, ask)(c.parallelContext(ctx), s, limit)
 			}, Update: func(_ context.Context, s *State, rows []search.Evaluation[Candidate, Receipt]) (*State, error) {
 				for _, row := range rows {
 					s.Findings = append(s.Findings, Finding{row.Candidate, row.Value})
-					if c.Statement != "" && tree.Left == nil && !c.Offline && row.Value.Status == "proved" {
-						s.Status = "proved"
+					if c.Statement != "" && !c.Offline && row.Value.Status == "proved" {
+						status := ""
+						switch {
+						case row.Candidate.Target == "g" && row.Candidate.Statement == c.Statement:
+							status = "proved"
+						case row.Candidate.Target == "not" && row.Candidate.Statement == negation(c.Statement):
+							status = "refuted"
+						}
+						if status != "" {
+							if s.Status != "" && s.Status != status {
+								return nil, fmt.Errorf("contradictory certified results")
+							}
+							s.Status = status
+						}
 					}
 				}
 				s.Round++
 				if c.Statement != "" && !c.Offline && completed(tree, s) != nil {
+					if s.Status == "refuted" {
+						return nil, fmt.Errorf("certified negation conflicts with proved conjunction leaves")
+					}
 					return s, nil
 				}
 				if s.Status == "" {

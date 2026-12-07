@@ -50,7 +50,11 @@ func TestCompositionDAG(t *testing.T) {
 	ask := func(context.Context, string) (modelReply, error) { return modelReply{}, nil }
 	check := func(_ context.Context, c Candidate) (Receipt, error) {
 		src, err := source(c)
-		return Receipt{Status: "proved", Source: src, SourceSHA256: digest(src)}, err
+		status := "proved"
+		if c.Target == "not" {
+			status = "unproved"
+		}
+		return Receipt{Status: status, Source: src, SourceSHA256: digest(src)}, err
 	}
 	result, err := run(ctx, c, "mock", ask, check)
 	if err != nil {

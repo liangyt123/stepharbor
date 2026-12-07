@@ -104,8 +104,8 @@ func cli() error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if c.Copilot {
-		if c.Offline || (c.Benchmark == "" && c.Topic == "") {
-			return fmt.Errorf("LeanCopilot requires online benchmark or discovery")
+		if c.Offline || (c.Benchmark == "" && c.Topic == "" && c.Statement == "") {
+			return fmt.Errorf("LeanCopilot requires online benchmark, discovery or proof")
 		}
 		if c.Benchmark != "" {
 			c.PolynomialLean = true
@@ -142,7 +142,7 @@ func cli() error {
 	check := verify(project, c.Offline, session)
 	if c.Copilot && c.Topic != "" {
 		check = discoveryCopilot(c, project, check)
-	} else if c.Copilot {
+	} else if c.Copilot && c.Benchmark != "" {
 		check = func(ctx context.Context, candidate Candidate) (Receipt, error) {
 			if candidate.Polynomial == nil {
 				return Receipt{}, fmt.Errorf("Copilot requires polynomial candidate")
@@ -177,8 +177,13 @@ func cli() error {
 	// Search termination and proof status are deliberately separate. A finite
 	// search exhausted without a proof is not a disproof or novelty claim.
 	proofStatus := "unverified"
-	if c.Statement != "" && state.Status == "proved" {
-		proofStatus = "proved"
+	if c.Statement != "" {
+		switch state.Status {
+		case "proved", "refuted":
+			proofStatus = state.Status
+		default:
+			proofStatus = "unknown"
+		}
 	}
 	kind := "theorem-research"
 	if c.Topic != "" {

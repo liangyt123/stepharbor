@@ -52,10 +52,10 @@ def arguments(argv=None):
             p.error("theorem file not found")
     if a.mode == "draft" and (a.offline or a.resume):
         p.error("draft requires online inference and a new ID")
-    if a.rank and (a.offline or a.mode not in ("coverage", "fixed")) or a.jev and (a.offline or a.mode not in ("coverage", "discover", "research")):
+    if a.rank and (a.offline or a.mode not in ("coverage", "fixed")) or a.jev and (a.offline or a.mode not in ("coverage", "discover", "research", "proof")):
         p.error("rank requires online benchmark; JevAny requires online coverage or research")
-    if (a.vector_memory or a.lean_copilot) and (a.offline or a.mode not in ("coverage", "fixed", "discover", "research")):
-        p.error("vector memory and LeanCopilot require online benchmark or research")
+    if a.vector_memory and (a.offline or a.mode not in ("coverage", "fixed", "discover", "research")) or a.lean_copilot and (a.offline or a.mode not in ("coverage", "fixed", "discover", "research", "proof")):
+        p.error("vector memory requires online benchmark or research; Copilot also supports proof")
     if a.lean_copilot and a.mode in ("coverage", "fixed"):
         a.polynomial_lean = True
     if a.polynomial_lean and (a.offline or a.mode not in ("coverage", "fixed")) or a.lean_session and (a.offline or a.mode not in ("discover", "proof", "research")):

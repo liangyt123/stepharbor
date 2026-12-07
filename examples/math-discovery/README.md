@@ -100,3 +100,20 @@ topic for unsupported domains). Drafting requires at least one proved
 candidate. These are bounded exploratory computations, not an automated
 literature search, universal theorem verifier or novelty detector.
 The discovery grammar remains limited to two-variable arithmetic equalities.
+
+### Dual theorem search
+
+The proof mode now searches both the human-reviewed proposition P and its exact
+negation (not a model-written approximation) in the same durable iteration DAG.
+When budget permits, both polarities receive a candidate, even if model ranking
+prefers only one. A certified positive proof yields proved; a certified Lean
+proof of the full negation yields refuted; exhaustion yields unknown. Contradictory
+receipts fail the run. Fixed recipes add basic induction, cases and witness
+attempts. Optional --lean-copilot and --jev now also support proof; Copilot is a
+separate bounded candidate using the existing GPU lane and axiom check.
+JevAny preferences cannot eliminate a polarity when two slots are available.
+A proof/refutation does not cancel already admitted siblings; the next round
+is not admitted after a certified verdict. Arbitrary tactic generation and
+recursive auxiliary lemma discovery are not implemented. Use a new run ID for
+this checkpoint version. The independent report checker checks binding and
+receipt consistency, not Lean kernel semantics.
