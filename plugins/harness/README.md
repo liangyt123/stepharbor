@@ -44,7 +44,7 @@ See [Harness design](../../docs/HARNESS-DESIGN.md) and the optional
 actual upstream MCP client and uses the guarded tool pipeline. Both the client
 probe and the original native workspace adapter passed CI at 8e3eba2.
 The optional deepseek Go package now exposes one configuration-driven Host
-for explicitly pinned, reviewed read-only tool profiles; new acceptance is
-pending. Full DeepSeek profile/Agent loading, real model provider, shared
+for explicitly pinned, reviewed read-only tool profiles; the two-plugin
+integration passed at bfabda39. Full DeepSeek profile/Agent loading, real model provider, shared
 session/context management, sandbox and automatic budget metering are not
 implemented. The root Go module has no Node dependency.
