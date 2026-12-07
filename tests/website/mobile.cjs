@@ -32,15 +32,67 @@ const assert = require("node:assert/strict");
         await page.waitForFunction(count => document.querySelectorAll("#plugin-catalog .card").length === count, catalog.plugins.length);
         assert.deepEqual(await page.locator("#plugin-catalog h3").allTextContents(), catalog.plugins.map(p => p.name));
         assert.equal(await page.locator("#examples .case-icon").count(), 20);
-        for (const model of ["Task", "Workflow", "DAG", "Tree", "Search", "FanOut"]) {
+        const next = page.locator("#lab-step");
+        const back = page.locator("#lab-back");
+        const phase = () => page.locator("#lab-phase").getAttribute("data-phase");
+        const states = () => page.locator("#lab-nodes [data-lab-node]").evaluateAll(nodes => nodes.map(n => n.dataset.state));
+        const edges = () => page.locator("#lab-nodes [data-edge]").count();
+        for (const [model,total,terminal] of [
+          ["Task",5,["done","failed","done","done"]],
+          ["Workflow",5,["done","done","done","skipped","done"]],
+          ["DAG",7,["done","done","done","done"]],
+          ["Tree",6,["done","done","done","done"]],
+          ["Search",6,["done","pruned","selected","pruned","done","done"]],
+          ["FanOut",6,["done","done","done","done","done"]]
+        ]) {
           await page.locator("#lab-model").selectOption(model);
           assert(await page.locator("#lab-reset").isDisabled());
-          for (let i = 0; i < 4; i++) await click(page.locator("#lab-step"));
-          assert(await page.locator("#lab-step").isDisabled());
-          assert((await page.locator("#lab-event").textContent()).startsWith("4 / 4"));
+          assert(await back.isDisabled());
+          const initial = await states();
+          assert(initial.length > 0);
+          for (let i = 1; i < total; i++) await click(next);
+          assert(await next.isDisabled());
+          assert.equal(await phase(),"done");
+          assert.deepEqual(await states(),terminal);
+          assert((await page.locator("#lab-event").textContent()).startsWith(total+" / "+total));
+          await click(back);
+          assert(await next.isEnabled());
           await click(page.locator("#lab-reset"));
-          assert(await page.locator("#lab-step").isEnabled());
+          assert.deepEqual(await states(),initial);
         }
+        await page.locator("#lab-model").selectOption("DAG");
+        assert.deepEqual(await states(),["ready","ready"]);
+        assert.equal(await edges(),0);
+        await click(next);
+        assert.deepEqual(await states(),["running","running"]);
+        await click(next);
+        assert.deepEqual(await states(),["done","running","running","waiting"]);
+        assert.equal(await edges(),3);
+        await click(next);
+        assert.deepEqual(await states(),["done","running","done","waiting"]);
+        assert.equal(await phase(),"open");
+        await click(next);
+        assert.equal(await phase(),"sealed");
+        assert.deepEqual(await states(),["done","running","done","waiting"]);
+        await click(next);
+        assert.deepEqual(await states(),["done","done","done","running"]);
+        await click(next);
+        assert.equal(await phase(),"done");
+        await page.locator("#lab-scenario").selectOption("failure");
+        assert.equal(await edges(),0);
+        await click(next);
+        await click(next);
+        assert.deepEqual(await states(),["done","running","failed","blocked"]);
+        assert.equal(await phase(),"open");
+        await click(next);
+        assert.equal(await phase(),"sealed");
+        await click(next);
+        assert.deepEqual(await states(),["done","done","failed","blocked"]);
+        assert.equal(await phase(),"failed");
+        assert(await next.isDisabled());
+        await page.locator("#lab-model").selectOption("Search");
+        assert(await page.locator("#lab-scenario").isDisabled());
+        assert.equal(await page.locator("#lab-scenario").inputValue(),"normal");
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "Lab/catalog overflows viewport");
         await page.locator("#pg-parallel").selectOption("4");
         await page.locator("#pg-mode").selectOption("retry");
