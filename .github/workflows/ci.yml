@@ -63,6 +63,12 @@ jobs:
       - name: Fast unit tests (no external services)
         run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
 
+      - name: Agent harness local demo (approval and denial)
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        run: |
+          bash examples/agent-harness/demo.sh yes
+          bash examples/agent-harness/demo.sh no
+
       - name: Math discovery offline end-to-end and report validation
         shell: bash
         run: |
@@ -141,7 +147,11 @@ jobs:
             activity-task)
               go test -count=1 -run '^TestActivityHTTP$' ./examples/activity-task
               ;;
-            agent-harness|durable-review|postmatch|voice-room)
+            agent-harness)
+              bash examples/agent-harness/demo.sh yes
+              bash examples/agent-harness/demo.sh no
+              ;;
+            durable-review|postmatch|voice-room)
               bash .github/scripts/example-service-smoke.sh "$DEMO"
               ;;
             automated-testing)
