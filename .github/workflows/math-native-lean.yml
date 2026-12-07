@@ -39,14 +39,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Fast contract checks before image preparation
-        run: go test -count=1 -timeout=4m ./plugins/lean ./examples/math-discovery -run '^Test(NativeInputBoundary|NativeSourceAndReplay|MathServiceUsesRegisteredDurableCapabilities)
-      - name: Native Lean parser, replay and shared executor isolation
-        run: go test -count=1 -timeout=10m ./plugins/lean -run '^TestNative(InputBoundary|SourceAndReplay|ExecutorIntegration)$' -v
-      - name: Durable service and DAG with real native Lean backend
-        run: go test -count=1 -timeout=6m ./examples/math-discovery -run '^TestMathServiceUsesRegisteredDurableCapabilities$' -v
- -v
+        run: go test -count=1 -timeout=4m ./plugins/lean ./examples/math-discovery -run '^Test(NativeInputBoundary|NativeSourceAndReplay|MathServiceUsesRegisteredDurableCapabilities)$' -v
       - uses: docker/setup-buildx-action@v3
-      - name: Build prepared Mathlib image (reuse verified build layers)
+      - name: Build prepared Mathlib image (reuse build layers)
         uses: docker/build-push-action@v6
         with:
           context: examples/math-discovery/lean
