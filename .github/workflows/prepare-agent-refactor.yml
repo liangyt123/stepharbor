@@ -55,5 +55,4 @@ jobs:
         run: |
           bash examples/agent-harness/demo.sh yes
           bash examples/agent-harness/demo.sh no
-          go test -count=1 -timeout=2m -run '^TestAgentHarnessScenario$/^sqlite
- ./examples/agent-harness
+          go test -count=1 -timeout=2m -run '^TestAgentHarnessScenario$/^sqlite$' ./examples/agent-harness
