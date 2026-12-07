@@ -18,9 +18,9 @@ type Config struct {
 	Endpoint           string
 	Timeout            time.Duration
 	MaxResponseBytes   int64
-	Structured         bool // Request a schema for the output type.
-	Retries            int  // Additional attempts after output errors (0..3).
-	AllowUnknownFields bool // Opt out of strict decoding explicitly.
+	Structured         bool                           // Request a schema for the output type.
+	Retries            int                            // Additional attempts after output errors (0..3).
+	AllowUnknownFields bool                           // Opt out of strict decoding explicitly.
 	OnAttempt          func(attempt int, cause error) // nil cause announces start; nonnil reports rejection.
 }
 

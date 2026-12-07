@@ -142,3 +142,7 @@ Unstarted acknowledged leases may be returned through the optional `queue.LeaseR
 ### Default application shutdown
 
 `Start(ctx)` cancellation and `Close()` now request graceful draining by default (`Config.ShutdownTimeout`, 30 seconds by default). `Shutdown(ctx)` supplies an explicit deadline; `Abort()` immediately cancels execution. Durable waits and unclaimed jobs remain persisted. Managed dependencies stay alive while workflow workers drain; independent external services still require appropriate lifecycle registration. Uncooperative handlers can delay final cleanup.
+
+## Contributor formatting hook
+
+After cloning, run `bash scripts/install-hooks.sh`. The versioned pre-commit hook checks staged Go contents with the Go toolchain's `gofmt`, including partial staging, and rejects invalid/unformatted files without changing your working tree or index. Format and restage intended changes before committing. Existing custom hooks are preserved; integrate manually if installation refuses. `bash scripts/test-hooks.sh` tests the hook in a disposable repository. Remote API commits bypass local Git hooks; contributors must run the actual formatter before publishing changes, and CI must pass before merge.

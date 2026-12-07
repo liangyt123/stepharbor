@@ -34,6 +34,8 @@ jobs:
             gofmt -d .
             exit 1
           fi
+      - name: Git pre-commit hook regression
+        run: bash scripts/test-hooks.sh
       - name: Plugin dependency boundary
         run: |
           if git grep -n 'stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**'; then

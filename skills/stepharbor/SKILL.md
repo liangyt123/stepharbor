@@ -75,6 +75,9 @@ state the blocker and mark the harvest incomplete rather than claim convergence.
 
 ## Mandatory Go formatting gate — before every commit
 
+For a local clone, install the tracked hook once with `bash scripts/install-hooks.sh` and verify `git config --get core.hooksPath` is `.githooks`. The hook rejects unformatted or invalid staged Go files without changing the index or worktree. Do not bypass it with `--no-verify`. If a hook path is already configured, preserve it and integrate the checks explicitly. Remote GitHub API commits do not execute local hooks; use the actual formatter gate below before publishing them. CI must also pass before merging.
+
+
 For every added, modified or renamed Go file, including tests, run the actual Go formatter on the final file contents using the repository-supported toolchain:
 
 ```sh

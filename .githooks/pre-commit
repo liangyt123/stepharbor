@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+git diff --cached --name-only --diff-filter=ACMR -z > "$tmp/paths"
+formatter=''
+failed=0
+while IFS= read -r -d '' file; do
+  [[ "$file" == *.go ]] || continue
+  if [[ -z "$formatter" ]]; then
+    root=$(go env GOROOT)
+    formatter="$root/bin/gofmt"
+    [[ -x "$formatter" ]] || { echo 'Go formatter unavailable; commit rejected.' >&2; exit 1; }
+  fi
+  git show ":$file" > "$tmp/staged.go"
+  if ! result=$("$formatter" -l "$tmp/staged.go"); then
+    printf 'Cannot format staged Go file: %s\n' "$file" >&2
+    exit 1
+  fi
+  if [[ -n "$result" ]]; then
+    printf 'Unformatted staged Go file: %s\n' "$file" >&2
+    failed=1
+  fi
+done < "$tmp/paths"
+if (( failed )); then
+  echo 'Commit rejected. Run gofmt -w on affected files, then stage the intended changes again.' >&2
+  exit 1
+fi

@@ -142,3 +142,7 @@ go test -race ./...
 ### 默认优雅关闭
 
 `Start(ctx)` 的 Context 取消及 `Close()` 默认触发优雅关闭（`Config.ShutdownTimeout` 默认 30 秒）。`Shutdown(ctx)` 指定期限，`Abort()` 显式立即取消。持久等待和未领取任务保留。工作流 Drain 期间托管依赖继续运行；独立外部服务仍需正确注册生命周期。不响应 Context 的 Handler 可能延迟最终清理。
+
+## 贡献者格式化 Hook
+
+克隆后执行 `bash scripts/install-hooks.sh`。版本化 pre-commit Hook 使用 Go 工具链的 `gofmt` 检查实际暂存区内容（包括部分暂存），不自动修改工作区或暂存区。未格式化或语法错误时拒绝提交。已有自定义 Hook 时安装脚本会拒绝覆盖，请手动整合。可执行 `bash scripts/test-hooks.sh` 在临时仓库验证 Hook。GitHub API 提交不触发本地 Hook，远程发布前仍须执行真实格式化，合并前 CI 必须通过。

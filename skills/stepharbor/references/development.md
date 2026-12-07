@@ -61,6 +61,9 @@ harvest work.
 
 ## Mandatory pre-commit review
 
+Local checkout: `bash scripts/install-hooks.sh` and verify `git config --get core.hooksPath` returns `.githooks`. The staged-content hook does not replace the explicit formatter step. GitHub API commits bypass local hooks, so a real formatter must still be run on the exact proposed Go files before publishing. Do not bypass hooks or merge failing CI.
+
+
 1. Identify all changed/new/renamed Go files, including tests and nested modules. Run gofmt -w on their final contents with the actual Go toolchain. Run gofmt -l and require zero output and a successful exit before committing. Format again after subsequent edits and verify staged bytes. Never rely on visual alignment or CI to format code.
 2. Run focused tests, go test ./... and relevant backend/race/restart/failure tests. Check the module's supported Go version. Do not claim an unavailable test passed.
 3. Complete the post-implementation capability harvest. Inspect actual diff for duplicate execution paths, state, public wrappers, compatibility branches and dependencies. Count production Go additions/deletions (excluding _test.go) at application and repository levels; count public API changes separately. Prefer deletion for convergence work.
