@@ -1,0 +1,16 @@
+{
+  "description": "Typed candidate recall, ranking and refinement composition",
+  "status": "active",
+  "capabilities": [
+    "candidate-matching",
+    "recall-ranking",
+    "refinement"
+  ],
+  "keywords": [
+    "matching",
+    "cosine",
+    "recommendation",
+    "匹配",
+    "推荐"
+  ]
+}

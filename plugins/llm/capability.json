@@ -1,0 +1,17 @@
+{
+  "description": "Typed JSON output validation and local or OpenAI-compatible model calls",
+  "status": "active",
+  "capabilities": [
+    "structured-output",
+    "model-inference",
+    "output-validation"
+  ],
+  "keywords": [
+    "ollama",
+    "openai",
+    "chat",
+    "schema",
+    "模型",
+    "推理"
+  ]
+}
