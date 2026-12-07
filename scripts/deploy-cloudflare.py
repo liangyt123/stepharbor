@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import uuid
 
 
@@ -66,7 +67,7 @@ def configure(args):
     return tunnel, hostname, path
 
 
-def probe(port, token, *, hostname=None, capabilities=(), validations=()):
+def probe(port, token, *, hostname=None, capabilities=(), validations=(), proof_checks=()):
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,512}", token):
         raise ValueError("set STEPHARBOR_MCP_TOKEN via private environment configuration")
     if token == os.environ.get("STEPHARBOR_TOKEN"):
@@ -118,17 +119,52 @@ def probe(port, token, *, hostname=None, capabilities=(), validations=()):
                 raise ValueError()
     except (KeyError, ValueError, TypeError):
         raise ValueError("MCP protocol, tool or capability discovery failed") from None
-    for request_id, (tool, arguments) in enumerate(validations, start=4):
+    request_id = 3
+
+    def call_tool(tool, arguments):
+        nonlocal request_id
+        request_id += 1
         status, raw = request({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
                                "params": {"name": tool, "arguments": arguments}}, version=version)
         try:
             result = json.loads(raw)["result"]
             body = result["structuredContent"]
-            if (status != 200 or len(raw) > 1 << 20 or result.get("isError")
-                    or body.get("error") or body["data"]["valid"] is not True):
+            if (status != 200 or len(raw) > 1 << 20 or not isinstance(body, dict)
+                    or bool(result.get("isError")) != bool(body.get("error"))):
                 raise ValueError()
         except (KeyError, ValueError, TypeError, AttributeError):
-            raise ValueError(f"MCP typed validation failed for {tool}/{arguments['capability']}") from None
+            raise ValueError(f"MCP tool response invalid for {tool}") from None
+        return body
+
+    for tool, arguments in validations:
+        body = call_tool(tool, arguments)
+        if body.get("error") or (body.get("data") or {}).get("valid") is not True:
+            raise ValueError(f"MCP typed validation failed for {tool}/{arguments['capability']}")
+
+    # A real proof smoke test is opt-in for callers and only runs on the local
+    # authenticated origin in the math deployment. Unique IDs retain receipts.
+    for capability, proof_input, expected in proof_checks:
+        run_id = "preflight-" + uuid.uuid4().hex
+        args = {"capability": capability, "run_id": run_id}
+        body = call_tool("submit_run", dict(args, input=proof_input))
+        if body.get("error") or (body.get("data") or {}).get("accepted") is not True:
+            raise ValueError(f"MCP proof smoke submission failed for {capability}/{run_id}")
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            body = call_tool("get_result", args)
+            error = body.get("error")
+            if error and error.get("code") == "not_ready":
+                time.sleep(0.25)
+                continue
+            if error:
+                raise ValueError(f"MCP proof smoke execution failed for {capability}/{run_id}")
+            value = (body.get("data") or {}).get("value") or {}
+            receipt = value.get("Proof") or {}
+            if value.get("ProofStatus") != expected or receipt.get("Status") != "proved":
+                raise ValueError(f"MCP Lean proof smoke did not certify {capability}/{run_id}")
+            break
+        else:
+            raise ValueError(f"MCP proof smoke timed out for {capability}/{run_id}")
 
 
 def main():

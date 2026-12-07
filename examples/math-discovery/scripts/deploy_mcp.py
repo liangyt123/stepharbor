@@ -154,6 +154,17 @@ def validation_checks(a):
     return checks
 
 
+def proof_checks(a):
+    if a.math_compute_only:
+        return []
+    return [
+        ("math-prove", {"Path": "intro/simp", "Equality": {
+            "Domain": "ZMod", "Modulus": 7, "Left": "x+0", "Right": "x"}}, "proved"),
+        ("math-refute", {"Path": "witness-one", "Equality": {
+            "Domain": "Nat", "Left": "x", "Right": "0"}}, "refuted"),
+    ]
+
+
 def run(a):
     if os.name != "posix":
         raise RuntimeError("Use Linux or WSL for this foreground deployment")
@@ -226,6 +237,12 @@ def run(a):
             checks = validation_checks(a)
             wait_for(lambda: cloudflare.probe(a.port, remote, capabilities=capabilities,
                                                validations=checks), children)
+            proofs = proof_checks(a)
+            if proofs:
+                # Do not retry submissions inside wait_for: a lost response
+                # may already have created a durable run.
+                cloudflare.probe(a.port, remote, capabilities=capabilities, proof_checks=proofs)
+                ensure_alive(children)
             url = f"http://127.0.0.1:{a.port}/mcp"
             if tunnel_cmd:
                 start("Cloudflare tunnel", tunnel_cmd, tunnel_env)
@@ -236,7 +253,7 @@ def run(a):
                   "url": url, "header": "Authorization", "value": "Bearer <remote.token contents>",
                   "token_file": str(directory / "remote.token"), "database": str(directory / "math-tools.db"),
                   "capabilities": capabilities, "preflight": "passed",
-                  "typed_input_preflight": "passed", "proof_execution": "not yet verified",
+                  "typed_input_preflight": "passed", "proof_execution": "passed" if proofs else "not applicable",
                   "client_compatibility": "not yet verified"}, ensure_ascii=False, indent=2), flush=True)
             while True:
                 ensure_alive(children)
