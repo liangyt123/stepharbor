@@ -1,6 +1,6 @@
 # Durable Harness design / 持久化 Harness 设计
 
-Status: native harness extraction, upstream MCP probe and generalized read-only tool profile Host passed all four workflows at bfabda39. Full DeepSeek Agent/profile compatibility remains unimplemented. The model/context design below is proposed, not shipped.
+Status: native harness extraction, upstream MCP probe and generalized read-only tool profile Host passed all four workflows at bfabda39. Full DeepSeek Agent/profile compatibility remains unimplemented as a durable Executor. See the separate official SDK acceptance path below. The model/context design below is proposed, not shipped.
 
 ## Ownership
 
@@ -175,3 +175,13 @@ A transport timeout does not prove that an external effect stopped.
 ## Experimental container boundary
 
 The offline DeepSeek host can use the bounded local Docker runner in plugins/executor. The explicit trusted host remains for network MCP integration; no implicit fallback is allowed. This adds no scheduler or durable effect store. A production arbitrary-code service, stronger isolation, crash reconciliation and dependency locking remain separate acceptance work.
+
+## Complete external Agent integration
+
+Prefer the official SDK instead of rebuilding its complete profile host.
+The [Agent SDK acceptance path](../plugins/harness/deepseek/agent/INTEGRATION.md)
+uses the actual pinned runtime and tests cross-process Session restoration.
+For durable agent-level orchestration, reuse executor.Spec, sqlledger and
+artifact references; SDK prompt receipts are not caller-owned idempotency
+keys and SDK process shutdown is not a per-execution cancellation contract.
+No duplicate Agent loop or Session database should be introduced.

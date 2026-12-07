@@ -30,45 +30,13 @@ jobs:
         env:
           STEPHARBOR_EVAL_DEEPSEEK: '1'
         run: bash .github/scripts/ai-smoke.sh
-  prepare-agent-sdk:
+  full-agent-sdk:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Materialize and check candidate
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-          files = json.loads(Path(".github/scripts/prepare-agent-sdk.json").read_text())
-          for path, content in files.items():
-              p = Path(path)
-              p.parent.mkdir(parents=True, exist_ok=True)
-              p.write_text(content)
-          PY
-          bash -n plugins/harness/deepseek/agent/run-smoke.sh
-          node --check plugins/harness/deepseek/agent/smoke.mjs
-          git add -- plugins/harness/deepseek docs/HARNESS-DESIGN.md .github/workflows/deepseek-harness.yml
-          python3 scripts/check-maintenance.py
-          git diff --cached --check
-          git diff --cached --stat
-          python3 - <<'PY'
-          import base64, hashlib, json
-          from pathlib import Path
-          for name in json.loads(Path(".github/scripts/prepare-agent-sdk.json").read_text()):
-              data = Path(name).read_bytes()
-              sha = hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
-              print("PREPARED", name, sha, len(data.splitlines()))
-              encoded = base64.b64encode(data).decode()
-              for n in range(0,len(encoded),1000):
-                  print("PREPARED_CHUNK",name,n,encoded[n:n+1000])
-          PY
-      - name: Verify official runtime
+      - name: Verify real SDK Agent and cross-process Session recovery
         run: bash plugins/harness/deepseek/agent/run-smoke.sh
