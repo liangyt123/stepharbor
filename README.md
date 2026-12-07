@@ -48,7 +48,7 @@ See the [architecture guide](ARCHITECTURE.md) for component responsibilities, pe
 
 ## Quickstart
 
-Requires Go 1.24 or later. Clone the repository and run commands from the module root. SQLite examples require CGO and a C compiler.
+Requires Go 1.25 or later. Clone the repository and run commands from the module root. SQLite examples require CGO and a C compiler.
 
 ```sh
 git clone https://github.com/liangyt123/stepharbor.git

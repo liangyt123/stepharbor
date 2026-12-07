@@ -26,7 +26,7 @@ describe_workflow 获取已注册的能力及实时 Schema，不会自动获得�
 
 ## 安装与启动
 
-从可信仓库源码在 Unix-like 环境构建，需要 Go 1.25+、CGO C 编译器、OpenSSL 和 Python 3。核心框架仍支持 Go 1.24。
+从可信仓库源码在 Unix-like 环境构建，需要 Go 1.25+、CGO C 编译器、OpenSSL 和 Python 3。核心与 MCP 模块使用相同 Go 版本要求。
 
 ```sh
 bash scripts/install-ai.sh "$HOME/.local/share/stepharbor-ai"

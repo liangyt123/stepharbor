@@ -28,7 +28,7 @@ capabilities through list_workflows and describe_workflow, not every Go API.
 
 ## Run
 
-From the repository root, build with Go 1.24+ and CGO:
+From the repository root, build with Go 1.25+ and CGO:
 
 ```sh
 go build -o stepharbor-cli ./cmd/stepharbor
@@ -54,7 +54,7 @@ Copy the complete .agents/skills/stepharbor directory to the skill directory sup
 
 ## MCP stdio adapter
 
-Build the isolated MCP module with Go 1.25+ (the core remains Go 1.24):
+Build the isolated MCP module with Go 1.25+:
 
 ```sh
 (cd plugins/mcp && go build -o ../../stepharbor-mcp .)

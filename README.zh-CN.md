@@ -48,7 +48,7 @@ flowchart TD
 
 ## 快速开始
 
-需要 Go 1.24 或更新版本。克隆仓库后从模块根目录运行；SQLite 示例需要 CGO 和 C 编译器。
+需要 Go 1.25 或更新版本。克隆仓库后从模块根目录运行；SQLite 示例需要 CGO 和 C 编译器。
 
 ```sh
 git clone https://github.com/liangyt123/stepharbor.git

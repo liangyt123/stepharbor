@@ -6,7 +6,7 @@
 
 ## 1. 固定框架源码版本
 
-根模块为 `module github.com/liangyt123/stepharbor`，需要 Go 1.24；独立 MCP 模块需要 Go 1.25。普通业务依赖可使用 `go get github.com/liangyt123/stepharbor@<version-or-commit>`（替换为包含标准模块路径的可信发布版本或提交）。远程安装仍需在该实际版本上验证，本次迁移不代表已经发布版本。联合开发采用以下源码接入方式。
+根模块为 `module github.com/liangyt123/stepharbor`，核心与 MCP 模块统一要求 Go 1.25 或更新版本。普通业务依赖可使用 `go get github.com/liangyt123/stepharbor@<version-or-commit>`（替换为包含标准模块路径的可信发布版本或提交）。远程安装仍需在该实际版本上验证，本次迁移不代表已经发布版本。联合开发采用以下源码接入方式。
 
 在工作区父目录中：
 
@@ -19,7 +19,7 @@ git -C stepharbor rev-parse HEAD
 go work init ./stepharbor ./business
 ```
 
-已有 go.work 时改用 `go work use ./stepharbor ./business`，不要覆盖原有配置。业务模块使用框架时在 go.mod 声明 `require github.com/liangyt123/stepharbor v0.0.0`；这是本地集成占位版本，不是可下载发布版本。需要 MCP 时使用 Go 1.25 或以上并执行 `go work use ./stepharbor/plugins/mcp`。
+已有 go.work 时改用 `go work use ./stepharbor ./business`，不要覆盖原有配置。业务模块使用框架时在 go.mod 声明 `require github.com/liangyt123/stepharbor v0.0.0`；这是本地集成占位版本，不是可下载发布版本。需要 MCP 时执行 `go work use ./stepharbor/plugins/mcp`。
 
 ## 2. AI 开发接入
 

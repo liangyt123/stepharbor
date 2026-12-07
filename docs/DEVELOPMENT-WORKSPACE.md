@@ -6,7 +6,7 @@ Use one engineering method across framework and application repositories. Keep d
 
 ## 1. Start with a pinned source checkout
 
-The root module declares `module github.com/liangyt123/stepharbor` and Go 1.24. The separate MCP module requires Go 1.25. For ordinary dependency use, pin a reviewed published version or commit containing the canonical module path with `go get github.com/liangyt123/stepharbor@<version-or-commit>` (replace the placeholder). Remote installation must be verified against that actual revision; no release is implied by this migration. For joint development use the source integration below.
+The root module declares `module github.com/liangyt123/stepharbor`; both the root and MCP modules require Go 1.25 or later. For ordinary dependency use, pin a reviewed published version or commit containing the canonical module path with `go get github.com/liangyt123/stepharbor@<version-or-commit>` (replace the placeholder). Remote installation must be verified against that actual revision; no release is implied by this migration. For joint development use the source integration below.
 
 From a directory that will contain both repositories, clone the framework and place your existing Go application next to it:
 
@@ -19,7 +19,7 @@ git -C stepharbor rev-parse HEAD
 go work init ./stepharbor ./business
 ```
 
-If a workspace already exists, use `go work use ./stepharbor ./business` instead. Run from the workspace parent, or explicitly select the intended GOWORK. In business/go.mod, declare `require github.com/liangyt123/stepharbor v0.0.0` if the application imports the framework. The workspace selects the checked-out module; v0.0.0 is only a local integration placeholder, not a downloadable release. Use Go 1.25 or later when adding the optional MCP module with `go work use ./stepharbor/plugins/mcp`.
+If a workspace already exists, use `go work use ./stepharbor ./business` instead. Run from the workspace parent, or explicitly select the intended GOWORK. In business/go.mod, declare `require github.com/liangyt123/stepharbor v0.0.0` if the application imports the framework. The workspace selects the checked-out module; v0.0.0 is only a local integration placeholder, not a downloadable release. Add the optional MCP module with `go work use ./stepharbor/plugins/mcp`.
 
 ## 2. Agent discovery and version alignment
 

@@ -8,7 +8,7 @@ StepHarbor validates typed workflow graphs and owns persistence, concurrency, re
 
 ## 0. Choose the business expression first
 
-Run `go run ./examples/quickstart/task` from the module root. Go 1.24+ is required; SQLite examples require CGO and a C compiler.
+Run `go run ./examples/quickstart/task` from the module root. Go 1.25+ is required; SQLite examples require CGO and a C compiler.
 
 ```go
 result, err := stepharbor.RunTask(ctx, stepharbor.Config{

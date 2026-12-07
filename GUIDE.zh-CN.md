@@ -8,7 +8,7 @@
 
 ## 0. 先选择业务表达方式
 
-从仓库根目录运行 `go run ./examples/quickstart/task`。需要 Go 1.24+，SQLite 示例需要 CGO 和 C 编译器。
+从仓库根目录运行 `go run ./examples/quickstart/task`。需要 Go 1.25+，SQLite 示例需要 CGO 和 C 编译器。
 
 ```go
 result, err := stepharbor.RunTask(ctx, stepharbor.Config{
