@@ -63,7 +63,7 @@ type Config struct {
 	JevURL                                    string
 	VectorURL                                 string
 	Copilot                                   bool
-	PlanModel, ReviewModel                     string
+	PlanModel, ReviewModel                    string
 	Progress                                  bool
 }
 type input = policy.IterationInput[State, Candidate, Receipt]

@@ -77,6 +77,7 @@ class DeployTest(unittest.TestCase):
             self.assertEqual([c[0] for c in calls], ["explore", "discover", "draft"])
             self.assertIn("review guidance", calls[1][1])
             self.assertEqual(calls[2][2], "formalizer")
+            self.assertNotIn("\n", calls[2][1])
             self.assertEqual(manifest["ProofStatus"], "unverified")
             self.assertEqual(manifest["Next"], "human-review")
 

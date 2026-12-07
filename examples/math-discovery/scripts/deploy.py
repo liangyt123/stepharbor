@@ -36,13 +36,13 @@ def arguments(argv=None):
     if not re.fullmatch(r"[a-z0-9_-]{1,128}", a.id):
         p.error("invalid run ID")
     if bool(a.topic) != (a.mode in ("discover", "explore", "draft", "research")) or bool(a.theorem_file) != (a.mode == "proof"):
-        p.error("provide a topic for discover/explore/draft or a theorem file for proof")
+        p.error("provide a topic for research/discover/explore/draft or a theorem file for proof")
     if (a.plan_model or a.review_model) and a.mode not in ("explore", "research"):
         p.error("role models require explore or research")
     if a.draft_model and a.mode != "research":
         p.error("draft model requires research")
-    if a.mode == "research" and (a.resume or len(a.id) > 118):
-        p.error("research requires a new ID of at most 118 characters")
+    if a.mode == "research" and (a.resume or len(a.id) > 118 or not a.topic.strip() or len(a.topic) > 1000):
+        p.error("research requires a new ID of at most 118 characters and a topic of 1–1000 characters")
     if a.theorem_file:
         a.theorem_file = a.theorem_file.resolve()
         if not a.theorem_file.is_file():
@@ -178,24 +178,22 @@ def research(a, env, output):
         # Draft from checked findings where available; never turn a draft into a proof.
         found = (evidence["State"].get("Findings") or [])[:3]
         notes = "; ".join(f["Candidate"]["Statement"] + " [" + f["Receipt"]["Status"] + "]" for f in found)
-        topic = (a.topic + "\nChecked candidate outcomes: " + notes)[:1000]
+        topic = (" ".join((a.topic + " | Checked candidate outcomes: " + notes).split()))[:1000]
         draft, _ = stage("draft", topic, a.draft_model)
         stages["draft"] = draft.name
     manifest = {"Kind": "research-pipeline", "Topic": a.topic, "Stages": stages,
                 "ProofStatus": "unverified", "Novelty": "not-assessed",
                 "Offline": a.offline, "Next": "human-review" if not a.offline else "online-validation"}
     target = output / (a.id + ".json")
-    with tempfile.NamedTemporaryFile(dir=output, prefix=".pipeline.", delete=False, mode="w", encoding="utf-8") as stream:
-        temp = Path(stream.name)
-        try:
-            json.dump(manifest, stream, ensure_ascii=False, indent=2)
-        except BaseException:
-            temp.unlink(missing_ok=True)
-            raise
+    temp = None
     try:
+        with tempfile.NamedTemporaryFile(dir=output, prefix=".pipeline.", delete=False, mode="w", encoding="utf-8") as stream:
+            temp = Path(stream.name)
+            json.dump(manifest, stream, ensure_ascii=False, indent=2)
         temp.replace(target)
     finally:
-        temp.unlink(missing_ok=True)
+        if temp:
+            temp.unlink(missing_ok=True)
     return target
 
 
