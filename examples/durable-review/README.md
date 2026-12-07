@@ -22,7 +22,7 @@ flowchart TD
 
 ## Run
 
-From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+From the repository root with Go 1.25+; SQLite examples require CGO and a C compiler.
 
 ```sh
 go run ./examples/durable-review serve

@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-需要 Go 1.24+、CGO 和 C 编译器，从模块根目录运行：
+需要 Go 1.25+、CGO 和 C 编译器，从模块根目录运行：
 
 ```sh
 go run ./examples/self-ci --target go

@@ -4,7 +4,7 @@
 
 ## 一条命令体验
 
-在仓库根目录运行，需要 Go 1.24+、CGO、C 编译器、Bash 和 Python 3（推荐 Linux/WSL）：
+在仓库根目录运行，需要 Go 1.25+、CGO、C 编译器、Bash 和 Python 3（推荐 Linux/WSL）：
 
 ```sh
 bash examples/agent-harness/demo.sh yes "分析 Go Worker 调度"

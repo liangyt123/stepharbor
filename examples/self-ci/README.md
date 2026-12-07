@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Run from the module root with Go 1.24+, CGO and a C compiler:
+Run from the module root with Go 1.25+, CGO and a C compiler:
 
 ```sh
 go run ./examples/self-ci --target go

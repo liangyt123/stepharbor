@@ -4,7 +4,7 @@
 
 ## Start here: one command
 
-From the repository root, with Go 1.24+, CGO, a C compiler, Bash and Python 3
+From the repository root, with Go 1.25+, CGO, a C compiler, Bash and Python 3
 (Linux/WSL recommended):
 
 ```sh
