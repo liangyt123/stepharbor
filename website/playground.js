@@ -149,95 +149,151 @@
   const zh = document.documentElement.lang === "zh-CN";
   const tr = (en, cn) => zh ? cn : en;
   const root = document.querySelector("#model-lab");
-  const source = "https://github.com/liangyt123/stepharbor/blob/main/";
   if (!root) return;
   const $ = id => root.querySelector("#" + id);
-  // Illustrative traces, not an implementation of the scheduler.
+  const source = "https://github.com/liangyt123/stepharbor/blob/main/";
+  // Explicit snapshots of illustrative scenarios, not another execution engine.
+  // '-' = not yet created; no node or incident edge is rendered.
+  const frame = (states, en, cn, phase = "active") => ({states: states.split(" "), event: tr(en, cn), phase});
   const models = {
     Task: {
-      why: tr("One typed durable operation; a retry can resume from a saved checkpoint.", "单个类型化持久任务；重试可以从已保存检查点继续。"),
-      nodes: [tr("Submit", "提交"), tr("Claim", "领取"), tr("Checkpoint", "检查点"), tr("Result", "结果")],
-      steps: [
-        [[0], tr("Accept one task.", "接收一个任务。")],
-        [[1], tr("Worker claims the task.", "Worker 领取任务。")],
-        [[2], tr("Commit progress with a fenced transition.", "通过围栏状态迁移保存进度。")],
-        [[3], tr("Publish the terminal result.", "发布终态结果。")]
-      ], doc: "examples/quickstart/task/main.go"
+      why: tr("One durable task, retry and fenced result. Boxes show the lifecycle of the same task, not four jobs.", "单个持久任务、重试和围栏结果；方框是同一个任务的生命周期，不是四个独立任务。"),
+      nodes: [[tr("Submit","提交"),180,38],[tr("Attempt","执行尝试"),180,110],[tr("Retry","重试"),90,185],[tr("Result","结果"),270,185]],
+      edges: [[0,1],[1,2],[1,3],[2,3]], doc: "examples/quickstart/task/main.go",
+      frames: [
+        frame("done ready waiting waiting","Submit one typed operation.","提交一个类型化操作。"),
+        frame("done running waiting waiting","A worker claims the task.","Worker 领取任务。"),
+        frame("done failed retry waiting","Transient failure; retry according to policy.","暂时失败，按策略等待重试。"),
+        frame("done failed running waiting","A new attempt obtains a valid lease.","新的执行尝试获得有效租约。"),
+        frame("done failed done done","Commit a fenced terminal result; the failed attempt remains historical.","提交受围栏保护的终态结果；失败尝试仍是历史记录。","done")
+      ]
     },
     Workflow: {
-      why: tr("Typed stages, explicit decisions and asynchronous waits.", "类型化阶段、显式分支与异步等待。"),
-      nodes: [tr("Validate", "校验"), tr("Await callback", "等待回调"), tr("Settle", "结算"), tr("Receipt", "回执")],
-      steps: [
-        [[0], tr("Validate business input.", "校验业务输入。")],
-        [[1], tr("Persist the wait; release the worker.", "持久化等待并释放 Worker。")],
-        [[2], tr("Callback resumes the eligible stage.", "回调恢复后继阶段。")],
-        [[3], tr("Commit result and finish.", "提交结果并结束。")]
-      ], doc: "examples/payment/README.md"
+      why: tr("Typed stages, durable asynchronous waits and a chosen branch.", "类型化阶段、持久异步等待和分支决策。"),
+      nodes: [[tr("Validate","校验"),180,30],[tr("Callback","回调等待"),180,95],[tr("Settle","结算"),90,165],[tr("Reconcile","对账"),270,165],[tr("Receipt","回执"),180,235]],
+      edges: [[0,1],[1,2],[1,3],[2,4],[3,4]], doc: "examples/payment/README.md",
+      frames: [
+        frame("running waiting waiting waiting waiting","Validate the order.","校验订单。"),
+        frame("done waiting waiting waiting waiting","Persist callback wait; release the worker.","持久化回调等待，释放 Worker。"),
+        frame("done done running skipped waiting","Callback succeeds; choose settlement rather than reconciliation in this scenario.","回调成功；本场景选择结算分支，不进入对账。"),
+        frame("done done done skipped running","Settlement completes; record the receipt.","结算完成，记录回执。"),
+        frame("done done done skipped done","Publish the result of the chosen branch.","发布所选分支的结果。","done")
+      ]
     },
     DAG: {
-      why: tr("Append nodes dynamically; readiness follows dependencies, not a global wave.", "动态追加节点；按依赖就绪准入，不需要全局批次屏障。"),
-      nodes: ["A", "B", "C ← A", "D ← B,C"],
-      steps: [
-        [[0,1], tr("A and B execute independently.", "A、B 独立执行。")],
-        [[2], tr("A succeeds; append C and admit it while B is still running.", "A 完成；动态追加并准入 C，B 仍在运行。")],
-        [[2], tr("C succeeds; D still waits for B.", "C 完成；D 仍等待 B。")],
-        [[3], tr("B succeeds; D joins both parents and the graph is sealed.", "B 完成；D 汇聚两个父节点，图被封闭。")]
-      ], doc: "examples/deep-research/README.md"
+      why: tr("Append-only graph, two concurrent slots, independent dependency release. Seal closes topology, not execution.", "只追加的依赖图，两个并发槽位，依赖独立释放。Seal 关闭拓扑，不等于执行完成。"),
+      nodes: [["A",90,38],["B",270,38],["C",90,125],["D",180,215]],
+      edges: [[0,2],[1,3],[2,3]], doc: "src/dag/README.md",
+      frames: [
+        frame("ready ready - -","Create an open graph with independent A and B.","Create：创建开放图，加入独立节点 A、B。","open"),
+        frame("running running - -","Claim A and B concurrently.","A、B 同时执行。","open"),
+        frame("done running running waiting","A succeeds. Append C (depends on A), then D (depends on B and C); C can run while B is still running.","A 完成。Append C（依赖 A）和 D（依赖 B、C）；C 无需等待 B 即可执行。","open"),
+        frame("done running done waiting","C succeeds; D still waits for B.","C 完成，D 仍等待 B。","open"),
+        frame("done running done waiting","Seal: reject future appends, keep current nodes executing.","Seal：禁止继续追加，现有节点继续执行。","sealed"),
+        frame("done done done running","B succeeds. Both parents of D succeeded; D is admitted.","B 完成，D 的两个父依赖均成功，D 准入执行。","sealed"),
+        frame("done done done done","D succeeds. All nodes terminal AND graph sealed: completed.","D 完成。所有节点已终止且图已封闭，整图完成。","done")
+      ],
+      failure: [
+        frame("running running - -","A and B execute independently in an open graph.","开放图中 A、B 独立执行。","open"),
+        frame("done running running waiting","A succeeds; append C and D. C runs independently.","A 完成，追加 C、D，C 独立执行。","open"),
+        frame("done running failed blocked","C fails terminally; D is blocked, but unrelated B continues.","C 最终失败，D 被阻塞，无关节点 B 继续执行。","open"),
+        frame("done running failed blocked","Seal prevents further expansion; B continues.","Seal 停止拓扑扩展，B 继续执行。","sealed"),
+        frame("done done failed blocked","All nodes terminal and sealed; graph is finished with failed/blocked nodes, not a successful result.","所有节点终止且图已封闭；整图结束，但存在失败和阻塞节点，不是成功结果。","failed")
+      ]
     },
     Tree: {
-      why: tr("Recursive spawn/join expresses ownership of child work.", "递归派生与汇聚表达子任务归属。"),
-      nodes: [tr("Root", "根任务"), tr("Child A", "子任务 A"), tr("Child B", "子任务 B"), tr("Grandchild", "孙任务"), tr("Join", "汇聚")],
-      steps: [
-        [[0], tr("Root spawns child tasks.", "根任务派生子任务。")],
-        [[1,2], tr("Children become eligible.", "子任务就绪。")],
-        [[3], tr("Child A spawns its own child.", "A 继续派生孙任务。")],
-        [[4], tr("Collect child results through recursive joins.", "递归汇聚子任务结果。")]
-      ], doc: "examples/deep-research/README.md"
+      why: tr("Recursive ownership and joins. Edges denote parent/child ownership, not DAG dependencies.", "递归任务归属与汇聚；连线表示父子归属，而非 DAG 前置依赖。"),
+      nodes: [[tr("Root","根任务"),180,38],[tr("Child A","子任务 A"),90,125],[tr("Child B","子任务 B"),270,125],[tr("Grandchild","孙任务"),90,215]],
+      edges: [[0,1],[0,2],[1,3]], doc: "examples/deep-research/README.md",
+      frames: [
+        frame("running - - -","Root plans its work.","根任务执行规划。"),
+        frame("waiting running running -","Root spawns A and B and waits for their receipts.","根任务派生 A、B 并等待回执。"),
+        frame("waiting waiting running running","A spawns its own child and waits; B keeps running.","A 派生孙任务并等待；B 继续运行。"),
+        frame("waiting running done done","Grandchild and B finish; A resumes its join.","孙任务和 B 完成，A 恢复并汇聚。"),
+        frame("running done done done","A finishes; root resumes.","A 完成，根任务恢复。"),
+        frame("done done done done","Root collects results; tree completes.","根任务归集结果，任务树完成。","done")
+      ]
     },
     Search: {
-      why: tr("Generate, evaluate, prune and stop within a domain-defined budget.", "在业务定义预算内生成、评估、剪枝并停止。"),
-      nodes: [tr("Generate", "生成"), tr("Candidate A", "候选 A"), tr("Candidate B", "候选 B"), tr("Candidate C", "候选 C"), tr("Next round / stop", "下一轮 / 停止")],
-      steps: [
-        [[0], tr("Generate a bounded set of candidates.", "生成有限候选。")],
-        [[1,2,3], tr("Evaluate candidates.", "评估候选。")],
-        [[2], tr("Keep B under the illustrative ranking policy; prune A and C.", "示意排序策略保留 B，剪去 A、C。")],
-        [[4], tr("Update state; continue or stop at the budget.", "更新状态，在预算内继续或停止。")]
-      ], doc: "examples/auto-optimizer/README.md"
+      why: tr("Bounded candidate generation, evaluation, selection and stopping. Pruned candidates are not runtime failures.", "有界候选生成、评估、筛选及停止；剪枝不代表运行失败。"),
+      nodes: [[tr("Generate","生成"),180,30],["A",60,103],["B",180,103],["C",300,103],[tr("Refine B","细化 B"),180,175],[tr("Stop","停止"),180,245]],
+      edges: [[0,1],[0,2],[0,3],[2,4],[4,5]], doc: "examples/auto-optimizer/README.md",
+      frames: [
+        frame("running - - - - -","Generate candidates within the budget.","在预算内生成候选。"),
+        frame("done running running running - -","Evaluate three candidates.","评估三个候选。"),
+        frame("done done done done - -","Candidate evaluations complete.","候选评估完成。"),
+        frame("done pruned selected pruned - -","Example ranking retains B and prunes A and C.","示意排序保留 B，剪枝 A、C。"),
+        frame("done pruned selected pruned running waiting","Update the search state and evaluate a bounded refinement.","更新搜索状态，评估有界细化候选。"),
+        frame("done pruned selected pruned done done","Stopping policy reached; return the selected result.","达到停止条件，返回选中结果。","done")
+      ]
     },
     FanOut: {
-      why: tr("Split one batch into independent bounded parallel calls, then collect.", "单轮有界并行分发并归集结果。"),
-      nodes: [tr("Split", "拆分"), "A", "B", "C", tr("Collect", "归集")],
-      steps: [
-        [[0], tr("Split the input into a batch.", "将输入拆成批次。")],
-        [[1,2], tr("Admit two calls under the example concurrency limit.", "按示意并发上限准入两个调用。")],
-        [[3], tr("A slot opens; admit C.", "释放一个槽位，准入 C。")],
-        [[4], tr("Collect all results.", "归集所有结果。")]
-      ], doc: "examples/group-chat/README.md"
+      why: tr("One batch, two concurrent slots and a final collection.", "单轮批次，两个并发槽位，最终归集。"),
+      nodes: [[tr("Split","拆分"),180,38],["A",60,125],["B",180,125],["C",300,125],[tr("Collect","归集"),180,215]],
+      edges: [[0,1],[0,2],[0,3],[1,4],[2,4],[3,4]], doc: "examples/group-chat/README.md",
+      frames: [
+        frame("running - - - -","Split the input into a batch.","输入拆为批次。"),
+        frame("done running running ready waiting","Admit A and B; C waits for a slot.","准入 A、B；C 等待并发槽位。"),
+        frame("done done running running waiting","A frees a slot; C starts while B is still running.","A 完成释放槽位；B 仍在执行，C 开始。"),
+        frame("done done done running waiting","B finishes; collection still waits for C.","B 完成，归集仍等待 C。"),
+        frame("done done done done running","All calls finish; collect results.","全部调用完成，开始归集。"),
+        frame("done done done done done","Return the collected result.","返回归集结果。","done")
+      ]
     }
   };
-  let step = -1;
+  const labels = {ready:tr("Ready","就绪"),running:tr("Running","执行中"),waiting:tr("Waiting","等待"),retry:tr("Retry","待重试"),done:tr("Done","完成"),failed:tr("Failed","失败"),blocked:tr("Blocked","阻塞"),pruned:tr("Pruned","剪枝"),selected:tr("Selected","保留"),skipped:tr("Skipped","跳过")};
+  const phases = {active:tr("In progress","进行中"),open:tr("OPEN · not sealed","OPEN · 未封闭"),sealed:tr("SEALED · not finished","SEALED · 未结束"),done:tr("Completed","已完成"),failed:tr("Finished with failure","结束 · 存在失败")};
+  let step = 0;
+  const ns = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs, value) {
+    const node = document.createElementNS(ns, tag);
+    Object.entries(attrs).forEach(([key,val]) => node.setAttribute(key,val));
+    if (value !== undefined) node.textContent = value;
+    return node;
+  }
   function render() {
     const model = models[$("lab-model").value];
+    const scenario = $("lab-scenario");
+    scenario.disabled = !model.failure;
+    if (scenario.disabled) scenario.value = "normal";
+    const frames = scenario.value === "failure" ? model.failure : model.frames;
+    const current = frames[step];
     $("lab-explain").textContent = model.why;
     $("lab-source").href = source + model.doc;
-    const active = step < 0 ? [] : model.steps[step][0];
-    $("lab-nodes").replaceChildren(...model.nodes.map((label, i) => {
-      const node = document.createElement("div");
-      node.className = "pg-node";
-      node.dataset.state = active.includes(i) ? "running" : "idle";
-      const strong = document.createElement("strong");
-      strong.textContent = label;
-      node.append(strong);
-      return node;
-    }));
-    $("lab-event").textContent = step < 0 ? tr("Ready to step through the illustrative trace.", "准备就绪，逐步查看示意轨迹。") :
-      (step + 1) + " / " + model.steps.length + " · " + model.steps[step][1];
-    $("lab-step").disabled = step >= model.steps.length - 1;
-    $("lab-reset").disabled = step < 0;
+    const graph = svg("svg",{viewBox:"0 0 360 278",role:"img","aria-label":model.why+" "+current.event,class:"lab-graph"});
+    const defs = svg("defs",{});
+    const marker = svg("marker",{id:"lab-arrow",markerWidth:7,markerHeight:7,refX:6,refY:3,orient:"auto"});
+    marker.append(svg("path",{d:"M0 0 L6 3 L0 6 Z",class:"lab-arrow"}));
+    defs.append(marker); graph.append(defs);
+    model.edges.forEach(([a,b]) => {
+      if (current.states[a] === "-" || current.states[b] === "-") return;
+      const [,x,y] = model.nodes[a], [,u,v] = model.nodes[b];
+      graph.append(svg("path",{d:`M${x} ${y+21} V${(y+v)/2} H${u} V${v-23}`,class:"lab-edge","data-edge":a+"-"+b,"marker-end":"url(#lab-arrow)"}));
+    });
+    model.nodes.forEach(([name,x,y],i) => {
+      const state = current.states[i];
+      if (state === "-") return;
+      const group = svg("g",{"data-lab-node":i,"data-state":state,class:"lab-node"});
+      group.append(svg("rect",{x:x-53,y:y-21,width:106,height:42,rx:7}),
+        svg("text",{x,y:y-3,class:"lab-name"},name),
+        svg("text",{x,y:y+12,class:"lab-state"},labels[state]));
+      graph.append(group);
+    });
+    $("lab-nodes").replaceChildren(graph);
+    $("lab-phase").textContent = phases[current.phase];
+    $("lab-phase").dataset.phase = current.phase;
+    $("lab-stats").textContent = tr("Visible / running / completed: ","可见 / 执行中 / 已完成：")+
+      [current.states.filter(s=>s!=="-").length,current.states.filter(s=>s==="running").length,current.states.filter(s=>s==="done").length].join(" / ");
+    $("lab-event").textContent = (step+1)+" / "+frames.length+" · "+current.event;
+    $("lab-step").disabled = step === frames.length-1;
+    $("lab-back").disabled = $("lab-reset").disabled = step === 0;
   }
-  $("lab-model").addEventListener("change", () => { step = -1; render(); });
+  function reset() { step = 0; render(); }
+  $("lab-model").addEventListener("change", () => { $("lab-scenario").value = "normal"; reset(); });
+  $("lab-scenario").addEventListener("change", reset);
   $("lab-step").addEventListener("click", () => { step++; render(); });
-  $("lab-reset").addEventListener("click", () => { step = -1; render(); });
+  $("lab-back").addEventListener("click", () => { step--; render(); });
+  $("lab-reset").addEventListener("click", reset);
   render();
 })();
 
