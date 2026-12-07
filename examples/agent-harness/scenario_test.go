@@ -110,9 +110,9 @@ func TestAgentHarnessScenario(t *testing.T) {
 			model := modelFunc(func(ctx context.Context, s AgentState) (Action, error) {
 				switch s.Task {
 				case "blocked":
-					return Action{"shell", "not allowed"}, nil
+					return Action{Kind: "shell", Input: "not allowed"}, nil
 				case "budget":
-					return Action{"lookup", "again"}, nil
+					return Action{Kind: "lookup", Input: "again"}, nil
 				default:
 					return (MockModel{}).Next(ctx, s)
 				}
