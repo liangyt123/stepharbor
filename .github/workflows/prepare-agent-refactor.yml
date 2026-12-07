@@ -1,0 +1,91 @@
+name: Prepare agent example refactor
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/prepare-agent-refactor.yml']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CGO_ENABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Prepare and format exact candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("examples/agent-harness")
+          main = root / "main.go"
+          harness = root / "harness.go"
+          tools = root / "tools.go"
+          tests = root / "scenario_test.go"
+          m, h, t, s = [p.read_text() for p in (main, harness, tools, tests)]
+          before = sum(len(x.splitlines()) for x in (m,h,t))
+          interface = re.search(r'type agentStore interface \{\n.*?\n\}\n\n', m, re.S).group(0)
+          m = m.replace(interface, "", 1)
+          h = re.sub(r'// Local aliases.*?\n\)\n\n', '', h, count=1, flags=re.S)
+          # Remove aliases without touching struct field names or embedded members.
+          h = h.replace('model Model, tool Tool, ask ApprovalRequest', 'model harness.Model, tool harness.Tool, ask harness.ApprovalRequest')
+          h = h.replace('workflow.Plan[AgentState, AgentResult]', 'workflow.Plan[harness.AgentState, harness.AgentResult]')
+          h = h.replace('s AgentState) (Action, error)', 's harness.AgentState) (harness.Action, error)')
+          h = h.replace('return Action{', 'return harness.Action{')
+          m = m.replace('"stepharbor/examples/internal/demoruntime"', '"stepharbor/examples/internal/demoruntime"\n\t"stepharbor/plugins/harness"')
+          m = m.replace('a Action)', 'a harness.Action)').replace('AgentState{','harness.AgentState{')
+          m = m.replace('payload, _ := json.Marshal(map[string]bool{"approved": args[3] == "yes"})', 'payload := []byte(fmt.Sprintf("{\\"approved\\":%t}", args[3] == "yes"))')
+          old = '\t\tout, err := json.MarshalIndent(result, "", "  ")\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tfmt.Println(string(out))\n\t\treturn nil'
+          assert old in m
+          m = m.replace(old, '\t\tencoder := json.NewEncoder(os.Stdout)\n\t\tencoder.SetIndent("", "  ")\n\t\treturn encoder.Encode(result)')
+          # The Redis fake-effect implementation exists only for backend tests.
+          t, redis = t.split('\ntype RedisTool struct', 1)
+          redis = 'type RedisTool struct' + redis
+          t = t.replace('\n\t"github.com/redis/go-redis/v9"', '').replace('"gorm.io/gorm/clause"', '"gorm.io/gorm/clause"\n\n\t"stepharbor/plugins/harness"')
+          t = t.replace('a Action)', 'a harness.Action)')
+          t = t.rstrip() + '\n'
+          s = s.replace('"stepharbor/internal/scenariotest"', '"stepharbor/internal/scenariotest"\n\t"stepharbor/plugins/harness"')
+          s = re.sub(r'\b(AgentState|AgentResult|Action)\b', r'harness.\1', s)
+          s = s.replace('\n\tTool\n', '\n\tharness.Tool\n').replace('(agentStore, Tool,', '(agentStore, harness.Tool,')
+          s = s.replace('type modelFunc', interface+'type modelFunc',1)
+          redis = redis.replace('a Action)', 'a harness.Action)')
+          # Keep test-only effects together, not in the executable.
+          s = s.rstrip() + '\n\n' + redis
+          for p, value in zip((main,harness,tools,tests),(m,h,t,s)):
+              p.write_text(value)
+          print(f"PRODUCTION_BEFORE={before}")
+          PY
+          files=(examples/agent-harness/{main,harness,tools,scenario_test}.go)
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git add -- "${files[@]}"
+          python3 scripts/check-maintenance.py
+          git diff --cached --stat
+          git diff --cached --check
+          python3 - <<'PY'
+          import base64, hashlib
+          from pathlib import Path
+          for name in ("main.go", "harness.go", "tools.go", "scenario_test.go"):
+              path = Path("examples/agent-harness") / name
+              data = path.read_bytes()
+              sha = hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+              encoded = base64.b64encode(data).decode()
+              print("PREPARED",name,sha,len(data.splitlines()))
+              for n in range(0,len(encoded),1000):
+                  print("PREPARED_CHUNK",name,n,encoded[n:n+1000])
+          PY
+      - name: Verify real scenario and public demo
+        run: |
+          go test -count=1 -timeout=2m -run '^TestAgentHarnessScenario$/^sqlite$' ./examples/agent-harness
+          bash examples/agent-harness/demo.sh yes
+          bash examples/agent-harness/demo.sh no
