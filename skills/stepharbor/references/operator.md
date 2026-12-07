@@ -25,4 +25,5 @@ Math service: discover math-proof-catalog, submit initial math-prove or math-ref
 
 For recursive math proofs, discover ReviewedGoals in math-proof-catalog. Select a reviewed Goal or typed Equality, prove it, then append a math-research node with Path=combine and dependencies on the certified positive lemma nodes. The service replays complete proofs and verifies the new target. Depth, source, graph and resource limits remain enforced. A failed composition is not a refutation.
 
-For one supported arithmetic goal, an unfinished proof may expose LocalLemma. Append a prove node with LocalGoal=true and an initial path, depending only on that unfinished node. After proof succeeds append close-context targeting the original proposition with both nodes as parents. The server rechecks the complete original proof.
+For one supported native Lean goal, an unfinished proof may expose LocalLemma. Append a prove node with LocalGoal=true and an initial path, depending only on that unfinished node. After proof succeeds append close-context targeting the original proposition with both nodes as parents. The server rechecks the complete original proof.
+

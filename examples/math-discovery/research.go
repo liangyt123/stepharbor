@@ -41,7 +41,8 @@ type Receipt struct {
 	Polynomial                               *PolynomialResult
 	FormalStatus                             string
 	GoalCount                                int
-	Goals                                    []GoalDisplay `json:",omitempty"`
+	SemanticGoal                             *lean.ClosedGoal `json:",omitempty"`
+	Goals                                    []GoalDisplay    `json:",omitempty"`
 	Search                                   *CopilotAttempt
 }
 type Finding struct {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"stepharbor"
 	"stepharbor/plugins/lean"
@@ -45,6 +46,7 @@ type mathTools struct {
 	config         Config
 	sage           *sage.Client
 	check          verifier
+	project        *lean.Project
 	memoryIdentity string
 	maxNodes       int
 }
@@ -197,6 +199,23 @@ func (t mathTools) execute(ctx context.Context, j MathJob, parents ...MathResult
 			return MathResult{}, err
 		}
 	}
+	if status == "unknown" && t.project != nil && r.Display != "" && r.GoalCount == 1 && depth == 1 && c.Path != "copilot" {
+		if _, fixed := proofTemplate(c.Path); !fixed {
+			body, ok := strings.CutPrefix(r.Source, header)
+			if ok {
+				body, ok = strings.CutSuffix(body, strings.TrimPrefix(footer, "\n"))
+				if ok {
+					goal, probeErr := resourceCall(ctx, "lean", func() (lean.ClosedGoal, error) { return t.project.ProbeGoal(ctx, header, body, 30*time.Second) })
+					if ctx.Err() != nil {
+						return MathResult{}, ctx.Err()
+					}
+					if probeErr == nil {
+						r.SemanticGoal = &goal
+					}
+				}
+			}
+		}
+	}
 	out := MathResult{ProofStatus: status, Proof: &r, Statement: statement, ProofDepth: depth, ProofPath: c.Path}
 	if _, stmt, err := localLemma(out); err == nil {
 		out.LocalLemma = stmt
@@ -313,7 +332,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			if t.config.Copilot {
 				templates = append(templates, "copilot")
 			}
-			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. Single Nat/Int arithmetic goal only."}, nil
+			return map[string]any{"InitialPaths": initialPaths, "Actions": actions, "Templates": templates, "MaxPathSteps": 4, "Continuation": "math-research: append one action to an unfinished parent path; apply:name or exact:name must be retrieved from that parent", "MemoryEnabled": t.memoryIdentity != "", "ReviewedGoals": reviewedGoals(t.config.Statement), "Composition": "math-research only: Path=combine, depends_on 1..4 certified positive proofs; replay complete proofs in fresh Lean process", "MaxLemmaDepth": maxLemmaDepth, "MaxLemmaParents": maxLemmaParents, "LocalContext": "math-research: LocalGoal=true with one unfinished parent exposing LocalLemma; then Path=close-context with that parent and its proved lemma, target the exact original proposition. One semantic goal abstracted by Lean; only propositions accepted by the reviewed syntax gate can be replayed."}, nil
 		})
 		if err != nil {
 			return nil, err
@@ -373,7 +392,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		return nil, err
 	}
 	schema := fmt.Sprintf(`{"type":"object","additionalProperties":false,"required":["Operation"],"properties":{"Operation":{"enum":["compute","prove","refute"]},"Compute":%s,"Proof":%s}}`, computeSchema, proofSchema)
-	err = service.RegisterGraph(reg, service.Descriptor{Name: "math-research", Description: "External agent-directed graph of bounded mathematical computations and proof attempts. Append after inspecting get_partial_result; proof continuations require a matching unfinished parent receipt; Path=combine replays 1..4 proved lemma parents, with bounded recursive depth. LocalGoal=true derives one bounded arithmetic lemma from an unfinished parent; close-context replays the original prefix and applies its proved lemma. Other dependencies enforce ordering, not automatic value substitution. Seal before reading final result. No LLM required.", InputSchema: json.RawMessage(schema), MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}, h, t.validate)
+	err = service.RegisterGraph(reg, service.Descriptor{Name: "math-research", Description: "External agent-directed graph of bounded mathematical computations and proof attempts. Append after inspecting get_partial_result; proof continuations require a matching unfinished parent receipt; Path=combine replays 1..4 proved lemma parents, with bounded recursive depth. LocalGoal=true derives one bounded native Lean lemma from an unfinished parent; close-context replays the original prefix and applies its proved lemma. Other dependencies enforce ordering, not automatic value substitution. Seal before reading final result. No LLM required.", InputSchema: json.RawMessage(schema), MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}, h, t.validate)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +407,7 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 		return fmt.Errorf("math-max-nodes must be 1..128")
 	}
 	t := mathTools{config: c, maxNodes: maxNodes}
-	identity := fmt.Sprintf("tools-v4/%d/%d", maxNodes, c.Workers)
+	identity := fmt.Sprintf("tools-v5/%d/%d", maxNodes, c.Workers)
 	if useSage {
 		client, err := sage.Open(ctx, "sage")
 		if err != nil {
@@ -417,6 +436,7 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 			}
 		}
 		t.check = verify(project, false)
+		t.project = project
 		t.memoryIdentity = project.Identity
 		identity += "/" + project.Identity + "/" + digest(c.Statement) + fmt.Sprint(c.Copilot)
 	}

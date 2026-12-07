@@ -23,3 +23,11 @@ session. The math-discovery example uses it as an opt-in advisory layer
 and independently rechecks all successful proofs.
 
 `OpenProject` fingerprints a prepared Lake project's toolchain, manifest and TOML configuration. `Project.Check` executes trusted Lean source in an independent process with a deadline, warning-as-error and bounded diagnostics. Neither method certifies a theorem or provides a sandbox; the application retains proof/axiom validation.
+
+Project.ProbeGoal executes a trusted embedded Lean tactic that reads a single
+live metavariable and abstracts its local context using mkForallFVars. It
+returns a bounded closed proposition rendering (not a serialized Expr or proof).
+The caller must use trusted header and unfinished theorem source, treat the
+rendering as advisory, and separately verify the original theorem. No model
+source is accepted. Opt-in core Lean test: STEPHARBOR_LEAN_NATIVE=1 go test
+-run TestNativeGoalProbe -v ./plugins/lean (pinned Lean v4.24.0).

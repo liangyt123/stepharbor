@@ -10,27 +10,6 @@ import (
 	"stepharbor/plugins/lean"
 )
 
-func TestContextClosureGrammar(t *testing.T) {
-	g := GoalDisplay{Context: []string{"n✝ m : ℕ", "h✝ : n✝ ≤ m"}, Target: "n✝ + 1 ≤ m + 1"}
-	stmt, err := closeDisplayedGoal(g)
-	if err != nil || !strings.Contains(stmt, "(research_local_3 : research_local_1 ≤ research_local_2)") || strings.Contains(stmt, "✝") {
-		t.Fatalf("%s %v", stmt, err)
-	}
-	for _, bad := range []GoalDisplay{
-		{Context: []string{"x : Nat", "y : Int"}, Target: "x = x"},
-		{Context: []string{"x : Nat", "h : x = x", "h : x = x"}, Target: "x = x"},
-		{Context: []string{"x : Nat"}, Target: "x = z"},
-		{Context: []string{"x : Nat"}, Target: "x = x := by sorry"},
-		{Context: []string{"x : Nat"}, Target: "0 = 0"},
-		{Context: []string{"x : Nat", "h : True"}, Target: "x = x"},
-		{Context: []string{"x : Nat"}, Target: "x ^ 99 = x"},
-	} {
-		if _, err := closeDisplayedGoal(bad); err == nil {
-			t.Fatalf("accepted %+v", bad)
-		}
-	}
-}
-
 func TestContextProofReplay(t *testing.T) {
 	t.Run("mock", func(t *testing.T) {
 		check := func(_ context.Context, c Candidate) (Receipt, error) {
@@ -42,10 +21,11 @@ func TestContextProofReplay(t *testing.T) {
 			if c.Path == "intro" {
 				raw := "unsolved goals\nn✝ : Nat\n⊢ n✝ + 1 > n✝\n"
 				r.Status, r.Display, r.GoalCount, r.Goals = "unproved", unsolved(raw), 1, displayedGoals(raw)
+				r.SemanticGoal = &lean.ClosedGoal{Statement: "∀ n : Nat, n + 1 > n", LocalCount: 1}
 			}
 			return r, nil
 		}
-		exerciseContextProof(t, check)
+		exerciseContextProof(t, check, nil)
 	})
 	t.Run("real-Lean", func(t *testing.T) {
 		path := os.Getenv("STEPHARBOR_LEAN_PROJECT")
@@ -56,10 +36,10 @@ func TestContextProofReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		exerciseContextProof(t, verify(project, false))
+		exerciseContextProof(t, verify(project, false), project)
 	})
 }
-func exerciseContextProof(t *testing.T, check verifier) {
+func exerciseContextProof(t *testing.T, check verifier, project *lean.Project) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -67,7 +47,7 @@ func exerciseContextProof(t *testing.T, check verifier) {
 	if err := c.prepareParallel(); err != nil {
 		t.Fatal(err)
 	}
-	tools := mathTools{config: c, check: check}
+	tools := mathTools{config: c, check: check, project: project}
 	run := func(p MathProofInput, parents ...MathResult) (MathResult, error) {
 		return tools.execute(ctx, MathJob{Operation: "prove", Proof: &p}, parents...)
 	}
@@ -87,6 +67,13 @@ func exerciseContextProof(t *testing.T, check verifier) {
 	bad.Statement = "False"
 	if _, err := run(MathProofInput{Path: "close-context"}, pending, bad); err == nil {
 		t.Fatal("wrong lemma accepted")
+	}
+	bad = pending
+	without := *pending.Proof
+	without.SemanticGoal = nil
+	bad.Proof = &without
+	if _, err := run(MathProofInput{Path: "intro/omega", LocalGoal: true}, bad); err == nil {
+		t.Fatal("diagnostic-only goal accepted")
 	}
 	bad = pending
 	bad.ProofPath = "simp"

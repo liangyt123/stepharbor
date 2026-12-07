@@ -207,16 +207,13 @@ binding version. Set STEPHARBOR_LEAN_PROJECT to a prepared Mathlib directory
 and run go test -run TestRecursiveLemmaReplay -v ./examples/math-discovery
 for opt-in real acceptance.
 
-### Closing a displayed local goal
+### Native Lean local goal closure
 
-An unfinished ordinary proof with one supported Nat/Int arithmetic goal
-returns LocalLemma, a candidate closed proposition derived from displayed
-locals and assumptions. In math-research, use LocalGoal=true with one
-unfinished parent and an initial recipe, then Path=close-context with the
-unfinished and proved lemma nodes as parents, targeting the exact original
-statement. Lean replays the prefix, lemma and root and checks axioms. This is
-conservative display token parsing, NOT Lean Expr reification. Only one goal,
-one numeric domain, simple arithmetic comparisons and at most eight bindings
-are supported. No client-supplied diagnostics or source. Real acceptance:
-set STEPHARBOR_LEAN_PROJECT and run go test -run TestContextProofReplay -v
-./examples/math-discovery. Use a new research ID.
+The MCP verifier probes a single unfinished goal using a fixed Lean tactic,
+reading the live metavariable context and abstracting its local expressions
+with mkForallFVars. SemanticGoal is a bounded rendering, not serialized Expr
+or a certificate. The old Go arithmetic display parser is removed. LocalLemma
+is offered only when the rendering passes the existing syntax gate. Use
+LocalGoal=true and then close-context as before; the exact original theorem
+and axiom policy are independently rechecked. One goal, at most 16 locals and
+4096 bytes of rendering. Unsupported syntax is not executed. Use new run IDs.

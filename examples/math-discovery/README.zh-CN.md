@@ -111,6 +111,6 @@ math-proof-catalog 返回受控证明动作、固定模板及路径限制。math
 
 math-proof-catalog 返回 ReviewedGoals（保守的外层合取拆分，g/gl/gr 等 ID）。math-prove/math-refute 可选择 Goal 或类型化 Equality，两者互斥。外部 AI 可在 math-research 中为子命题建立证明节点，再追加 Path=combine、依赖 1–4 个已证明正命题的节点；允许递归组合，最大深度4、完整 Lean 源码最大32 KiB。服务仅重放自己持久化的父回执，不接收源码或自报证据。组合时在独立 namespace 重放每个父证明，再证明当前目标并检查公理。已知合取用 And.intro；其他目标尝试受控 tactic，失败仍为 unknown。暂不重放 Copilot 源码，不自动抽取带局部上下文的任意子目标，也不将复合证明配方写入旧记忆目录。绑定升级后使用新 run ID；旧数据保留。可设置 STEPHARBOR_LEAN_PROJECT 指向已准备的 Mathlib 项目，运行 go test -run TestRecursiveLemmaReplay -v ./examples/math-discovery 进行真实验收。
 
-### 局部目标闭合与回填
+### Lean 原生局部目标闭合与回填
 
-未解决普通证明若只有一个受支持的 Nat/Int 算术目标，回执提供 LocalLemma（显示变量与算术假设闭合后的候选命题）。在 math-research 中，以该未解决节点为唯一父节点提交 LocalGoal=true 和初始证明配方；证明成功后追加 Path=close-context 节点，依赖原未解决节点和已证明引理，目标保持原命题。Lean 重放原路径及引理，检查完整目标及公理。只支持单目标、同一数域、简单算术比较和最多8个绑定；不接收客户端显示或 Lean 源码。显示解析并非 Lean Expr 语义提取，是否可用由实际验证决定。真实验收：STEPHARBOR_LEAN_PROJECT 指向已准备项目，运行 go test -run TestContextProofReplay -v ./examples/math-discovery。使用新研究 ID。
+MCP 未解决证明可以返回 SemanticGoal：固定 Lean tactic 在实际 metavariable 上读取局部上下文，使用 mkForallFVars 闭合表达式，再输出命题显示。旧 Go 算术诊断解析已移除。LocalLemma 只在该命题通过现有安全语法门槛后提供。LocalGoal=true 独立证明，Path=close-context 仍按原证明及已验证引理回填并检查公理。支持单目标、最多16个绑定、最多4096字节显示；复杂语法、未解 metavariable 和不支持的目标会被拒绝或仅返回显示。不是任意 Lean 源码入口，也不保证任意 Expr 可以无损重新解析。使用新研究 ID。
