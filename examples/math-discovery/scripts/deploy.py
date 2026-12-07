@@ -13,7 +13,7 @@ import bootstrap as shared
 
 
 def arguments(argv=None):
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, epilog="For external AI deployment: deploy.py mcp --help")
     p.add_argument("mode", choices=("coverage", "fixed", "discover", "explore", "draft", "proof", "research"))
     p.add_argument("id")
     p.add_argument("--topic")
@@ -247,6 +247,10 @@ def research(a, env, output):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "mcp":
+        import deploy_mcp
+        return deploy_mcp.main(argv[1:])
     a = arguments(argv)
     env = dict(os.environ)
     try:
