@@ -107,3 +107,4 @@
 .lab-event{min-height:3em;margin:14px 0;color:var(--text);overflow-wrap:anywhere}
 #model-lab{margin-bottom:24px}
 @media(max-width:850px){#model-lab .pg-actions{grid-template-columns:repeat(3,minmax(0,1fr))}#model-lab .pg-actions button{font-size:12px}}
+#model-lab #lab-scenario[hidden]{display:none}
