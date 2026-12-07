@@ -517,7 +517,7 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 		t.check = verify(project, false)
 		t.project = project
 		t.memoryIdentity = project.Identity
-		nativeIdentity, err := t.openNative(ctx, projectPath)
+		nativeIdentity, err := t.openNative(ctx)
 		if err != nil {
 			return err
 		}

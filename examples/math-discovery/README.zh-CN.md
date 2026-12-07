@@ -226,3 +226,5 @@ python3 examples/math-discovery/scripts/deploy.py mcp --client doubao --prepare 
 ```
 
 在本地 MCP 中先发现 live schema 和 NativeEnabled，再调用 math-formalize（只传 Proposition）、math-prove、math-refute，或通过 math-research 的 Proof 节点提交同一结构。支持 simp、omega、aesop、decide、exact 配方。DAG 原生节点当前只支持顺序依赖，不可用于已认证引理合并或 math-memory。启动时执行隔离后端自检；实际 MCP 启动还检查形式化及证明复查。Native.ReplayStatus=matched 仍是实验结果，ProofStatus=unverified。当前禁止通过本部署脚本把原生实验接口暴露到 Cloudflare 隧道。使用新研究 ID，保留已有数据库。旧的局部目标回填及证明记忆只适用于 Equality 或 reviewed Goal。真实 MCP/DAG 验收和生产证书仍需验证。
+
+原生 Lean 现复用 `plugins/executor` 的统一 Docker 隔离执行器；旧 Python Docker 执行器已移除。部署脚本仍负责安装与进程监督，不负责数学容器执行。候选证明和独立复查分别使用固定资源配置的独立容器。

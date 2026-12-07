@@ -46,3 +46,5 @@ A user may ask whether doubling on a finite cyclic subgroup is invertible. The a
 This example illustrates routing; do not hard-code a separate engine or a fixed theorem for it.
 
 The operator-opt-in local native advisory mode is not production certification. It may expose only unverified results, with the isolated backend preflight and live schema enabled; never treat a matched replay as a certified proof. Native DAG dependencies currently enforce ordering, not certified proof composition. Do not expose the experimental mode via the deployment tunnel.
+
+Reuse plugins/executor.NewDockerWithLimits for short isolated Lean runs; do not introduce another container lifecycle or process supervisor. Keep Harness optional at the agent decision layer: external MCP agents already own their model loop; internal agents may reuse harness.Build. Keep DAG/Search and Lean proof verification separate from the agent loop. No nesting of competing loops or promotion of advisory proof output.

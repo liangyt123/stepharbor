@@ -3,16 +3,17 @@ package lean
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"stepharbor/plugins/executor"
 )
 
 // NativeInput contains a Lean proposition, never a shell command. The
@@ -60,96 +61,162 @@ type NativeResult struct {
 	CandidateProofSHA256 string   `json:",omitempty"`
 }
 
+//go:embed native_probe.lean
+var nativeProbe string
+
+const nativeCommand = `export HOME=/tmp; export LEAN_PATH="$(cat /opt/math/lean-path)"; prefix="$(cat /opt/math/lean-prefix)"; cat > /tmp/Probe.lean; exec "$prefix/bin/lean" -DwarningAsError=true /tmp/Probe.lean`
+
 type Native struct {
-	python, script, image string
-	Identity              string
+	run      func(context.Context, []byte) ([]byte, error)
+	image    string
+	Identity string
 }
 
-var nativeImageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-var nativeDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// OpenNative selects an immutable image and a trusted operator-owned runner.
-// It does not run untrusted source on the host or fall back to Project.Check.
-func OpenNative(script, image string) (*Native, error) {
-	if !nativeImageID.MatchString(image) {
-		return nil, fmt.Errorf("native Lean requires immutable local image ID")
-	}
-	script, err := filepath.Abs(script)
+// OpenNative uses only the shared isolated Executor, with a fixed Lean profile.
+func OpenNative(image string) (*Native, error) {
+	binary, err := exec.LookPath("docker")
 	if err != nil {
 		return nil, err
 	}
-	python, err := exec.LookPath("python3")
+	box, err := executor.NewDockerWithLimits(binary, "/var/run/docker.sock", image, executor.DockerLimits{MemoryMiB: 4096, CPUs: 2, PIDs: 128, TmpMiB: 64, Timeout: 90 * time.Second}, "/bin/sh", "-ec", nativeCommand)
 	if err != nil {
 		return nil, err
 	}
-	body, err := os.ReadFile(script)
-	if err != nil {
-		return nil, err
-	}
-	probe, err := os.ReadFile(filepath.Join(filepath.Dir(script), "..", "..", "..", "plugins", "lean", "native_probe.lean"))
-	if err != nil {
-		return nil, err
-	}
-	return &Native{python: python, script: script, image: image, Identity: fmt.Sprintf("%s/%x/%x", image, sha256.Sum256(body), sha256.Sum256(probe))}, nil
+	return &Native{run: box.Run, image: image, Identity: fmt.Sprintf("executor-v1/%s/%x/%x", image, sha256.Sum256([]byte(nativeProbe)), sha256.Sum256([]byte(nativeCommand)))}, nil
 }
 
-func (n *Native) Run(ctx context.Context, in NativeInput) (NativeResult, error) {
+func nativeLiteral(s string, limit int) (string, error) {
+	if !utf8.ValidString(s) || len(s) > limit || strings.TrimSpace(s) == "" {
+		return "", fmt.Errorf("invalid native term length")
+	}
+	for _, r := range s {
+		if r < 32 && r != '\t' && r != '\r' && r != '\n' || r == 127 {
+			return "", fmt.Errorf("unsupported native term control character")
+		}
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s) + `"`, nil
+}
+
+func nativeSource(in NativeInput, mode, data string) ([]byte, error) {
 	if err := in.Validate(); err != nil {
-		return NativeResult{}, err
+		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
-	defer cancel()
-	args := []string{n.script, "--image", n.image, "--operation", in.Operation}
-	if in.Recipe != "" {
-		args = append(args, "--recipe", in.Recipe)
-	}
-	cmd := exec.CommandContext(ctx, n.python, args...)
-	// Interrupt the supervisor so its finally block removes the container.
-	// Bound cleanup separately; the supervisor itself has a container timeout.
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	cmd.WaitDelay = 30 * time.Second
-	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"}
-	cmd.Stdin = strings.NewReader(in.Statement)
-	var out, diagnostics boundedLeanOutput
-	cmd.Stdout, cmd.Stderr = &out, &diagnostics
-	err := cmd.Run()
-	if ctx.Err() != nil {
-		return NativeResult{}, ctx.Err()
-	}
+	target, err := nativeLiteral(in.Statement, 8192)
 	if err != nil {
-		return NativeResult{}, fmt.Errorf("native Lean runner: %w: %.2048s", err, diagnostics.buffer.String())
-	}
-	return decodeNativeResult(out.buffer.String(), n.image, in)
-}
-
-func decodeNativeResult(raw, image string, in NativeInput) (NativeResult, error) {
-	var r NativeResult
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil {
-		return NativeResult{}, fmt.Errorf("native Lean result: %w", err)
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return NativeResult{}, fmt.Errorf("trailing native Lean result")
-	}
-	if r.ProofStatus != "unverified" || r.InputSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(in.Statement))) || strings.TrimSpace(r.Statement) == "" {
-		return NativeResult{}, fmt.Errorf("invalid native Lean result binding")
+		return nil, err
 	}
 	if in.Operation == "formalize" {
-		if r.Status != "advisory" || r.ReplayStatus != "" || r.Polarity != "" || r.Recipe != "" || r.Image != "" || len(r.Axioms) != 0 || r.CandidateProofSHA256 != "" {
-			return NativeResult{}, fmt.Errorf("invalid native formalization result")
+		return []byte(nativeProbe + "\nstepharbor_native_probe " + target + "\n"), nil
+	}
+	if mode != "search" && mode != "replay" {
+		return nil, fmt.Errorf("invalid native mode")
+	}
+	term, err := nativeLiteral(data, 48*1024)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(nativeProbe + "\nstepharbor_native_check " + target + ` "` + in.Operation + `" "` + mode + `" ` + term + "\n"), nil
+}
+
+type nativeMessage struct {
+	Statement string
+	Proof     string
+	Axioms    []string
+}
+
+func decodeNativeMessage(raw []byte, proof bool) (nativeMessage, error) {
+	marker := "STEPHARBOR_NATIVE "
+	if proof {
+		marker = "STEPHARBOR_NATIVE_CHECK "
+	}
+	var messages []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, marker) {
+			messages = append(messages, strings.TrimPrefix(line, marker))
 		}
-		return r, nil
 	}
-	if r.Status != "experimental" || r.ReplayStatus != "matched" || r.Polarity != in.Operation || r.Recipe != in.Recipe || r.Image != image || !nativeDigest.MatchString(r.CandidateProofSHA256) {
-		return NativeResult{}, fmt.Errorf("invalid native replay result")
+	if !utf8.Valid(raw) || len(messages) != 1 {
+		return nativeMessage{}, fmt.Errorf("missing or ambiguous native Lean output")
 	}
-	for _, a := range r.Axioms {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(messages[0]), &fields); err != nil {
+		return nativeMessage{}, err
+	}
+	if !proof && len(fields) != 1 || proof && len(fields) != 3 {
+		return nativeMessage{}, fmt.Errorf("invalid native message fields")
+	}
+	var m nativeMessage
+	if err := json.Unmarshal(fields["Statement"], &m.Statement); err != nil {
+		return m, err
+	}
+	if _, err := nativeLiteral(m.Statement, 48*1024); err != nil {
+		return m, err
+	}
+	if !proof {
+		return m, nil
+	}
+	if err := json.Unmarshal(fields["Proof"], &m.Proof); err != nil {
+		return m, err
+	}
+	if _, err := nativeLiteral(m.Proof, 48*1024); err != nil {
+		return m, err
+	}
+	if err := json.Unmarshal(fields["Axioms"], &m.Axioms); err != nil || m.Axioms == nil {
+		return m, fmt.Errorf("invalid native axioms")
+	}
+	for _, a := range m.Axioms {
 		switch a {
 		case "propext", "Classical.choice", "Quot.sound":
 		default:
-			return NativeResult{}, fmt.Errorf("unapproved native axiom")
+			return m, fmt.Errorf("unapproved native axiom")
 		}
 	}
-	return r, nil
+	return m, nil
+}
+
+func (n *Native) Run(ctx context.Context, in NativeInput) (NativeResult, error) {
+	if n == nil || n.run == nil {
+		return NativeResult{}, fmt.Errorf("isolated native Lean not configured")
+	}
+	source, err := nativeSource(in, "search", in.Recipe)
+	if err != nil {
+		return NativeResult{}, err
+	}
+	raw, err := n.run(ctx, source)
+	if err != nil {
+		return NativeResult{}, err
+	}
+	candidate, err := decodeNativeMessage(raw, in.Operation != "formalize")
+	if err != nil {
+		return NativeResult{}, err
+	}
+	result := NativeResult{Status: "advisory", ProofStatus: "unverified", Statement: candidate.Statement, InputSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(in.Statement)))}
+	if in.Operation == "formalize" {
+		return result, nil
+	}
+	source, err = nativeSource(in, "replay", candidate.Proof)
+	if err != nil {
+		return NativeResult{}, err
+	}
+	raw, err = n.run(ctx, source)
+	if err != nil {
+		return NativeResult{}, err
+	}
+	replay, err := decodeNativeMessage(raw, true)
+	if err != nil {
+		return NativeResult{}, err
+	}
+	sort.Strings(candidate.Axioms)
+	sort.Strings(replay.Axioms)
+	if candidate.Statement != replay.Statement || !slices.Equal(candidate.Axioms, replay.Axioms) {
+		return NativeResult{}, fmt.Errorf("native replay target or axioms mismatch")
+	}
+	result.Status = "experimental"
+	result.ReplayStatus = "matched"
+	result.Polarity = in.Operation
+	result.Recipe = in.Recipe
+	result.Image = n.image
+	result.Axioms = replay.Axioms
+	result.CandidateProofSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(candidate.Proof)))
+	return result, nil
 }

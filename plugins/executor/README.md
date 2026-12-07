@@ -60,3 +60,11 @@ bash plugins/executor/run-sandbox-smoke.sh
 
 It uses only the minimal runtime image in `testdata/Dockerfile`.
 DeepSeek owns its separate integration fixture and test.
+
+NewDockerWithLimits accepts an operator-selected bounded resource profile
+(memory 64–16384 MiB, CPUs 1–8, PIDs 16–512, tmpfs 1–256 MiB, positive
+timeout up to five minutes). NewDocker retains its original defaults.
+Isolation policy is invariant; model-controlled Docker flags remain forbidden.
+Native Lean uses the same runner for independent candidate and replay
+containers. DockerExitError carries bounded start/attach diagnostics; its
+exit code alone does not establish container or mathematical result status.

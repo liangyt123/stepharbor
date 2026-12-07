@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"stepharbor/plugins/lean"
 	"stepharbor/src/service"
@@ -61,13 +60,12 @@ func (t mathTools) formalize(ctx context.Context, in MathFormalizeInput) (map[st
 	return map[string]any{"Statement": r.Statement, "InputSHA256": r.InputSHA256, "ProofStatus": "unverified", "Native": r}, nil
 }
 
-func (t *mathTools) openNative(ctx context.Context, projectPath string) (string, error) {
+func (t *mathTools) openNative(ctx context.Context) (string, error) {
 	image := os.Getenv("STEPHARBOR_NATIVE_LEAN_IMAGE")
 	if image == "" {
 		return "", nil
 	}
-	script := filepath.Join(filepath.Dir(projectPath), "scripts", "native_lean.py")
-	n, err := lean.OpenNative(script, image)
+	n, err := lean.OpenNative(image)
 	if err != nil {
 		return "", err
 	}

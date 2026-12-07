@@ -63,7 +63,7 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		return result, nil
 	}
 	if image := os.Getenv("STEPHARBOR_NATIVE_LEAN_IMAGE"); image != "" {
-		runner, err := lean.OpenNative("scripts/native_lean.py", image)
+		runner, err := lean.OpenNative(image)
 		if err != nil {
 			t.Fatal(err)
 		}

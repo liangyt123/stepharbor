@@ -34,39 +34,24 @@ source is accepted. Opt-in core Lean test: STEPHARBOR_LEAN_NATIVE=1 go test
 
 ## Experimental native proposition elaboration
 
-The opt-in experimental runner in examples/math-discovery/scripts/native_lean.py
-uses native_probe.lean to parse a single Lean term as data and elaborate it
-as a closed proposition inside an operator-built, read-only, network-disabled
-Docker container. It is not a replacement for Project.Check or a proof verifier;
-its output is advisory and always unverified. It must not issue production proof receipts. The explicit local experimental
-MCP path uses NativeInput and Native.Run with the existing application DAG;
-production verification and public exposure remain gated. See the math-discovery example documentation.
+Use the package function OpenNative(image) with a trusted operator-built immutable
+local image. Native.Run accepts a bounded native Lean proposition and a fixed
+recipe. The embedded native_probe.lean uses Lean's parser and elaborator.
+A second isolated execution re-elaborates the original proposition and
+candidate proof term, checks the declaration against the original imported
+environment, and audits allowed axioms. Replay matches pretty-printed targets
+and axioms; it is advisory, not a canonical kernel expression identity or
+production proof certificate.
 
-The experimental proof path uses fixed Mathlib tactics, checks the generated
-proof with Lean's declaration checker and audits axioms. A fresh isolated
-process re-elaborates the original statement and candidate proof term; a
-pretty-rendering and axiom mismatch fails. The replay is still advisory, not
-a canonical kernel-expression identity or production certification boundary.
+Both invocations reuse executor.NewDockerWithLimits and its isolation, daemon
+checks, bounded streams, cancellation and cleanup. The fixed Lean profile
+allocates 4096 MiB RAM, two CPUs, 128 PIDs, 64 MiB tmpfs and 90 seconds per
+invocation. No agent-controlled execution flags, trusted Project.Check fallback,
+host Python supervisor or second Docker lifecycle. The image, embedded probe,
+command and executor version identify the workflow backend. Existing Lean
+resource admission is reused. Native results must not enter certified proof
+composition or proof memory. Public deployment remains gated.
 
-The experimental proof check snapshots the imported Lean environment before
-any input is elaborated and invokes Environment.addDeclCore with kernel
-checking enabled on that original environment. Additional declarations
-created during elaboration are not replayed. Formalization and proof share
-one term parser. This reduces the dependency trust surface but does not
-establish a security boundary against arbitrary elaborator execution; the
-whole process must remain isolated and results remain unverified.
-
-Native execution uses an empty temporary Docker client config, a minimal
-client environment and no persistent container log driver. The integration
-suite checks the actual non-root identity, effective capabilities, no-new-
-privileges flag, absence of the Docker socket and proxy variables, read-only
-project directory and absence of IPv4 routes. These are acceptance checks,
-not a claim that Docker provides complete isolation against every threat.
-
-The experimental native message adapter consumes Lean 4.24's plain
-informational output, with an exact marker prefix and one JSON object.
-Warnings and errors with location prefixes are not accepted as receipts.
-Both elaboration and proof paths reuse this decoder; successful parsing
-remains advisory, not independent evidence of proof correctness.
-
-The Go Native adapter binds the operator-selected image, runner and probe hashes to workflow identity. It accepts a proposition as stdin, validates advisory status, input digest and replay fields, and uses the application's existing Lean resource lane. No trusted Project.Check fallback is permitted. Native results are not certified parent lemmas or proof-memory entries.
+The opt-in real test uses the prepared Mathlib image:
+`STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" go test -count=1 -timeout=10m ./plugins/lean -run '^TestNativeExecutorIntegration$' -v`.
+See the math-discovery example for image construction and MCP setup.
