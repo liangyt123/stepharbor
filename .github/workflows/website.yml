@@ -1,10 +1,10 @@
 name: Website
 on:
   pull_request:
-    paths: ['website/**', 'tests/website/**', 'plugins/catalog.json', 'scripts/preview-website.py', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'scripts/preview-website.py', '.github/workflows/website.yml']
   push:
     branches: [main]
-    paths: ['website/**', 'tests/website/**', 'plugins/catalog.json', 'scripts/preview-website.py', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'scripts/preview-website.py', '.github/workflows/website.yml']
   workflow_dispatch:
 
 permissions:
@@ -16,56 +16,17 @@ concurrency:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@v4
-      - name: Validate local links and repository documentation targets
-        run: |
-          python3 - <<'PY'
-          from html.parser import HTMLParser
-          from pathlib import Path
-          from urllib.parse import urlparse
-          class Page(HTMLParser):
-              def __init__(self):
-                  super().__init__()
-                  self.ids = set()
-                  self.links = []
-              def handle_starttag(self, tag, attrs):
-                  attrs = dict(attrs)
-                  if 'id' in attrs:
-                      assert attrs['id'] not in self.ids, attrs['id']
-                      self.ids.add(attrs['id'])
-                  for attr in ('href', 'src'):
-                      if attr in attrs:
-                          self.links.append(attrs[attr])
-          root = Path('website')
-          pages = {}
-          for file in root.glob('*.html'):
-              page = Page()
-              page.feed(file.read_text(encoding='utf-8'))
-              pages[file.name] = page
-          assert {'index.html', 'zh.html', 'docs.html', 'docs-zh.html', 'performance.html', 'performance-zh.html'} <= set(pages)
-          prefix = 'https://github.com/liangyt123/stepharbor/blob/main/'
-          for name, page in pages.items():
-              for link in page.links:
-                  if link.startswith(prefix):
-                      assert Path(link[len(prefix):]).is_file(), (name, link)
-                  elif not urlparse(link).scheme:
-                      target = urlparse(link)
-                      dest = target.path or name
-                      assert (root / dest).is_file(), (name, link)
-                      if target.fragment:
-                          assert target.fragment in pages[dest].ids, (name, link)
-          print(f'{len(pages)} HTML pages, assets and repository links validated.')
-          PY
-
-  browser:
-    # Playwright 1.58 supports Ubuntu 24.04, not the newer latest image.
+    # Playwright 1.58 supports Ubuntu 24.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: 1
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -73,22 +34,30 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/website-browser" --no-audit --no-fund playwright@1.58.2
           "$RUNNER_TEMP/website-browser/node_modules/.bin/playwright" install --with-deps chromium
-      - name: Test desktop and mobile touch interaction
+      - name: Verify website using StepHarbor Self-CI
+        shell: bash
         run: |
-          node --check website/playground.js
-          python3 scripts/preview-website.py --port 8765 > /tmp/stepharbor-website.log 2>&1 &
-          server=$!
-          trap 'kill "$server"' EXIT
-          for i in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:8765/index.html >/dev/null; then break; fi
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:8765/plugin-catalog.json | cmp - plugins/catalog.json
-          NODE_PATH="$RUNNER_TEMP/website-browser/node_modules" node tests/website/mobile.cjs
+          set -o pipefail
+          NODE_PATH="$RUNNER_TEMP/website-browser/node_modules" go run ./examples/self-ci --target website | tee website-self-ci.txt
+          grep -Fx 'SELF_CI gate=APPROVED' website-self-ci.txt
+      - name: Publish verification summary
+        if: always()
+        run: |
+          if [ -f website-self-ci.txt ]; then
+            cat website-self-ci.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: website-self-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            website-self-ci.txt
+            ${{ runner.temp }}/stepharbor-self-ci-*
+          if-no-files-found: warn
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [validate, browser]
+    needs: [validate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
