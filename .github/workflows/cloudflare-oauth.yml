@@ -1,0 +1,24 @@
+name: Cloudflare OAuth
+on:
+  push:
+    branches: [main]
+    paths: ['deploy/cloudflare/oauth/**', '.github/workflows/cloudflare-oauth.yml']
+  pull_request:
+    paths: ['deploy/cloudflare/oauth/**', '.github/workflows/cloudflare-oauth.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: deploy/cloudflare/oauth
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm test

@@ -6,7 +6,8 @@
     "capability-discovery",
     "external-agent",
     "remote-mcp-http",
-    "cloudflare-tunnel-deployment"
+    "cloudflare-tunnel-deployment",
+    "cloudflare-oauth-gateway"
   ],
   "keywords": [
     "mcp",
@@ -20,6 +21,9 @@
     "远程",
     "cloudflare",
     "tunnel",
-    "隧道"
+    "隧道",
+    "oauth",
+    "github-login",
+    "授权"
   ]
 }

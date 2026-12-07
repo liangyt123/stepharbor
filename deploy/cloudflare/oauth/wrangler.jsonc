@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stepharbor-oauth",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-07-28",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{"pattern": "research.example.com", "custom_domain": true}],
+  "kv_namespaces": [{"binding": "OAUTH_KV", "id": "00000000000000000000000000000000"}],
+  "vars": {
+    "PUBLIC_ORIGIN": "https://research.example.com",
+    "MCP_UPSTREAM": "https://mcp-origin.example.com/mcp",
+    "GITHUB_CLIENT_ID": "REPLACE_ME",
+    "GITHUB_OPERATOR_ID": "REPLACE_ME",
+    "AUTH_EPOCH": "1"
+  }
+}
