@@ -54,6 +54,7 @@ jobs:
           t = t.replace('\n\t"github.com/redis/go-redis/v9"', '').replace('"gorm.io/gorm/clause"', '"gorm.io/gorm/clause"\n\n\t"stepharbor/plugins/harness"')
           t = t.replace('a Action)', 'a harness.Action)')
           t = t.rstrip() + '\n'
+          s = s.replace('"context"', '"context"\n\t"encoding/json"')
           s = s.replace('"stepharbor/internal/scenariotest"', '"stepharbor/internal/scenariotest"\n\t"stepharbor/plugins/harness"')
           s = re.sub(r'\b(AgentState|AgentResult|Action)\b', r'harness.\1', s)
           s = s.replace('\n\tTool\n', '\n\tharness.Tool\n').replace('(agentStore, Tool,', '(agentStore, harness.Tool,')
@@ -63,9 +64,13 @@ jobs:
           s = s.rstrip() + '\n\n' + redis
           for p, value in zip((main,harness,tools,tests),(m,h,t,s)):
               p.write_text(value)
+          sustained = root / "sustained_test.go"
+          v = sustained.read_text().replace('"stepharbor/internal/scenariotest"', '"stepharbor/internal/scenariotest"\n\t"stepharbor/plugins/harness"')
+          v = re.sub(r'\b(AgentState|AgentResult|Action)\b', r'harness.\1', v)
+          sustained.write_text(v)
           print(f"PRODUCTION_BEFORE={before}")
           PY
-          files=(examples/agent-harness/{main,harness,tools,scenario_test}.go)
+          files=(examples/agent-harness/{main,harness,tools,scenario_test,sustained_test}.go)
           gofmt -w "${files[@]}"
           test -z "$(gofmt -l "${files[@]}")"
           git add -- "${files[@]}"
@@ -75,7 +80,7 @@ jobs:
           python3 - <<'PY'
           import base64, hashlib
           from pathlib import Path
-          for name in ("main.go", "harness.go", "tools.go", "scenario_test.go"):
+          for name in ("main.go", "harness.go", "tools.go", "scenario_test.go", "sustained_test.go"):
               path = Path("examples/agent-harness") / name
               data = path.read_bytes()
               sha = hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
