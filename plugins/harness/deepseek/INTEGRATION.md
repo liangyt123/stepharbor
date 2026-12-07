@@ -2,7 +2,7 @@
 
 Target: upstream [dsh-v0.2.3-alpha.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.4), an explicitly selected prerelease.
 This is a narrow integration probe, not general compatibility with every
-DeepSeek plugin. Its own CI must pass before claiming verified support.
+DeepSeek plugin. The official MCP client probe passed CI at e8bda016; the native workspace adapter below requires new exact-head acceptance.
 
 ## Run the real compatibility test
 
@@ -59,16 +59,58 @@ no extra environment is needed. The client's discovered tool names use the
 mcp__stepharbor__ prefix. Configure permissions separately; the example
 service remains a single trusted operator environment.
 
+## Call an upstream native plugin from Go
+
+The optional Workspace adapter implements harness.Tool using a one-shot
+local Node subprocess and the actual upstream
+@deepseek-ai/dsh-tool-workspace-dependencies plugin. It configures only
+the absolute source path and never sets the installation root. The
+upstream plugin validates runtime metadata in place and does not execute
+the interpreter or copy the payload.
+
+Prepare a trusted Node 24 host in a separate directory, then install
+its optional dependencies explicitly:
+
+```sh
+mkdir -p /absolute/path/to/deepseek-host
+cp plugins/harness/deepseek/{package.json,guarded.mjs,workspace-host.mjs} /absolute/path/to/deepseek-host/
+(cd /absolute/path/to/deepseek-host && npm install --ignore-scripts)
+```
+
+Use the actual operator-prepared DeepSeek primary-runtime directory.
+Keep it immutable for the workflow version. The application configures
+the absolute Node executable, trusted host and payload paths, not the model.
+
+```go
+tool, err := deepseek.NewWorkspace(nodePath, hostPath, payloadPath)
+// Check err; the tool can be used in harness.Config.Tool.
+// Tools: map[string]bool{deepseek.WorkspaceTool: false}
+// Model action: harness.Action{Kind: deepseek.WorkspaceTool, Input: "{}"}
+```
+
+Import stepharbor/plugins/harness/deepseek. Describe(ctx) obtains the
+upstream schema. Execute uses a fixed operation, a correlated call ID,
+strict empty-object arguments, bounded streams and a 20-second deadline.
+No ambient credentials are forwarded; no model-controlled package name,
+path or command is accepted. Only trusted local code and data should be
+used: this process boundary is not a sandbox.
+
+The optional smoke test now also drives a real SQLite RunFlow through
+harness.Build and this adapter, checks the upstream result, and covers
+invalid arguments and pre-cancellation. The synthetic payload contains
+metadata and a placeholder interpreter file; the plugin is real, but
+Python execution and a complete Office runtime are not tested.
+
 ## Not yet implemented
 
-There is no Go-to-Node production transport, generic plugin exporter or
-external-effect reconciliation in this increment. The test imports an
-official DeepSeek client plugin and calls it through the native tool
-pipeline; it does not prove compatibility with arbitrary native tool,
-session, agent-loop, UI or middleware plugins. The reverse path will
-require a concrete external tool, an explicitly configured host boundary
-and proof of cancellation and effect safety. Do not interpret a timeout
-or cancellation as proof that a remote task stopped.
+This is one experimental, read-only native tool integration, not a
+generic plugin exporter or an arbitrary DeepSeek host. No external
+effect ledger, shared Agent/Session, sandbox, streaming or automatic
+plugin installation is implemented. Repeated metadata queries are safe
+only for the configured immutable payload; the call ID is not a durable
+receipt. Stateful plugins need a separately verified execution and
+reconciliation contract. Cancellation bounds the local process but
+cannot establish that arbitrary external effects have stopped.
 
 Upstream contracts:
 [Tool runtime](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.4/packages/core/tools/README.md),
