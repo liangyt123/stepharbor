@@ -14,7 +14,7 @@ Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant pa
 | Retry, checkpoints, cancellation | root handles, src/queue, src/workflow, src/recovery | domain effects and idempotency |
 | Resource admission | src/scheduler, src/resource, src/operation, src/middleware, plugins/admission, plugins/tuning | resource and failure policy |
 | Cost limits | src/budget, existing search/DAG limits | costs and constraints |
-| HTTP and models | src/httpkit, plugins/llm/ollama.GenerateJSON | endpoint, prompts, schema, semantic validation |
+| HTTP and models | src/httpkit, plugins/llm.GenerateJSON, ollama.GenerateJSON, llm.ChatJSON | endpoint, prompts, schema, semantic validation |
 | Knowledge, retrieval, matching, cache | plugins/knowledge, retrieval (VectorStore, EmbedOllama for prepared vector services), matching, cache; src/rank, src/similarity | records, scopes, relevance, semantic revalidation |
 | External execution and evidence | plugins/executor, plugins/artifact | trusted operation and validation |
 | Lean | plugins/lean.OpenProject, Project.Check, OpenSession | trusted source, proof and axiom policy |

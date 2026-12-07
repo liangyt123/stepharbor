@@ -82,3 +82,23 @@ go run ./examples/math-discovery -math-tools
 ```
 
 规划模型读取同一 catalog.json，新增同余方程、整数多项式求导、有限域求根和小矩阵行列式。新增操作须同时注册 Sage 实现和独立验证算法，无需更改应用调度器。
+
+### 商业模型与外部 AI 接入
+
+模型推理默认仍走 Ollama；指定 --provider openai-compatible 后使用兼容 Chat Completions JSON-object 的服务。配置完整 endpoint、实际模型 ID，API 密钥仅从 STEPHARBOR_LLM_API_KEY 环境变量读取。部署不再准备本地 Ollama；可选 Lean/Sage 仍按需准备。不同商业模型的 JSON 模式和 token 字段需兼容；--chat-token-field max_completion_tokens 可用于相应模型。云端推理暂不支持原 Ollama embedding 向量记忆。
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py explore cloud-001 --topic "Study cyclic groups" --provider openai-compatible --endpoint 'https://YOUR_PROVIDER/v1/chat/completions' --model 'YOUR_MODEL_ID' --sage
+```
+
+外部 AI 主导模式无需任何本地或商业 LLM API。先设置本地 STEPHARBOR_TOKEN（32–512 字节），启动数学服务：
+
+```sh
+go run ./examples/math-discovery -serve-math -sage -db math-tools.db -lean-project examples/math-discovery/lean
+```
+
+只用 Sage 时增加 -math-compute-only。通用 Lean 命题需通过 -theorem-file 指定人工审阅文件；远程模型只允许提交受控算术表达式及固定证明配方。可选 -lean-copilot 使用已准备项目。
+
+复用 plugins/mcp（Go 1.25）：在该目录运行 go build -o stepharbor-mcp .，客户端配置该 stdio 程序和同一 STEPHARBOR_TOKEN、STEPHARBOR_URL=http://127.0.0.1:8787。list_workflows / describe_workflow 发现 math-catalog、math-compute、math-prove、math-refute、math-research；submit_run、get_status、get_result、cancel_run 复用持久化任务协议。math-research 使用 create_graph/append_nodes/seal_graph/submit_workflow；get_partial_result 在开放 DAG 中读取已成功节点的持久化证据，外部 AI 根据结果追加下一步，不是服务器自主调用 LLM。依赖表示顺序，参数由调用方明确填写。
+
+服务仅监听本地且使用单一操作者令牌，不直接暴露公网，不是多租户授权服务。普通豆包 App 是否可配置 MCP 由客户端决定。

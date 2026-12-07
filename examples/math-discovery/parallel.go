@@ -19,7 +19,7 @@ func (c *Config) prepareParallel() error {
 		return fmt.Errorf("workers must be 1..16; GPU and Lean parallelism 1..8 (zero uses defaults)")
 	}
 	if c.lanes == nil {
-		c.lanes = scheduler.NewLanes(map[string]int{"gpu": max(1, c.GPUParallel), "lean": max(1, c.LeanParallel), "session": 1, "jev": 1})
+		c.lanes = scheduler.NewLanes(map[string]int{"gpu": max(1, c.GPUParallel), "model": max(1, c.GPUParallel), "lean": max(1, c.LeanParallel), "session": 1, "jev": 1})
 	}
 	return nil
 }

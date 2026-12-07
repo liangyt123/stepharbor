@@ -8,10 +8,13 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"stepharbor/plugins/lean"
+	"stepharbor/plugins/llm"
 	"stepharbor/plugins/sage"
 )
 
@@ -22,6 +25,11 @@ func main() {
 }
 func cli() error {
 	var c Config
+	serveMath := flag.Bool("serve-math", false, "serve registered math capabilities for existing MCP bridge")
+	computeOnly := flag.Bool("math-compute-only", false, "serve Sage computations without a Lean project")
+	listen := flag.String("listen", "127.0.0.1:8787", "loopback math service address")
+	flag.StringVar(&c.Provider, "provider", "ollama", "ollama or openai-compatible")
+	flag.StringVar(&c.ChatTokenField, "chat-token-field", "max_tokens", "max_tokens or max_completion_tokens for compatible APIs")
 	mathTools := flag.Bool("math-tools", false, "print the bounded math operation catalog without installing Sage")
 	flag.StringVar(&c.DB, "db", "math-discovery-v5.db", "SQLite database")
 	flag.StringVar(&c.ID, "id", "math-001", "run ID")
@@ -52,9 +60,26 @@ func cli() error {
 	projectPath := flag.String("lean-project", "examples/math-discovery/lean", "prepared Mathlib project")
 	timeout := flag.Duration("timeout", 60*time.Minute, "run deadline")
 	flag.Parse()
+	c.APIKey = os.Getenv("STEPHARBOR_LLM_API_KEY")
 	if *mathTools {
 		fmt.Println(sage.Catalog())
 		return nil
+	}
+	if *computeOnly && !*serveMath {
+		return fmt.Errorf("math-compute-only requires serve-math")
+	}
+	if !*serveMath {
+		if c.Provider != "ollama" && c.Provider != "openai-compatible" {
+			return fmt.Errorf("unknown LLM provider")
+		}
+		if c.Provider == "openai-compatible" && !c.Offline {
+			if c.VectorURL != "" {
+				return fmt.Errorf("cloud reasoning with local embedding memory requires separate configuration; not yet supported")
+			}
+			if err := (llm.ChatConfig{Endpoint: c.Endpoint, APIKey: c.APIKey, Model: c.Model, TokenLimitField: c.ChatTokenField}).Validate(); err != nil {
+				return err
+			}
+		}
 	}
 	if c.Workers < 1 || c.GPUParallel < 1 || c.LeanParallel < 1 {
 		return fmt.Errorf("parallel limits must be positive")
@@ -81,6 +106,14 @@ func cli() error {
 			return fmt.Errorf("theorem too long")
 		}
 		c.Statement = strings.TrimSpace(string(raw))
+	}
+	if *serveMath {
+		if *draft != "" || *exploreTopic != "" || c.Topic != "" || c.Benchmark != "" || c.Offline || c.Resume || c.Session || c.VectorURL != "" || c.JevURL != "" {
+			return fmt.Errorf("serve-math is a separate tool mode")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return serveMathCapabilities(ctx, c, *listen, *projectPath, *useSage, *computeOnly, os.Getenv("STEPHARBOR_TOKEN"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
@@ -167,7 +200,7 @@ func cli() error {
 			return verifyPolynomial(ctx, *candidate.Polynomial, project, false, true)
 		}
 	}
-	result, err := run(ctx, c, identity, ollamaProposer(c), check)
+	result, err := run(ctx, c, identity, modelProposer(c), check)
 	if err != nil {
 		return err
 	}

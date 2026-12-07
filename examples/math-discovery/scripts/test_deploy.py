@@ -136,6 +136,18 @@ class DeployTest(unittest.TestCase):
         for flag, value in (("-workers", "4"), ("-gpu-parallel", "2"), ("-lean-parallel", "3")):
             self.assertEqual(cmd[cmd.index(flag) + 1], value)
 
+    def test_cloud_does_not_prepare_ollama(self):
+        a = deploy.arguments(["explore", "cloud", "--topic", "groups", "--provider", "openai-compatible", "--endpoint", "https://example.com/v1/chat/completions", "--model", "model-id"])
+        env = {"STEPHARBOR_LLM_API_KEY": "fixture-secret"}
+        with patch.object(deploy.shared, "command"), patch.object(deploy.shared, "prepare") as prepare:
+            deploy.prepare(a, env)
+            prepare.assert_not_called()
+        cmd = deploy.run_args(a, env, Path("."))
+        self.assertEqual(cmd[cmd.index("-provider")+1], "openai-compatible")
+        self.assertEqual(cmd[cmd.index("-endpoint")+1], a.endpoint)
+        self.assertEqual(cmd[cmd.index("-model")+1], "model-id")
+        self.assertNotIn("fixture-secret", cmd)
+
     def test_failed_checker_preserves_report(self):
         a = deploy.arguments(["fixed", "ci", "--offline"])
         with tempfile.TemporaryDirectory() as path:

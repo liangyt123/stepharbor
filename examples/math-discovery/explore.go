@@ -202,6 +202,9 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 	if c.PlanModel != "" || c.ReviewModel != "" {
 		version = "4-" + digest(fmt.Sprintf("%s/%q/%q", version, c.PlanModel, c.ReviewModel))
 	}
+	if c.Provider != "" && c.Provider != "ollama" {
+		version = "provider-" + digest(version+"/"+c.Provider+"/"+c.ChatTokenField)
+	}
 	if c.Sage != nil {
 		version = "sage-" + digest(version+"/"+c.Sage.Identity())
 	}

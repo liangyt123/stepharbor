@@ -17,6 +17,9 @@ def arguments(argv=None):
     p.add_argument("mode", choices=("coverage", "fixed", "discover", "explore", "draft", "proof", "research"))
     p.add_argument("id")
     p.add_argument("--topic")
+    p.add_argument("--provider", choices=("ollama","openai-compatible"), default="ollama")
+    p.add_argument("--endpoint", help="full chat-completions endpoint for openai-compatible")
+    p.add_argument("--chat-token-field", choices=("max_tokens","max_completion_tokens"), default="max_tokens")
     p.add_argument("--model", help="primary reasoning model")
     p.add_argument("--plan-model", help="installed planning model")
     p.add_argument("--review-model", help="installed review model")
@@ -54,6 +57,10 @@ def arguments(argv=None):
             p.error("theorem file not found")
     if a.mode == "draft" and (a.offline or a.resume):
         p.error("draft requires online inference and a new ID")
+    if a.provider == "openai-compatible" and (a.offline or not a.endpoint or not a.model or a.vector_memory):
+        p.error("openai-compatible requires online --endpoint and --model; local vector memory is not supported in this mode yet")
+    if a.provider == "ollama" and a.endpoint:
+        p.error("use existing Ollama environment configuration for local endpoints")
     if a.sage and (a.offline or a.mode not in ("explore", "research")):
         p.error("Sage requires online explore or research")
     if a.rank and (a.offline or a.mode not in ("coverage", "fixed")) or a.jev and (a.offline or a.mode not in ("coverage", "discover", "research", "proof")):
@@ -82,9 +89,20 @@ def prepare(a, env):
     if a.model:
         env[shared.MODEL_ENV] = a.model
     shared.log("Preparing services: " + profile)
-    shared.prepare(profile, env)
+    if a.provider == "ollama":
+        shared.prepare(profile, env)
+    else:
+        shared.command("go")
+        if needs_lean(a) and not a.lean_copilot:
+            shared.prepare_lean(env, "research")
+        if a.jev:
+            urls = shared.service_candidates(env, shared.JEV, 8008, shared.windows_gateway())
+            url = shared.first_ready(urls, "/openapi.json")
+            if not url:
+                raise RuntimeError("Start optional JevAny service first")
+            env[shared.JEV] = url
     extras = {m for m in (a.plan_model, a.review_model, a.draft_model) if m}
-    if extras and not a.offline:
+    if extras and not a.offline and a.provider == "ollama":
         models = shared.installed_models(env[shared.OLLAMA])
         missing = sorted(m for m in extras if shared.model_name(m) not in models)
         if missing:
@@ -97,7 +115,7 @@ def prepare(a, env):
         if shared.WINDOWS:
             library = project / ".lake" / "packages" / "LeanCopilot" / ".lake" / "build" / "lib"
             env["PATH"] = str(library) + os.pathsep + env["PATH"]
-    if a.jev and needs_lean(a) and not a.lean_copilot:
+    if a.provider == "ollama" and a.jev and needs_lean(a) and not a.lean_copilot:
         shared.prepare_lean(env, "research")
 
 
@@ -112,7 +130,10 @@ def run_args(a, env, output):
             if model:
                 cmd += [flag, model]
     if not a.offline:
-        cmd += ["-endpoint", env[shared.OLLAMA].rstrip("/") + "/api/generate"]
+        if a.provider == "openai-compatible":
+            cmd += ["-provider", a.provider, "-endpoint", a.endpoint, "-chat-token-field", a.chat_token_field]
+        else:
+            cmd += ["-endpoint", env[shared.OLLAMA].rstrip("/") + "/api/generate"]
     if a.mode in ("coverage", "fixed"):
         cmd += ["-benchmark", a.mode]
     elif a.mode == "proof":

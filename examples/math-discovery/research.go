@@ -10,6 +10,7 @@ import (
 
 	"stepharbor"
 	"stepharbor/plugins/lean"
+	"stepharbor/plugins/llm"
 	"stepharbor/plugins/llm/ollama"
 	"stepharbor/plugins/sage"
 	policy "stepharbor/plugins/search"
@@ -56,6 +57,9 @@ type State struct {
 	ArithmeticMemory []ArithmeticMemory
 }
 type Config struct {
+	Provider                                  string
+	APIKey                                    string
+	ChatTokenField                            string
 	Sage                                      *sage.Client
 	DB, ID, Model, Endpoint, Statement, Topic string
 	Rounds, Budget                            int
@@ -501,6 +505,9 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 	}
 	limits := search.Limits{MaxRounds: c.Rounds, MaxPerRound: 3, MaxCandidates: c.Budget}
 	version := "6-" + digest(fmt.Sprintf("%q/%q/%q/%q/%d/%d/%t/%q/%q/%t/%t/%q/%q/%t", c.Statement, c.Topic, c.Model, c.Endpoint, c.Rounds, c.Budget, c.Offline, identity+fmt.Sprint(c.Session), c.Benchmark, c.PolynomialLean, c.Rank, c.JevURL, c.VectorURL, c.Copilot))
+	if c.Provider != "" && c.Provider != "ollama" {
+		version = "provider-" + digest(version+"/"+c.Provider+"/"+c.ChatTokenField)
+	}
 	seed := &State{}
 	if c.VectorURL != "" && !c.Resume {
 		var err error
@@ -647,7 +654,7 @@ func final(result dag.Result[output]) (State, error) {
 	return *state, nil
 }
 
-func ollamaProposer(c Config) proposer {
+func modelProposer(c Config) proposer {
 	return func(ctx context.Context, prompt string) (modelReply, error) {
 		return modelJSON[modelReply](ctx, c, prompt)
 	}
@@ -656,18 +663,31 @@ func ollamaProposer(c Config) proposer {
 func modelJSON[T any](ctx context.Context, c Config, prompt string, validators ...func(T) error) (T, error) {
 	start := time.Now()
 	progress(c, "model=%s generating structured output (deadline=300s)", c.Model)
-	keepAlive := any("2m")
-	if c.Copilot {
-		keepAlive = 0
+	config := llm.OutputConfig{Timeout: 300 * time.Second, Structured: true, Retries: 2, OnAttempt: func(attempt int, cause error) {
+		if cause != nil {
+			progress(c, "model=%s attempt=%d rejected: %v", c.Model, attempt, cause)
+		} else {
+			progress(c, "model=%s attempt=%d/3 started", c.Model, attempt)
+		}
+	}}
+	lane := "gpu"
+	if c.Provider == "openai-compatible" {
+		lane = "model"
 	}
-	out, err := resourceCall(ctx, "gpu", func() (T, error) {
-		return ollama.GenerateJSON[T](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20, Structured: true, Retries: 2, OnAttempt: func(attempt int, cause error) {
-			if cause != nil {
-				progress(c, "model=%s attempt=%d rejected: %v", c.Model, attempt, cause)
-			} else {
-				progress(c, "model=%s attempt=%d/3 started", c.Model, attempt)
+	out, err := resourceCall(ctx, lane, func() (T, error) {
+		switch c.Provider {
+		case "openai-compatible":
+			return llm.ChatJSON(ctx, llm.ChatConfig{OutputConfig: config, Endpoint: c.Endpoint, APIKey: c.APIKey, Model: c.Model, TokenLimitField: c.ChatTokenField, MaxResponseBytes: 1 << 20}, prompt, validators...)
+		case "", "ollama":
+			keepAlive := any("2m")
+			if c.Copilot {
+				keepAlive = 0
 			}
-		}}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": keepAlive, "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}}, validators...)
+			return ollama.GenerateJSON(ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: config.Timeout, MaxResponseBytes: 1 << 20, Structured: config.Structured, Retries: config.Retries, OnAttempt: config.OnAttempt}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": keepAlive, "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}}, validators...)
+		default:
+			var zero T
+			return zero, fmt.Errorf("unknown LLM provider")
+		}
 	})
 	if err != nil {
 		progress(c, "model=%s failed after %s: %v", c.Model, elapsed(start), err)

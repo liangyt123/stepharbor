@@ -145,3 +145,35 @@ The planner consumes the same catalog. New operations include linear
 congruences, polynomial derivatives, finite-field roots and small integer
 matrix determinants. Add a trusted implementation and independent verifier
 in the plugin, not another application execution path.
+
+### Provider and MCP modes
+
+Use --provider openai-compatible with a full compatible chat-completions URL,
+model ID, and STEPHARBOR_LLM_API_KEY in the environment. The shared typed output
+policy validates JSON and performs at most two corrections. --chat-token-field
+can select max_completion_tokens instead of max_tokens. Cloud deployment does
+not start Ollama; the old Ollama embedding memory is not supported in cloud mode.
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py explore cloud-001 --topic "Study cyclic groups" --provider openai-compatible --endpoint 'https://YOUR_PROVIDER/v1/chat/completions' --model 'YOUR_MODEL_ID' --sage
+```
+
+For an external MCP agent, set a local STEPHARBOR_TOKEN (32–512 bytes) and start:
+
+```sh
+go run ./examples/math-discovery -serve-math -sage -db math-tools.db -lean-project examples/math-discovery/lean
+```
+
+Use -math-compute-only with Sage if Lean is not installed. The service never
+requires an LLM. General propositions are limited to a human-reviewed
+-theorem-file; external input may supply typed arithmetic and fixed recipes.
+The existing plugins/mcp stdio bridge (Go 1.25, build in that directory with
+ go build -o stepharbor-mcp .) connects using STEPHARBOR_URL and the same token.
+Discover registered capabilities with list_workflows and describe_workflow:
+math-catalog, math-compute, math-prove, math-refute, math-research. Submit tasks
+via submit_run and inspect get_status/get_result; math-research is a bounded
+external-agent-directed DAG using create_graph/append_nodes/seal_graph or
+submit_workflow, not an autonomous model loop. Use get_partial_result on an open graph before adding evidence-driven nodes. Dependencies enforce ordering;
+callers supply explicit inputs. The service is loopback-only, single operator,
+not a public multi-tenant endpoint. Cloud API compatibility and real Lean/Sage
+acceptance must be checked on the selected installation.

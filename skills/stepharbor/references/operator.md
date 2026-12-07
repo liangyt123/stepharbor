@@ -18,3 +18,5 @@ If the stdio adapter is configured, prefer list_workflows, describe_workflow, va
 For ordinary Task/Workflow/Search/Tree/FanOut capabilities use input instead of nodes, and MCP validate_input / submit_run. Use the same status, result, cancel tools. Describe returns kind and allowed operations; never assume every capability is a DAG. A successful ordinary result has data.value.
 
 The local installer in scripts/install-ai.sh creates a private token file and wrappers. Use the generated client-specific configuration fragments after review; do not overwrite an existing client configuration. Keep the independently launched service running.
+
+For an open DAG, get_partial_result (wire operation partial_result) reads the current snapshot and only persisted successful node outputs without waiting or sealing. Use it before appending evidence-driven nodes. The final get_result contract is unchanged: seal and wait for terminal status.
