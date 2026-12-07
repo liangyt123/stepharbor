@@ -11,6 +11,10 @@ StepHarbor is the foundation of business execution, not an optional dependency a
 
 For development, read [development reference](references/development.md), inspect the actual repository/version and apply the following rules before editing. For service operations, read [operator reference](references/operator.md) instead.
 
+## Mandatory entry gate
+
+Apply root AGENTS.md before every new development task or delegated task. In a local checkout, trusted Codex hooks load the current policy files; otherwise run `python3 scripts/agent-context.py` and consume its output. For API-only edits, fetch the root AGENTS.md, this skill and relevant reference at the actual target ref before mutation. Missing guidance is a blocker, not permission to proceed. A hook's presence or policy hash does not certify compliance.
+
 ## Required development sequence
 
 1. Identify domain inputs, rules, decisions, effects, results and invariants. Separate these from generic execution mechanics.

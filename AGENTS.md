@@ -1,6 +1,14 @@
 # Repository agent instructions
 
-For every development, refactoring, architecture review, example or optimization task in this repository, read and apply [the StepHarbor skill](skills/stepharbor/SKILL.md) and [development reference](skills/stepharbor/references/development.md) before editing. For service operations follow the operator reference.
+## Mandatory entry gate
+
+For every new task (including follow-ups that change scope, and delegated work), before editing or invoking a mutating repository tool:
+
+1. Read this root AGENTS.md, [the StepHarbor skill](skills/stepharbor/SKILL.md), and the [development reference](skills/stepharbor/references/development.md). For service operations use the [operator reference](skills/stepharbor/references/operator.md).
+2. In a checkout, run `python3 scripts/agent-context.py` if the session has not received the current repository guidance. The tracked Codex hooks inject the same files at session start, prompt submission and subagent start when trusted and enabled. Do not assume an agent has read files merely because they exist. When using GitHub API tools without a checkout, fetch these exact files at the target ref before writing.
+3. Identify the relevant existing framework capabilities, exact target ref and constraints. Stop before mutation if required instructions cannot be obtained. Re-read on a new task or after policy changes. A context fingerprint is not a proof of compliance.
+
+## Mandatory execution gates
 
 StepHarbor is the foundation for business execution. Reuse existing core and plugins first. Applications express typed business intent, not another engine. Prefer reuse and deletion over new wrappers, duplicate state, public interfaces and parallel execution paths. Remove obsolete unpublished experimental paths unless compatibility is explicitly required; protect released contracts and real user data.
 
@@ -11,3 +19,5 @@ StepHarbor is the foundation for business execution. Reuse existing core and plu
 Run appropriate tests and review actual diffs. For convergence report application and whole-repository production code, public API changes and removed execution/state duplication. Do not claim success without evidence.
 
 **Local checkout setup:** run `bash scripts/install-hooks.sh` once and confirm `git config --get core.hooksPath` returns `.githooks`. The hook checks exact staged Go bytes and rejects invalid or unformatted files without restaging unrelated changes. Never bypass it with `--no-verify`. A local hook cannot intercept GitHub API commits; the mandatory actual-formatter gate above still applies there. CI is a second defense, not a substitute for pre-commit formatting.
+
+**Before merge:** inspect CI for the exact PR head and require passing mandatory checks; never treat a stale successful run as verification of new code. Report formatter/test results, capability harvest, remaining blockers and the actual commit/PR. Do not claim that a hook or an agent instruction was executed without evidence.

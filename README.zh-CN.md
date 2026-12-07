@@ -146,3 +146,18 @@ go test -race ./...
 ## 贡献者格式化 Hook
 
 克隆后执行 `bash scripts/install-hooks.sh`。版本化 pre-commit Hook 使用 Go 工具链的 `gofmt` 检查实际暂存区内容（包括部分暂存），不自动修改工作区或暂存区。未格式化或语法错误时拒绝提交。已有自定义 Hook 时安装脚本会拒绝覆盖，请手动整合。可执行 `bash scripts/test-hooks.sh` 在临时仓库验证 Hook。GitHub API 提交不触发本地 Hook，远程发布前仍须执行真实格式化，合并前 CI 必须通过。
+
+### Agent 指令加载
+
+支持 Codex Hook 的运行环境可使用仓库内的 `.codex/hooks.json`。
+在 Codex 中审查并信任仓库 Hook 后，SessionStart、UserPromptSubmit、
+SubagentStart 会重新读取 AGENTS.md、Skill 和参考文档，并注入当前内容
+及 SHA-256 指纹。缺少文档时，支持阻断的会话启动或提示提交会被阻断；
+子 Agent 启动只支持注入停止指令，并非强制阻断。
+其他 Agent 可执行 `python3 scripts/agent-context.py` 并将输出作为上下文，
+仅使用 GitHub API 的 Agent 则必须在写入前读取目标 ref 上的对应文件。
+
+Hook 不会自动修改全局配置，也不能保证模型遵守全部规则。
+Git pre-commit、CI 和 main 必需状态检查是独立约束。
+请在 GitHub 设置中启用 main 的 PR 合并要求和必需状态检查。
+CI 测试 Hook 输出协议，不等同于实际 Codex 客户端验收。

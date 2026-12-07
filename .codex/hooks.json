@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/agent-context.py\" --hook",
+            "statusMessage": "Loading StepHarbor repository instructions",
+            "additionalContextLimit": 12000
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/agent-context.py\" --hook",
+            "statusMessage": "Loading StepHarbor repository instructions",
+            "additionalContextLimit": 12000
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/agent-context.py\" --hook",
+            "statusMessage": "Loading StepHarbor repository instructions",
+            "additionalContextLimit": 12000
+          }
+        ]
+      }
+    ]
+  }
+}
