@@ -119,7 +119,34 @@ MCP 未解决证明可以返回 SemanticGoal：固定 Lean tactic 在实际 meta
 
 这是上面的外部 AI 模式，不是另一个研究引擎。豆包负责提出猜想、选择下一步和解释证据；本地 StepHarbor 执行持久化 DAG，Sage/Lean 计算与验证。数学 MCP 服务本身不调用 Ollama 或商业模型 API；自主 Ollama research 模式仍是另一种运行方式。豆包自身的使用限制另计。
 
-### 1. 本地启动（Linux / WSL）
+### 一键启动（推荐，Linux / WSL）
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py mcp --client doubao
+```
+
+已准备独立 Cloudflare named tunnel 与 DNS 后：
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py mcp --client doubao \
+  --hostname mcp.example.com --tunnel YOUR_TUNNEL_UUID
+```
+
+使用 --prepare 显式准备 Lean/Mathlib；默认只检查已安装工具，不下载模型。
+需要 Sage 时加 --sage；只计算时加 --sage --math-compute-only。
+--theorem-file 指定人工审核的命题。默认监听 127.0.0.1:8787 和 8790，
+可分别用 --service-port 与 --port 修改，绝不绑定公网。
+--id 默认 math-mcp，复用独立私有数据库和两份 token；
+--state-dir 默认 ~/.local/share/stepharbor/math-mcp。
+脚本构建并管理现有两个 Go 服务以及可选 Tunnel，自动检查未授权拒绝、
+MCP 初始化、工具发现、实际 list_workflows 调用和数学能力；
+指定域名时还检查公网 HTTPS。成功后输出连接器 URL 和私有 remote.token 文件路径，
+不会在日志输出密钥。仅在本机读取该文件，将内容填入豆包 Authorization Header。
+Ctrl-C 或任一子进程退出时停止本次启动的服务，保留数据库，不删除历史运行。
+不自动安装 Sage、cloudflared，不创建 Cloudflare 账号、Tunnel 或 DNS。
+不会启动 Ollama 或调用商业模型。真实豆包客户端兼容性仍需验证。
+
+### 1. 手动本地启动（Linux / WSL）
 
 先按本例准备 Lean/Mathlib；只有需要 Sage 计算时才安装 Sage 并添加 `-sage`。建议用三个终端，分别运行数学服务、MCP bridge、Tunnel。在受保护的环境配置中生成两份不同的高熵 token（例如分别使用 openssl rand -hex 32）；不要把真实 token 写入 Git、URL、命令行参数或聊天记录。
 
