@@ -24,11 +24,11 @@ type MathProofInput struct {
 	Equality    *Equality
 	Proposition *string
 	Goal        string // reviewed conjunction subtree ID, or empty for root
-	Path        string
-	LocalGoal   bool // derive a closed arithmetic lemma from one unfinished DAG parent
+	Path        string `schema:"required"`
+	LocalGoal   bool   // derive a closed arithmetic lemma from one unfinished DAG parent
 }
 type MathJob struct {
-	Operation string
+	Operation string `schema:"required"`
 	Compute   *sage.Request
 	Proof     *MathProofInput
 	result    *MathResult // transient terminal output; never part of the input JSON
@@ -373,25 +373,20 @@ func registerMathTask[Q, R any](app *stepharbor.App, reg *service.Registry, vers
 
 func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.Registry, error) {
 	reg := service.NewRegistry()
-	desc := func(name, description, schema string) service.Descriptor {
-		return service.Descriptor{Name: name, Kind: "task", Description: description, InputSchema: json.RawMessage(schema)}
+	schemas, err := mathSchemas(t)
+	if err != nil {
+		return nil, err
 	}
-	const emptySchema = `{"type":"object","additionalProperties":false}`
+	desc := func(name, description string, schema json.RawMessage) service.Descriptor {
+		return service.Descriptor{Name: name, Kind: "task", Description: description, InputSchema: schema}
+	}
+	emptySchema := json.RawMessage(`{"type":"object","additionalProperties":false}`)
 	if err := registerMathTask(app, reg, identity, desc("math-catalog", "Return the exact Sage operation directory. Compute requires configured Sage.", emptySchema), func(context.Context, struct{}) (json.RawMessage, error) { return json.RawMessage(sage.Catalog()), nil }, func(struct{}) error { return nil }); err != nil {
 		return nil, err
 	}
-	const computeSchema = `{"type":"object","additionalProperties":false,"required":["Operation","Args"],"properties":{"Operation":{"type":"string"},"Args":{"type":"array","items":{"type":"integer"},"maxItems":17}}}`
-	const equalitySchema = `{"type":"object","additionalProperties":false,"required":["Domain","Left","Right"],"properties":{"Domain":{"enum":["Nat","Int","ZMod"]},"Modulus":{"type":"integer","minimum":2,"maximum":257},"Left":{"type":"string","maxLength":200},"Right":{"type":"string","maxLength":200}}}`
-	proofSchema := `{"type":"object","additionalProperties":false,"required":["Path"],"properties":{"Path":{"type":"string"},"LocalGoal":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema
-	formalizeSchema := equalitySchema
-	if t.native != nil {
-		const nativeSchema = `{"type":"string","minLength":1,"maxLength":8192,"description":"Native Lean proposition; isolated, advisory only"}`
-		proofSchema += `,"Proposition":` + nativeSchema
-		formalizeSchema = `{"oneOf":[` + equalitySchema + `,{"type":"object","additionalProperties":false,"required":["Proposition"],"properties":{"Proposition":` + nativeSchema + `}}]}`
-	}
-	proofSchema += `}}`
+
 	if t.sage != nil {
-		if err := registerMathTask(app, reg, identity, desc("math-compute", "Bounded exact Sage computation; obtain operation directory using math-catalog.", computeSchema), t.sage.Run, func(r sage.Request) error {
+		if err := registerMathTask(app, reg, identity, desc("math-compute", "Bounded exact Sage computation; obtain operation directory using math-catalog.", schemas["compute"]), t.sage.Run, func(r sage.Request) error {
 			if err := r.Validate(); err != nil {
 				return service.InputError("invalid Operation or Args; consult math-catalog")
 			}
@@ -401,7 +396,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 		}
 	}
 	if t.check != nil {
-		if err := registerMathTask(app, reg, identity, desc("math-formalize", "Translate a bounded equality or elaborate a native Lean proposition if enabled; always unverified.", formalizeSchema), t.formalize, t.validateFormalize); err != nil {
+		if err := registerMathTask(app, reg, identity, desc("math-formalize", "Translate a bounded equality or elaborate a native Lean proposition if enabled; always unverified.", schemas["formalize"]), t.formalize, t.validateFormalize); err != nil {
 			return nil, err
 		}
 		if err := registerMathTask(app, reg, identity, desc("math-proof-catalog", "Discover proof actions, templates and continuation rules.", emptySchema), func(context.Context, struct{}) (map[string]any, error) {
@@ -414,13 +409,12 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			return nil, err
 		}
 		if t.memoryIdentity != "" {
-			const memorySchema = `{"type":"object","additionalProperties":false,"properties":{"Negative":{"type":"boolean"},"Goal":{"type":"string","maxLength":4},"Equality":` + equalitySchema + `}}`
-			if err := registerMathTask(app, reg, identity, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", memorySchema), t.memory, func(p MathMemoryInput) error { _, err := t.statement(p.Equality, p.Goal); return err }); err != nil {
+			if err := registerMathTask(app, reg, identity, desc("math-memory", "Retrieve previously verified initial proof recipes for the exact proposition and Lean project. Advisory; replay required.", schemas["memory"]), t.memory, func(p MathMemoryInput) error { _, err := t.statement(p.Equality, p.Goal); return err }); err != nil {
 				return nil, err
 			}
 		}
 		for _, op := range []string{"prove", "refute"} {
-			if err := registerMathTask(app, reg, identity, desc("math-"+op, "Check one initial proof recipe. Returns diagnostic goal displays and Mathlib premise names when available. Failure is unknown, never a refutation.", proofSchema), func(ctx context.Context, p MathProofInput) (MathResult, error) {
+			if err := registerMathTask(app, reg, identity, desc("math-"+op, "Check one initial proof recipe. Returns diagnostic goal displays and Mathlib premise names when available. Failure is unknown, never a refutation.", schemas["proof"]), func(ctx context.Context, p MathProofInput) (MathResult, error) {
 				return t.execute(ctx, MathJob{Operation: op, Proof: &p})
 			}, func(p MathProofInput) error { return t.standalone(p, op) }); err != nil {
 				return nil, err
@@ -449,8 +443,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 	if err != nil {
 		return nil, err
 	}
-	schema := fmt.Sprintf(`{"type":"object","additionalProperties":false,"required":["Operation"],"properties":{"Operation":{"enum":["compute","prove","refute"]},"Compute":%s,"Proof":%s}}`, computeSchema, proofSchema)
-	err = service.RegisterGraph(reg, service.Descriptor{Name: "math-research", Description: "External agent-directed graph of bounded mathematical computations and proof attempts. Append after inspecting get_partial_result; proof continuations require a matching unfinished parent receipt; Path=combine replays 1..4 proved lemma parents, with bounded recursive depth. LocalGoal=true derives one bounded native Lean lemma from an unfinished parent; close-context replays the original prefix and applies its proved lemma. Other dependencies enforce ordering, not automatic value substitution. Seal before reading final result. No LLM required.", InputSchema: json.RawMessage(schema), MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}, h, t.validate)
+	err = service.RegisterGraph(reg, service.Descriptor{Name: "math-research", Description: "External agent-directed graph of bounded mathematical computations and proof attempts. Append after inspecting get_partial_result; proof continuations require a matching unfinished parent receipt; Path=combine replays 1..4 proved lemma parents, with bounded recursive depth. LocalGoal=true derives one bounded native Lean lemma from an unfinished parent; close-context replays the original prefix and applies its proved lemma. Other dependencies enforce ordering, not automatic value substitution. Seal before reading final result. No LLM required.", InputSchema: schemas["research"], MaxNodes: limits.MaxNodes, MaxParallel: limits.MaxParallel}, h, t.validate)
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +458,7 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 		return fmt.Errorf("math-max-nodes must be 1..128")
 	}
 	t := mathTools{config: c, maxNodes: maxNodes}
-	identity := fmt.Sprintf("tools-v8/%d/%d", maxNodes, c.Workers)
+	identity := fmt.Sprintf("tools-v9/%d/%d", maxNodes, c.Workers)
 	if useSage {
 		client, err := sage.Open(ctx, "sage")
 		if err != nil {

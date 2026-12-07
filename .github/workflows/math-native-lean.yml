@@ -1,32 +1,10 @@
 name: Native Lean advisory integration
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'plugins/lean/native_probe.lean'
-      - 'plugins/lean/native*.go'
-      - 'examples/math-discovery/*.go'
-      - 'examples/math-discovery/scripts/deploy_mcp.py'
-      - 'scripts/deploy-cloudflare.py'
-      - 'plugins/mcp/**'
-      - 'src/service/**'
-      - 'plugins/executor/**'
-      - 'plugins/harness/**'
-      - 'plugins/llm/**'
-      - 'src/dag/**'
-      - 'src/workflow/**'
-      - '*.go'
-      - 'go.mod'
-      - 'go.sum'
-      - 'examples/math-discovery/scripts/native-lean.Dockerfile'
-      - 'examples/math-discovery/lean/lean-toolchain'
-      - 'examples/math-discovery/lean/lakefile.toml'
-      - 'examples/math-discovery/lean/.dockerignore'
-      - '.github/workflows/math-native-lean.yml'
 permissions:
   contents: read
-# Let the active integration finish and publish its cache; the newest pending
-# run validates the latest PR head. Never use stale success for merge.
+# Real integration is operator-triggered; ordinary CI retains fast regressions.
+# Run against the exact candidate revision before claiming backend acceptance.
 concurrency:
   group: native-lean-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false

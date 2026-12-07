@@ -76,8 +76,12 @@ func (t *mathTools) openNative(ctx context.Context) (string, error) {
 		{Statement: "∀ (G : Type) [AddCommGroup G] (H : AddSubgroup G), (0 : G) ∈ H", Operation: "prove", Recipe: "simp"},
 		{Statement: "(1 : ℕ) = 0", Operation: "refute", Recipe: "decide"},
 	} {
-		if _, err := n.Run(ctx, in); err != nil {
+		result, err := n.Run(ctx, in)
+		if err != nil {
 			return "", fmt.Errorf("native Lean preflight: %w", err)
+		}
+		if in.Operation == "formalize" && result.Status != "advisory" || in.Operation != "formalize" && result.ReplayStatus != "matched" {
+			return "", fmt.Errorf("native Lean preflight did not establish expected evidence")
 		}
 	}
 	t.native = n.Run

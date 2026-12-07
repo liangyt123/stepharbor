@@ -58,6 +58,10 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	}
 	tools.native = func(_ context.Context, in lean.NativeInput) (lean.NativeResult, error) {
 		result := lean.NativeResult{Status: "advisory", ProofStatus: "unverified", Statement: in.Statement, InputSHA256: digest(in.Statement)}
+		if in.Operation == "prove" && in.Statement == "False" {
+			result.Status = "unknown"
+			return result, nil
+		}
 		if in.Operation != "formalize" {
 			result.Status = "experimental"
 			result.ReplayStatus = "matched"
@@ -177,7 +181,12 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	if !strings.Contains(r.Error.Message, "Sage backend not configured") || !strings.Contains(r.Error.Message, "bad") {
 		t.Fatalf("missing graph diagnostic: %+v", r.Error)
 	}
-	require(call(service.Request{Operation: "describe", Capability: "math-research"}), "")
+	discovered := call(service.Request{Operation: "describe", Capability: "math-research"})
+	require(discovered, "")
+	discoveryJSON, err := json.Marshal(discovered.Data)
+	if err != nil || strings.Contains(string(discoveryJSON), `"Compute":`) || strings.Contains(string(discoveryJSON), `"enum":["compute"`) {
+		t.Fatalf("unconfigured compute advertised: %s %v", discoveryJSON, err)
+	}
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"decide","Equality":{"Domain":"ZMod","Modulus":7,"Left":"2*(4*x)","Right":"x"}}`)}), "")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"simp","Proposition":"∀ n : ℕ, n + 0 = n"}`)}), "")
 	require(call(service.Request{Operation: "validate", Capability: "math-refute", Input: json.RawMessage(`{"Path":"decide","Proposition":"(1 : ℕ) = 0"}`)}), "")
@@ -188,6 +197,7 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	require(call(service.Request{Operation: "validate", Capability: "math-research", Nodes: []service.Node{{ID: "native", Input: json.RawMessage(`{"Operation":"prove","Proof":{"Path":"simp","Proposition":"∀ n : ℕ, n + 0 = n"}}`)}}}), "")
 	require(call(service.Request{Operation: "submit", Capability: "math-formalize", RunID: "formalize-proposition", Input: json.RawMessage(`{"Proposition":"∀ n : ℕ, n + 0 = n"}`)}), "")
 	require(call(service.Request{Operation: "submit", Capability: "math-prove", RunID: "native-proof", Input: json.RawMessage(`{"Path":"simp","Proposition":"∀ n : ℕ, n + 0 = n"}`)}), "")
+	require(call(service.Request{Operation: "submit", Capability: "math-prove", RunID: "native-unknown", Input: json.RawMessage(`{"Path":"simp","Proposition":"False"}`)}), "")
 	require(call(service.Request{Operation: "submit", Capability: "math-formalize", RunID: "formalize", Input: json.RawMessage(`{"Domain":"ZMod","Modulus":7,"Left":"2*(4*x)","Right":"x"}`)}), "")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"sorry"}`)}), "invalid_input")
 	require(call(service.Request{Operation: "validate", Capability: "math-prove", Input: json.RawMessage(`{"Path":"decide","Statement":"True"}`)}), "invalid_input")
@@ -214,6 +224,9 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		t.Fatal(got)
 	}
 	if got := await("math-prove", "native-proof"); !strings.Contains(got, `"ReplayStatus":"matched"`) || !strings.Contains(got, `"ProofStatus":"unverified"`) || strings.Contains(got, `"ProofStatus":"proved"`) {
+		t.Fatal(got)
+	}
+	if got := await("math-prove", "native-unknown"); !strings.Contains(got, `"Status":"unknown"`) || !strings.Contains(got, `"ProofStatus":"unverified"`) || strings.Contains(got, `"ReplayStatus":"matched"`) {
 		t.Fatal(got)
 	}
 	if got := await("math-formalize", "formalize"); !strings.Contains(got, `"ProofStatus":"unverified"`) || !strings.Contains(got, "ZMod 7") {

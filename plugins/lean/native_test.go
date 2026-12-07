@@ -67,6 +67,27 @@ func TestNativeSourceAndReplay(t *testing.T) {
 	if _, err := n.Run(context.Background(), in); err == nil {
 		t.Fatal("accepted mismatch")
 	}
+	unknown := `STEPHARBOR_NATIVE_CHECK {"Statement":"False","Status":"unknown"}`
+	calls = 0
+	n.run = func(context.Context, []byte) ([]byte, error) {
+		calls++
+		return []byte(unknown), nil
+	}
+	failed, err := n.Run(context.Background(), NativeInput{Statement: "False", Operation: "prove", Recipe: "simp"})
+	if err != nil || calls != 1 || failed.Status != "unknown" || failed.ProofStatus != "unverified" || failed.ReplayStatus != "" || failed.CandidateProofSHA256 != "" {
+		t.Fatalf("inconclusive search: %+v %v", failed, err)
+	}
+	calls = 0
+	n.run = func(context.Context, []byte) ([]byte, error) {
+		calls++
+		if calls == 2 {
+			return []byte(`STEPHARBOR_NATIVE_CHECK {"Statement":"True","Status":"unknown"}`), nil
+		}
+		return []byte(raw), nil
+	}
+	if _, err := n.Run(context.Background(), in); err == nil {
+		t.Fatal("inconclusive replay accepted")
+	}
 	n.run = func(context.Context, []byte) ([]byte, error) { return nil, errors.New("no Docker") }
 	if _, err := n.Run(context.Background(), in); err == nil {
 		t.Fatal("runtime failure accepted")
@@ -136,7 +157,11 @@ func TestNativeExecutorIntegration(t *testing.T) {
 	for _, bad := range []string{"Nat", "UnknownNativeConstant", "by sorry", "True\n#check Nat"} {
 		rejected(NativeInput{Statement: bad, Operation: "formalize"}, "", "")
 	}
-	for _, tc := range []struct{ statement, mode, data string }{{"False", "search", "simp"}, {"False", "replay", "True.intro"}, {"False", "replay", "by sorry"}, {"True", "replay", "by native_decide"}} {
+	failed, err := n.Run(ctx, NativeInput{Statement: "False", Operation: "prove", Recipe: "simp"})
+	if err != nil || failed.Status != "unknown" || failed.ReplayStatus != "" || failed.ProofStatus != "unverified" {
+		t.Fatalf("actual inconclusive search: %+v %v", failed, err)
+	}
+	for _, tc := range []struct{ statement, mode, data string }{{"False", "replay", "True.intro"}, {"False", "replay", "by sorry"}, {"True", "replay", "by native_decide"}} {
 		rejected(NativeInput{Statement: tc.statement, Operation: "prove", Recipe: "simp"}, tc.mode, tc.data)
 	}
 }

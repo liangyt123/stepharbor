@@ -59,7 +59,7 @@ Harness and application lifecycle with a registered loopback service DAG.
 Provide Name, Version, Endpoint, Token, Capability, Prompt, App (the agent
 storage/runtime config), and Generate (an existing structured model call).
 The operator selects one DAG; model actions cannot select another service or
-capability. Each action contains one to three independent job objects, capped
+capability. Each action contains one to three independent job values conforming to the registered node schema, capped
 by the discovered descriptor. Model context is bounded, and oversized tool
 results explicitly reference the persisted graph instead of truncating JSON.
 The service owns input validation, graph admission and scheduling; Harness

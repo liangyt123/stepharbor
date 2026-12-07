@@ -115,6 +115,7 @@ func nativeSource(in NativeInput, mode, data string) ([]byte, error) {
 }
 
 type nativeMessage struct {
+	Status    string
 	Statement string
 	Proof     string
 	Axioms    []string
@@ -138,7 +139,7 @@ func decodeNativeMessage(raw []byte, proof bool) (nativeMessage, error) {
 	if err := json.Unmarshal([]byte(messages[0]), &fields); err != nil {
 		return nativeMessage{}, err
 	}
-	if !proof && len(fields) != 1 || proof && len(fields) != 3 {
+	if !proof && len(fields) != 1 || proof && len(fields) != 3 && len(fields) != 2 {
 		return nativeMessage{}, fmt.Errorf("invalid native message fields")
 	}
 	var m nativeMessage
@@ -149,6 +150,12 @@ func decodeNativeMessage(raw []byte, proof bool) (nativeMessage, error) {
 		return m, err
 	}
 	if !proof {
+		return m, nil
+	}
+	if len(fields) == 2 {
+		if err := json.Unmarshal(fields["Status"], &m.Status); err != nil || m.Status != "unknown" {
+			return m, fmt.Errorf("invalid native search outcome")
+		}
 		return m, nil
 	}
 	if err := json.Unmarshal(fields["Proof"], &m.Proof); err != nil {
@@ -190,6 +197,13 @@ func (n *Native) Run(ctx context.Context, in NativeInput) (NativeResult, error) 
 	if in.Operation == "formalize" {
 		return result, nil
 	}
+	result.Polarity = in.Operation
+	result.Recipe = in.Recipe
+	result.Image = n.image
+	if candidate.Status == "unknown" {
+		result.Status = "unknown"
+		return result, nil
+	}
 	source, err = nativeSource(in, "replay", candidate.Proof)
 	if err != nil {
 		return NativeResult{}, err
@@ -204,14 +218,11 @@ func (n *Native) Run(ctx context.Context, in NativeInput) (NativeResult, error) 
 	}
 	sort.Strings(candidate.Axioms)
 	sort.Strings(replay.Axioms)
-	if candidate.Statement != replay.Statement || !slices.Equal(candidate.Axioms, replay.Axioms) {
+	if replay.Status != "" || candidate.Statement != replay.Statement || !slices.Equal(candidate.Axioms, replay.Axioms) {
 		return NativeResult{}, fmt.Errorf("native replay target or axioms mismatch")
 	}
 	result.Status = "experimental"
 	result.ReplayStatus = "matched"
-	result.Polarity = in.Operation
-	result.Recipe = in.Recipe
-	result.Image = n.image
 	result.Axioms = replay.Axioms
 	result.CandidateProofSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(candidate.Proof)))
 	return result, nil

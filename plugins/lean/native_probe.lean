@@ -42,9 +42,9 @@ elab "stepharbor_native_check " input:str polarity:str mode:str data:str : comma
       | "prove" => pure proposition
       | "refute" => pure (mkApp (mkConst ``Not) proposition)
       | _ => throwError "unknown polarity"
-    let proof ← withEnv baseEnv do
+    let proof? ← withEnv baseEnv do
       if mode.getString == "replay" then
-        nativeTerm data.getString target
+        return some (← nativeTerm data.getString target)
       else if mode.getString == "search" then
         let recipe ← match data.getString with
           | "simp" => pure "by intros; simp"
@@ -53,9 +53,22 @@ elab "stepharbor_native_check " input:str polarity:str mode:str data:str : comma
           | "decide" => pure "by decide"
           | "exact" => pure "by intros; exact?"
           | _ => throwError "unknown search recipe"
-        nativeTerm recipe target
+        -- Only ordinary failures of the fixed search recipe are inconclusive.
+        -- Parsing the user's proposition, internal exceptions, kernel and
+        -- replay failures remain errors; no proof evidence is emitted here.
+        try
+          return some (← nativeTerm recipe target)
+        catch ex =>
+          match ex with
+          | .error .. => return none
+          | _ => throw ex
       else
         throwError "unknown proof mode"
+    let some proof := proof? | do
+      let statement := (← ppExpr target).pretty
+      let payload := Json.mkObj [("Statement", toJson statement), ("Status", toJson "unknown")]
+      logInfo m!"STEPHARBOR_NATIVE_CHECK {payload.compress}"
+      return
     let name := `stepharbor_native_checked
     let declaration := Declaration.thmDecl {
       name := name, levelParams := [], type := target, value := proof }

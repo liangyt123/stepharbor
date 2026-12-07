@@ -55,3 +55,5 @@ composition or proof memory. Public deployment remains gated.
 The opt-in real test uses the prepared Mathlib image:
 `STEPHARBOR_NATIVE_LEAN_IMAGE="$IMAGE" go test -count=1 -timeout=10m ./plugins/lean -run '^TestNativeExecutorIntegration$' -v`.
 See the math-discovery example for image construction and MCP setup.
+
+The native advisory search can return `Status=unknown`, `ProofStatus=unverified` when an allowed fixed tactic cannot produce a proof of an elaborated target. No replay or proof hash is emitted in that case. Invalid input, kernel/replay failures and executor errors remain errors; no Docker exit-code heuristic classifies a mathematical result. Startup checks require successful formalization and matched replay. The updated Lean protocol requires real backend verification.

@@ -35,6 +35,16 @@ Use Lean's own parser/elaborator and Mathlib definitions instead of approximatin
 
 ## Evidence discipline
 
+A valid proposition for which an allowed proof search does not produce a proof
+is a normal inconclusive research result, not a failed execution. Return a
+structured unknown outcome without proof evidence and let the agent choose
+the next hypothesis or recipe. Distinguish rejected/ill-formed input,
+inconclusive search, and infrastructure or verification failure. Never infer
+a mathematical outcome from a Docker exit code, timeout, missing marker,
+kernel rejection, replay mismatch, or cleanup failure. Backend readiness must
+check the expected evidence, not merely a successful function return.
+
+
 Keep distinct: proposed conjecture; translated statement; elaborated statement; exact finite experiment; counterexample evidence; informal proof; unsuccessful proof attempt; certified Lean proof; certified Lean refutation. The final two require actual verification of the exact statement or its negation under the enforced axiom policy. A proof of a simplified surrogate does not establish the original conjecture. Failure to prove is unknown, not false; a rejected input is not a mathematical counterexample. Distinguish existing theorems from genuinely novel results.
 
 Check actual end-to-end MCP behavior and a real Lean backend when changing proof boundaries. Include representative existing Mathlib types, a quantified statement, a refutation, rejected unsafe inputs, timeouts and missing-isolation behavior. Unit tests and mocked receipts are useful regressions but do not establish backend readiness. Report the actual commit, tests, and limitations.

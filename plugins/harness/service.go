@@ -33,12 +33,6 @@ func (t serviceTool) jobs(a Action) ([]json.RawMessage, error) {
 	if a.Kind != t.descriptor.Name || len(a.Input) > 8192 || service.Decode(strings.NewReader(a.Input), &batch) != nil || len(batch.Jobs) < 1 || len(batch.Jobs) > t.limit {
 		return nil, fmt.Errorf("expected 1..%d independent Jobs for %s", t.limit, t.descriptor.Name)
 	}
-	for _, job := range batch.Jobs {
-		var obj map[string]json.RawMessage
-		if json.Unmarshal(job, &obj) != nil || obj == nil {
-			return nil, fmt.Errorf("expected job object")
-		}
-	}
 	return batch.Jobs, nil
 }
 
@@ -128,7 +122,7 @@ func RunService(ctx context.Context, c ServiceConfig, id, task string, turns int
 	if err != nil {
 		return AgentResult{}, err
 	}
-	prompt := fmt.Sprintf("%s\nReturn JSON Kind and Input strings. Kind %s accepts Input as a JSON string encoding {\"Jobs\":[1..%d independent job objects]}. Use only the actual node schema. Kind answer gives the final response. Registered capability names: %q. DAG descriptor: %s", c.Prompt, c.Capability, limit, names, schema)
+	prompt := fmt.Sprintf("%s\nReturn JSON Kind and Input strings. Kind %s accepts Input as a JSON string encoding {\"Jobs\":[1..%d independent job values conforming to the node schema]}. Use only the actual node schema. Kind answer gives the final response. Registered capability names: %q. DAG descriptor: %s", c.Prompt, c.Capability, limit, names, schema)
 	version := fmt.Sprintf("service-v2-%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%q/%d", c.Version, c.Endpoint, prompt, task, turns))))
 	tool := serviceTool{client: client, descriptor: descriptor, limit: limit}
 	plan, err := Build(Config{Name: c.Name, Version: version, Model: serviceModel{tool: tool, prompt: prompt, generate: c.Generate}, Tool: tool, Tools: map[string]bool{c.Capability: false}, Ask: func(context.Context, string, string, Action) error {
