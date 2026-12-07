@@ -38,7 +38,7 @@ result; it is not a durable idempotency receipt.
 
 ## Use StepHarbor from an installed DeepSeek profile
 
-Start the local service using [the existing installer](../../../../docs/AI-INTEGRATION.md).
+Start the local service using [the existing installer](../../../docs/AI-INTEGRATION.md).
 In a trusted profile's MCP configuration, add a stdio client entry pointing
 to the installed wrapper, for example:
 
