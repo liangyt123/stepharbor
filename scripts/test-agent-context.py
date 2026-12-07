@@ -43,6 +43,8 @@ class AgentContextTest(unittest.TestCase):
             self.assertIn("Responsibility and dependency review", text)
             self.assertIn("Architecture acceptance before implementation", text)
             self.assertIn("Contract and data-flow review", text)
+            self.assertIn("First-use usability (mandatory)", text)
+            self.assertIn("First-use API acceptance", text)
             self.assertIn("Autonomous review-fix loop (maximum three rounds)", text)
             self.assertIn("verify every finding", text)
             self.assertIn("No human approval during development", text)

@@ -80,6 +80,9 @@ func TestReviewEvidenceAndFailure(t *testing.T) {
 					if !strings.Contains(prompt, "typed policy/option on the existing contract") || !strings.Contains(prompt, "forced unification of independent responsibilities") {
 						t.Fatal("missing parameter-first convergence review")
 					}
+					if !strings.Contains(prompt, "first-time application developer") || !strings.Contains(prompt, "minimal executable call") || !strings.Contains(prompt, "another facade just to simplify navigation") {
+						t.Fatal("missing first-use review")
+					}
 					return selection, validate(selection)
 				},
 				inspect: func(_ context.Context, prompt string, validate func(reviewAnswer) error) (reviewAnswer, error) {

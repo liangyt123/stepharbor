@@ -45,6 +45,12 @@ Prefer behavior selected at construction with typed policies and explicit defaul
 
 In the autonomous review-fix loop, challenge every newly exported API and intermediate layer against these alternatives. Verify real source and failure/performance implications, not just similar names. Count net public entry points, production LOC, state and execution owners for the whole change. Remove superseded unpublished paths, adapters and flags in the same change; protect released contracts and real user data. Report any necessary additional boundary and its concrete invariant in the PR, not in a separate manual approval process.
 
+## First-use usability (mandatory)
+
+Design from a concrete business intent, not from the inventory of internal modules. Identify one recommended existing entry point for each supported common task, with the smallest safe required inputs and explicitly documented defaults. Keep optional policies and custom backends progressively discoverable; do not make users understand scheduling, persistence, cache internals or transport merely to use the common path. Never hide a consequential choice, ownership obligation, failure or trust boundary behind a misleading default.
+
+During the existing bounded self-review, adopt a first-time application developer perspective. Follow the actual public guide, choose an API, and trace a minimal executable example against real signatures and tests. Check required parameters, names, defaults, errors, cleanup, unsupported cases and upgrade path to advanced options. Prefer changing confusing existing APIs or defaults and providing a short decision guide over adding a convenience wrapper. Link the relevant plugin guide from the existing documentation, update both languages where provided, and test runnable examples where practical. If the common path remains cumbersome, report the concrete missing capability; documentation alone does not make an API easy to use. No extra human approval or review engine.
+
 ## Responsibility-first architecture (mandatory)
 
 Correctness and safety > cohesive responsibility and dependency ownership >
