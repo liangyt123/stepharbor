@@ -1,0 +1,51 @@
+name: Remote MCP preflight
+on:
+  push:
+    branches: [verify/remote-mcp]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: plugins/mcp/go.mod
+          cache-dependency-path: plugins/mcp/go.sum
+      - name: Format exact candidate and check staged inventory
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,subprocess
+          payload=json.loads(pathlib.Path(".validation/math-integrations.json").read_text())
+          go=[]
+          for name,content in payload["files"].items():
+              p=pathlib.Path(name)
+              assert not p.is_absolute() and ".." not in p.parts
+              p.write_text(content,encoding="utf-8")
+              if p.suffix==".go": go.append(name)
+          subprocess.run(["gofmt","-w",*go],check=True)
+          assert not subprocess.check_output(["gofmt","-l",*go])
+          subprocess.run(["git","add","--",*payload["files"]],check=True)
+          PY
+          python3 scripts/check-maintenance.py
+          python3 scripts/plugin_catalog.py --write
+          git diff --exit-code -- plugins/catalog.json
+      - name: Emit verified formatted bytes
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,hashlib,base64
+          payload=json.loads(pathlib.Path(".validation/math-integrations.json").read_text())
+          for name in payload["files"]:
+              b=pathlib.Path(name).read_bytes()
+              print("MATH_SIZE "+json.dumps([name,len(b),hashlib.sha256(b).hexdigest()]))
+              for i in range(0,len(b),1200):
+                  print("MATH_BYTES "+json.dumps([name,i,base64.b64encode(b[i:i+1200]).decode()]))
+          PY
+      - name: Real SDK transport tests
+        working-directory: plugins/mcp
+        run: go test -race -count=1 -timeout=4m -v ./...
