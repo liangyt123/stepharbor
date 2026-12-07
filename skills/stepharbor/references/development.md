@@ -60,6 +60,35 @@ Do not mark a feature complete merely because its tests pass: perform this
 review and complete justified extractions, or explicitly report unfinished
 harvest work.
 
+## Code retirement review and acceptance
+
+Use `docs/maintenance-retirements.json` as the single tracked lifecycle ledger.
+An entry contains `id`, `status` (temporary or retired), `scope` (repository-relative
+Git glob paths), `symbols` (exact retired identifiers; empty means prohibit the
+matched files themselves), `reason`, `exit_condition`, `review_trigger`, and
+`evidence` (required when retired). Scope selectors narrowly enough to avoid
+unrelated code. The ledger is injected by the existing agent context hooks.
+
+At entry and before publication, inspect related open entries and the actual
+call graph, including tests, configuration, examples, docs, imports and persisted
+contracts. Decide whether to retain with a concrete blocker or retire now.
+Require representative behavioral acceptance, real integration when replacing
+an external integration, and regression/compatibility evidence appropriate
+to the risk. Migrate callers first; delete exclusively obsolete tests and
+dependencies, retain meaningful regression and independent verification.
+Do not delete real data or bypass required migrations. A retirement that
+still has live references is unfinished. Report old/new paths, acceptance
+evidence, deletion/LOC and remaining obligations. Do not keep a legacy
+implementation as fallback without an explicit supported contract.
+
+`python3 scripts/check-maintenance.py` checks the Git index, not unstaged files.
+It validates ledger shape, reports temporary entries, and rejects any tracked
+retired identifier or prohibited path within its scope. Both pre-commit and
+CI use this exact check. It neither deletes files nor infers semantic
+obsolescence, and cannot detect a renamed implementation: semantic review
+is mandatory. Changing or removing a retirement requires explicit review
+and rationale, not merely passing the mechanical check.
+
 ## Mandatory pre-commit review
 
 Local checkout: `bash scripts/install-hooks.sh` and verify `git config --get core.hooksPath` returns `.githooks`. The staged-content hook does not replace the explicit formatter step. GitHub API commits bypass local hooks, so a real formatter must still be run on the exact proposed Go files before publishing. Do not bypass hooks or merge failing CI.

@@ -27,3 +27,6 @@ if (( failed )); then
   echo 'Commit rejected. Run gofmt -w on affected files, then stage the intended changes again.' >&2
   exit 1
 fi
+
+# Retirements are checked against the exact staged tree, never auto-edited.
+python3 scripts/check-maintenance.py

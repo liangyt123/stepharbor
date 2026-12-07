@@ -34,6 +34,14 @@ Apply root AGENTS.md before every new development task or delegated task. In a l
 - Unpublished experimental functionality has one evolving design. Delete superseded implementations, use new version/run IDs for incompatible experimental checkpoints, and do not retain compatibility or migration machinery unless explicitly required. Protect released contracts and real user data; never delete stored data simply to reduce code.
 - Preserve idempotency, transaction boundaries, cancellation, bounded work and actual verification. Do not trade correctness or safety for fewer lines.
 
+## Mandatory temporary-code retirement
+
+- Treat a stopgap, prototype, fallback, migration adapter or duplicated implementation as a lifecycle obligation. Read `docs/maintenance-retirements.json` on entry, and record any intentionally retained temporary path with its scope, rationale, exit condition and review trigger.
+- At each related task, and before merge, reassess the open obligations against actual acceptance evidence. Once the replacement satisfies the applicable contract, migrate every caller, remove the old path and its exclusive tests/configuration/docs/dependencies, and mark the retirement with evidence. Keep regression tests that protect the replacement's behavior.
+- No indefinite fallback just because it still works. Do not retain obsolete code under another name or move it to a plugin to avoid removal. For an unreleased prototype, explicitly version incompatible checkpoints; preserve actual stored data.
+- A released compatibility contract, deliberately independent validator, or not-yet-equivalent replacement may require retention. Explain why, identify remaining acceptance work and when to revisit it. Never remove live safety checks or claim stability from mocks alone.
+- Use the staged retirement check as a mechanical guard; inspect semantics and actual references separately. Do not alter or delete ledger entries to bypass a failure. Report completed, deferred and newly recorded retirements with the final diff.
+
 ## Mandatory post-implementation capability harvest
 
 Every feature, example and substantial refactor must include a second framework

@@ -12,6 +12,7 @@ DOCUMENTS = (
     "skills/stepharbor/SKILL.md",
     "skills/stepharbor/references/development.md",
     "skills/stepharbor/references/operator.md",
+    "docs/maintenance-retirements.json",
 )
 EVENTS = {"SessionStart", "UserPromptSubmit", "SubagentStart"}
 MAX_BYTES = 64 * 1024
