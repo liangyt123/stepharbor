@@ -51,3 +51,31 @@ integration passed at bfabda39. Full DeepSeek profile/Agent loading, real model 
 session/context management and automatic budget metering are not implemented.
 An experimental network-disabled Docker host uses executor.NewDocker;
 OpenTrusted is explicitly unsandboxed. See the integration guide. The root Go module has no Node dependency.
+
+## Registered DAG agent adapter
+
+RunService(ctx, ServiceConfig, id, task, turns, resume) composes the existing
+Harness and application lifecycle with a registered loopback service DAG.
+Provide Name, Version, Endpoint, Token, Capability, Prompt, App (the agent
+storage/runtime config), and Generate (an existing structured model call).
+The operator selects one DAG; model actions cannot select another service or
+capability. Each action contains one to three independent job objects, capped
+by the discovered descriptor. Model context is bounded, and oversized tool
+results explicitly reference the persisted graph instead of truncating JSON.
+The service owns input validation, graph admission and scheduling; Harness
+owns decisions and checkpointing. The adapter does not confer approval to
+arbitrary side-effecting services: select only operator-authorized repeatable
+research tools. Use a separate agent database/runtime from the math service.
+
+The shared service.RunSealedGraph client uses a stable key within a capability
+and node IDs derived from the JSON input batch; it rejects mismatched sealed
+graphs and retrieves terminal results. The caller must provide a deadline;
+waiting does not cancel remote work. A validation fault is separate from a
+terminal graph receipt. Do not treat graph completion as success of all nodes.
+
+Version must cover model settings and the service deployment. Live schema,
+endpoint, task and turn count are incorporated into the workflow version;
+resume requires unchanged service deployment and storage. The extracted
+adapter uses a new workflow version; old experimental agent checkpoints are
+preserved but are not resumed through the new version. See math-discovery
+for the actual application and recovery test.

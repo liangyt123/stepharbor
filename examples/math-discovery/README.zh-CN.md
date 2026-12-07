@@ -244,3 +244,5 @@ STEPHARBOR_TOKEN="$(cat "$HOME/.local/share/stepharbor/math-mcp/math-mcp/interna
 Harness 每轮产生最多三个独立数学任务，统一提交现有 math-research 封闭 DAG。数学服务仍负责输入校验、并行执行和证据存储；Agent 进程只负责决策、读取图结果。稳定调用键对应稳定图 ID，节点 ID 绑定完整输入，冲突拒绝。最多 1–8 个逻辑轮次（含 answer），每次工具等待最多五分钟，超时不意味着服务端任务已取消。大型证据只返回明确的省略提示及持久化图 ID。上下文超过字节限制时停止继续生成，完整服务证据仍可读取。
 
 恢复时使用相同数据库、ID、topic、模型、端点、轮数和未变更的数学服务部署及持久化库，追加 -resume。不要在恢复同一 run 时切换服务版本或删除服务证据。模型输出是 JSON action 提议而非供应商原生 tool-call；模型综述始终 unverified。当前 Agent 不负责跨图认证引理合成，也不替代原有并行 Search 策略。实际 Ollama 模型效果及生产原生证明认证仍需验收。
+
+自主 Agent 现通过 `harness.RunService` 复用通用模型决策、服务发现、任务提交、证据读取和恢复；数学应用只提供领域提示词、模型调用和预算。该适配器采用新工作流版本，之前实验性 Agent 检查点保留但不能跨版本恢复，请使用新的 run ID，不要删除原数据库。

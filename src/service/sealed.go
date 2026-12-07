@@ -1,0 +1,123 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"stepharbor/src/dag"
+)
+
+// SealedResult refers to one durable graph; a validation fault is not a result.
+type SealedResult struct {
+	RunID string
+	Graph *dag.Result[json.RawMessage] `json:",omitempty"`
+	Fault *Fault                       `json:",omitempty"`
+}
+
+func decodeData(data any, dst any) error {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+// RunSealedGraph submits independent jobs using a caller-owned stable key.
+// Node IDs commit to the input batch. A retry reconciles the same graph,
+// rejecting conflicts. Context cancellation only stops waiting, not the graph.
+func RunSealedGraph(ctx context.Context, c *Client, capability, key string, inputs []json.RawMessage) (SealedResult, error) {
+	if ctx == nil || c == nil || key == "" || !dag.ValidID(capability) || len(inputs) == 0 || len(inputs) > 1000 {
+		return SealedResult{}, fmt.Errorf("invalid sealed graph request")
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return SealedResult{}, fmt.Errorf("sealed graph wait requires a deadline")
+	}
+	raw, err := json.Marshal(inputs)
+	if err != nil || len(raw) > MaxRequest {
+		return SealedResult{}, fmt.Errorf("invalid sealed graph input")
+	}
+	run := SealedResult{RunID: fmt.Sprintf("agent-%x", sha256.Sum256([]byte(key)))}
+	req := Request{Capability: capability, RunID: run.RunID, Operation: "status"}
+	nodes := make([]Node, len(inputs))
+	expected := make(map[string]bool, len(inputs))
+	batch := sha256.Sum256(raw)
+	for i, input := range inputs {
+		id := fmt.Sprintf("n-%x-%d", batch, i)
+		nodes[i] = Node{ID: id, Input: input}
+		expected[id] = true
+	}
+	matches := func(g dag.GraphSnapshot) bool {
+		if !g.Sealed || len(g.Nodes) != len(nodes) {
+			return false
+		}
+		seen := make(map[string]bool, len(nodes))
+		for _, n := range g.Nodes {
+			if !expected[n.ID] || seen[n.ID] {
+				return false
+			}
+			seen[n.ID] = true
+		}
+		return true
+	}
+	status, err := c.Call(ctx, req)
+	if err != nil {
+		return run, err
+	}
+	if status.Error != nil && status.Error.Code == "not_found" {
+		response, err := c.Call(ctx, Request{Capability: capability, RunID: run.RunID, Operation: "submit", Nodes: nodes})
+		if err != nil {
+			return run, err
+		}
+		if response.Error != nil && response.Error.Code != "already_exists" {
+			if response.Error.Code == "invalid_input" || response.Error.Code == "invalid_graph" {
+				run.Fault = response.Error
+				return run, nil
+			}
+			return run, fmt.Errorf("graph submission: %s", response.Error.Code)
+		}
+		status, err = c.Call(ctx, req)
+		if err != nil {
+			return run, err
+		}
+	}
+	for {
+		if status.Error != nil {
+			return run, fmt.Errorf("graph status: %s", status.Error.Code)
+		}
+		var snapshot struct {
+			Graph dag.GraphSnapshot `json:"graph"`
+		}
+		if decodeData(status.Data, &snapshot) != nil || !matches(snapshot.Graph) {
+			return run, fmt.Errorf("sealed graph identity conflict")
+		}
+		if snapshot.Graph.Done() {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return run, ctx.Err()
+		case <-time.After(time.Second):
+		}
+		status, err = c.Call(ctx, req)
+		if err != nil {
+			return run, err
+		}
+	}
+	req.Operation = "result"
+	response, err := c.Call(ctx, req)
+	if err != nil {
+		return run, err
+	}
+	if response.Error != nil {
+		return run, fmt.Errorf("graph result: %s", response.Error.Code)
+	}
+	var graph dag.Result[json.RawMessage]
+	if decodeData(response.Data, &graph) != nil || !graph.Done() || !matches(graph.GraphSnapshot) {
+		return run, fmt.Errorf("invalid sealed graph receipt")
+	}
+	run.Graph = &graph
+	return run, nil
+}

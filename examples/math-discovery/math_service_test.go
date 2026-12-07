@@ -218,18 +218,19 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Internal Harness and MCP use the same persisted service graph.
-	tool := mathAgentTool{client: client}
-	action := harness.Action{Kind: "math-research", Input: `{"Jobs":[{"Operation":"prove","Proof":{"Path":"decide"}}]}`}
-	first, err := tool.Execute(ctx, "agent-test:tool:1", action)
-	if err != nil || !strings.Contains(first, `"ProofStatus":"proved"`) {
-		t.Fatalf("harness tool result: %s %v", first, err)
+	jobs := []json.RawMessage{json.RawMessage(`{"Operation":"prove","Proof":{"Path":"decide"}}`)}
+	first, err := service.RunSealedGraph(ctx, client, "math-research", "agent-test:tool:1", jobs)
+	raw, _ := json.Marshal(first)
+	if err != nil || !strings.Contains(string(raw), `"ProofStatus":"proved"`) {
+		t.Fatalf("harness tool result: %s %v", raw, err)
 	}
-	repeat, err := tool.Execute(ctx, "agent-test:tool:1", action)
-	if err != nil || first != repeat {
-		t.Fatalf("harness replay: %s %v", repeat, err)
+	repeat, err := service.RunSealedGraph(ctx, client, "math-research", "agent-test:tool:1", jobs)
+	againRaw, _ := json.Marshal(repeat)
+	if err != nil || string(raw) != string(againRaw) {
+		t.Fatalf("harness replay: %s %v", againRaw, err)
 	}
-	action.Input = `{"Jobs":[{"Operation":"refute","Proof":{"Path":"decide"}}]}`
-	if _, err := tool.Execute(ctx, "agent-test:tool:1", action); err == nil || !strings.Contains(err.Error(), "identity conflict") {
+	jobs[0] = json.RawMessage(`{"Operation":"refute","Proof":{"Path":"decide"}}`)
+	if _, err := service.RunSealedGraph(ctx, client, "math-research", "agent-test:tool:1", jobs); err == nil || !strings.Contains(err.Error(), "identity conflict") {
 		t.Fatalf("conflicting tool input: %v", err)
 	}
 	// Drive the actual Harness and existing model transport against the same

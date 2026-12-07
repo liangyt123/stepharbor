@@ -272,3 +272,5 @@ the model summary remains unverified. Cross-graph certified lemma
 composition is not supported by this agent adapter. Existing parallel
 Search strategies remain distinct. Real Ollama quality and production
 native certification are not yet verified.
+
+The autonomous agent now uses `harness.RunService` for generic decision, service discovery, submission, evidence reading and recovery. The math application provides only its domain prompt, model call and budget. The adapter has a new workflow version; previous experimental agent checkpoints are preserved but cannot be resumed across versions. Use a new run ID, not database deletion.

@@ -26,11 +26,11 @@
     "reason": "The closed Go proposition DSL currently provides a bounded input boundary. It is not intended to become a second Mathlib or Lean type system.",
     "exit_condition": "An isolated native Lean proposition contract with actual elaboration, axiom-audited verification and representative end-to-end MCP tests meets the supported mathematical research cases; migrate all callers or explicitly document a justified released compatibility contract, then remove the superseded DSL and exclusive tests if no longer needed.",
     "review_trigger": "Every math-discovery or Lean input-boundary change and before PR merge; do not add per-domain syntax merely to compensate for missing native integration.",
-    "evidence": "Native Lean real parsing, proof/refutation, replay and isolation passed: https://github.com/liangyt123/stepharbor/actions/runs/47770732351. DSL removal and shared service/DAG migration proposed; exact-head integration and MCP deployment acceptance still pending. Do not restore the DSL as a fallback."
+    "evidence": "Native Lean real parsing, proof/refutation, replay and isolation passed: https://github.com/liangyt123/stepharbor/actions/runs/47770732351. DSL removal and shared service/DAG migration proposed; exact-head integration and MCP deployment acceptance still pending. Do not restore the DSL as a fallback. Shared Executor real native and service/DAG acceptance passed at 1d58da8; production certification and actual MCP deployment acceptance remain outstanding."
   },
   {
     "id": "math-native-python-docker-runner",
-    "status": "temporary",
+    "status": "retired",
     "scope": [
       "examples/math-discovery/scripts/native_lean.py",
       "examples/math-discovery/scripts/test_native_lean.py"
@@ -39,6 +39,6 @@
     "reason": "The math example originally managed Docker itself before the shared executor was available on its branch.",
     "exit_condition": "Native Lean uses the shared Executor with a bounded operator profile; independent proof replay, actual isolation and negative diagnostics pass real integration, and callers/tests are migrated.",
     "review_trigger": "Before PR merge, confirm exact-head CI and mark retired once the shared executor path passes. Never restore the Python container lifecycle as fallback.",
-    "evidence": "Python runner and exclusive tests removed in proposed migration; shared Executor profile, Lean proof replay and real integration tests added. Exact-head acceptance pending."
+    "evidence": "Shared Executor real Lean integration and Sandbox isolation passed at 1d58da8908235330349736ca7572440745606b87: https://github.com/liangyt123/stepharbor/actions/runs/47775815919 and https://github.com/liangyt123/stepharbor/actions/runs/47775815727; old files absent. Recheck exact-head CI before merge."
   }
 ]
