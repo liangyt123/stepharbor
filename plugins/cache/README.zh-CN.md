@@ -6,7 +6,7 @@
 
 | 业务需求 | 推荐入口 | 必要选择 |
 |---|---|---|
-| 本地普通数据，自己读写 | `ristretto.NewPool` + `BindRegion` | Pool 计数器/缓冲/成本预算、TTL、成本函数 |
+| 本地普通数据，自己读写 | `ristretto.New` | 正数成本预算；字符串键、单位成本和 TTL 有默认值 |
 | 本地查询结果，自动加载、可选后台刷新 | `ristretto.NewScopedLoader` | 加载函数、作用域及键编码、TTL、容量预算 |
 | Redis 共享读穿缓存 | `redis.NewLoader` | Redis 客户端、加载函数、缓存资格、前缀 |
 | 多级批量加载 | `cache.NewBatchReader` / `NewScopedReader` | 权威批量加载函数、各级缓存 |
@@ -18,32 +18,28 @@
 
 ## 普通数据缓存
 
-本地直接读写使用已有 Region。下面以不可变整数为例，成本预算 100 为示意值，不代表字节或进程内存上限：
+普通本地值直接使用已有 Store，不需要先创建 Pool、再绑定 Region。内置 string 键只需提供正数成本预算：
 
 ```go
-// 导入 ristrettostore "stepharbor/plugins/cache/ristretto"、time 和 fmt。
-// 在返回 error 的函数中初始化。
-pool, err := ristrettostore.NewPool(ristrettostore.PoolConfig{
-    NumCounters: 1000, MaxCost: 100, BufferItems: 64,
-    IgnoreInternalCost: true,
+// 导入 ristrettostore "stepharbor/plugins/cache/ristretto" 和 fmt。
+// 在返回 error 的函数中：
+c, err := ristrettostore.New(ristrettostore.Config[string, int]{
+    MaxCost: 100,
 })
 if err != nil {
     return err
 }
-defer pool.Close()
-region := ristrettostore.BindRegion(pool, ristrettostore.RegionPolicy[int]{
-    TTL:  time.Minute,
-    Cost: func(string, int) int64 { return 1 },
-})
-region.Put("answer", 42) // 尽力缓存，可能未被接纳
-if value, hit := region.Get("answer"); hit {
+defer c.Close()
+c.Put("answer", 42)
+if value, hit := c.Get("answer"); hit {
     fmt.Println(value)
 }
+c.Delete("answer")
 ```
 
-完整读写、删除和释放契约见 [Region 的可执行测试](ristretto/region_test.go)。Pool 与 Region 应在所有请求之间复用；上面演示拥有者的初始化和退出。Put 是异步接纳，不代表一定缓存成功；停止使用者后关闭 Pool。不要为每次热路径读写增加 Wait。
+默认硬 TTL 一分钟、每个值成本 1、接纳计数器 20000、缓冲参数 64。MaxCost 限制主存储的成本，默认按条目单位计费，不是总内存或实时条数的严格上限；现有短时影子缓存也保留有限条目。变长数据应指定 Cost，其他键类型（含自定义 string 类型）须指定 Key；按需覆盖 TTL 和高级调优参数。Put 是尽力写入，异步接纳与淘汰可能造成未命中。所有请求复用同一 Store，停止使用者后关闭。参见[默认配置契约测试](ristretto/defaults_test.go)。只有多个类型命名空间需要共享预算时才使用 NewPool + BindRegion，参见 [Region 测试](ristretto/region_test.go)。不增加新的后端或包装层。
 
-查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、成本函数、正数软/硬 TTL、MaxCost、NumCounters、BufferItems。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Manage 注册；仅构造不会启动刷新。停止使用者后 Close。默认缺失结果是错误，只有显式配置才缓存缺失值。不要用于可关闭的活跃资源。
+查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、正数软/硬 TTL 和 MaxCost；Cost 默认每条为 1，NumCounters 和 BufferItems 省略时使用统一默认值。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Manage 注册；仅构造不会启动刷新。停止使用者后 Close。默认缺失结果是错误，只有显式配置才缓存缺失值。不要用于可关闭的活跃资源。
 
 Redis 共享缓存使用 [NewLoader](redis/loader.go)，提供已有客户端、权威加载函数和缓存资格谓词；非空客户端须配置 WithPrefix。默认 TTL 一分钟，缓存操作超时 25ms，键限制 128 字节、值限制 16KiB。nil 客户端只禁用缓存，不禁用加载。参见 [Redis 测试](redis/loader_test.go)。需要多级批量缓存时通过已有 Tier 和 [BatchReader](batch.go) 组合，不自行实现调度或包装层。
 

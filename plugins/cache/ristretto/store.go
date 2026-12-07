@@ -14,7 +14,10 @@ import (
 )
 
 // Config sets the backing-store policy. Callbacks may run concurrently;
-// eviction and rejection callbacks must not reenter the store.
+// eviction and rejection callbacks must not reenter the store. MaxCost is
+// required. Built-in string keys use their own encoding by default; other key types
+// require Key. An omitted Cost counts entries, not bytes. Zero HardTTL uses
+// one minute; zero counter and buffer settings use NewPool defaults.
 type Config[K comparable, V any] struct {
 	Key         func(K) string
 	Cost        func(V) int64
@@ -53,8 +56,20 @@ type shadowEntry[V any] struct {
 
 // New creates a typed backend with a minimum cost of one per entry.
 func New[K comparable, V any](cfg Config[K, V]) (*Store[K, V], error) {
-	if cfg.Key == nil || cfg.Cost == nil || cfg.HardTTL <= 0 {
-		return nil, errors.New("ristretto store: key, cost and positive TTL are required")
+	if cfg.MaxCost <= 0 || cfg.HardTTL < 0 {
+		return nil, errors.New("ristretto store: positive cost budget and nonnegative TTL are required")
+	}
+	if cfg.Key == nil {
+		if _, ok := any(*new(K)).(string); !ok {
+			return nil, errors.New("ristretto store: non-string keys require a key encoder")
+		}
+		cfg.Key = func(key K) string { return any(key).(string) }
+	}
+	if cfg.Cost == nil {
+		cfg.Cost = func(V) int64 { return 1 }
+	}
+	if cfg.HardTTL == 0 {
+		cfg.HardTTL = time.Minute
 	}
 	if cfg.ShadowTTL == 0 {
 		cfg.ShadowTTL = 250 * time.Millisecond
@@ -100,6 +115,22 @@ func (s *Store[K, V]) Lookup(key K) (cache.Entry[V], bool) {
 		return cache.Entry[V]{}, false
 	}
 	return primaryEntry, s.withinTTL(primaryEntry)
+}
+
+// Get reads a value without exposing its internal load timestamp.
+func (s *Store[K, V]) Get(key K) (V, bool) {
+	entry, ok := s.Lookup(key)
+	if !ok {
+		var zero V
+		return zero, false
+	}
+	return entry.Value, true
+}
+
+// Put submits one value using the same admission path as batch fills. A true
+// result is best effort, not a guarantee of admission or future hits.
+func (s *Store[K, V]) Put(key K, value V) bool {
+	return s.put(key, value, time.Now())
 }
 
 func (s *Store[K, V]) withinTTL(entry cache.Entry[V]) bool {
@@ -199,15 +230,21 @@ func (s *Store[K, V]) Tier() cache.BatchTier[K, V] {
 // through the shadow. Older loads cannot replace newer values or tombstones.
 func (s *Store[K, V]) Store(keys []K, values map[K]V, loaded time.Time) {
 	for _, key := range keys {
-		entry := cache.Entry[V]{Value: values[key], Loaded: loaded}
-		if !s.withinTTL(entry) {
-			continue
-		}
-		cost := max(1, s.config.Cost(entry.Value))
-		if cost > s.config.MaxCost || !s.storeEntry(key, entry, cost) {
-			s.reject()
-		}
+		s.put(key, values[key], loaded)
 	}
+}
+
+func (s *Store[K, V]) put(key K, value V, loaded time.Time) bool {
+	entry := cache.Entry[V]{Value: value, Loaded: loaded}
+	if !s.withinTTL(entry) {
+		return false
+	}
+	cost := max(1, s.config.Cost(entry.Value))
+	if cost > s.config.MaxCost || !s.storeEntry(key, entry, cost) {
+		s.reject()
+		return false
+	}
+	return true
 }
 
 func (s *Store[K, V]) storeEntry(key K, entry cache.Entry[V], cost int64) bool {

@@ -6,7 +6,7 @@ Choose the business behavior first. Import the root package `stepharbor/plugins/
 
 | What do you need? | Recommended existing entry point | Required choices |
 |---|---|---|
-| Local immutable values, explicit get/put | `ristretto.NewPool` + `BindRegion` | Pool counters/buffer/cost budget, TTL and cost function |
+| Local immutable values, explicit get/put | `ristretto.New` | Positive cost budget; defaults for string keys, unit cost and TTL |
 | Local query results, automatic loading and optional background refresh | `ristretto.NewScopedLoader` | Loader, scope/key encoding, TTLs, cost budget |
 | Shared Redis read-through | `redis.NewLoader` | Redis client, loader, cache eligibility, prefix |
 | Multi-level batch loading | `cache.NewBatchReader` / `NewScopedReader` | Authoritative batch loader, configured tiers |
@@ -18,32 +18,28 @@ Package names in the table are shorthand for import paths under this plugin; the
 
 ## Common data-cache paths
 
-For a local cache you fill explicitly, the existing typed Region combines a shared pool budget with per-region TTL and cost. Example for immutable integers, with an illustrative entry-cost budget of 100 (not a byte or RSS guarantee):
+For ordinary local values, use the existing Store directly. Only a positive cost budget is required for built-in string keys:
 
 ```go
-// Import ristrettostore "stepharbor/plugins/cache/ristretto", time and fmt.
-// Example fragment in a function returning error.
-pool, err := ristrettostore.NewPool(ristrettostore.PoolConfig{
-    NumCounters: 1000, MaxCost: 100, BufferItems: 64,
-    IgnoreInternalCost: true,
+// Import ristrettostore "stepharbor/plugins/cache/ristretto" and fmt.
+// In a function returning error:
+c, err := ristrettostore.New(ristrettostore.Config[string, int]{
+    MaxCost: 100,
 })
 if err != nil {
     return err
 }
-defer pool.Close()
-region := ristrettostore.BindRegion(pool, ristrettostore.RegionPolicy[int]{
-    TTL:  time.Minute,
-    Cost: func(string, int) int64 { return 1 },
-})
-region.Put("answer", 42) // best effort; may not be admitted
-if value, hit := region.Get("answer"); hit {
+defer c.Close()
+c.Put("answer", 42)
+if value, hit := c.Get("answer"); hit {
     fmt.Println(value)
 }
+c.Delete("answer")
 ```
 
-See [Region tests](ristretto/region_test.go) for exact construction, Get/Put/Delete and cleanup. Reuse the pool/region across requests; the example shows owner-level setup and teardown. Put is asynchronous admission, not a guaranteed stored hit. Stop users before closing the pool. Do not add Wait on every hot-path read/write.
+Defaults: one-minute HardTTL, cost 1 per value, 20,000 admission counters and buffer size 64. MaxCost is the primary store's cost budget (entry units with the default Cost), not a strict total memory or live-entry bound; the existing short-lived shadow also retains a limited number of entries. Specify Cost for variable-size payloads and Key for other key types (including defined string types); override HardTTL and tuning fields only when needed. Put is best effort: asynchronous admission or eviction can cause a miss. Reuse the Store across requests and close it after users stop. See [default-contract tests](ristretto/defaults_test.go). For multiple typed namespaces sharing a single budget, use NewPool and BindRegion instead; see [Region tests](ristretto/region_test.go). No extra wrapper or backend is required.
 
-For query results, use [ScopedLoader](ristretto/loader.go) with a function of shape `func(context.Context, S, []K) (map[K]V, error)`. Use a constant scope (for example an int with value 0) when there is no version or tenant. Set a unique key encoder, a cost function, positive hard/soft TTLs, MaxCost, NumCounters and BufferItems. The [executable loader test](ristretto/loader_test.go) demonstrates Get/GetMany and error handling. Start background refresh with `loader.Start(ctx)` or register the loader with App.Manage before App.Start; merely constructing it does not start the refresh workers. Stop users before Close. Without a special missing-value option, omitted keys are errors. Do not cache mutable resources here.
+For query results, use [ScopedLoader](ristretto/loader.go) with a function of shape `func(context.Context, S, []K) (map[K]V, error)`. Use a constant scope (for example an int with value 0) when there is no version or tenant. Set a unique key encoder, positive hard/soft TTLs and MaxCost; Cost defaults to one per value, and NumCounters/BufferItems use the shared defaults when omitted. The [executable loader test](ristretto/loader_test.go) demonstrates Get/GetMany and error handling. Start background refresh with `loader.Start(ctx)` or register the loader with App.Manage before App.Start; merely constructing it does not start the refresh workers. Stop users before Close. Without a special missing-value option, omitted keys are errors. Do not cache mutable resources here.
 
 For shared Redis use [NewLoader](redis/loader.go), supplying an existing client, authoritative load function and eligibility predicate; set WithPrefix for a nonnil client. Defaults: one-minute TTL, 25ms cache timeout, key limit 128 bytes, value limit 16KiB. A nil client explicitly disables caching, not loading. See [Redis tests](redis/loader_test.go). Combine Redis and a local store through their existing Tier adapters and [BatchReader](batch.go) only if multi-level batch behavior is needed; no additional scheduler or store wrapper.
 
@@ -68,37 +64,9 @@ reader := cache.BindReader(cache.ReadPolicy[struct{}, *Session]{
 })
 ```
 
-For a complete runnable example (including Load, Use, Delete, Close and error checks), see [ExampleBindReader_managed](example_test.go). Run `go test ./plugins/cache -run '^ExampleBindReader_managed External
-Lookup, Fill and Delete policies are rejected. Load initializes the
-entry through the same read-through path. Get is prohibited; Use
-holds exclusive ownership until its callback returns. Delete waits
-for active use and releases the matching key once. Delete the old
-key before loading another, so two live resources cannot overlap.
-Failed loads are not cached; the loader owns partial-resource cleanup.
-A successful load canceled before publication is released. Close stops
-managed admission and disposes of the resource; stop users and cancel
-ongoing loads first. Callbacks must not retain resources or reenter the
-Reader. Managed mode uses the existing scheduler.Lanes primitive;
-ordinary mode does not allocate managed state. This is not an LFU or
-TTL store: asynchronous value eviction cannot protect an active
-interpreter. Both math-discovery CLI and MCP bind this same Reader
-with the Release policy.
-` from the module root. A resource's loader may depend on a longer-lived owner context; do not tie a resident process to a short request context. The Reader owns one key and one resource in this mode. External
-Lookup, Fill and Delete policies are rejected. Load initializes the
-entry through the same read-through path. Get is prohibited; Use
-holds exclusive ownership until its callback returns. Delete waits
-for active use and releases the matching key once. Delete the old
-key before loading another, so two live resources cannot overlap.
-Failed loads are not cached; the loader owns partial-resource cleanup.
-A successful load canceled before publication is released. Close stops
-managed admission and disposes of the resource; stop users and cancel
-ongoing loads first. Callbacks must not retain resources or reenter the
-Reader. Managed mode uses the existing scheduler.Lanes primitive;
-ordinary mode does not allocate managed state. This is not an LFU or
-TTL store: asynchronous value eviction cannot protect an active
-interpreter. Both math-discovery CLI and MCP bind this same Reader
-with the Release policy.
+For a complete runnable example (including Load, Use, Delete, Close and error checks), see [ExampleBindReader_managed](example_test.go). Run `go test ./plugins/cache -run '^ExampleBindReader_managed$'` from the module root. A resident process must use an appropriately long-lived owner context, not a short request context.
 
+The Reader owns one key and one resource in this mode. External Lookup, Fill and Delete policies are rejected. Load initializes the entry; Get is prohibited. Use holds exclusive ownership until its callback returns and does not load on a miss. Delete waits for active use and releases the matching key once. Delete the old key before loading another, so two live resources cannot overlap. Failed loads are not cached; the loader owns partial-resource cleanup. A successful load canceled before publication is released. Stop users and cancel ongoing loads before Close. Callbacks must not retain resources or reenter the Reader. Managed mode uses the existing scheduler lane; ordinary mode does not allocate managed state. Asynchronous value eviction cannot protect an active interpreter. Both math-discovery CLI and MCP use this Release policy.
 
 ## Versioned vector preset
 
