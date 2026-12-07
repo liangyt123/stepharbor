@@ -113,7 +113,8 @@
       "capabilities": [
         "agent-loop",
         "tool-policy",
-        "durable-approval"
+        "durable-approval",
+        "deepseek-workspace-tool"
       ],
       "keywords": [
         "agent",
@@ -121,11 +122,14 @@
         "tool",
         "approval",
         "智能体",
-        "审批"
+        "审批",
+        "deepseek",
+        "cordis"
       ],
       "manifest": "plugins/harness/capability.json",
       "packages": [
-        "plugins/harness"
+        "plugins/harness",
+        "plugins/harness/deepseek"
       ],
       "modules": [],
       "documentation": [
