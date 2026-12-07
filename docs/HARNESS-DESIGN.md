@@ -1,6 +1,6 @@
 # Durable Harness design / 持久化 Harness 设计
 
-Status: native workflow extraction implemented; CI acceptance pending. The pinned upstream MCP client probe passed CI at e8bda016. A read-only native workspace tool adapter is implemented; new CI acceptance is pending. General native plugin compatibility remains unimplemented.
+Status: native harness extraction, upstream MCP probe and original workspace adapter passed CI at 8e3eba2. The generalized read-only tool profile Host has been implemented; new exact-head acceptance is pending. Full DeepSeek Agent/profile compatibility remains unimplemented.
 
 ## Ownership
 
@@ -29,7 +29,7 @@ Two directions must remain distinct:
    registered typed service capabilities. DeepSeek's existing MCP client
    registers remote tools in its own scoped registry. Do not implement another
    StepHarbor MCP server for this direction.
-2. StepHarbor -> DeepSeek tools: a proposed optional Cordis host mounts
+2. StepHarbor -> DeepSeek tools: an optional standalone Cordis host mounts
    operator-approved packages and their required services, exports selected
    tool schemas and invokes those tools through the upstream guarded execution
    pipeline. Use a narrow MCP or RPC boundary. Verify that the chosen upstream
@@ -59,15 +59,16 @@ A transport timeout does not prove that an external effect stopped.
 
 ## Implemented interoperability probe
 
-[DeepSeek compatibility probe](../plugins/harness/deepseek/INTEGRATION.md) mounts the pinned upstream Cordis native tool runtime and official MCP client against the existing disposable StepHarbor service. The restricted standalone adapter uses the public batch execution pipeline; the optional Go Workspace adapter now mounts the upstream workspace dependency tool in a one-shot Node host and queries the operator-provided immutable payload. The experimental catalog entry is limited to this tool; arbitrary native compatibility is not declared.
+[DeepSeek compatibility probe](../plugins/harness/deepseek/INTEGRATION.md) mounts the pinned upstream Cordis native tool runtime and official MCP client against the existing disposable StepHarbor service. The restricted standalone adapter uses the public batch execution pipeline. A single optional Go Host now reads an operator-owned JSON profile and mounts explicitly installed version-pinned packages in a one-shot Node host. The prior workspace-only adapter has been replaced, not retained as a fallback. The new integration case invokes the upstream workspace dependency tool and the MCP client workflow-list tool through the same persisted harness. Exact-head acceptance is pending. The experimental catalog entry describes only reviewed repeatable read-only profiles, not general compatibility.
 
 ## Acceptance
 
 - Existing agent-harness restart, approval, denial, timeout, lost-response and
   duplicate receipt checks still pass.
 - Native harness works without Node.js or DeepSeek credentials.
-- Real pinned DeepSeek host loads one selected plugin, discovers its schema and
-  invokes it via its public guarded path; rejects unknown and unauthorized tools.
+- Real pinned DeepSeek host loads two configured plugin references, discovers
+  their selected schemas and invokes them via the public guarded path; rejects
+  unknown and unauthorized tools and invalid profiles.
 - Verify failure, timeout, cancellation and ambiguous effects. Do not claim
   exactly-once behavior for non-idempotent external plugins.
 - Existing MCP integration remains the sole StepHarbor exposure path.
