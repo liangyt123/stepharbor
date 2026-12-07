@@ -155,7 +155,7 @@ function authorizeHandler(cfg) {
         }
         let userId;
         try { userId = await githubIdentity(env, cfg, code, data.verifier); }
-        catch { return localError(502, "GitHub identity verification failed; restart authorization"); }
+        catch (error) { console.error("Fixture identity diagnostic", error.name, error.message); return localError(502, "GitHub identity verification failed; restart authorization"); }
         if (userId !== cfg.operator) {
           return redirect(headers, authorizationErrorRedirect(original, "access_denied"));
         }
