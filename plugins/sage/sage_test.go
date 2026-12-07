@@ -77,8 +77,15 @@ func TestCaptureBound(t *testing.T) {
 
 func TestCatalogContract(t *testing.T) {
 	var d map[string]descriptor
-	if err := json.Unmarshal([]byte(Catalog()), &d); err != nil || len(d) != 7 {
+	want := []string{"integer-factor", "cyclic-action", "elliptic-double", "linear-congruence", "polynomial-derivative", "polynomial-roots", "matrix-det", "elliptic-subgroup", "elliptic-inverse-polynomial", "elliptic-division", "elliptic-double-fiber"}
+	if err := json.Unmarshal([]byte(Catalog()), &d); err != nil || len(d) != len(want) {
 		t.Fatalf("%v %+v", err, d)
+	}
+	for _, name := range want {
+		entry, ok := d[name]
+		if !ok || entry.Description == "" || len(entry.Bounds) == 0 || len(entry.Outputs) == 0 {
+			t.Fatalf("missing or incomplete catalog operation %s", name)
+		}
 	}
 	for _, r := range []Request{{"linear-congruence", []int{6, 4, 10}}, {"polynomial-derivative", []int{1}}, {"polynomial-roots", []int{7, -1, 0, 1}}, {"matrix-det", []int{2, 1, 2, 3, 4}}} {
 		if err := r.Validate(); err != nil {
