@@ -1,6 +1,6 @@
 # Durable Harness design / 持久化 Harness 设计
 
-Status: native workflow extraction implemented; CI acceptance pending. DeepSeek compatibility remains a proposal until real integration tests pass.
+Status: native workflow extraction implemented; CI acceptance pending. An optional pinned upstream MCP client probe is implemented; CI acceptance is pending. General native plugin compatibility remains unimplemented.
 
 ## Ownership
 
@@ -56,6 +56,10 @@ forwarding, silent privilege expansion or implicit retry of uncertain external
 effects. Require a trusted operator configuration, bounded arguments/results,
 stable execution identity, explicit approvals and a reconciliation rule.
 A transport timeout does not prove that an external effect stopped.
+
+## Implemented interoperability probe
+
+[DeepSeek compatibility probe](../plugins/harness/deepseek/INTEGRATION.md) mounts the pinned upstream Cordis native tool runtime and official MCP client against the existing disposable StepHarbor service. The restricted standalone adapter uses the public batch execution pipeline; it is not yet a Go-to-Node production transport. No plugin catalog capability for unverified native compatibility is declared.
 
 ## Acceptance
 
