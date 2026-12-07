@@ -65,6 +65,7 @@ func (p Project) Check(ctx context.Context, source string, timeout time.Duration
 	proofCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(proofCtx, p.Lake, "env", "lean", "-DwarningAsError=true", path)
+	configureProjectProcess(cmd)
 	cmd.Dir = p.Dir
 	cmd.WaitDelay = time.Second
 	var capture boundedLeanOutput
