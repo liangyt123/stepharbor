@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"time"
 
+	"stepharbor/plugins/executor"
 	"stepharbor/plugins/harness"
 )
 
@@ -26,9 +27,9 @@ var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 // Host owns a snapshot of a trusted, operator-reviewed read-only tool profile.
 // Package installation and review are explicit, not driven by model output.
 type Host struct {
-	node, host string
-	profile    json.RawMessage
-	tools      map[string]bool
+	run     func(context.Context, []byte) ([]byte, error)
+	profile json.RawMessage
+	tools   map[string]bool
 }
 
 var _ harness.Tool = (*Host)(nil)
@@ -41,9 +42,17 @@ type profile struct {
 	Tools []string `json:"tools"`
 }
 
-// Open reads the profile once; later file edits cannot change a running plan.
-func Open(node, host, profilePath string) (*Host, error) {
-	for _, p := range []string{node, host, profilePath} {
+// Open requires an explicit container boundary. It never falls back to local execution.
+func Open(sandbox *executor.Docker, profilePath string) (*Host, error) {
+	if sandbox == nil {
+		return nil, errors.New("deepseek: sandbox required")
+	}
+	return open(profilePath, sandbox.Run)
+}
+
+// OpenTrusted runs reviewed tools directly as the operator. It is not a sandbox.
+func OpenTrusted(node, host, profilePath string) (*Host, error) {
+	for _, p := range []string{node, host} {
 		if !filepath.IsAbs(p) {
 			return nil, errors.New("deepseek: absolute configured paths required")
 		}
@@ -54,6 +63,36 @@ func Open(node, host, profilePath string) (*Host, error) {
 		if !info.Mode().IsRegular() {
 			return nil, errors.New("deepseek: regular configured files required")
 		}
+	}
+	return open(profilePath, func(ctx context.Context, raw []byte) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, node, host)
+		cmd.Dir = filepath.Dir(host)
+		cmd.Env = []string{}
+		cmd.Stdin = bytes.NewReader(raw)
+		cmd.WaitDelay = time.Second
+		var out, diagnostics boundedBuffer
+		cmd.Stdout, cmd.Stderr = &out, &diagnostics
+		err := cmd.Run()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if out.overflow || diagnostics.overflow {
+			return nil, errors.New("deepseek: host output exceeds limit")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("deepseek: host failed: %w", err)
+		}
+		return out.buffer.Bytes(), nil
+	})
+}
+
+func open(profilePath string, run func(context.Context, []byte) ([]byte, error)) (*Host, error) {
+	if !filepath.IsAbs(profilePath) {
+		return nil, errors.New("deepseek: absolute profile path required")
+	}
+	info, err := os.Stat(profilePath)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("deepseek: regular profile file required")
 	}
 	file, err := os.Open(profilePath)
 	if err != nil {
@@ -93,7 +132,7 @@ func Open(node, host, profilePath string) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Host{node: node, host: host, profile: snapshot, tools: tools}, nil
+	return &Host{run: run, profile: snapshot, tools: tools}, nil
 }
 
 type request struct {
@@ -153,7 +192,7 @@ func (h *Host) Execute(ctx context.Context, key string, a harness.Action) (strin
 }
 
 func (h *Host) call(ctx context.Context, r request) (response, error) {
-	if h == nil || h.node == "" {
+	if h == nil || h.run == nil {
 		return response{}, errors.New("deepseek: unconfigured host adapter")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -166,25 +205,12 @@ func (h *Host) call(ctx context.Context, r request) (response, error) {
 	if err != nil {
 		return response{}, err
 	}
-	cmd := exec.CommandContext(ctx, h.node, h.host)
-	cmd.Dir = filepath.Dir(h.host)
-	cmd.Env = []string{} // no implicit credential or plugin environment forwarding
-	cmd.Stdin = bytes.NewReader(raw)
-	cmd.WaitDelay = time.Second
-	var out, diagnostics boundedBuffer
-	cmd.Stdout, cmd.Stderr = &out, &diagnostics
-	err = cmd.Run()
-	if ctx.Err() != nil {
-		return response{}, ctx.Err()
-	}
-	if out.overflow || diagnostics.overflow {
-		return response{}, errors.New("deepseek: host output exceeds limit")
-	}
+	output, err := h.run(ctx, raw)
 	if err != nil {
-		return response{}, fmt.Errorf("deepseek: host failed: %w", err)
+		return response{}, err
 	}
 	var res response
-	if json.Unmarshal(out.buffer.Bytes(), &res) != nil {
+	if json.Unmarshal(output, &res) != nil {
 		return response{}, errors.New("deepseek: invalid host response")
 	}
 	if res.ID != r.ID {

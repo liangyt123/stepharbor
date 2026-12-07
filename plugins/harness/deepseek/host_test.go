@@ -44,12 +44,12 @@ func TestHostRejectsInvalidCalls(t *testing.T) {
 	}
 	for _, bad := range []string{`{"plugins":[],"tools":["x"]}`, `{"plugins":[{"package":"./evil","config":{}}],"tools":["x"]}`, `{"plugins":[{"package":"@deepseek-ai/dsh-tools","config":{}}],"tools":["run_code"]}`} {
 		write(bad)
-		if _, err := deepseek.Open(exe, exe, path); err == nil {
+		if _, err := deepseek.OpenTrusted(exe, exe, path); err == nil {
 			t.Fatal("invalid profile accepted")
 		}
 	}
 	write(`{"plugins":[{"package":"@deepseek-ai/dsh-tool-workspace-dependencies","config":{}}],"tools":["load_workspace_dependencies"]}`)
-	w, err := deepseek.Open(exe, exe, path)
+	w, err := deepseek.OpenTrusted(exe, exe, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestNativeWorkspaceTool(t *testing.T) {
 		t.Skip("requires optional upstream Node installation")
 	}
 	payload := os.Getenv("STEPHARBOR_DEEPSEEK_PAYLOAD")
-	w, err := deepseek.Open(os.Getenv("STEPHARBOR_DEEPSEEK_NODE"), host, os.Getenv("STEPHARBOR_DEEPSEEK_PROFILE"))
+	w, err := deepseek.OpenTrusted(os.Getenv("STEPHARBOR_DEEPSEEK_NODE"), host, os.Getenv("STEPHARBOR_DEEPSEEK_PROFILE"))
 	if err != nil {
 		t.Fatal(err)
 	}

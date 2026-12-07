@@ -48,5 +48,6 @@ probe and the original native workspace adapter passed CI at 8e3eba2.
 The optional deepseek Go package now exposes one configuration-driven Host
 for explicitly pinned, reviewed read-only tool profiles; the two-plugin
 integration passed at bfabda39. Full DeepSeek profile/Agent loading, real model provider, shared
-session/context management, sandbox and automatic budget metering are not
-implemented. The root Go module has no Node dependency.
+session/context management and automatic budget metering are not implemented.
+An experimental network-disabled Docker host uses executor.NewDocker;
+OpenTrusted is explicitly unsandboxed. See the integration guide. The root Go module has no Node dependency.

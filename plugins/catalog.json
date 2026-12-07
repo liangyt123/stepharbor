@@ -87,7 +87,8 @@
       "capabilities": [
         "external-execution",
         "execution-reconciliation",
-        "sql-ledger"
+        "sql-ledger",
+        "docker-isolation"
       ],
       "keywords": [
         "remote",
@@ -114,7 +115,8 @@
         "agent-loop",
         "tool-policy",
         "durable-approval",
-        "deepseek-readonly-tool-profile"
+        "deepseek-readonly-tool-profile",
+        "deepseek-container-host"
       ],
       "keywords": [
         "agent",

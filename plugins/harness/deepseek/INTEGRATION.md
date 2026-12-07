@@ -82,7 +82,7 @@ dependency plugin must be configured with source only (no installation root).
 It reads metadata in place and never executes the interpreter.
 
 ```go
-tool, err := deepseek.Open(nodePath, hostPath, profilePath)
+tool, err := deepseek.OpenTrusted(nodePath, hostPath, profilePath)
 // Check err; assign tool to harness.Config.Tool.
 // Tools: map[string]bool{"load_workspace_dependencies": false}
 // Model action: harness.Action{Kind: "load_workspace_dependencies", Input: "{}"}
@@ -103,13 +103,41 @@ checks both tool results and rejects invalid profiles, forbidden tools and
 pre-cancelled calls. The original standalone MCP test independently checks
 the upstream guard. The metadata fixture is not a full Python installation.
 
+## Experimental isolated host (preferred for offline tools)
+
+Build an explicitly reviewed local image containing the host, its exact
+direct dependencies and immutable tool data. The checked-in
+Dockerfile.sandbox is a metadata-only integration fixture, not a production
+distribution. The test uses the real upstream workspace plugin:
+
+```sh
+bash plugins/harness/deepseek/run-sandbox-smoke.sh
+```
+
+Configure the profile with source paths **inside** the image, e.g. /payload.
+No bind mounts or network access are available.
+
+```go
+box, err := executor.NewDocker(dockerPath, "/var/run/docker.sock",
+    imageID, "/usr/local/bin/node", "/app/host.mjs")
+// Check err before using box.
+tool, err := deepseek.Open(box, profilePath)
+```
+
+Use the image's immutable local sha256 ID, not a tag. Open requires a
+sandbox and never falls back. OpenTrusted explicitly retains the reviewed
+local mode for the existing MCP test (it needs external service access).
+The isolated host uses the same profile validation and guarded upstream
+tool path. It is not suitable for network MCP or writable tools.
+See the [executor limits and cleanup contract](../../executor/README.md).
+
 ## Supported boundary and limitations
 
 Only operator-reviewed, repeatable read-only tool profiles are supported.
 Package names and tool allowlists do not prove that a plugin is read-only:
 review mounting behavior, tool semantics, all dependencies and configuration
 before enabling them. Do not give untrusted users control over the host
-files, profile or dependency manifest. This process is not a sandbox.
+files, profile or dependency manifest. OpenTrusted is not a sandbox. The Docker option shares the host kernel and requires a trusted daemon and image; it is not a general untrusted code execution guarantee.
 Do not put secrets in the profile; explicit child configuration can still
 grant access to operator resources.
 

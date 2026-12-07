@@ -171,3 +171,7 @@ A transport timeout does not prove that an external effect stopped.
 - [MCP bridge](../plugins/mcp/README.md)
 - [External executor](../plugins/executor/README.md)
 - [Cumulative budget](../src/budget/README.md)
+
+## Experimental container boundary
+
+The offline DeepSeek host can use the bounded local Docker runner in plugins/executor. The explicit trusted host remains for network MCP integration; no implicit fallback is allowed. This adds no scheduler or durable effect store. A production arbitrary-code service, stronger isolation, crash reconciliation and dependency locking remain separate acceptance work.

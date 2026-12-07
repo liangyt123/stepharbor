@@ -18,7 +18,7 @@ streams into a bounded temporary file, fsyncs, atomically links the digest
 and fsyncs the directory. Open verifies size and digest before returning a
 reader. The directory must be private/trusted, and local storage is not
 shared across nodes unless a suitable filesystem is provided. No automatic
-GC, cloud adapter, arbitrary code execution, container/GPU/Slurm backend,
+GC, cloud adapter, arbitrary code execution, GPU/Slurm backend,
 or guaranteed external cancellation is included. Content created before a
 failed workflow commit can remain orphaned; application retention must
 account for durable references. A context cannot interrupt a Reader that
@@ -33,3 +33,21 @@ simplification, not a long-running executor implementation.
 ## Reconciliation primitives
 
 SubmitConfirmed, InspectConfirmed and CancelConfirmed perform exactly one explicit remote action, validate request identity and validate the returned status. They do not retry, poll, settle budget, infer success from callbacks, or convert a missing record into a new submission. Use InspectConfirmed after a callback, lost response or restart when the durable identity is known. If a caller explicitly chooses to replay a submission, SubmitConfirmed uses the original persisted Spec and the remote service must enforce idempotency. A nonterminal or missing result is not proof of completion or cancellation. Domain workflows own deadline, wait/resume, retry, artifact verification and settlement decisions. The three example workflows use the shared primitives; no independent orchestration engine or background reconciliation loop is introduced.
+
+## Bounded local container execution (experimental)
+
+NewDocker selects an absolute Docker CLI and local Unix socket, a prebuilt
+immutable local image ID (sha256), and a fixed operator-owned entrypoint.
+Run accepts bounded stdin; it creates no durable execution record and is
+only for short repeatable operations. It checks Linux resource support and
+builtin seccomp, rejects image-declared volumes, and requires no network,
+read-only root, 16 MiB temporary filesystem, non-root UID, dropped caps,
+no-new-privileges, 256 MiB memory/swap cap, one CPU and 64 PIDs. No host
+mounts, Docker socket, inherited credentials, model-selected flags or pulls.
+Cancellation uses a separately bounded container removal request; ambiguous
+creation/cleanup is reported with container identity. A host crash or daemon
+outage can leave a container; operators must reconcile labeled containers.
+Trusted daemon, image (including its environment) and dependency review are
+required. Shared kernel isolation is not a proof of arbitrary-code safety.
+Long or mutable jobs still require the durable Executor contract.
+See the actual [DeepSeek integration](../harness/deepseek/INTEGRATION.md).
