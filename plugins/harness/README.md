@@ -41,7 +41,9 @@ acceptance require real CI verification.
 
 See [Harness design](../../docs/HARNESS-DESIGN.md) and the optional
 [DeepSeek integration probe](deepseek/INTEGRATION.md). The probe mounts an
-actual upstream MCP client and uses the guarded tool pipeline; CI acceptance
-is pending. Go-to-Node production transport, arbitrary native plugin loading,
-real model provider, full session/context management, sandbox and automatic
-budget metering are not implemented. The root Go module has no Node dependency.
+actual upstream MCP client and uses the guarded tool pipeline (CI passed at
+e8bda016). The optional deepseek Go package also implements a read-only native
+workspace dependency query through a local Node host; new CI acceptance is
+pending. Arbitrary native plugin loading, real model provider, full session/context
+management, sandbox and automatic budget metering are not implemented.
+The root Go module has no Node dependency.
