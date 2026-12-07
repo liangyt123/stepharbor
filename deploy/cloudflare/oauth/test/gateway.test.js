@@ -102,8 +102,11 @@ test("workerd OAuth discovery, consent, operator identity, token exchange and MC
     assert.ok(token.access_token);
     assert.ok(!JSON.stringify(token).includes(originToken));
     mock.get(upstream).intercept({ path: "/mcp", method: "POST",
-      headers: { authorization: "Bearer " + originToken }, body: JSON.stringify(rpc) })
-      .reply(200, { jsonrpc: "2.0", id: 1, result: { tools: [{ name: "list_workflows" }] } },
+      headers: { authorization: "Bearer " + originToken } })
+      .reply(200, opts => {
+        assert.deepEqual(JSON.parse(typeof opts.body === "string" ? opts.body : Buffer.from(opts.body).toString()), rpc);
+        return { jsonrpc: "2.0", id: 1, result: { tools: [{ name: "list_workflows" }] } };
+      },
         { headers: { "Content-Type": "application/json" } });
     res = await requestMCP(token.access_token);
     assert.equal(res.status, 200, await res.clone().text());

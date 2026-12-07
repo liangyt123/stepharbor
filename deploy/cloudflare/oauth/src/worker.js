@@ -192,7 +192,8 @@ function apiHandler(cfg) {
     }
     try {
       const result = await fetch(cfg.upstream, {
-        method: request.method, headers, body: request.body, redirect: "manual",
+        method: request.method, headers,
+        body: request.method === "POST" ? await request.arrayBuffer() : undefined, redirect: "manual",
         signal: AbortSignal.timeout(35000),
       });
       if ((result.status >= 300 && result.status < 400) || result.status === 401 || result.status === 403) {
