@@ -228,3 +228,19 @@ python3 examples/math-discovery/scripts/deploy.py mcp --client doubao --prepare 
 在本地 MCP 中先发现 live schema 和 NativeEnabled，再调用 math-formalize（只传 Proposition）、math-prove、math-refute，或通过 math-research 的 Proof 节点提交同一结构。支持 simp、omega、aesop、decide、exact 配方。DAG 原生节点当前只支持顺序依赖，不可用于已认证引理合并或 math-memory。启动时执行隔离后端自检；实际 MCP 启动还检查形式化及证明复查。Native.ReplayStatus=matched 仍是实验结果，ProofStatus=unverified。当前禁止通过本部署脚本把原生实验接口暴露到 Cloudflare 隧道。使用新研究 ID，保留已有数据库。旧的局部目标回填及证明记忆只适用于 Equality 或 reviewed Goal。真实 MCP/DAG 验收和生产证书仍需验证。
 
 原生 Lean 现复用 `plugins/executor` 的统一 Docker 隔离执行器；旧 Python Docker 执行器已移除。部署脚本仍负责安装与进程监督，不负责数学容器执行。候选证明和独立复查分别使用固定资源配置的独立容器。
+
+
+## 本地自主研究 Agent（复用 Harness）
+
+先按上节启动现有本地数学 MCP 服务（需要原生 Lean 时配置隔离镜像，Sage 可选）。在另一终端运行已安装的 Ollama 模型；无需另建数学工具服务或执行器。
+```bash
+STEPHARBOR_TOKEN="$(cat "$HOME/.local/share/stepharbor/math-mcp/math-mcp/internal.token")" \
+  go run ./examples/math-discovery -agent-topic "Study doubling on a finite cyclic subgroup" \
+  -id cyclic-agent-01 -agent-turns 6 -db math-agent-v1.db
+```
+
+令牌使用服务内部令牌，切勿发送给模型或远程 MCP 客户端。可通过 -agent-service 指定已有字面 loopback HTTP 地址；默认 127.0.0.1:8787。模型端点和模型仍由原有 -provider、-endpoint、-model 配置。
+
+Harness 每轮产生最多三个独立数学任务，统一提交现有 math-research 封闭 DAG。数学服务仍负责输入校验、并行执行和证据存储；Agent 进程只负责决策、读取图结果。稳定调用键对应稳定图 ID，节点 ID 绑定完整输入，冲突拒绝。最多 1–8 个逻辑轮次（含 answer），每次工具等待最多五分钟，超时不意味着服务端任务已取消。大型证据只返回明确的省略提示及持久化图 ID。上下文超过字节限制时停止继续生成，完整服务证据仍可读取。
+
+恢复时使用相同数据库、ID、topic、模型、端点、轮数和未变更的数学服务部署及持久化库，追加 -resume。不要在恢复同一 run 时切换服务版本或删除服务证据。模型输出是 JSON action 提议而非供应商原生 tool-call；模型综述始终 unverified。当前 Agent 不负责跨图认证引理合成，也不替代原有并行 Search 策略。实际 Ollama 模型效果及生产原生证明认证仍需验收。

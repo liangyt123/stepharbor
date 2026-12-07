@@ -3,14 +3,17 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"stepharbor"
+	"stepharbor/plugins/harness"
 	"stepharbor/plugins/lean"
 	"stepharbor/src/service"
 )
@@ -213,6 +216,55 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 	require(call(service.Request{Operation: "seal", Capability: "math-research", RunID: "study"}), "")
 	if got := await("math-research", "study"); !strings.Contains(got, `"ProofStatus":"proved"`) || !strings.Contains(got, `"ProofStatus":"unknown"`) || !strings.Contains(got, `"ReplayStatus":"matched"`) || !strings.Contains(got, `"ProofStatus":"unverified"`) {
 		t.Fatal(got)
+	}
+	// Internal Harness and MCP use the same persisted service graph.
+	tool := mathAgentTool{client: client}
+	action := harness.Action{Kind: "math-research", Input: `{"Jobs":[{"Operation":"prove","Proof":{"Path":"decide"}}]}`}
+	first, err := tool.Execute(ctx, "agent-test:tool:1", action)
+	if err != nil || !strings.Contains(first, `"ProofStatus":"proved"`) {
+		t.Fatalf("harness tool result: %s %v", first, err)
+	}
+	repeat, err := tool.Execute(ctx, "agent-test:tool:1", action)
+	if err != nil || first != repeat {
+		t.Fatalf("harness replay: %s %v", repeat, err)
+	}
+	action.Input = `{"Jobs":[{"Operation":"refute","Proof":{"Path":"decide"}}]}`
+	if _, err := tool.Execute(ctx, "agent-test:tool:1", action); err == nil || !strings.Contains(err.Error(), "identity conflict") {
+		t.Fatalf("conflicting tool input: %v", err)
+	}
+	// Drive the actual Harness and existing model transport against the same
+	// service. The provider fixture checks protocol behavior, not model quality.
+	var modelCalls atomic.Int32
+	modelServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Messages) != 1 {
+			t.Error("invalid model request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		proposal := harness.Action{Kind: "math-research", Input: `{"Jobs":[{"Operation":"prove","Proof":{"Path":"decide"}}]}`}
+		if modelCalls.Add(1) > 1 {
+			if !strings.Contains(request.Messages[0].Content, "ProofStatus") || !strings.Contains(request.Messages[0].Content, "proved") {
+				t.Error("persisted proof evidence missing from model context")
+			}
+			proposal = harness.Action{Kind: "answer", Input: "Inspect the verified service evidence."}
+		}
+		raw, _ := json.Marshal(proposal)
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": string(raw)}, "finish_reason": "stop"}}})
+	}))
+	defer modelServer.Close()
+	agent := Config{DB: filepath.Join(t.TempDir(), "agent.db"), ID: "research", Provider: "openai-compatible", Endpoint: modelServer.URL, Model: "fixture", Workers: 1}
+	if err := agent.prepareParallel(); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := runMathAgent(ctx, agent, "prove True", server.URL, token, 3)
+	if err != nil || answer.Status != "completed" || answer.Turns != 2 || len(answer.History) != 1 || modelCalls.Load() != 2 {
+		t.Fatalf("harness integration: %+v %v", answer, err)
+	}
+	agent.Resume = true
+	again, err := runMathAgent(ctx, agent, "prove True", server.URL, token, 3)
+	if err != nil || again.Answer != answer.Answer || modelCalls.Load() != 2 {
+		t.Fatalf("harness resume: %+v %v", again, err)
 	}
 }
 

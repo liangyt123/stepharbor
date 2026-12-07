@@ -236,3 +236,39 @@ python3 examples/math-discovery/scripts/deploy.py mcp --client doubao --prepare 
 Discover the live schema and NativeEnabled before use. Submit a Proposition alone to math-formalize; submit the object above to math-prove or math-refute, or as a Proof node in math-research. Recipes: simp, omega, aesop, decide, exact. Native DAG edges currently enforce ordering only; native receipts cannot be used for certified lemma composition or math-memory. Startup probes the isolated backend, and MCP deployment checks formalization and proof replay. Native.ReplayStatus=matched is experimental; ProofStatus=unverified. The deployment script disallows native experimental mode with a Cloudflare tunnel. Use new run IDs and preserve existing databases. Existing local goal closure and proof memory apply only to Equality or reviewed Goal. Actual native MCP/DAG acceptance and production certification remain pending.
 
 Native Lean now reuses the shared `plugins/executor` Docker runner; the previous Python Docker supervisor is removed. Deployment Python supervises installation and service processes, not mathematical containers. Candidate and replay each use an independent container with a fixed resource profile.
+
+
+## Local autonomous research agent (shared Harness)
+
+First start the existing local math MCP service as above (configure the
+isolated image for native Lean and optionally Sage). Run the agent using
+an installed Ollama model in another terminal. No second math server or
+executor is needed.
+```bash
+STEPHARBOR_TOKEN="$(cat "$HOME/.local/share/stepharbor/math-mcp/math-mcp/internal.token")" \
+  go run ./examples/math-discovery -agent-topic "Study doubling on a finite cyclic subgroup" \
+  -id cyclic-agent-01 -agent-turns 6 -db math-agent-v1.db
+```
+
+Use the private internal service token, never the remote MCP token or
+model context. The optional -agent-service accepts the existing literal
+loopback HTTP endpoint (default 127.0.0.1:8787). Model settings use the
+existing -provider, -endpoint and -model flags.
+
+Each Harness turn proposes up to three independent math jobs in one sealed
+math-research DAG. The service owns validation, parallel work and evidence;
+the agent process owns decisions and result inspection. Stable tool keys
+identify graphs, and node IDs bind the exact action input. Conflicts are
+rejected. The limit is 1–8 logical turns including answer. Each tool wait
+is bounded to five minutes; stopping the wait does not cancel service jobs.
+Oversized results explicitly omit evidence and reference the durable graph.
+Oversized context stops generation without silently truncating evidence.
+
+Resume with the same database, ID, topic, model, endpoints, turn limit and
+unchanged math service deployment and durable storage, adding -resume.
+Do not switch the backend version or purge evidence for a resumed run.
+Model output is a JSON action proposal, not provider-native tool calling;
+the model summary remains unverified. Cross-graph certified lemma
+composition is not supported by this agent adapter. Existing parallel
+Search strategies remain distinct. Real Ollama quality and production
+native certification are not yet verified.
