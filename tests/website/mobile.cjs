@@ -31,7 +31,16 @@ const assert = require("node:assert/strict");
         const catalog = require("../../plugins/catalog.json");
         await page.waitForFunction(count => document.querySelectorAll("#plugin-catalog .card").length === count, catalog.plugins.length);
         assert.deepEqual(await page.locator("#plugin-catalog h3").allTextContents(), catalog.plugins.map(p => p.name));
-        assert.equal(await page.locator("#examples .case-icon").count(), 20);
+        const exampleIndex = require("node:fs").readFileSync(require("node:path").join(__dirname,"../../examples/README.md"),"utf8");
+        const expectedExamples = [...exampleIndex.matchAll(/^\| \[[^\]]+\]\(([^/]+)\/README\.md\) \|/gm)].map(m => m[1]).sort();
+        assert(expectedExamples.length > 0);
+        const actualExamples = await page.locator("#examples article a").evaluateAll(links => links.map(a => a.href.match(/\/examples\/([^/]+)\/README(?:\.zh-CN)?\.md$/)[1]).sort());
+        assert.deepEqual(actualExamples, expectedExamples);
+        assert.equal(await page.locator("#examples .case-group").count(), 3);
+        assert.equal(await page.locator('main a[href*="/actions/runs/"]').count(), 0);
+        if (home === "zh.html") {
+          assert(/[\u4e00-\u9fff]/.test(await page.locator("#plugin-catalog .card p").first().textContent()));
+        }
         const next = page.locator("#lab-step");
         const back = page.locator("#lab-back");
         const phase = () => page.locator("#lab-phase").getAttribute("data-phase");
@@ -110,6 +119,8 @@ const assert = require("node:assert/strict");
         assert.equal(await page.locator("#pg-completed").textContent(),"0 / 4");
         await page.goto("http://127.0.0.1:8765/"+docs+"#api");
         assert((await page.locator(".api-detail").first().locator("pre").textContent()).includes("// "));
+        assert((await page.locator("#fanout pre").textContent()).includes("stepharbor.FanOut"));
+        assert.equal(await page.locator("#api details.api-detail").count(), 6);
         await page.goto("http://127.0.0.1:8765/"+home+"#dag");
         assert.equal(await page.locator("section#dag svg").count(),1);
         await click(page.locator("section#dag a[href='"+docs+"#dag']"));
