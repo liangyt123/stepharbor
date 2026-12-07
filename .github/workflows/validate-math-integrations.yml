@@ -49,14 +49,14 @@ jobs:
               for i in range(0, len(content), 1200):
                   print("MATH_BYTES " + json.dumps([name, i, base64.b64encode(content[i:i+1200]).decode("ascii")]))
           PY
-      - name: Focused tests
-        run: |
-          go test -race -count=1 -timeout=4m ./plugins/lean ./plugins/llm/... ./plugins/sage ./examples/math-discovery ./src/service
-          python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
-          (cd plugins/mcp && go test -race -count=1 -timeout=4m ./...)
       - name: Real Lean 4.24 goal probe (core runtime)
         run: |
           curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.24.0
           export PATH="$HOME/.elan/bin:$PATH"
           lean --version
           STEPHARBOR_LEAN_NATIVE=1 go test -count=1 -timeout=4m -run TestNativeGoalProbe -v ./plugins/lean
+      - name: Focused tests
+        run: |
+          go test -race -count=1 -timeout=4m ./plugins/lean ./plugins/llm/... ./plugins/sage ./examples/math-discovery ./src/service
+          python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
+          (cd plugins/mcp && go test -race -count=1 -timeout=4m ./...)
