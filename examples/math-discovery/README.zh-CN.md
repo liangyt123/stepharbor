@@ -20,3 +20,15 @@ python3 examples/math-discovery/scripts/verify_real.py --output examples/math-di
 ```
 
 按明确批准先替换，真实后端、可选后端、引理相关性排序和旧场景完整对等验收尚未完成，不宣称完全对等。
+
+## 统一研究与实时进度
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py research study-001 --topic "整数幂恒等式" --rounds 8 --budget 24 --lean-session
+```
+
+探索 → 有界算术猜想与 Lean 验证 → 定理草稿，各阶段独立保存并校验报告。
+草稿必须人工审核才能执行 proof。离线不草拟。使用新的 ID。
+可使用 --model、--plan-model、--review-model、--draft-model 指定已安装的不同 Ollama 模型；未指定则共用主模型，串行执行。
+stderr 实时显示阶段、节点、模型重试和 DAG 进度，stdout 仍为 JSON。
+--quiet 关闭 Go 进度。向量记忆、JevAny、LeanCopilot 暂仍限于基准模式。

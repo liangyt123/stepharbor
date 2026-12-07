@@ -63,6 +63,8 @@ type Config struct {
 	JevURL                                    string
 	VectorURL                                 string
 	Copilot                                   bool
+	PlanModel, ReviewModel                     string
+	Progress                                  bool
 }
 type input = policy.IterationInput[State, Candidate, Receipt]
 type output = policy.IterationOutput[State, Candidate, Receipt]
@@ -416,7 +418,7 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 		}
 	}
 	tree := goals(c.Statement, "g", 0)
-	return policy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[input]{Name: "math-temp", Version: version, ID: c.ID, Resume: c.Resume, Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: 1}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
+	return policy.RunExpandingGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[input]{Name: "math-temp", Version: version, ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: c.Budget + 2*c.Rounds + 1, MaxParallel: 1}, Nodes: []dag.Node[input]{{ID: "r01-plan", Input: input{Role: "plan", Round: 1, Seed: seed}}}}, func(g **graph) (*workflow.Plan[task, output], error) {
 		return policy.IterationPlan("math-temp-node", "5", policy.Iteration[State, Candidate, Receipt]{
 			Strategy: search.Strategy[*State, Candidate, Receipt]{Generate: generate(c, ask), Update: func(_ context.Context, s *State, rows []search.Evaluation[Candidate, Receipt]) (*State, error) {
 				for _, row := range rows {
@@ -437,6 +439,9 @@ func run(ctx context.Context, c Config, identity string, ask proposer, check ver
 			}, Stop: func(s *State) bool { return s.Status != "" }},
 			Width: func(s *State, _ int) int { n, _ := limits.Next(s.Round, used(s), false); return n }, Empty: func(s *State) { s.Status = "no_candidates" },
 			Verify: func(ctx context.Context, t task, candidate Candidate) (Receipt, error) {
+				start := time.Now()
+				progress(c, "node=%s verifying candidate", t.ID)
+				defer func() { progress(c, "node=%s verification returned after %s", t.ID, elapsed(start)) }()
 				if candidate.Auxiliary != nil {
 					return verifyAuxiliary(ctx, t, candidate, check, c.Offline)
 				}
@@ -505,7 +510,7 @@ func final(result dag.Result[output]) (State, error) {
 	for _, n := range result.Nodes {
 		v, ok := result.Values[n.ID]
 		if n.Status != dag.Succeeded || !ok {
-			return State{}, fmt.Errorf("node %s: %s", n.ID, n.Status)
+			return State{}, fmt.Errorf("node %s: %s: %s", n.ID, n.Status, n.Error)
 		}
 		if v.State != nil && v.State.Status != "" {
 			if state != nil {
@@ -527,5 +532,19 @@ func ollamaProposer(c Config) proposer {
 }
 
 func modelJSON[T any](ctx context.Context, c Config, prompt string, validators ...func(T) error) (T, error) {
-	return ollama.GenerateJSON[T](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20, Structured: true, Retries: 2}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": "2m", "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}}, validators...)
+	start := time.Now()
+	progress(c, "model=%s generating structured output (deadline=300s)", c.Model)
+	out, err := ollama.GenerateJSON[T](ctx, ollama.Config{Endpoint: c.Endpoint, Timeout: 300 * time.Second, MaxResponseBytes: 1 << 20, Structured: true, Retries: 2, OnAttempt: func(attempt int, cause error) {
+		if cause != nil {
+			progress(c, "model=%s attempt=%d rejected: %v", c.Model, attempt, cause)
+		} else {
+			progress(c, "model=%s attempt=%d/3 started", c.Model, attempt)
+		}
+	}}, map[string]any{"model": c.Model, "prompt": prompt, "keep_alive": "2m", "think": true, "options": map[string]any{"num_ctx": 8192, "num_predict": 4096}}, validators...)
+	if err != nil {
+		progress(c, "model=%s failed after %s: %v", c.Model, elapsed(start), err)
+	} else {
+		progress(c, "model=%s accepted after %s", c.Model, elapsed(start))
+	}
+	return out, err
 }

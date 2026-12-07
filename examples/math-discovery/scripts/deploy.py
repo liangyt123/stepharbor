@@ -13,9 +13,14 @@ import bootstrap as shared
 
 def arguments(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("mode", choices=("coverage", "fixed", "discover", "explore", "draft", "proof"))
+    p.add_argument("mode", choices=("coverage", "fixed", "discover", "explore", "draft", "proof", "research"))
     p.add_argument("id")
     p.add_argument("--topic")
+    p.add_argument("--model", help="primary reasoning model")
+    p.add_argument("--plan-model", help="installed planning model")
+    p.add_argument("--review-model", help="installed review model")
+    p.add_argument("--draft-model", help="installed formalization model for research")
+    p.add_argument("--quiet", action="store_true", help="disable Go progress logs")
     p.add_argument("--theorem-file", type=Path)
     p.add_argument("--offline", action="store_true")
     p.add_argument("--resume", action="store_true")
@@ -30,8 +35,14 @@ def arguments(argv=None):
     a = p.parse_args(argv)
     if not re.fullmatch(r"[a-z0-9_-]{1,128}", a.id):
         p.error("invalid run ID")
-    if bool(a.topic) != (a.mode in ("discover", "explore", "draft")) or bool(a.theorem_file) != (a.mode == "proof"):
+    if bool(a.topic) != (a.mode in ("discover", "explore", "draft", "research")) or bool(a.theorem_file) != (a.mode == "proof"):
         p.error("provide a topic for discover/explore/draft or a theorem file for proof")
+    if (a.plan_model or a.review_model) and a.mode not in ("explore", "research"):
+        p.error("role models require explore or research")
+    if a.draft_model and a.mode != "research":
+        p.error("draft model requires research")
+    if a.mode == "research" and (a.resume or len(a.id) > 118):
+        p.error("research requires a new ID of at most 118 characters")
     if a.theorem_file:
         a.theorem_file = a.theorem_file.resolve()
         if not a.theorem_file.is_file():
@@ -44,20 +55,29 @@ def arguments(argv=None):
         p.error("vector memory and LeanCopilot require online benchmark")
     if a.lean_copilot:
         a.polynomial_lean = True
-    if a.polynomial_lean and (a.offline or a.mode not in ("coverage", "fixed")) or a.lean_session and (a.offline or a.mode not in ("discover", "proof")):
+    if a.polynomial_lean and (a.offline or a.mode not in ("coverage", "fixed")) or a.lean_session and (a.offline or a.mode not in ("discover", "proof", "research")):
         p.error("invalid Lean options")
     return a
 
 
 def needs_lean(a):
-    return a.mode in ("discover", "proof") or a.polynomial_lean
+    return a.mode in ("discover", "proof", "research") or a.polynomial_lean
 
 
 def prepare(a, env):
     # Do not pull an embedding model or start vector storage implicitly.
     env[shared.MEMORY_ENV] = "required" if a.vector_memory else "off"
     profile = "offline" if a.offline else "jev" if a.jev else "research" if needs_lean(a) and not a.lean_copilot else "online"
+    if a.model:
+        env[shared.MODEL_ENV] = a.model
+    shared.log("Preparing services: " + profile)
     shared.prepare(profile, env)
+    extras = {m for m in (a.plan_model, a.review_model, a.draft_model) if m}
+    if extras and not a.offline:
+        models = shared.installed_models(env[shared.OLLAMA])
+        missing = sorted(m for m in extras if shared.model_name(m) not in models)
+        if missing:
+            raise RuntimeError("Install role models explicitly: " + ", ".join(missing))
     if a.lean_copilot:
         env["PATH"] = str(Path.home() / ".elan" / "bin") + os.pathsep + env.get("PATH", "")
         project = EXAMPLE / "lean-copilot"
@@ -72,6 +92,12 @@ def prepare(a, env):
 
 def run_args(a, env, output):
     cmd = ["go", "run", "./examples/math-discovery", "-db", output / "research-v5.db", "-id", a.id, "-model", shared.selected_model(env), "-rounds", str(a.rounds), "-budget", str(a.budget)]
+    if a.quiet:
+        cmd.append("-progress=false")
+    if a.mode == "explore":
+        for flag, model in (("-plan-model", a.plan_model), ("-review-model", a.review_model)):
+            if model:
+                cmd += [flag, model]
     if not a.offline:
         cmd += ["-endpoint", env[shared.OLLAMA].rstrip("/") + "/api/generate"]
     if a.mode in ("coverage", "fixed"):
@@ -100,6 +126,7 @@ def publish(a, env, output):
     try:
         with tempfile.NamedTemporaryFile(dir=output, prefix=".report.", delete=False) as stream:
             temp = Path(stream.name)
+            shared.log("Running " + a.mode + " [" + a.id + "]; live progress on stderr")
             shared.execute(run_args(a, env, output), env=env, stdout=stream)
         shared.execute([sys.executable, EXAMPLE / "tools" / "check_report.py", temp], env=env)
         if a.mode == "draft":
@@ -116,10 +143,60 @@ def publish(a, env, output):
                 shared.log("Review the draft and assumptions before passing --theorem-file " + str(candidate))
         target = output / (a.id + ".json")
         temp.replace(target)
+        shared.log("Published checked report: " + str(target))
         return target
     finally:
         if temp and temp.exists():
             temp.unlink()
+
+
+def research(a, env, output):
+    """Run bounded stages; each report passes the existing independent checker."""
+    import copy
+
+    def stage(mode, topic, model=None):
+        child = copy.copy(a)
+        child.mode, child.id, child.topic = mode, a.id + "-" + mode, topic
+        child.lean_session = a.lean_session and mode == "discover"
+        child_env = dict(env)
+        if model:
+            child_env[shared.MODEL_ENV] = model
+        shared.log("Research stage: " + mode)
+        path = publish(child, child_env, output)
+        return path, json.loads(path.read_text(encoding="utf-8"))
+
+    # Never execute model-drafted Lean statements without human review.
+    # Preserve the original topic; only use bounded unverified review as guidance.
+    exploration, report = stage("explore", a.topic)
+    review = report["Values"][f"r{a.rounds:02d}-review"]["Text"]
+    focus = a.topic + "\nUnverified exploration guidance: " + review
+    # Go's discovery topic limit is bytes, not characters.
+    focus = focus.encode("utf-8")[:4000].decode("utf-8", errors="ignore")
+    discovery, evidence = stage("discover", focus)
+    stages = {"explore": exploration.name, "discover": discovery.name}
+    if not a.offline:
+        # Draft from checked findings where available; never turn a draft into a proof.
+        found = (evidence["State"].get("Findings") or [])[:3]
+        notes = "; ".join(f["Candidate"]["Statement"] + " [" + f["Receipt"]["Status"] + "]" for f in found)
+        topic = (a.topic + "\nChecked candidate outcomes: " + notes)[:1000]
+        draft, _ = stage("draft", topic, a.draft_model)
+        stages["draft"] = draft.name
+    manifest = {"Kind": "research-pipeline", "Topic": a.topic, "Stages": stages,
+                "ProofStatus": "unverified", "Novelty": "not-assessed",
+                "Offline": a.offline, "Next": "human-review" if not a.offline else "online-validation"}
+    target = output / (a.id + ".json")
+    with tempfile.NamedTemporaryFile(dir=output, prefix=".pipeline.", delete=False, mode="w", encoding="utf-8") as stream:
+        temp = Path(stream.name)
+        try:
+            json.dump(manifest, stream, ensure_ascii=False, indent=2)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+    return target
 
 
 def main(argv=None):
@@ -127,7 +204,7 @@ def main(argv=None):
     env = dict(os.environ)
     try:
         prepare(a, env)
-        print(publish(a, env, EXAMPLE / "results"))
+        print((research if a.mode == "research" else publish)(a, env, EXAMPLE / "results"))
     except (OSError, RuntimeError, ValueError, shared.subprocess.SubprocessError) as error:
         shared.log("Deployment failed: " + str(error))
         return 1

@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"errors"
+	"time"
 
 	"stepharbor"
 	"stepharbor/src/dag"
@@ -18,6 +19,7 @@ type GraphRun[Q any] struct {
 	Limits  dag.Limits
 	Nodes   []dag.Node[Q]
 	Resume  bool
+	Observe func(dag.GraphSnapshot) // Optional read-only progress observer.
 }
 
 // RunGraph owns a short-lived application for a sealed graph. It preserves
@@ -67,6 +69,32 @@ func runGraph[Q, R any](ctx context.Context, cfg stepharbor.Config, run GraphRun
 		if err != nil {
 			return result, err
 		}
+	}
+	if run.Observe != nil {
+		watchCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(5 * time.Second)
+			defer ticker.Stop()
+			for {
+				if snapshot, e := graph.Snapshot(watchCtx, run.ID); e == nil {
+					run.Observe(snapshot)
+				}
+				select {
+				case <-watchCtx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+		defer func() {
+			cancel()
+			<-done
+			if err == nil {
+				run.Observe(result.GraphSnapshot)
+			}
+		}()
 	}
 	if expanding != nil {
 		return AwaitTerminal(ctx, graph, run.ID)

@@ -55,6 +55,31 @@ class DeployTest(unittest.TestCase):
                 self.assertIn("-lean-copilot", cmd)
                 self.assertIn("-polynomial-lean", cmd)
 
+    def test_research_stages_and_role_models(self):
+        import json
+        a = deploy.arguments(["research", "study", "--topic", "powers", "--plan-model", "planner", "--review-model", "critic", "--draft-model", "formalizer"])
+        env = {deploy.shared.OLLAMA: "http://localhost:11434"}
+        calls = []
+        with tempfile.TemporaryDirectory() as path:
+            out = Path(path)
+            def publish(child, child_env, output):
+                calls.append((child.mode, child.topic, deploy.shared.selected_model(child_env)))
+                target = output / (child.id + ".json")
+                payload = {"Values": {"r03-review": {"Text": "review guidance"}}} if child.mode == "explore" else {"State": {"Findings": []}}
+                target.write_text(json.dumps(payload))
+                if child.mode == "explore":
+                    cmd = deploy.run_args(child, child_env, output)
+                    self.assertIn("planner", cmd)
+                    self.assertIn("critic", cmd)
+                return target
+            with patch.object(deploy, "publish", side_effect=publish):
+                manifest = json.loads(deploy.research(a, env, out).read_text())
+            self.assertEqual([c[0] for c in calls], ["explore", "discover", "draft"])
+            self.assertIn("review guidance", calls[1][1])
+            self.assertEqual(calls[2][2], "formalizer")
+            self.assertEqual(manifest["ProofStatus"], "unverified")
+            self.assertEqual(manifest["Next"], "human-review")
+
     def test_failed_checker_preserves_report(self):
         a = deploy.arguments(["fixed", "ci", "--offline"])
         with tempfile.TemporaryDirectory() as path:

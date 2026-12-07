@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"stepharbor"
@@ -65,13 +66,16 @@ func validateExplorationReply(reply explorationReply) error {
 	return nil
 }
 
-func explore(ctx context.Context, c Config, question string, ask func(context.Context, string) (explorationReply, error)) (ExplorationReport, error) {
+func explore(ctx context.Context, c Config, question string, ask func(context.Context, string) (explorationReply, error), routed ...func(context.Context, string, string) (explorationReply, error)) (ExplorationReport, error) {
 	if !validText(question, 1000) || c.Rounds < 1 || c.Rounds > 8 || c.ID == "" {
 		return ExplorationReport{}, fmt.Errorf("invalid exploration question or rounds")
 	}
 	roles := map[string]string{"plan": "Decompose the question and distinguish established and open results.", "background": "Explain relevant mathematical definitions and known results; do not invent citations.", "approach": "Suggest approaches and explicitly identify gaps.", "experiment": "Suggest bounded exact positive integer power-equation examples if relevant.", "review": "Critically synthesize parent findings; identify unsupported claims and next steps."}
 	nodes := policy.RoundNodes(c.Rounds, [][]string{{"plan"}, {"background", "approach", "experiment"}, {"review"}}, func(round int, role string) exploreInput { return exploreInput{Role: role, Round: round} })
 	plan, err := workflow.Flow("math-temp-explore-node", "1", func(t exploreTask) Exploration { return t.Input.Result }, workflow.Transform("investigate", func(ctx context.Context, t exploreTask) (exploreTask, error) {
+		start := time.Now()
+		progress(c, "round=%d/%d node=%s role=%s model=%s started", t.Input.Round, c.Rounds, t.ID, t.Input.Role, roleModel(c, t.Input.Role))
+		defer func() { progress(c, "node=%s returned after %s", t.ID, elapsed(start)) }()
 		if c.Offline {
 			t.Input.Result = Exploration{Text: "Offline fixture: " + t.Input.Role}
 			return t, nil
@@ -82,7 +86,13 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 			raw, _ := json.Marshal(p.Value.Checks)
 			prompt += "\nParent " + p.ID + ": " + string(r[:min(len(r), 800)]) + "\nFinite checks: " + string(raw)
 		}
-		reply, err := ask(ctx, prompt)
+		var reply explorationReply
+		var err error
+		if len(routed) != 0 {
+			reply, err = routed[0](ctx, roleModel(c, t.Input.Role), prompt)
+		} else {
+			reply, err = ask(ctx, prompt)
+		}
 		if err != nil {
 			return t, err
 		}
@@ -103,7 +113,10 @@ func explore(ctx context.Context, c Config, question string, ask func(context.Co
 		return ExplorationReport{}, err
 	}
 	version := "1-" + digest(fmt.Sprintf("%q/%q/%q/%d/%t", question, c.Model, c.Endpoint, c.Rounds, c.Offline))
-	result, err := policy.RunGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[exploreInput]{Name: "math-temp-explore", Version: version, ID: c.ID, Resume: c.Resume, Limits: dag.Limits{MaxNodes: len(nodes), MaxParallel: 1}, Nodes: nodes}, plan)
+	if c.PlanModel != "" || c.ReviewModel != "" {
+		version = "2-" + digest(fmt.Sprintf("%s/%q/%q", version, c.PlanModel, c.ReviewModel))
+	}
+	result, err := policy.RunGraph(ctx, stepharbor.Config{Storage: stepharbor.SQLite(c.DB), Workers: 1}, policy.GraphRun[exploreInput]{Name: "math-temp-explore", Version: version, ID: c.ID, Resume: c.Resume, Observe: graphProgress(c), Limits: dag.Limits{MaxNodes: len(nodes), MaxParallel: 1}, Nodes: nodes}, plan)
 	if err != nil {
 		return ExplorationReport{}, err
 	}

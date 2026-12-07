@@ -24,6 +24,9 @@ func cli() error {
 	flag.StringVar(&c.DB, "db", "math-discovery-v5.db", "SQLite database")
 	flag.StringVar(&c.ID, "id", "math-001", "run ID")
 	flag.StringVar(&c.Model, "model", "openbmb/minicpm5-2b", "installed local model")
+	flag.StringVar(&c.PlanModel, "plan-model", "", "optional exploration planning model")
+	flag.StringVar(&c.ReviewModel, "review-model", "", "optional exploration review model")
+	flag.BoolVar(&c.Progress, "progress", true, "show live progress on stderr")
 	flag.StringVar(&c.Endpoint, "endpoint", "http://127.0.0.1:11434/api/generate", "local Ollama generate endpoint")
 	flag.StringVar(&c.Topic, "topic", "", "public arithmetic discovery topic")
 	flag.StringVar(&c.Benchmark, "benchmark", "", "fixed or coverage polynomial benchmark")
@@ -43,6 +46,10 @@ func cli() error {
 	projectPath := flag.String("lean-project", "examples/math-discovery/lean", "prepared Mathlib project")
 	timeout := flag.Duration("timeout", 60*time.Minute, "run deadline")
 	flag.Parse()
+	if *exploreTopic == "" && (c.PlanModel != "" || c.ReviewModel != "") {
+		return fmt.Errorf("role models require explore mode")
+	}
+	progress(c, "starting run model=%s rounds=%d budget=%d resume=%t", c.Model, c.Rounds, c.Budget, c.Resume)
 	if *file != "" {
 		f, err := os.Open(*file)
 		if err != nil {
@@ -65,8 +72,10 @@ func cli() error {
 			return fmt.Errorf("choose exactly one research mode")
 		}
 		if *exploreTopic != "" {
-			r, err := explore(ctx, c, *exploreTopic, func(ctx context.Context, prompt string) (explorationReply, error) {
-				return modelJSON[explorationReply](ctx, c, prompt, validateExplorationReply)
+			r, err := explore(ctx, c, *exploreTopic, nil, func(ctx context.Context, model, prompt string) (explorationReply, error) {
+				selected := c
+				selected.Model = model
+				return modelJSON[explorationReply](ctx, selected, prompt, validateExplorationReply)
 			})
 			if err != nil {
 				return err

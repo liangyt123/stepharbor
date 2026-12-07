@@ -21,6 +21,7 @@ type Config struct {
 	Structured         bool // Request a schema for the output type.
 	Retries            int  // Additional attempts after output errors (0..3).
 	AllowUnknownFields bool // Opt out of strict decoding explicitly.
+	OnAttempt          func(attempt int, cause error) // nil cause announces start; nonnil reports rejection.
 }
 
 // GenerateJSON requests nonstreaming output. Only decoding and caller
@@ -65,6 +66,9 @@ func GenerateJSON[T any](ctx context.Context, cfg Config, request map[string]any
 		body["prompt"] = prompt
 	}
 	for attempt := 0; ; attempt++ {
+		if cfg.OnAttempt != nil {
+			cfg.OnAttempt(attempt+1, nil)
+		}
 		var envelope struct{ Response string }
 		if err := client.CallJSON(ctx, "", body, &envelope); err != nil {
 			return zero, err
@@ -91,6 +95,9 @@ func GenerateJSON[T any](ctx context.Context, cfg Config, request map[string]any
 		}
 		if err == nil {
 			return out, nil
+		}
+		if cfg.OnAttempt != nil {
+			cfg.OnAttempt(attempt+1, err)
 		}
 		if ctx.Err() != nil {
 			return zero, ctx.Err()

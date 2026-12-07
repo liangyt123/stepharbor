@@ -38,3 +38,23 @@ python3 examples/math-discovery/scripts/verify_real.py --output examples/math-di
 ```
 
 Real Ollama/Lean acceptance, optional vector/Copilot service verification, relevance ranking parity and original scenario parity are still outstanding at replacement. Replacement is explicitly approved before those gates; do not describe it as validated feature parity. The acceptance command requires a new output directory and may use --prepare for the primary model and Mathlib only.
+
+## Unified research and live progress
+
+```sh
+python3 examples/math-discovery/scripts/deploy.py research study-001 --topic "integer power identities" --rounds 8 --budget 24 --lean-session
+```
+
+Research runs exploration, bounded arithmetic discovery (Lean checks), then a
+formalization draft. Each stage has its own checked JSON report and persistent
+DAG ID. The final manifest lists stage reports; human review is still required
+before proving a drafted Lean proposition. Offline runs omit the draft.
+Run IDs must be new; a failed stage can be inspected independently.
+
+Use `--model`, `--plan-model`, `--review-model`, `--draft-model` to select
+different installed Ollama models. Unspecified roles use the primary model;
+additional role models are never downloaded implicitly. Execution remains
+serial (one worker). Logs on stderr include stage, node, model, correction
+attempt, graph terminal counts every five seconds, and elapsed time. JSON on
+stdout remains machine-readable. `--quiet` disables Go progress.
+Vector memory, JevAny and LeanCopilot remain benchmark-only in this release.
