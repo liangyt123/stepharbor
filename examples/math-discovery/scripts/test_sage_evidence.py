@@ -27,6 +27,55 @@ class SageEvidenceTest(unittest.TestCase):
         self.assertEqual(even["Size"], even["Kernel"] * even["Image"])
         self.assertEqual(even["Cycles"], [])
 
+    def test_elliptic_subgroup_and_inverse(self):
+        from evidence import curve_add, poly_eval
+        odd = {"Operation":"elliptic-subgroup","Args":[7,0,3,1,2]}
+        subgroup = expected(odd)
+        self.assertEqual(subgroup["Size"],13)
+        self.assertEqual(subgroup["InverseScalar"],7)
+        self.assertEqual(subgroup["Kernel"],1)
+        verify(odd,subgroup)
+        request = dict(odd, Operation="elliptic-inverse-polynomial")
+        inverse = expected(request)
+        self.assertEqual(inverse["SampleCount"],6)
+        for x,y in subgroup["Points"]:
+            preimage = (poly_eval(inverse["XCoefficients"],x,7),
+                        y*poly_eval(inverse["YMultiplierCoefficients"],x,7)%7)
+            self.assertEqual(curve_add(preimage,preimage,7,0),(x,y))
+        verify(request,inverse)
+        inverse["XCoefficients"][0] = (inverse["XCoefficients"][0]+1)%7
+        with self.assertRaises(ValueError):
+            verify(request,inverse)
+        even = {"Operation":"elliptic-subgroup","Args":[7,0,1,3,0]}
+        self.assertEqual(expected(even),{"Size":2,"Kernel":2,"Image":1,
+                        "InverseScalar":0,"Cycles":[],"Points":[[3,0]]})
+        self.assertEqual(expected(dict(even,Operation="elliptic-inverse-polynomial")),
+                         {"Size":2,"InverseScalar":0,"SampleCount":0,
+                          "XCoefficients":[],"YMultiplierCoefficients":[]})
+
+    def test_division_and_elimination(self):
+        for m in (3,4,5):
+            request = {"Operation":"elliptic-division","Args":[7,0,3,m]}
+            actual = expected(request)
+            self.assertEqual(len(actual["Coefficients"]),{3:5,4:7,5:13}[m])
+            self.assertEqual(actual["Coefficients"][-1],{3:3,4:2,5:5}[m])
+            verify(request,actual)
+            with self.assertRaises(ValueError):
+                verify(request,dict(actual,Coefficients=[0]))
+        request = {"Operation":"elliptic-double-fiber","Args":[7,0,3,1]}
+        actual = expected(request)
+        self.assertEqual(actual["Coefficients"],[2,4,0,3,1])
+        self.assertEqual(len(actual["Roots"]),1)
+        verify(request,actual)
+        for op,args in (("elliptic-subgroup",[7,0,3,1,1]),
+                        ("elliptic-subgroup",[7,0,3,7,2]),
+                        ("elliptic-inverse-polynomial",[7,0,0,0,0]),
+                        ("elliptic-division",[5,1,1,5]),
+                        ("elliptic-division",[7,0,3,6]),
+                        ("elliptic-double-fiber",[7,0,3,7])):
+            with self.assertRaises(ValueError):
+                expected({"Operation":op,"Args":args})
+
     def test_reject_unbounded_and_singular(self):
         for req in ({"Operation":"eval","Args":[1]}, {"Operation":"elliptic-double","Args":[5,0,0]},
                     {"Operation":"cyclic-action","Args":[8,2]}, {"Operation":"integer-factor","Args":[True]}):

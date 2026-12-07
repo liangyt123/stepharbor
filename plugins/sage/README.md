@@ -24,6 +24,35 @@ plus catalog metadata and tests; they do not require application changes.
   inverse doubling exists uniquely; its cycle lengths are the same as the
   forward permutation. Even order has no global inverse.
 
+- elliptic-subgroup [p,a,b,u,v]: enumerate the cyclic subgroup generated
+  by the affine point (u,v), excluding infinity from the returned Points
+  (in scalar order); Size, Kernel, Image, Cycles and InverseScalar describe
+  doubling. InverseScalar=0 and empty Cycles mean even order.
+- elliptic-inverse-polynomial [p,a,b,u,v]: on a specified odd-order cyclic
+  subgroup, interpolate F and G over F_p with inverse coordinates
+  (F(x), y*G(x)) for each nonidentity point; infinity maps to itself.
+  Ascending coefficient arrays are padded to SampleCount, the number of
+  distinct affine x coordinates; even-order subgroups return empty arrays
+  and zero InverseScalar/SampleCount. This is finite interpolation, not
+  global rational parameterization or a generic efficient inverse.
+- elliptic-division [p,a,b,m]: coefficients and distinct field roots of
+  division polynomials for m=3,4,5 and m<p; for m=4 the normalization is
+  psi4/(2y), omitting the 2-torsion factor. A field root need not lift to a
+  rational point. Independent short Weierstrass identities verify the
+  exact coefficients. See [Sage division_polynomial](https://doc.sagemath.org/html/en/reference/arithmetic_curves/sage/schemes/elliptic_curves/ell_generic.html#sage.schemes.elliptic_curves.ell_generic.EllipticCurve_generic.division_polynomial).
+- elliptic-double-fiber [p,a,b,target_x]: eliminate the source y coordinate
+  for finite doubles with the given target x. Returns the quartic
+  coefficients in ascending order modulo p and roots that actually lift to
+  rational points with finite doubles; rejects denominator zeros. This is
+  a specific elimination identity, not a general Groebner basis solver.
+
+All four operations above share the existing small prime-field bounds
+5<=p<=257, canonical coefficients/coordinates and nonsingular curve
+constraint. For example, use {"Operation":"elliptic-subgroup","Args":[7,0,3,1,2]}
+through math-compute, or as a Compute input in a math-research node.
+The changed embedded catalog/worker/evidence changes Sage deployment
+identity: use new run IDs; existing persisted results are retained.
+
 - linear-congruence [a,b,m]: complete solution residues in Z/mZ.
 - polynomial-derivative [c0,...,cd]: exact integer derivative, degree <=8.
 - polynomial-roots [p,c0,...,cd]: all distinct roots over prime field p<=257.

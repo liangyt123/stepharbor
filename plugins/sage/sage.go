@@ -83,9 +83,18 @@ func (r Request) Validate() error {
 			x, y = y, x%y
 		}
 		valid = k < n && x == 1
-	case "curve":
+	case "curve", "curve-point", "curve-division", "curve-fiber":
 		p, x, y := a[0], a[1], a[2]
 		valid = prime(p) && x < p && y < p && (4*x*x*x+27*y*y)%p != 0
+		if valid {
+			switch d.Rule {
+			case "curve-point":
+				u, v := a[3], a[4]
+				valid = u < p && v < p && (v*v-u*u*u-x*u-y)%p == 0
+			case "curve-division", "curve-fiber":
+				valid = a[3] < p
+			}
+		}
 	case "prime":
 		valid = prime(a[0])
 	case "square":

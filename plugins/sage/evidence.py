@@ -32,9 +32,14 @@ def validate(request):
     if rule == "unit":
         n, k = args
         valid = k < n and gcd(n,k) == 1
-    elif rule == "curve":
-        p, a, b = args
+    elif rule in ("curve", "curve-point", "curve-division", "curve-fiber"):
+        p, a, b = args[:3]
         valid = prime(p) and a < p and b < p and (4*a**3+27*b**2) % p != 0
+        if rule == "curve-point":
+            u, v = args[3:]
+            valid = valid and u < p and v < p and (v*v-u**3-a*u-b) % p == 0
+        elif rule in ("curve-division", "curve-fiber"):
+            valid = valid and args[3] < p
     elif rule == "prime":
         valid = prime(args[0])
     elif rule == "square":
@@ -64,6 +69,90 @@ def cycles(mapping):
 def result(size=0, kernel=0, image=0, order=0, histogram=None, factors=None):
     return {"Size": size, "Kernel": kernel, "Image": image, "Order": order,
             "Cycles": histogram or [], "Factors": factors or []}
+
+
+# Independent affine group law. Used only over the small allowlisted fields.
+def curve_add(left, right, p, a):
+    if left is None:
+        return right
+    if right is None:
+        return left
+    x, y = left
+    u, v = right
+    if x == u and (y+v) % p == 0:
+        return None
+    if x == u:
+        slope = (3*x*x+a)*pow(2*y, -1, p) % p
+    else:
+        slope = (v-y)*pow((u-x) % p, -1, p) % p
+    z = (slope*slope-x-u) % p
+    return z, (slope*(x-z)-y) % p
+
+
+def reference_subgroup(p, a, u, v):
+    points = [None]
+    point = (u, v)
+    # Crude bound above Hasse's bound for every permitted p>=5.
+    while point is not None:
+        if len(points) >= 2*p+1:
+            raise ValueError("subgroup exceeds finite enumeration bound")
+        points.append(point)
+        point = curve_add(point, (u, v), p, a)
+    return points
+
+
+def poly_eval(coefficients, x, p):
+    value = 0
+    for c in reversed(coefficients):
+        value = (value*x+c) % p
+    return value
+
+
+def poly_mul(left, right, p):
+    out = [0]*(len(left)+len(right)-1)
+    for i, a in enumerate(left):
+        for j, b in enumerate(right):
+            out[i+j] = (out[i+j]+a*b) % p
+    return out
+
+
+def poly_add(left, right, p):
+    out = [0]*max(len(left), len(right))
+    for coefficients in (left, right):
+        for i, c in enumerate(coefficients):
+            out[i] = (out[i]+c) % p
+    return out
+
+
+def reference_interpolate(samples, p):
+    # Incremental Newton interpolation, independent of Sage's implementation.
+    out, basis = [0]*len(samples), [1]
+    for x, y in sorted(samples.items()):
+        scale = (y-poly_eval(out,x,p))*pow(poly_eval(basis,x,p), -1, p) % p
+        for i, c in enumerate(basis):
+            out[i] = (out[i]+scale*c) % p
+        basis = poly_mul(basis, [-x,1], p)
+    return out
+
+
+def reference_division(p, a, b, m):
+    # Short Weierstrass formulas: psi3, psi4/(2y), and
+    # psi5 = psi4*psi2^3 - psi3^3 with y^2=x^3+a*x+b.
+    f = [b,a,0,1]
+    psi3 = [-a*a,12*b,6*a,0,3]
+    h = [-8*b*b-a**3,-4*a*b,-5*a*a,20*b,5*a,0,1]
+    if m == 3:
+        polynomial = psi3
+    elif m == 4:
+        polynomial = [2*c for c in h]
+    else:
+        left = [32*c for c in poly_mul(poly_mul(f,f,p),h,p)]
+        right = poly_mul(poly_mul(psi3,psi3,p),psi3,p)
+        polynomial = poly_add(left, [-c for c in right], p)
+    polynomial = [c % p for c in polynomial]
+    while len(polynomial) > 1 and polynomial[-1] == 0:
+        polynomial.pop()
+    return polynomial
 
 
 def expected(request):
@@ -109,6 +198,47 @@ def expected(request):
                 term *= entries[i*n+j]
             total += term
         return {"Determinant": total}
+    if op in ("elliptic-subgroup", "elliptic-inverse-polynomial"):
+        p, a, b, u, v = args
+        points = reference_subgroup(p, a, u, v)
+        n = len(points)
+        kernel = gcd(2,n)
+        inverse = (n+1)//2 if kernel == 1 else 0
+        if op == "elliptic-subgroup":
+            mapping = {k: 2*k % n for k in range(n)}
+            return {"Size":n,"Kernel":kernel,"Image":n//kernel,
+                    "InverseScalar":inverse,"Cycles":cycles(mapping),
+                    "Points":[list(q) for q in points[1:]]}
+        xs, ys = {}, {}
+        if inverse:
+            for k, (x,y) in enumerate(points[1:],1):
+                z,w = points[k*inverse % n]
+                ratio = w*pow(y,-1,p) % p
+                if x in xs and (xs[x] != z or ys[x] != ratio):
+                    raise ValueError("inconsistent inverse coordinate samples")
+                xs[x], ys[x] = z, ratio
+        return {"Size":n,"InverseScalar":inverse,"SampleCount":len(xs),
+                "XCoefficients":reference_interpolate(xs,p),
+                "YMultiplierCoefficients":reference_interpolate(ys,p)}
+    if op == "elliptic-division":
+        p,a,b,m = args
+        coefficients = reference_division(p,a,b,m)
+        return {"Coefficients":coefficients,"Roots":[x for x in range(p)
+                if poly_eval(coefficients,x,p) == 0]}
+    if op == "elliptic-double-fiber":
+        p,a,b,target = args
+        coefficients = [(a*a-4*b*target)%p,(-8*b-4*a*target)%p,
+                        (-2*a)%p,(-4*target)%p,1]
+        roots = set()
+        for x in range(p):
+            for y in range(p):
+                if (y*y-x**3-a*x-b) % p == 0:
+                    q = curve_add((x,y),(x,y),p,a)
+                    if q is not None and q[0] == target:
+                        roots.add(x)
+        if any(poly_eval(coefficients,x,p) for x in roots):
+            raise ValueError("inconsistent elimination evidence")
+        return {"Coefficients":coefficients,"Roots":sorted(roots)}
     if op != "elliptic-double":
         raise ValueError("missing independent operation implementation")
     p, a, b = args
