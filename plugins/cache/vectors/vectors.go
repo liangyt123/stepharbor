@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	ristrettostore "stepharbor/plugins/cache/ristretto"
-	"stepharbor/src/scheduler"
+	ristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 // StoreConfig is the underlying typed Ristretto configuration.

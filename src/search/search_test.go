@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/orchestration"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/rank"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/rank"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type parameter struct {

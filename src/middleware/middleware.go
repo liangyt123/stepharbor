@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/recovery"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 // Observation describes a handler attempt, not a committed transition.

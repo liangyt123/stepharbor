@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // Existing batch tests exercise binary CASE values, stale fences, result

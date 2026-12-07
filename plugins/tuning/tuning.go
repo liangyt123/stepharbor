@@ -5,8 +5,8 @@ package tuning
 import (
 	"fmt"
 
-	"stepharbor"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 // ByRole creates a ConfigureWorker callback. Missing roles retain the

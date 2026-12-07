@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/src/codec"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/codec"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 var (

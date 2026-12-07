@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-先选择业务行为，再选择已有入口。不必先学习缓存底层机制。自定义读穿或单个活跃资源使用根包 `stepharbor/plugins/cache`；已有存储方案直接使用对应后端或预设。当前没有自动选择所有后端的统一默认构造器。
+先选择业务行为，再选择已有入口。不必先学习缓存底层机制。自定义读穿或单个活跃资源使用根包 `github.com/liangyt123/stepharbor/plugins/cache`；已有存储方案直接使用对应后端或预设。当前没有自动选择所有后端的统一默认构造器。
 
 | 业务需求 | 推荐入口 | 必要选择 |
 |---|---|---|
@@ -21,7 +21,7 @@
 普通本地值直接使用已有 Store，不需要先创建 Pool、再绑定 Region。内置 string 键只需提供正数成本预算：
 
 ```go
-// 导入 ristrettostore "stepharbor/plugins/cache/ristretto" 和 fmt。
+// 导入 ristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto" 和 fmt。
 // 在返回 error 的函数中：
 c, err := ristrettostore.New(ristrettostore.Config[string, int]{
     MaxCost: 100,
@@ -72,7 +72,7 @@ loader, err := cacheplugin.VersionedVectors(
 )
 ```
 
-导入 `stepharbor/plugins/cache/vectors`。加载函数签名为 `func(context.Context, int, []string) (map[string][][]float32, error)`，整数为版本，字符串为列表 ID。结果不可变，缺失列表作为空值缓存。更新数据时发布新版本。默认软 TTL 一分钟、硬 TTL 五分钟，预算估算向量负载而非进程总内存。通过 App.Manage 或 engine.WithManaged 注册；停止使用者后 Close。新鲜命中不获取数据库许可，前后台加载共享指定的资源协调器。nil 协调器仅禁用额外通道。参见 Postmatch 示例。需要时用 WithTTL、WithStoreConfig、WithLoaderOptions 调整预设；显式刷新率 0 禁用陈旧命中的刷新采样。
+导入 `github.com/liangyt123/stepharbor/plugins/cache/vectors`。加载函数签名为 `func(context.Context, int, []string) (map[string][][]float32, error)`，整数为版本，字符串为列表 ID。结果不可变，缺失列表作为空值缓存。更新数据时发布新版本。默认软 TTL 一分钟、硬 TTL 五分钟，预算估算向量负载而非进程总内存。通过 App.Manage 或 engine.WithManaged 注册；停止使用者后 Close。新鲜命中不获取数据库许可，前后台加载共享指定的资源协调器。nil 协调器仅禁用额外通道。参见 Postmatch 示例。需要时用 WithTTL、WithStoreConfig、WithLoaderOptions 调整预设；显式刷新率 0 禁用陈旧命中的刷新采样。
 
 ## 高级扩展
 

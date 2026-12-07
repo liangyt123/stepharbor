@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 // PersistenceVariant changes test configuration only. Production defaults

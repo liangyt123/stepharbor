@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"stepharbor/src/engine"
-	"stepharbor/src/lifecycle"
+	"github.com/liangyt123/stepharbor/src/engine"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
 )
 
 // UseIngress registers a service that stops admission and joins its

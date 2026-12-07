@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 var _ queue.TaskCanceller = Store{}

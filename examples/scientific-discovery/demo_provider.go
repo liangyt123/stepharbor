@@ -4,9 +4,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 )
 
 // openDemoProvider owns only the synthetic runner and its independent ledger.

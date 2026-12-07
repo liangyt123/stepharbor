@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/redis/go-redis/v9"
-	"stepharbor/internal/scenariotest"
-	"stepharbor/plugins/harness"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	redisqueue "stepharbor/src/queue/redis"
-	"stepharbor/src/recovery"
-	"stepharbor/src/worker"
 )
 
 type agentStore interface {

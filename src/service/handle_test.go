@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/recovery"
-	"stepharbor/src/search"
-	"stepharbor/src/service"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestRegisteredHandles(t *testing.T) {

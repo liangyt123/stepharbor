@@ -1,6 +1,6 @@
 package similarity
 
-import "stepharbor/src/rank"
+import "github.com/liangyt123/stepharbor/src/rank"
 
 // OverlapCount returns the number of values in a also present in b.
 func OverlapCount[T comparable](a, b []T) int {

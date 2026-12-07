@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"stepharbor/src/service/wire"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 type bearerTransport struct{ token string }

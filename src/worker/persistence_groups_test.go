@@ -1,7 +1,7 @@
 package worker
 
 import (
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 	"testing"
 	"time"
 )

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sort"
 
-	"stepharbor/plugins/llm"
-	"stepharbor/plugins/sage"
+	"github.com/liangyt123/stepharbor/plugins/llm"
+	"github.com/liangyt123/stepharbor/plugins/sage"
 )
 
 type mathSchema = map[string]any

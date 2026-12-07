@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/src/codec"
-	"stepharbor/src/orchestration"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/codec"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type question struct {

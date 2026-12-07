@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 )
 
 func TestNativeInputBoundary(t *testing.T) {

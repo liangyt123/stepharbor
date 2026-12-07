@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/examples/internal/exampletest"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/search"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/search"
 )
 
 func TestAutoOptimizerScenario(t *testing.T) {

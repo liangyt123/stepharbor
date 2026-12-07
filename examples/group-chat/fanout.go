@@ -9,8 +9,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 const shardSize = 500

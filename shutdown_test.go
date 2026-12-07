@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/lifecycle"
-	"stepharbor/src/queue"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestShutdownDrainsClaimedTask(t *testing.T) {

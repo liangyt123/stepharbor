@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
 func main() {

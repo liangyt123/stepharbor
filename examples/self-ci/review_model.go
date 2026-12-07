@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"stepharbor/plugins/llm"
+	"github.com/liangyt123/stepharbor/plugins/llm"
 )
 
 // Explicit operator configuration; the API key is not a durable job input.

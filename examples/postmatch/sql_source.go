@@ -6,7 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/similarity"
+	"github.com/liangyt123/stepharbor/src/similarity"
 )
 
 type personaRow struct {

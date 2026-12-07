@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestPortableBulkApply(t *testing.T) {

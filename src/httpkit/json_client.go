@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/src/operation"
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/operation"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 var ErrResponseTooLarge = errors.New("httpkit: response exceeds configured limit")

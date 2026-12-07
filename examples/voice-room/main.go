@@ -14,12 +14,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"stepharbor/src/engine"
-	"stepharbor/src/httpkit"
-	"stepharbor/src/lifecycle"
-	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/worker"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/engine"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type application struct {

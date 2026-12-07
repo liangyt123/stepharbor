@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/dag"
-	"stepharbor/src/service/wire"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 // SealedResult refers to one durable graph; a validation fault is not a result.

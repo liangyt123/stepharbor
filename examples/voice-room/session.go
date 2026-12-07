@@ -9,10 +9,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/plugins/matching"
-	"stepharbor/src/queue"
-	"stepharbor/src/rank"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/plugins/matching"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/rank"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 const (

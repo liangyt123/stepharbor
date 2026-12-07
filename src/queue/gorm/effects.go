@@ -1,6 +1,6 @@
 package gorm
 
-import "stepharbor/src/queue"
+import "github.com/liangyt123/stepharbor/src/queue"
 
 func runBatchEffects(tx queue.Transaction, items []queue.ApplyItem, ids []int, errs []error) error {
 	var changes []queue.Transition

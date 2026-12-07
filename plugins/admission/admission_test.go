@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 func TestFeedbackAndErrorPreservation(t *testing.T) {

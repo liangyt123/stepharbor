@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"stepharbor/src/batch"
-	"stepharbor/src/operation"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/batch"
+	"github.com/liangyt123/stepharbor/src/operation"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 var durationBounds = [...]int64{5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}

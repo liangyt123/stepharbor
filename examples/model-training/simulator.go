@@ -7,9 +7,9 @@ import (
 	"errors"
 	"sync"
 
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
-	"stepharbor/src/resource"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/src/resource"
 )
 
 type execution struct {

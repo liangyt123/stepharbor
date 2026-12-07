@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Choose the business behavior first. Import the root package `stepharbor/plugins/cache` for a custom read-through policy or one owned live resource; use the existing backend/preset directly for ready-made storage. There is no universal default backend.
+Choose the business behavior first. Import the root package `github.com/liangyt123/stepharbor/plugins/cache` for a custom read-through policy or one owned live resource; use the existing backend/preset directly for ready-made storage. There is no universal default backend.
 
 | What do you need? | Recommended existing entry point | Required choices |
 |---|---|---|
@@ -21,7 +21,7 @@ Package names in the table are shorthand for import paths under this plugin; the
 For ordinary local values, use the existing Store directly. Only a positive cost budget is required for built-in string keys:
 
 ```go
-// Import ristrettostore "stepharbor/plugins/cache/ristretto" and fmt.
+// Import ristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto" and fmt.
 // In a function returning error:
 c, err := ristrettostore.New(ristrettostore.Config[string, int]{
     MaxCost: 100,
@@ -70,7 +70,7 @@ The Reader owns one key and one resource in this mode. External Lookup, Fill and
 
 ## Versioned vector preset
 
-Import `stepharbor/plugins/cache/vectors` (package `cacheplugin`). VersionedVectors assembles Ristretto, SWR, shared Batch and Operation execution, negative entries, and resource admission. It is not another cache implementation.
+Import `github.com/liangyt123/stepharbor/plugins/cache/vectors` (package `cacheplugin`). VersionedVectors assembles Ristretto, SWR, shared Batch and Operation execution, negative entries, and resource admission. It is not another cache implementation.
 
 ```go
 loader, err := cacheplugin.VersionedVectors(

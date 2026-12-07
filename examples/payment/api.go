@@ -7,9 +7,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor"
-	"stepharbor/src/httpkit"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func (s *paymentService) routes() http.Handler {

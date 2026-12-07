@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor"
-	"stepharbor/plugins/lean"
-	"stepharbor/plugins/sage"
-	"stepharbor/src/dag"
-	"stepharbor/src/httpkit"
-	"stepharbor/src/service"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/plugins/sage"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // External agents can submit typed computations or a single proof recipe.

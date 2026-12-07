@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"

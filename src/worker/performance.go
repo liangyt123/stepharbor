@@ -3,7 +3,7 @@ package worker
 import (
 	"errors"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // PerformanceProfile expresses a workload goal, not a SQL dialect or an

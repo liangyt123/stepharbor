@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/recovery"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/tracing"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/tracing"
 )
 
 type Handler func(context.Context, queue.Job) (queue.Transition, error)

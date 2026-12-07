@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"stepharbor/src/dag"
-	"stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/service"
 )
 
 func TestServiceEvidence(t *testing.T) {

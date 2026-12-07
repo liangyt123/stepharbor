@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestCompiledInlineMatchesLegacyPolicy(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 const MaxChildren = 1000

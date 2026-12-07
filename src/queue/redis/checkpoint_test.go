@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestKeepCheckpointRedis(t *testing.T) {

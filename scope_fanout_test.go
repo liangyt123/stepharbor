@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/recovery"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestScopedTask(t *testing.T) {

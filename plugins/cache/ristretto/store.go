@@ -10,7 +10,7 @@ import (
 
 	"github.com/dgraph-io/ristretto"
 
-	"stepharbor/plugins/cache"
+	"github.com/liangyt123/stepharbor/plugins/cache"
 )
 
 // Config sets the backing-store policy. Callbacks may run concurrently;

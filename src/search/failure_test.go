@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/orchestration"
-	"stepharbor/src/queue"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type failureJoin struct {

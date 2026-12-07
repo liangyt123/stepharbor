@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/examples/internal/exampletest"
+	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
 )
 
 func TestDeepResearchScenario(t *testing.T) {

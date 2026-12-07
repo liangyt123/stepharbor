@@ -1,6 +1,6 @@
 package dag
 
-import "stepharbor/src/dag/model"
+import "github.com/liangyt123/stepharbor/src/dag/model"
 
 type Store = model.Store
 type GraphSpec = model.GraphSpec

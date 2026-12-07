@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type proposal struct {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag"
 )
 
 const maxLemmaParents = 4

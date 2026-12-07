@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"stepharbor/src/queue"
-	redisqueue "stepharbor/src/queue/redis"
+	"github.com/liangyt123/stepharbor/src/queue"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 )
 
 // Redis is opt-in. Parent workers use the base Store; spawned children use

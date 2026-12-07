@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/plugins/lean"
-	"stepharbor/src/dag"
-	"stepharbor/src/service"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/service"
 )
 
 const recursiveStatement = "(1 = 1) ∧ ((2 = 2) ∧ (3 = 3))"

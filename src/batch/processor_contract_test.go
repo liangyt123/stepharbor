@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/batch"
+	"github.com/liangyt123/stepharbor/src/batch"
 )
 
 func TestOpenProcessorOverloadAndShutdownContract(t *testing.T) {

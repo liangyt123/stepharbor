@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // Recall retrieves candidates for the input.

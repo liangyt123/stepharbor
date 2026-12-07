@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/codec"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/codec"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func inlinePlan(limit int, safe bool) (*Plan[int, int], error) {

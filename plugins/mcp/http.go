@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liangyt123/stepharbor/src/service/wire"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"stepharbor/src/service/wire"
 )
 
 const defaultMCPListen = "127.0.0.1:8790"

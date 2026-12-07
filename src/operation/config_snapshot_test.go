@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"stepharbor/src/batch"
+	"github.com/liangyt123/stepharbor/src/batch"
 )
 
 func TestBatchConfigSnapshot(t *testing.T) {

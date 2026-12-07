@@ -6,7 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 var _ queue.JobInspector = Store{}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/plugins/lean"
 )
 
 // Split only unambiguous outer conjunctions, never distribute quantifiers.

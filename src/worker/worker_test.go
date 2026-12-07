@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/recovery"
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 type rollingStore struct {

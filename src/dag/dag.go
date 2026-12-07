@@ -2,7 +2,7 @@
 // execute existing workflow plans; storage adapters own atomic admission.
 package dag
 
-import "stepharbor/src/dag/model"
+import "github.com/liangyt123/stepharbor/src/dag/model"
 
 // Node declares a task and ordered, previously declared dependencies.
 type Node[Q any] struct {

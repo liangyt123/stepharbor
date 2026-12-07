@@ -7,8 +7,8 @@ import (
 	"sort"
 	"time"
 
-	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // Measure an isolated, identical 48-job burst. Observed result latency is

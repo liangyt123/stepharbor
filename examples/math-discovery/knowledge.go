@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"strings"
 
-	"stepharbor/plugins/knowledge"
+	"github.com/liangyt123/stepharbor/plugins/knowledge"
 )
 
 // Hints are advisory; every selected recipe is checked again.

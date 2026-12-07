@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/plugins/lean"
 )
 
 func TestWarmDiagnosticsReady(t *testing.T) {

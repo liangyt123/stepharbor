@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"stepharbor/src/service/wire"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 func ValidToken(token string) bool { return wire.ValidToken(token) }

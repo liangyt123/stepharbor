@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/recovery"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // FanOutResult exposes only the domain result and one-round execution status.

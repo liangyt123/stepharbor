@@ -7,7 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // SupportsContinuation is false for outbox stores: downstream dispatch

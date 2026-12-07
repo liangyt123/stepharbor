@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/examples/internal/exampletest"
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/batch"
-	gormqueue "stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/batch"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 func TestStreamingETLScenario(t *testing.T) {

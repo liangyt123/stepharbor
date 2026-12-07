@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/examples/internal/exampletest"
-	"stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
+	"github.com/liangyt123/stepharbor/src/search"
 )
 
 func TestMarketIntelligenceScenario(t *testing.T) {

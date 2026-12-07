@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/queue"
 	"gorm.io/gorm"
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/queue"
 )
 
 func TestDurableContinuation(t *testing.T) {

@@ -3,7 +3,7 @@ package main
 import (
 	"strings"
 
-	policy "stepharbor/plugins/search"
+	policy "github.com/liangyt123/stepharbor/plugins/search"
 )
 
 // Counts refer to actual planner calls, not unique global states. Deferred

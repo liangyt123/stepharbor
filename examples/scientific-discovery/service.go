@@ -9,14 +9,14 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor"
-	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/src/budget"
-	"stepharbor/src/dag"
-	"stepharbor/src/httpkit"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/search"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	"github.com/liangyt123/stepharbor/src/budget"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/search"
 )
 
 type submission struct {

@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 )
 
 // NativeInput contains a Lean proposition, never a shell command. The

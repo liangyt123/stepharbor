@@ -183,7 +183,7 @@ Auto 以同 Runner A/B 实验选择的策略启动，并对无 Effect、非 Wait
 
 ### Redis 持久化后端
 
-使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `stepharbor/src/queue/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
+使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `github.com/liangyt123/stepharbor/src/queue/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
 
 Redis Store 的 `Transact` 暂存 `Enqueue` 和 `EmitEvent` 写入，由 Redis 一次校验和提交。包含 `Transition.Effect` 的流程使用 SQL Store 保留同事务业务写入语义。Redis Store 针对单实例，支持结构化 Outcome.Spawn，但不支持任意应用事务 Effect。任务和回调默认长期保留，可显式清理已完成任务。用独立实例配置 AOF、持久卷与 `noeviction` 时，应为任务积累留出内存容量。
 
@@ -191,7 +191,7 @@ SQLite 和 Redis 的运行步骤见 [持久化审批](examples/durable-review/RE
 
 ## 4. 缓存
 
-缓存已整体迁入 [`plugins/cache`](plugins/cache/README.md)。向量缓存可直接使用 `stepharbor/plugins/cache/vectors`，通过 `App.Manage` 或 `engine.WithManaged` 管理生命周期。
+缓存已整体迁入 [`plugins/cache`](plugins/cache/README.md)。向量缓存可直接使用 `github.com/liangyt123/stepharbor/plugins/cache/vectors`，通过 `App.Manage` 或 `engine.WithManaged` 管理生命周期。
 
 `cache` 提供 typed SWR、请求合并、批量回源和 read-through 策略；存储由注入的回调或 `plugins/cache/ristretto` 提供。Redis read-through 在 `plugins/cache/redis`，可以关闭缓存而保留权威数据源读取。SWR 后台刷新需要随服务生命周期调用 `Run(ctx)`。
 
@@ -344,7 +344,7 @@ worker, err := plan.NewWorker(store, store, worker.Config{
 - `metrics`、`tracing`、`diagnostics`：指标导出、trace carrier/span adapter、资源快照和独立 pprof listener。
 - `httpkit`：可选 HTTP/Gin 边界、请求解码和服务生命周期。
 
-框架源码位于 `src/`，例如 `stepharbor/src/workflow`。可运行应用位于 `examples/`。
+框架源码位于 `src/`，例如 `github.com/liangyt123/stepharbor/src/workflow`。可运行应用位于 `examples/`。
 
 
 ## 验证

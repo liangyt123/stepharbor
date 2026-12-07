@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"stepharbor/src/rank"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/rank"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // ShardedSource pages a query across independent source partitions. A page

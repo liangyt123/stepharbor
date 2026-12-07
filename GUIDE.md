@@ -168,7 +168,7 @@ Pass redisqueue.Store{Client: client, Prefix: "people"} as both queue and events
 
 ## 4. Cache
 
-Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Manage` or `engine.WithManaged`.
+Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `github.com/liangyt123/stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Manage` or `engine.WithManaged`.
 
 cache provides typed stale-while-revalidate, request coalescing, batch loading and read-through. The authoritative loader remains explicit. Inject cache.BatchLoader.GetMany; use Ristretto or Redis adapters, or an in-memory fixture.
 

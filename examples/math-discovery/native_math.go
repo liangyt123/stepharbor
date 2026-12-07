@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"stepharbor/plugins/lean"
-	"stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/src/service"
 )
 
 // The agent can use native propositions only with an explicitly configured

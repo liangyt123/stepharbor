@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/plugins/lean"
-	"stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/src/dag"
 )
 
 func TestContextProofReplay(t *testing.T) {

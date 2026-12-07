@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/redis/go-redis/v9"
-	"stepharbor/src/queue"
 )
 
 func batchTestStore(t testing.TB) Store {

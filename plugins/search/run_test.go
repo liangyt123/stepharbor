@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/dag"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestRunGraphResume(t *testing.T) {

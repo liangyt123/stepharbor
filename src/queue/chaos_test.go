@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/faulttest"
-	"stepharbor/src/queue"
-	"stepharbor/src/recovery"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/internal/faulttest"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 func TestWorkerFaultRecovery(t *testing.T) {

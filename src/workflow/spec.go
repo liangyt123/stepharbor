@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/src/codec"
-	"stepharbor/src/operation"
-	"stepharbor/src/queue"
-	"stepharbor/src/tracing"
+	"github.com/liangyt123/stepharbor/src/codec"
+	"github.com/liangyt123/stepharbor/src/operation"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/tracing"
 )
 
 type StepContext struct {

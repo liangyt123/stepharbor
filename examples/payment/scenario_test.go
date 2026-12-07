@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"stepharbor"
-	gormqueue "stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 func run(ctx context.Context, dir string, demonstrateTimeout bool) error {

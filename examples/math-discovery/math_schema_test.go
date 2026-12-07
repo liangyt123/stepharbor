@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"stepharbor/plugins/lean"
-	"stepharbor/plugins/sage"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/plugins/sage"
 )
 
 func TestMathSchemaBackends(t *testing.T) {

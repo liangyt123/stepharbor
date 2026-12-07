@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // Invalid domain outcomes must never become a queue transition, even when

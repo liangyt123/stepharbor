@@ -9,8 +9,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor"
-	gormqueue "stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 type paymentRequest struct {

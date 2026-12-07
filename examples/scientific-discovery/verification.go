@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"stepharbor/plugins/artifact"
-	"stepharbor/src/dag"
-	"stepharbor/src/rank"
-	"stepharbor/src/recovery"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/rank"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type verificationNode struct {

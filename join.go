@@ -3,8 +3,8 @@ package stepharbor
 import (
 	"errors"
 
-	"stepharbor/src/orchestration"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // BindTree builds a root and recursive child plan against the application's

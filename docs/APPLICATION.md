@@ -140,7 +140,7 @@ See the [extension guide](EXTENSIONS.md) for code fragments and validation contr
 
 ## Dynamic dependency graphs
 
-Open an application, register the plan before Start, and close it after use. The fragment assumes an initialized app and bounded ctx; import context, stepharbor, stepharbor/src/dag and stepharbor/src/workflow.
+Open an application, register the plan before Start, and close it after use. The fragment assumes an initialized app and bounded ctx; import context, stepharbor, github.com/liangyt123/stepharbor/src/dag and github.com/liangyt123/stepharbor/src/workflow.
 
 ```go
 type Task = dag.Task[int, int]

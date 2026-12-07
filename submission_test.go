@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/queue"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestApplicationBatchAndSignal(t *testing.T) {

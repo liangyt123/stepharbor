@@ -4,7 +4,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 type batchCounters struct {

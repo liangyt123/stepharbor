@@ -6,10 +6,10 @@ import (
 	"errors"
 	"time"
 
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
-	"stepharbor/plugins/executor/sqlledger"
-	"stepharbor/src/resource"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/executor/sqlledger"
+	"github.com/liangyt123/stepharbor/src/resource"
 )
 
 // Durable simulator: execution claims are fenced. The local resource budget

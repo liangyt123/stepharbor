@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/search"
 )
 
 func TestTestingHTTP(t *testing.T) {

@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag"
 )
 
 // The only source of local goals is a persisted ordinary unfinished proof.

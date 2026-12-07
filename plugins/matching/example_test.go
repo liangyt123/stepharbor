@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"stepharbor/plugins/matching"
+	"github.com/liangyt123/stepharbor/plugins/matching"
 )
 
 func ExampleNewRanker() {

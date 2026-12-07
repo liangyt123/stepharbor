@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/queue"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 func TestCommitWakeup(t *testing.T) {

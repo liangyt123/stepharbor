@@ -7,7 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // SubmitSQL commits database-only business writes and a typed initial job in

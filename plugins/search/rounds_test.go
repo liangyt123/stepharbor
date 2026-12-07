@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag"
 )
 
 func TestRoundNodesPreserveDependencies(t *testing.T) {

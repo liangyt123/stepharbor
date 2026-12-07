@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liangyt123/stepharbor/src/queue"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 	"github.com/redis/go-redis/v9"
-	"stepharbor/src/queue"
-	redisqueue "stepharbor/src/queue/redis"
 )
 
 func TestRedisAtomicSpawnAndTerminalJoin(t *testing.T) {

@@ -10,12 +10,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"stepharbor/src/dag"
-	dagsql "stepharbor/src/dag/sql"
-	"stepharbor/src/orchestration"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	redisqueue "stepharbor/src/queue/redis"
+	"github.com/liangyt123/stepharbor/src/dag"
+	dagsql "github.com/liangyt123/stepharbor/src/dag/sql"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 )
 
 // Storage describes one transaction domain. Its zero value is invalid.

@@ -8,8 +8,8 @@ import (
 	"math"
 	"time"
 
-	"stepharbor/plugins/cache"
-	"stepharbor/src/operation"
+	"github.com/liangyt123/stepharbor/plugins/cache"
+	"github.com/liangyt123/stepharbor/src/operation"
 )
 
 // ScopedKey is kept as an alias for the Ristretto loader's public API.

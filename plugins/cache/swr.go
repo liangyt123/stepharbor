@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"stepharbor/src/batch"
-	"stepharbor/src/operation"
+	"github.com/liangyt123/stepharbor/src/batch"
+	"github.com/liangyt123/stepharbor/src/operation"
 )
 
 type State uint8

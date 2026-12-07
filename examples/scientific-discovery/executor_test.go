@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 )
 
 func TestScientificExecutorScenario(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // SQLEffect groups database-only writes with a workflow transition using the

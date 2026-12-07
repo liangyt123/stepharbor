@@ -80,11 +80,11 @@ def check_architecture():
     quote = '["`]'
     rules = (
         ("httpkit must not depend on the service, DAG or root facade",
-         "src/httpkit/**/*.go", r'stepharbor(/src/(service|dag)(/[^"`]*)?)?'),
+         "src/httpkit/**/*.go", r'github\.com/liangyt123/stepharbor(/src/(service|dag)(/[^"`]*)?)?'),
         ("DAG must not depend on HTTP, service or the root facade",
-         "src/dag/**/*.go", r'stepharbor(/src/(httpkit|service)(/[^"`]*)?)?'),
+         "src/dag/**/*.go", r'github\.com/liangyt123/stepharbor(/src/(httpkit|service)(/[^"`]*)?)?'),
         ("operator wire must remain independent of the StepHarbor runtime",
-         "src/service/wire/**/*.go", r'stepharbor(/[^"`]*)?'),
+         "src/service/wire/**/*.go", r'github\.com/liangyt123/stepharbor(/[^"`]*)?'),
     )
     failures = []
     for reason, scope, target in rules:

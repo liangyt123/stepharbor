@@ -1,6 +1,6 @@
 package matching
 
-import "stepharbor/src/similarity"
+import "github.com/liangyt123/stepharbor/src/similarity"
 
 // OverlapCount delegates to the shared collection scoring primitive.
 func OverlapCount[T comparable](a, b []T) int {

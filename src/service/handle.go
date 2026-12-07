@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"stepharbor"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // RegisterHandle exposes a typed Task, Workflow, Search, Tree or FanOut

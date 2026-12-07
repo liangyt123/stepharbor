@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"stepharbor/src/dag"
-	"stepharbor/src/recovery"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type matrixNode struct {

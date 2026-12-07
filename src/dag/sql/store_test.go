@@ -11,12 +11,12 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/dag"
-	dagsql "stepharbor/src/dag/sql"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	redisqueue "stepharbor/src/queue/redis"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/dag"
+	dagsql "github.com/liangyt123/stepharbor/src/dag/sql"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 )
 
 func TestIndependentDAG(t *testing.T) {

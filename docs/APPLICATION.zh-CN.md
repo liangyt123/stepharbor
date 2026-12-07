@@ -140,7 +140,7 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 
 ## 动态依赖图
 
-先 Open，绑定全部计划后 Start，使用结束后 Close。以下片段导入 context、stepharbor、stepharbor/src/dag 和 stepharbor/src/workflow；app 已初始化，ctx 有调用截止时间。
+先 Open，绑定全部计划后 Start，使用结束后 Close。以下片段导入 context、stepharbor、github.com/liangyt123/stepharbor/src/dag 和 github.com/liangyt123/stepharbor/src/workflow；app 已初始化，ctx 有调用截止时间。
 
 ```go
 type Task = dag.Task[int, int]

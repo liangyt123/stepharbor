@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // applyDirect uses a single conditional UPDATE as the fence and row lock.

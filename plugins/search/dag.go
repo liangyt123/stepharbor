@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag"
 )
 
 // Expansion is the existing graph handle's topology contract. No new

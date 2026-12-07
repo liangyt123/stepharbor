@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
+	"github.com/liangyt123/stepharbor/plugins/sage"
 	"os"
 	"path/filepath"
 	"runtime"
-	"stepharbor/plugins/sage"
 	"strings"
 	"testing"
 )

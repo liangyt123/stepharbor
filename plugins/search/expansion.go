@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"stepharbor"
-	"stepharbor/src/dag"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // JoinBranches appends ordered candidate subgraphs and one join node.

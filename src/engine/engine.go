@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"sync"
 
-	"stepharbor/src/httpkit"
-	"stepharbor/src/lifecycle"
-	"stepharbor/src/queue"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/worker"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type Config struct {

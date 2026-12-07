@@ -18,7 +18,7 @@ python3 scripts/plugin_catalog.py --find '鉴权' --scope core
 python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
 ```
 
-Inspect the returned source and use `go doc stepharbor/src/httpkit.JSONClient`
+Inspect the returned source and use `go doc github.com/liangyt123/stepharbor/src/httpkit.JSONClient`
 (or the relevant package/symbol) for real signatures. Check tests and actual
 callers before introducing a replacement. Missing search hits are not proof
 that a capability is absent. For API-only work read both indexes at the target

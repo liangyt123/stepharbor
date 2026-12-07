@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/plugins/harness"
-	"stepharbor/plugins/harness/deepseek"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/plugins/harness/deepseek"
 )
 
 const workspaceTool = "load_workspace_dependencies"

@@ -7,7 +7,7 @@ import (
 	"math"
 	"time"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // Policy classifies terminal errors and bounds retry delay and attempts.

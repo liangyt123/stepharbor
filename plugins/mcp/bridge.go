@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"stepharbor/src/service/wire"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 type caller interface {
