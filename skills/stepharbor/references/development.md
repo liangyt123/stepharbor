@@ -107,12 +107,12 @@ Apply the Skill's parameter-first rule to each actual business path, not only th
 
 Prioritize data cache entry points (`BatchReader`/ `BatchPolicy`, storage tiers, refresh and admission), application execution and orchestration (root facade, engine, worker, workflow, search and DAG), and plugin composition (retrieval, matching, ranking, model and tool execution). Then examine persistence, queue, scheduler/resource control, lifecycle and remaining indexed capabilities. These are audit targets, not claims that any named contracts are redundant or already unified. A data cache may need independent resource borrowing or direct storage semantics; durable task ownership and independent verification likewise must not disappear merely to unify signatures.
 
-For each accepted refactor, migrate a real caller, preserve cancellation, resource bounds, durability and trust semantics, reject invalid configurations before constructing backends, test the supported modes and important failure paths, and remove genuinely superseded unpublished interfaces. Compare the actual pre/post business call, required configuration, public API, production code, and hot-path allocations or throughput when affected. Update the owning guide and discovery metadata where necessary. Unverified equivalence is a reason to retain a boundary temporarily and document the remaining acceptance work, not to claim convergence. Apply the existing bounded self-review loop; do not broaden a module refactor until its actual tests and limitations have been reviewed.
+For each accepted refactor, migrate a real caller, preserve cancellation, resource bounds, durability and trust semantics, reject invalid configurations before constructing backends, test the supported modes and important failure paths, and remove genuinely superseded unpublished interfaces. Compare the actual pre/post business call, required configuration, public API, production code, and hot-path allocations or throughput when affected. Update the owning guide and discovery metadata where necessary. Unverified equivalence is a reason to retain a boundary temporarily and document the remaining acceptance work, not to claim convergence. Apply the Skill's risk-driven review policy; validate each coherent refactor before broadening its scope.
 
 
 ## First-use API acceptance
 
-Follow the owning guide to a real executable call; compare required decisions and configuration before/after. Check imports, safe defaults, output, failure/cleanup and unsupported cases. Keep the guide and bilingual links synchronized. If the common path remains cumbersome, change the existing owner rather than merely describing the complexity. Include the findings in the existing three-round review; see the Skill for first-use acceptance.
+Follow the owning guide to a real executable call; compare required decisions and configuration before/after. Check imports, safe defaults, output, failure/cleanup and unsupported cases. Keep the guide and bilingual links synchronized. If the common path remains cumbersome, change the existing owner rather than merely describing the complexity. Include findings in normal validation; see the Skill for first-use acceptance.
 
 ## Contract and data-flow review
 
@@ -140,14 +140,16 @@ merge. Avoid unrelated commits while an important integration is running.
 
 ## Autonomous review-fix loop
 
-Use the existing Self-CI execution matrix for an independent finding pass:
+Use the Skill's risk-driven review policy. Ordinary low-risk edits need no independent model review. Complete a coherent change and run focused deterministic checks before requesting targeted independent findings for material risks.
+
+When justified and an authorized model is configured:
 
 ```sh
-# After staging the intended changes, with an authorized configured model:
+# After staging the coherent change:
 go run ./examples/self-ci --target review --base HEAD
 ```
 
-For a branch review, use the intended base commit rather than HEAD. The target reads the immutable base and staged trees, chooses actual source ranges, verifies quoted evidence, and writes independent role reports. A completed pass may contain findings; it does not decide whether they are true. The development agent independently inspects the actual implementation and callers, confirms defects using source invariants or reproducible tests, fixes only confirmed issues, and dismisses false positives with reasons. Restage the corrected code and rerun review only as needed, for at most three rounds total. Stop early when resolved; report unresolved findings after the third round. If no model is configured, the agent follows the same review-fix sequence directly. Do not create another repair scheduler or let arbitrary reviewer text execute commands. No human involvement or review credential is required before the PR; report dispositions, rounds, limitations and actual verification there.
+For a branch review, use the intended base commit rather than HEAD. The target reads the immutable base and staged trees, selects source ranges, verifies quoted evidence and writes role reports. Findings are hypotheses, not proof of defects. The developer owns verification, repair and retesting; without an authorized model, examine the relevant risk directly. Re-run only for material remaining risk, within the Skill's three-round ceiling. Report actual checks and unresolved risks in the PR. Do not add a repair scheduler or execute arbitrary reviewer text.
 
 ## Mandatory capability harvest after implementation
 
