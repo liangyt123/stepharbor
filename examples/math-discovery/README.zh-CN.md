@@ -269,7 +269,7 @@ python3 examples/math-discovery/scripts/deploy.py mcp --client doubao --sage \\
   --lean-project "$HOME/stepharbor-lean" --lean-session --lean-parallel 1
 ```
 
-CLI 与 MCP 共用单个 Session 的预热路径，由 `plugins/cache.Resource` 管理独占使用、删除与释放，
+CLI 与 MCP 共用单个 Session 的预热路径，由 `plugins/cache.Reader` 的 Release 策略管理独占使用、删除与释放，
 复用现有 Lean 资源通道；普通成功证明仍由独立 Lean
 进程验证、公理审计不变。热态诊断不等于正式证明，也不能保证最终证明达到秒级。
 缓存仅包含会话，不包含正式证明回执。初始化或预热失败会打印原因并保留独立验证。

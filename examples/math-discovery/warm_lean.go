@@ -54,10 +54,10 @@ func warmDiagnosticsReady(d *lean.PublishedDiagnostics) bool {
 }
 
 // Project identity belongs to the proof binding, not the cache implementation.
-func checkWarmProject(ctx context.Context, project *lean.Project, sessions *cache.Resource[*lean.Session]) error {
+func checkWarmProject(ctx context.Context, project *lean.Project, sessions *cache.Reader[struct{}, *lean.Session]) error {
 	current, err := lean.OpenProject(project.Dir)
 	if err != nil || current.Identity != project.Identity || current.Lake != project.Lake {
-		if err := sessions.Delete(ctx); err != nil {
+		if err := sessions.Delete(ctx, struct{}{}); err != nil {
 			return err
 		}
 		return fmt.Errorf("Lean project configuration changed or unavailable; restart math service")
@@ -67,19 +67,12 @@ func checkWarmProject(ctx context.Context, project *lean.Project, sessions *cach
 
 // Only the application-specific import prefix, readiness and operator signal
 // belong here. Cache admission, ownership, invalidation and disposal belong
-// to plugins/cache.Resource.
-func startWarmLeanSession(ctx context.Context, c Config, project *lean.Project) (*cache.Resource[*lean.Session], func()) {
+// to plugins/cache.Reader.
+func startWarmLeanSession(ctx context.Context, c Config, project *lean.Project) (*cache.Reader[struct{}, *lean.Session], func()) {
 	life, stop := context.WithCancel(c.parallelContext(ctx))
-	sessions := cache.NewResource((*lean.Session).Close)
-	done := make(chan struct{})
-	reload := make(chan os.Signal, 1)
-	signal.Notify(reload, syscall.SIGHUP)
-	warm := func() {
-		if err := checkWarmProject(life, project, sessions); err != nil {
-			log.Printf("Lean environment cache: %v", err)
-			return
-		}
-		err := sessions.Load(life, func(ctx context.Context) (*lean.Session, error) {
+	sessions := cache.BindReader(cache.ReadPolicy[struct{}, *lean.Session]{
+		Release: (*lean.Session).Close,
+		Load: func(ctx context.Context, _ struct{}) (*lean.Session, error) {
 			session, err := resourceCall(ctx, "lean", func() (*lean.Session, error) {
 				session := warmLeanSession(ctx, project)
 				if session == nil {
@@ -91,7 +84,17 @@ func startWarmLeanSession(ctx context.Context, c Config, project *lean.Project) 
 				session.Close()
 			}
 			return session, err
-		})
+		},
+	})
+	done := make(chan struct{})
+	reload := make(chan os.Signal, 1)
+	signal.Notify(reload, syscall.SIGHUP)
+	warm := func() {
+		if err := checkWarmProject(life, project, sessions); err != nil {
+			log.Printf("Lean environment cache: %v", err)
+			return
+		}
+		err := sessions.Load(life, struct{}{})
 		if err != nil {
 			log.Printf("Lean environment cache: preload unavailable: %v", err)
 		}
@@ -105,7 +108,7 @@ func startWarmLeanSession(ctx context.Context, c Config, project *lean.Project) 
 			case <-life.Done():
 				return
 			case <-reload:
-				if err := sessions.Delete(life); err != nil {
+				if err := sessions.Delete(life, struct{}{}); err != nil {
 					log.Printf("Lean environment cache: deletion interrupted: %v", err)
 					continue
 				}

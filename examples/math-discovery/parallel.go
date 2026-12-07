@@ -84,12 +84,12 @@ type diagnosticResult struct {
 	ok       bool
 }
 
-func parallelDiagnostics(ctx context.Context, sessions *cache.Resource[*lean.Session], src string) (string, []string, bool) {
+func parallelDiagnostics(ctx context.Context, sessions *cache.Reader[struct{}, *lean.Session], src string) (string, []string, bool) {
 	if sessions == nil {
 		return "", nil, false
 	}
 	var out diagnosticResult
-	hit, err := sessions.Use(ctx, func(session *lean.Session) error {
+	hit, err := sessions.Use(ctx, struct{}{}, func(session *lean.Session) error {
 		var err error
 		out, err = resourceCall(ctx, "lean", func() (diagnosticResult, error) {
 			msg, matches, ok := diagnostics(ctx, session, src)

@@ -297,7 +297,7 @@ Math input schemas reuse `llm.Schema[T]()` and advertise only configured Lean/Sa
 
 ### Optional warm Lean session
 
-CLI and MCP use the same `plugins/cache.Resource` lifecycle and the existing
+CLI and MCP use the same `plugins/cache.Reader` with its managed Release policy lifecycle and the existing
 Lean execution lane when the optional session is enabled. The cache stores
 only a live diagnostic interpreter, not proof receipts. Operator SIGHUP
 removes the old session after active borrowing ends, then warms a fresh one.

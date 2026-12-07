@@ -200,7 +200,7 @@ func allowedAxioms(output string) bool {
 	}
 	return false
 }
-func verify(project *lean.Project, offline bool, sessions ...*cache.Resource[*lean.Session]) verifier {
+func verify(project *lean.Project, offline bool, sessions ...*cache.Reader[struct{}, *lean.Session]) verifier {
 	return func(ctx context.Context, c Candidate) (Receipt, error) {
 		if len(sessions) > 0 && sessions[0] != nil {
 			if err := checkWarmProject(ctx, project, sessions[0]); err != nil {

@@ -159,7 +159,7 @@ while True:
 	sessions, closeSessions := startWarmLeanSession(ctx, c, project)
 	defer closeSessions()
 	ready := func() bool {
-		hit, err := sessions.Use(ctx, func(s *lean.Session) error { return nil })
+		hit, err := sessions.Use(ctx, struct{}{}, func(s *lean.Session) error { return nil })
 		return hit && err == nil
 	}
 	starts := func() int {
@@ -172,7 +172,7 @@ while True:
 	if !ready() || starts() != 1 {
 		t.Fatal("missing warmed session")
 	}
-	if err := sessions.Delete(ctx); err != nil || ready() {
+	if err := sessions.Delete(ctx, struct{}{}); err != nil || ready() {
 		t.Fatalf("cache deletion failed: %v", err)
 	}
 	self, err := os.FindProcess(os.Getpid())

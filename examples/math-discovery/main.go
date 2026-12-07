@@ -183,7 +183,7 @@ func cli() error {
 		return fmt.Errorf("polynomial-lean requires benchmark mode")
 	}
 	var project *lean.Project
-	var sessions *cache.Resource[*lean.Session]
+	var sessions *cache.Reader[struct{}, *lean.Session]
 	identity := "offline"
 	if c.Benchmark != "" && !c.Offline {
 		identity = "exact-polynomial"
