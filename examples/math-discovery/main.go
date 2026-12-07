@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"stepharbor/plugins/cache"
 	"stepharbor/plugins/lean"
 	"stepharbor/plugins/llm"
 	"stepharbor/plugins/sage"
@@ -91,7 +92,7 @@ func cli() error {
 	if err := c.prepareParallel(); err != nil {
 		return err
 	}
-	progress(c, "resource limits workers=%d gpu=%d lean=%d session=1 jev=1", c.Workers, c.GPUParallel, c.LeanParallel)
+	progress(c, "resource limits workers=%d gpu=%d lean=%d jev=1", c.Workers, c.GPUParallel, c.LeanParallel)
 	if *exploreTopic == "" && (c.PlanModel != "" || c.ReviewModel != "") {
 		return fmt.Errorf("role models require explore mode")
 	}
@@ -182,7 +183,7 @@ func cli() error {
 		return fmt.Errorf("polynomial-lean requires benchmark mode")
 	}
 	var project *lean.Project
-	var session *lean.Session
+	var sessions *cache.Resource[*lean.Session]
 	identity := "offline"
 	if c.Benchmark != "" && !c.Offline {
 		identity = "exact-polynomial"
@@ -200,13 +201,12 @@ func cli() error {
 			}
 		}
 		if c.Session {
-			session = lean.OpenSession(ctx, project.Dir, project.Lake)
-			if session != nil {
-				defer session.Close()
-			}
+			var closeSessions func()
+			sessions, closeSessions = startWarmLeanSession(ctx, c, project)
+			defer closeSessions()
 		}
 	}
-	check := verify(project, c.Offline, session)
+	check := verify(project, c.Offline, sessions)
 	if c.Copilot && c.Topic != "" {
 		check = discoveryCopilot(c, project, check)
 	} else if c.Copilot && c.Benchmark != "" {

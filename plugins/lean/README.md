@@ -63,7 +63,7 @@ The native advisory search can return `Status=unknown`, `ProofStatus=unverified`
 ## MCP advisory environment cache
 
 The math-discovery service can opt into one prewarmed serial diagnostic Session
-using its existing resource lanes. The operator can send SIGHUP to the math
+using `plugins/cache.Resource` for exclusive borrowing and disposal, and the existing Lean execution lane. The CLI's optional session uses the same path. The operator can send SIGHUP to the math
 service PID logged at startup to delete the cached session and rebuild it.
 The operator must restart the service after changing the project configuration;
 its identity covers lean-toolchain, lake-manifest.json and lakefile.toml, not

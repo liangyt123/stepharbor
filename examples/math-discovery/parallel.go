@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"stepharbor"
+	"stepharbor/plugins/cache"
 	"stepharbor/plugins/lean"
 	"stepharbor/src/scheduler"
 	"stepharbor/src/worker"
@@ -20,7 +21,7 @@ func (c *Config) prepareParallel() error {
 		return fmt.Errorf("workers must be 1..16; GPU and Lean parallelism 1..8 (zero uses defaults)")
 	}
 	if c.lanes == nil {
-		c.lanes = scheduler.NewLanes(map[string]int{"gpu": max(1, c.GPUParallel), "model": max(1, c.GPUParallel), "lean": max(1, c.LeanParallel), "session": 1, "jev": 1})
+		c.lanes = scheduler.NewLanes(map[string]int{"gpu": max(1, c.GPUParallel), "model": max(1, c.GPUParallel), "lean": max(1, c.LeanParallel), "jev": 1})
 	}
 	return nil
 }
@@ -83,15 +84,18 @@ type diagnosticResult struct {
 	ok       bool
 }
 
-func parallelDiagnostics(ctx context.Context, session *lean.Session, src string) (string, []string, bool) {
-	if session == nil {
+func parallelDiagnostics(ctx context.Context, sessions *cache.Resource[*lean.Session], src string) (string, []string, bool) {
+	if sessions == nil {
 		return "", nil, false
 	}
-	out, err := resourceCall(ctx, "session", func() (diagnosticResult, error) {
-		return resourceCall(ctx, "lean", func() (diagnosticResult, error) {
+	var out diagnosticResult
+	hit, err := sessions.Use(ctx, func(session *lean.Session) error {
+		var err error
+		out, err = resourceCall(ctx, "lean", func() (diagnosticResult, error) {
 			msg, matches, ok := diagnostics(ctx, session, src)
 			return diagnosticResult{msg, matches, ok}, ctx.Err()
 		})
+		return err
 	})
-	return out.message, out.premises, err == nil && out.ok
+	return out.message, out.premises, hit && err == nil && out.ok
 }

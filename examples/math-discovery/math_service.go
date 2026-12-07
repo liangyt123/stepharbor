@@ -501,15 +501,9 @@ func serveMathCapabilities(ctx context.Context, c Config, address, projectPath s
 				return err
 			}
 			t.config = c
-			cache := startWarmLeanCache(ctx, c, project)
-			defer cache.Close()
-			t.check = func(ctx context.Context, candidate Candidate) (Receipt, error) {
-				session, err := cache.Get(ctx)
-				if err != nil {
-					return Receipt{}, err
-				}
-				return verify(project, false, session)(ctx, candidate)
-			}
+			sessions, closeSessions := startWarmLeanSession(ctx, c, project)
+			defer closeSessions()
+			t.check = verify(project, false, sessions)
 		}
 	}
 	app, err := stepharbor.Open(ctx, c.graphConfig())

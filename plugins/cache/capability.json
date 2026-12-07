@@ -1,11 +1,12 @@
 {
-  "description": "Reusable read-through, batch, SWR and versioned cache adapters",
+  "description": "Reusable read-through, batch, SWR, versioned value and resource lifecycle caches",
   "status": "active",
   "capabilities": [
     "read-through",
     "batch-loading",
     "cache-refresh",
-    "versioned-vector-cache"
+    "versioned-vector-cache",
+    "resource-lifecycle-cache"
   ],
   "keywords": [
     "redis",
@@ -13,6 +14,12 @@
     "ttl",
     "swr",
     "缓存",
-    "批处理"
+    "批处理",
+    "delete",
+    "invalidation",
+    "resource lifecycle",
+    "session",
+    "资源释放",
+    "缓存失效"
   ]
 }

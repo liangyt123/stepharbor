@@ -111,7 +111,10 @@ func TestWarmLeanCacheDeleteAndReload(t *testing.T) {
 	}
 	dir := t.TempDir()
 	lake := filepath.Join(dir, "lake")
-	fixture := "#!" + python + "\n" + `import json, sys
+	fixture := "#!" + python + "\n" + `import json, os, sys
+
+with open("session-starts", "a") as f:
+    f.write(str(os.getpid()) + "\n")
 
 def send(obj):
     data = json.dumps(obj).encode()
@@ -153,17 +156,24 @@ while True:
 	}
 	ctx, stop := context.WithTimeout(c.parallelContext(context.Background()), 15*time.Second)
 	defer stop()
-	cache := startWarmLeanCache(ctx, c, project)
-	defer cache.Close()
-	first := cache.session.Load()
-	if first == nil {
+	sessions, closeSessions := startWarmLeanSession(ctx, c, project)
+	defer closeSessions()
+	ready := func() bool {
+		hit, err := sessions.Use(ctx, func(s *lean.Session) error { return nil })
+		return hit && err == nil
+	}
+	starts := func() int {
+		raw, err := os.ReadFile(filepath.Join(dir, "session-starts"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(strings.Fields(string(raw)))
+	}
+	if !ready() || starts() != 1 {
 		t.Fatal("missing warmed session")
 	}
-	if err := cache.Delete(ctx); err != nil || cache.session.Load() != nil {
+	if err := sessions.Delete(ctx); err != nil || ready() {
 		t.Fatalf("cache deletion failed: %v", err)
-	}
-	if _, err := first.Diagnostics(ctx, ""); err == nil {
-		t.Fatal("deleted session still usable")
 	}
 	self, err := os.FindProcess(os.Getpid())
 	if err != nil {
@@ -172,16 +182,16 @@ while True:
 	if err := self.Signal(syscall.SIGHUP); err != nil {
 		t.Fatal(err)
 	}
-	for cache.session.Load() == nil && ctx.Err() == nil {
+	for !ready() && ctx.Err() == nil {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if second := cache.session.Load(); second == nil || second == first {
+	if !ready() || starts() != 2 {
 		t.Fatal("cache was not rebuilt with a fresh session")
 	}
 	if err := os.WriteFile(filepath.Join(dir, "lake-manifest.json"), []byte(`{"changed":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if session, err := cache.Get(ctx); err == nil || session != nil || cache.session.Load() != nil {
+	if err := checkWarmProject(ctx, project, sessions); err == nil || ready() {
 		t.Fatal("changed project did not invalidate the cache")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"stepharbor"
+	"stepharbor/plugins/cache"
 	"stepharbor/plugins/lean"
 	"stepharbor/plugins/llm"
 	"stepharbor/plugins/llm/ollama"
@@ -199,8 +200,13 @@ func allowedAxioms(output string) bool {
 	}
 	return false
 }
-func verify(project *lean.Project, offline bool, sessions ...*lean.Session) verifier {
+func verify(project *lean.Project, offline bool, sessions ...*cache.Resource[*lean.Session]) verifier {
 	return func(ctx context.Context, c Candidate) (Receipt, error) {
+		if len(sessions) > 0 && sessions[0] != nil {
+			if err := checkWarmProject(ctx, project, sessions[0]); err != nil {
+				return Receipt{}, err
+			}
+		}
 		if c.Polynomial != nil {
 			return verifyPolynomial(ctx, *c.Polynomial, project, offline)
 		}
