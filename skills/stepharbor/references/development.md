@@ -2,25 +2,34 @@
 
 Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant package READMEs and tests for the actual version. The following are search locations, not mandatory dependencies.
 
-| Requirement | Reuse first | Domain supplies |
-|---|---|---|
-| Durable operation | BindTask / RunTask | typed handler |
-| Ordered workflow | src/workflow Flow, Transform, Do, Await; Bind / RunFlow | business steps |
-| Bounded parallel work | FanOut, src/batch | items and collector |
-| Recursive work | BindTree / RunTree, src/orchestration | decomposition, termination |
-| Iterative search | BindSearch / RunSearch, src/search.Strategy, Limits, Evaluation | Generate / Update / Stop |
-| Dynamic dependencies | BindDAG, src/dag, plugins/search (IterationPlan, RunGraph, RunExpandingGraph, RoundNodes) | business dependencies and verification |
-| Ranking/pruning | src/rank, src/similarity, plugins/search | scores, exact keys, relevance |
-| Retry, checkpoints, cancellation | root handles, src/queue, src/workflow, src/recovery | domain effects and idempotency |
-| Resource admission | src/scheduler, src/resource, src/operation, src/middleware, plugins/admission, plugins/tuning | resource and failure policy |
-| Cost limits | src/budget, existing search/DAG limits | costs and constraints |
-| HTTP and models | src/httpkit, plugins/llm.GenerateJSON, ollama.GenerateJSON, llm.ChatJSON | endpoint, prompts, schema, semantic validation |
-| Knowledge, retrieval, matching, cache | plugins/knowledge, retrieval (VectorStore, EmbedOllama for prepared vector services), matching, cache; src/rank, src/similarity | records, scopes, relevance, semantic revalidation |
-| External execution and evidence | plugins/executor, plugins/artifact | trusted operation and validation |
-| Lean | plugins/lean.OpenProject, Project.Check, Project.ProbeGoal, OpenSession | trusted source, proof and axiom policy |
-| Bounded exact math | plugins/sage.Catalog, Open, Client.Run | allowlisted integer parameters and interpretation of finite evidence |
-| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, src/diagnostics, src/metrics, src/tracing | configuration and domain metrics |
-| Operator interface | src/service, plugins/mcp, cmd/stepharbor | registered typed capabilities |
+## Core execution discovery
+
+| Requirement | Reuse first |
+|---|---|
+| Durable operation | BindTask / RunTask |
+| Ordered workflow | src/workflow Flow, Transform, Do, Await; Bind / RunFlow |
+| Parallel or recursive work | FanOut, src/batch; BindTree / RunTree, src/orchestration |
+| Iterative search and DAG | BindSearch / RunSearch, src/search; BindDAG, src/dag |
+| Ranking and similarity | src/rank, src/similarity |
+| Retry, checkpoints, cancellation | root handles, src/queue, src/workflow, src/recovery |
+| Resource admission and budgets | src/scheduler, src/resource, src/operation, src/middleware, src/budget |
+| HTTP and registered services | src/httpkit, src/service, cmd/stepharbor |
+| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, src/diagnostics, src/metrics, src/tracing |
+
+## Plugin discovery and maintenance
+
+Use the versioned [plugin catalog](../../../plugins/catalog.json), not a hand-maintained plugin/API table. In a checkout:
+
+```sh
+python3 scripts/plugin_catalog.py --find 'proof'
+python3 scripts/plugin_catalog.py --write
+python3 scripts/plugin_catalog.py --check
+```
+
+Search matches capability tags, keywords, name and description. For API-only development fetch the catalog at the exact target ref. Open selected plugin README/SKILL files and verify signatures, tests, dependencies and actual call sites. A catalog entry is a search hint, never proof that a specific operation exists or works.
+
+Each top-level directory under plugins owns one capability.json with description, status (active/experimental/deprecated), capabilities and keywords, plus README.md. Nested packages/modules and README/SKILL paths are indexed from repository paths, not copied manually. Keep detailed API contracts in the owning package, not global guidance. The generator reads nonignored worktree files, writes only the catalog and does not stage anything. The shared maintenance check rebuilds the expected catalog from the Git index and rejects missing manifests/docs, stale entries and mismatches. Semantic/API drift and duplicate capabilities still require review; existing Go build and core/plugin boundary checks remain authoritative.
+
 
 ## Boundaries
 
@@ -52,9 +61,8 @@ another concrete use case or duplication site, intended boundary, and final
 decision. Do not invent a second consumer just to justify a plugin. A concrete
 integration boundary can be useful with one current caller; a pass-through
 wrapper generally is not. Compare total production code, public APIs, state
-and concepts, not merely lines moved out of the application. Update this
-capability map or the relevant plugin documentation when a new reusable
-capability is introduced.
+and concepts, not merely lines moved out of the application. Update the owning manifest and plugin documentation and regenerate the
+catalog when a new reusable capability is introduced.
 
 Do not mark a feature complete merely because its tests pass: perform this
 review and complete justified extractions, or explicitly report unfinished

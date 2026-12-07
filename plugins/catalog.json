@@ -1,0 +1,371 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "name": "admission",
+      "description": "Process-local elastic network lanes and bounded overload feedback",
+      "status": "active",
+      "capabilities": [
+        "resource-admission",
+        "overload-feedback"
+      ],
+      "keywords": [
+        "scheduler",
+        "concurrency",
+        "network",
+        "限流",
+        "资源"
+      ],
+      "manifest": "plugins/admission/capability.json",
+      "packages": [
+        "plugins/admission"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/admission/README.md"
+      ]
+    },
+    {
+      "name": "artifact",
+      "description": "Immutable content-addressed artifacts with digest and size verification",
+      "status": "active",
+      "capabilities": [
+        "artifact-storage",
+        "content-addressing",
+        "integrity-check"
+      ],
+      "keywords": [
+        "blob",
+        "sha256",
+        "file",
+        "产物",
+        "证据"
+      ],
+      "manifest": "plugins/artifact/capability.json",
+      "packages": [
+        "plugins/artifact"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/artifact/README.md"
+      ]
+    },
+    {
+      "name": "cache",
+      "description": "Reusable read-through, batch, SWR and versioned cache adapters",
+      "status": "active",
+      "capabilities": [
+        "read-through",
+        "batch-loading",
+        "cache-refresh",
+        "versioned-vector-cache"
+      ],
+      "keywords": [
+        "redis",
+        "ristretto",
+        "ttl",
+        "swr",
+        "缓存",
+        "批处理"
+      ],
+      "manifest": "plugins/cache/capability.json",
+      "packages": [
+        "plugins/cache",
+        "plugins/cache/redis",
+        "plugins/cache/ristretto",
+        "plugins/cache/vectors"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/cache/README.md"
+      ]
+    },
+    {
+      "name": "executor",
+      "description": "External execution contracts, HTTP transport and durable SQL execution ledger",
+      "status": "active",
+      "capabilities": [
+        "external-execution",
+        "execution-reconciliation",
+        "sql-ledger"
+      ],
+      "keywords": [
+        "remote",
+        "job",
+        "lease",
+        "执行器",
+        "远程任务"
+      ],
+      "manifest": "plugins/executor/capability.json",
+      "packages": [
+        "plugins/executor",
+        "plugins/executor/sqlledger"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/executor/README.md"
+      ]
+    },
+    {
+      "name": "knowledge",
+      "description": "Scoped typed SQLite knowledge records",
+      "status": "active",
+      "capabilities": [
+        "knowledge-storage",
+        "exact-key-retrieval"
+      ],
+      "keywords": [
+        "sqlite",
+        "memory",
+        "proof-recipe",
+        "知识",
+        "记忆"
+      ],
+      "manifest": "plugins/knowledge/capability.json",
+      "packages": [
+        "plugins/knowledge"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/knowledge/README.md"
+      ]
+    },
+    {
+      "name": "lean",
+      "description": "Trusted Lean project checks, goal probes and diagnostic sessions",
+      "status": "active",
+      "capabilities": [
+        "proof-check",
+        "goal-extraction",
+        "diagnostic-session"
+      ],
+      "keywords": [
+        "lean",
+        "mathlib",
+        "theorem",
+        "proof",
+        "数学",
+        "定理",
+        "证明"
+      ],
+      "manifest": "plugins/lean/capability.json",
+      "packages": [
+        "plugins/lean"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/lean/README.md"
+      ]
+    },
+    {
+      "name": "llm",
+      "description": "Typed JSON output validation and local or OpenAI-compatible model calls",
+      "status": "active",
+      "capabilities": [
+        "structured-output",
+        "model-inference",
+        "output-validation"
+      ],
+      "keywords": [
+        "ollama",
+        "openai",
+        "chat",
+        "schema",
+        "模型",
+        "推理"
+      ],
+      "manifest": "plugins/llm/capability.json",
+      "packages": [
+        "plugins/llm",
+        "plugins/llm/ollama"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/llm/README.md",
+        "plugins/llm/ollama/README.md"
+      ]
+    },
+    {
+      "name": "matching",
+      "description": "Typed candidate recall, ranking and refinement composition",
+      "status": "active",
+      "capabilities": [
+        "candidate-matching",
+        "recall-ranking",
+        "refinement"
+      ],
+      "keywords": [
+        "matching",
+        "cosine",
+        "recommendation",
+        "匹配",
+        "推荐"
+      ],
+      "manifest": "plugins/matching/capability.json",
+      "packages": [
+        "plugins/matching"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/matching/README.md"
+      ]
+    },
+    {
+      "name": "mcp",
+      "description": "Stdio MCP bridge for registered StepHarbor service capabilities",
+      "status": "active",
+      "capabilities": [
+        "mcp-bridge",
+        "capability-discovery",
+        "external-agent"
+      ],
+      "keywords": [
+        "mcp",
+        "codex",
+        "tool",
+        "agent",
+        "外部AI",
+        "工具"
+      ],
+      "manifest": "plugins/mcp/capability.json",
+      "packages": [
+        "plugins/mcp"
+      ],
+      "modules": [
+        "plugins/mcp/go.mod"
+      ],
+      "documentation": [
+        "plugins/mcp/README.md"
+      ]
+    },
+    {
+      "name": "optimizer",
+      "description": "Conservative build-time workflow inline and checkpoint policy",
+      "status": "active",
+      "capabilities": [
+        "inline-policy",
+        "checkpoint-policy"
+      ],
+      "keywords": [
+        "workflow",
+        "optimization",
+        "linear",
+        "优化",
+        "检查点"
+      ],
+      "manifest": "plugins/optimizer/capability.json",
+      "packages": [
+        "plugins/optimizer"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/optimizer/README.md"
+      ]
+    },
+    {
+      "name": "retrieval",
+      "description": "Bounded scored retrieval and prepared vector-index adapters",
+      "status": "active",
+      "capabilities": [
+        "scored-scan",
+        "vector-retrieval",
+        "embedding"
+      ],
+      "keywords": [
+        "qdrant",
+        "ollama",
+        "topk",
+        "semantic",
+        "检索",
+        "向量"
+      ],
+      "manifest": "plugins/retrieval/capability.json",
+      "packages": [
+        "plugins/retrieval"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/retrieval/README.md"
+      ]
+    },
+    {
+      "name": "sage",
+      "description": "Allowlisted SageMath computations with exact independent evidence checks",
+      "status": "active",
+      "capabilities": [
+        "exact-math",
+        "symbolic-computation",
+        "finite-group-analysis"
+      ],
+      "keywords": [
+        "sagemath",
+        "polynomial",
+        "matrix",
+        "elliptic",
+        "数学",
+        "计算"
+      ],
+      "manifest": "plugins/sage/capability.json",
+      "packages": [
+        "plugins/sage"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/sage/README.md"
+      ]
+    },
+    {
+      "name": "search",
+      "description": "Bounded candidate selection, DAG iteration and deterministic expansion helpers",
+      "status": "active",
+      "capabilities": [
+        "beam-search",
+        "frontier-selection",
+        "dag-iteration",
+        "expansion",
+        "deduplication"
+      ],
+      "keywords": [
+        "strategy",
+        "round",
+        "pruning",
+        "search",
+        "搜索",
+        "剪枝",
+        "编排"
+      ],
+      "manifest": "plugins/search/capability.json",
+      "packages": [
+        "plugins/search"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/search/README.md"
+      ]
+    },
+    {
+      "name": "tuning",
+      "description": "Per-role worker persistence profiles using existing worker configuration",
+      "status": "active",
+      "capabilities": [
+        "worker-tuning",
+        "persistence-profile"
+      ],
+      "keywords": [
+        "worker",
+        "performance",
+        "batch",
+        "调优",
+        "性能"
+      ],
+      "manifest": "plugins/tuning/capability.json",
+      "packages": [
+        "plugins/tuning"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/tuning/README.md"
+      ]
+    }
+  ]
+}

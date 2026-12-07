@@ -3,10 +3,11 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-mkdir -p "$tmp/.githooks" "$tmp/scripts" "$tmp/docs"
+mkdir -p "$tmp/.githooks" "$tmp/scripts" "$tmp/docs" "$tmp/plugins"
 cp "$root/.githooks/pre-commit" "$tmp/.githooks/"
 cp "$root/scripts/install-hooks.sh" "$tmp/scripts/"
-cp "$root/scripts/check-maintenance.py" "$tmp/scripts/"
+cp "$root/scripts/check-maintenance.py" "$root/scripts/plugin_catalog.py" "$tmp/scripts/"
+printf '{"version":1,"plugins":[]}\n' > "$tmp/plugins/catalog.json"
 cp "$root/docs/maintenance-retirements.json" "$tmp/docs/"
 cd "$tmp"
 git init -q
@@ -20,7 +21,8 @@ fi
 git config --unset core.hooksPath
 bash scripts/install-hooks.sh
 bash scripts/install-hooks.sh
-git add .githooks scripts docs
+python3 scripts/plugin_catalog.py --write
+git add .githooks scripts docs plugins
 git commit -qm setup
 printf 'package x\nfunc f( ){ }\n' > 'a b.go'
 git add 'a b.go'

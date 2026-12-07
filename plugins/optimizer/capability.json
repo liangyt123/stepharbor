@@ -1,0 +1,15 @@
+{
+  "description": "Conservative build-time workflow inline and checkpoint policy",
+  "status": "active",
+  "capabilities": [
+    "inline-policy",
+    "checkpoint-policy"
+  ],
+  "keywords": [
+    "workflow",
+    "optimization",
+    "linear",
+    "优化",
+    "检查点"
+  ]
+}

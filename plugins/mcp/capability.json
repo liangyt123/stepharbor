@@ -1,0 +1,17 @@
+{
+  "description": "Stdio MCP bridge for registered StepHarbor service capabilities",
+  "status": "active",
+  "capabilities": [
+    "mcp-bridge",
+    "capability-discovery",
+    "external-agent"
+  ],
+  "keywords": [
+    "mcp",
+    "codex",
+    "tool",
+    "agent",
+    "外部AI",
+    "工具"
+  ]
+}

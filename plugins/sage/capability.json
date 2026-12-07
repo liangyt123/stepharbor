@@ -1,0 +1,17 @@
+{
+  "description": "Allowlisted SageMath computations with exact independent evidence checks",
+  "status": "active",
+  "capabilities": [
+    "exact-math",
+    "symbolic-computation",
+    "finite-group-analysis"
+  ],
+  "keywords": [
+    "sagemath",
+    "polynomial",
+    "matrix",
+    "elliptic",
+    "数学",
+    "计算"
+  ]
+}

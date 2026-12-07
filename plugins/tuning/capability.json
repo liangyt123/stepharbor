@@ -1,0 +1,15 @@
+{
+  "description": "Per-role worker persistence profiles using existing worker configuration",
+  "status": "active",
+  "capabilities": [
+    "worker-tuning",
+    "persistence-profile"
+  ],
+  "keywords": [
+    "worker",
+    "performance",
+    "batch",
+    "调优",
+    "性能"
+  ]
+}

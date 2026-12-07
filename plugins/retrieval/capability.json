@@ -1,0 +1,17 @@
+{
+  "description": "Bounded scored retrieval and prepared vector-index adapters",
+  "status": "active",
+  "capabilities": [
+    "scored-scan",
+    "vector-retrieval",
+    "embedding"
+  ],
+  "keywords": [
+    "qdrant",
+    "ollama",
+    "topk",
+    "semantic",
+    "检索",
+    "向量"
+  ]
+}

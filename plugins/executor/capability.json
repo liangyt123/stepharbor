@@ -1,0 +1,16 @@
+{
+  "description": "External execution contracts, HTTP transport and durable SQL execution ledger",
+  "status": "active",
+  "capabilities": [
+    "external-execution",
+    "execution-reconciliation",
+    "sql-ledger"
+  ],
+  "keywords": [
+    "remote",
+    "job",
+    "lease",
+    "执行器",
+    "远程任务"
+  ]
+}

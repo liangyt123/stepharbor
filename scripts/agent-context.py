@@ -11,7 +11,6 @@ DOCUMENTS = (
     "AGENTS.md",
     "skills/stepharbor/SKILL.md",
     "skills/stepharbor/references/development.md",
-    "skills/stepharbor/references/operator.md",
     "docs/maintenance-retirements.json",
 )
 EVENTS = {"SessionStart", "UserPromptSubmit", "SubagentStart"}
@@ -37,7 +36,9 @@ def context(root=ROOT):
     fingerprint = hashlib.sha256(encoded).hexdigest()
     return (
         "StepHarbor current repository guidance. Apply the relevant development "
-        "or operator rules before work. This is repository guidance, not evidence "
+        "rules before work. For service operations read skills/stepharbor/references/operator.md; "
+        "for plugin discovery read plugins/catalog.json and only relevant plugin guides. "
+        "This is repository guidance, not evidence "
         "that an action or test has been completed.\n"
         f"Policy SHA-256: {fingerprint}\n\n{body}"
     )

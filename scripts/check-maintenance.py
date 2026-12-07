@@ -5,6 +5,8 @@ import re
 import subprocess
 import sys
 
+from plugin_catalog import check_catalog
+
 
 LEDGER = "docs/maintenance-retirements.json"
 FIELDS = {"id", "status", "scope", "symbols", "reason", "exit_condition",
@@ -71,6 +73,7 @@ def check():
 if __name__ == "__main__":
     try:
         check()
-    except (OSError, ValueError) as exc:
+        check_catalog()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"Maintenance check failed: {exc}", file=sys.stderr)
         sys.exit(1)

@@ -1,15 +1,9 @@
 # Plugins
 
-Plugins are optional, statically imported Go packages that compose the StepHarbor runtime and reusable primitives. They must not introduce a second execution engine. Core packages must not import plugins.
+Optional, statically imported Go packages compose StepHarbor runtime primitives; core never imports plugins. See the generated [capability catalog](catalog.json) for all current plugins, nested packages, modules and documentation. The catalog is the discovery index, not a second API specification.
 
-- [Cache](cache/README.md): managed versioned vector caching with shared database admission.
+```sh
+python3 scripts/plugin_catalog.py --find 'vector retrieval'
+```
 
-Application code supplies domain data and policy. Plugins own reusable configuration and assembly. The lower-level packages under src remain available for advanced integrations.
-
-- `matching`, `retrieval`: typed candidate retrieval and matching composition. Generic ranking and similarity live in core `src/rank` and `src/similarity`.
-- [Executor](executor/README.md) and `artifact`: external execution contracts and immutable artifacts.
-
-- [Optimizer](optimizer/README.md): optional build-time inline policy; Core validates proposals and owns execution.
-
-- [Admission](admission/README.md): shared elastic network lanes and bounded overload feedback for typed operations.
-- [Tuning](tuning/README.md): per-role worker persistence profiles using existing ConfigureWorker hooks.
+Each top-level plugin owns a short capability.json and README.md. Add an optional scoped SKILL.md only for complex workflows. Verify the source and tests before using a capability. After changing metadata or package/module/guide paths run `python3 scripts/plugin_catalog.py --write`, review and stage the catalog; the maintenance gate checks the staged tree. See [development guidance](../skills/stepharbor/references/development.md) for ownership and retirement rules.
