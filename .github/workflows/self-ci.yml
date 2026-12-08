@@ -1,9 +1,6 @@
 name: Self-CI
 on:
   pull_request:
-    paths:
-      - 'examples/self-ci/**'
-      - '.github/workflows/self-ci.yml'
   push:
     branches: [main]
   workflow_dispatch:
@@ -23,10 +20,30 @@ jobs:
       CGO_ENABLED: 1
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+      - name: Architecture audit
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          go test ./tools/architecture-audit
+          args=()
+          if [ -n "$BASE_SHA" ]; then
+            base=$(git merge-base HEAD "$BASE_SHA")
+            git worktree add --detach "$RUNNER_TEMP/architecture-base" "$base"
+            args=(-base "$RUNNER_TEMP/architecture-base")
+          elif [ -n "$BEFORE_SHA" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            git worktree add --detach "$RUNNER_TEMP/architecture-base" "$BEFORE_SHA"
+            args=(-base "$RUNNER_TEMP/architecture-base")
+          fi
+          go run ./tools/architecture-audit "${args[@]}" -core-plugin-boundary -gate
       - name: Run real checks using StepHarbor
         shell: bash
         run: |
@@ -37,6 +54,9 @@ jobs:
         if: always()
         shell: bash
         run: |
+          if [ -f architecture-report.md ]; then
+            cat architecture-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ -f self-ci.txt ]; then
             cat self-ci.txt >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -46,4 +66,6 @@ jobs:
           name: self-ci-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             self-ci.txt
+            architecture-report.md
+            architecture-report.json
             ${{ runner.temp }}/stepharbor-self-ci-*
