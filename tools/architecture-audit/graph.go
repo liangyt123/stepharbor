@@ -268,21 +268,24 @@ func cycleEvidence(path []string, edges []Edge) []Edge {
 	if len(path) < 2 {
 		return nil
 	}
+	type pair struct {
+		from string
+		to   string
+	}
+	first := make(map[pair]Edge, len(edges))
+	for _, edge := range edges {
+		key := pair{from: edge.From, to: edge.To}
+		selected, exists := first[key]
+		if !exists || edge.File < selected.File ||
+			(edge.File == selected.File && edge.Line < selected.Line) {
+			first[key] = edge
+		}
+	}
+
 	result := make([]Edge, 0, len(path)-1)
 	for i := 0; i+1 < len(path); i++ {
-		var selected *Edge
-		for j := range edges {
-			edge := &edges[j]
-			if edge.From != path[i] || edge.To != path[i+1] {
-				continue
-			}
-			if selected == nil || edge.File < selected.File ||
-				(edge.File == selected.File && edge.Line < selected.Line) {
-				selected = edge
-			}
-		}
-		if selected != nil {
-			result = append(result, *selected)
+		if edge, ok := first[pair{from: path[i], to: path[i+1]}]; ok {
+			result = append(result, edge)
 		}
 	}
 	return result

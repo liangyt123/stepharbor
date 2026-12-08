@@ -7,7 +7,9 @@ Independent Go source audit tool. Run from a module:
 For baseline comparison pass -base /path/to/baseline-checkout. The report
 contains package import edges with file/line evidence, fan-in/fan-out, strongly
 connected components (SCCs), representative cycle paths, and dependency depth
-computed on the SCC-condensed DAG in O(V+E). Packages in one cycle share the
+computed on the SCC-condensed DAG. Tarjan SCC detection, cycle-path recovery,
+and DAG depth use linear graph passes; deterministic ordering adds sorting
+cost. Packages in one cycle share the
 depth of their condensed component.
 
 The function graph resolves direct same-package calls and qualified calls to
