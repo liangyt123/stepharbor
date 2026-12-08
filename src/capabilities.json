@@ -41,8 +41,8 @@
         "BindDAG",
         "Handle",
         "GraphHandle",
-        "WithWrite",
-        "CustomStorage"
+        "CustomStorage",
+        "TransactionWrite"
       ]
     },
     {

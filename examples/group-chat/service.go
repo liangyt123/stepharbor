@@ -77,7 +77,7 @@ func (s *chatService) Close() {
 func (s *chatService) send(ctx context.Context, m message) error {
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
-	err := s.handle.Submit(ctx, m.ID, fanout{Message: metadata(m), Members: s.members}, stepharbor.WithWrite(gormqueue.Write(func(tx *gorm.DB) error {
+	err := s.handle.Submit(ctx, m.ID, fanout{Message: metadata(m), Members: s.members}, gormqueue.Write(func(tx *gorm.DB) error {
 		created, err := acceptMessage(tx, m)
 		if err != nil {
 			return err
@@ -86,7 +86,7 @@ func (s *chatService) send(ctx context.Context, m message) error {
 			return errExistingMessage
 		}
 		return nil
-	})))
+	}))
 	if errors.Is(err, errExistingMessage) {
 		_, err = s.handle.Status(ctx, m.ID)
 	}

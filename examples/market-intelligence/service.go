@@ -73,7 +73,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 			return
 		}
 		input := initial
-		err := h.Submit(r.Context(), req.ID, input, stepharbor.WithWrite(gormqueue.Write(func(tx *gorm.DB) error {
+		err := h.Submit(r.Context(), req.ID, input, gormqueue.Write(func(tx *gorm.DB) error {
 			var old submission
 			err := tx.First(&old, "id = ?", req.ID).Error
 			if err == nil {
@@ -86,7 +86,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 				return err
 			}
 			return tx.Create(&req).Error
-		})))
+		}))
 		switch {
 		case err == nil:
 			demoruntime.JSON(w, 202, map[string]string{"id": req.ID})

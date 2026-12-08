@@ -20,7 +20,7 @@ type Submission[Q any] struct {
 
 // SubmitBatch commits all jobs in one transaction. Duplicate IDs reject the
 // entire batch. The bound limits staging memory and transaction size.
-func (h *Handle[Q, R]) SubmitBatch(ctx context.Context, items []Submission[Q], options ...SubmitOption) error {
+func (h *Handle[Q, R]) SubmitBatch(ctx context.Context, items []Submission[Q], options ...TransactionWrite) error {
 	effect, err := submissionEffect(options)
 	if err != nil {
 		return err

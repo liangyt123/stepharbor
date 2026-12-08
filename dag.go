@@ -98,7 +98,7 @@ func (h *GraphHandle[Q, R]) begin(ctx context.Context, id string) (context.Conte
 	return h.app.begin(ctx)
 }
 
-func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.Node[Q], sealed bool, options ...SubmitOption) error {
+func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.Node[Q], sealed bool, options ...TransactionWrite) error {
 	effect, err := submissionEffect(options)
 	if err != nil {
 		return err
@@ -122,7 +122,7 @@ func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.N
 	return h.store.Create(ctx, spec, specs)
 }
 
-func (h *GraphHandle[Q, R]) Submit(ctx context.Context, id string, nodes []dag.Node[Q], options ...SubmitOption) error {
+func (h *GraphHandle[Q, R]) Submit(ctx context.Context, id string, nodes []dag.Node[Q], options ...TransactionWrite) error {
 	return h.create(ctx, id, nodes, true, options...)
 }
 

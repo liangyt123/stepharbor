@@ -106,7 +106,7 @@ func validID(id string) bool { return id != "" && len(id) <= 128 && utf8.ValidSt
 
 // Submit commits an initial checkpoint. Duplicate IDs are rejected by the
 // store, not silently re-executed. Use Await for a previously submitted ID.
-func (h *Handle[Q, R]) Submit(ctx context.Context, id string, input Q, options ...SubmitOption) error {
+func (h *Handle[Q, R]) Submit(ctx context.Context, id string, input Q, options ...TransactionWrite) error {
 	return h.SubmitBatch(ctx, []Submission[Q]{{ID: id, Input: input}}, options...)
 }
 

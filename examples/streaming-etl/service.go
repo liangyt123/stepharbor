@@ -63,7 +63,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 			http.Error(w, "invalid record", 400)
 			return
 		}
-		err := h.Submit(r.Context(), req.ID, record{Raw: req.Raw}, stepharbor.WithWrite(gormqueue.Write(func(tx *gorm.DB) error {
+		err := h.Submit(r.Context(), req.ID, record{Raw: req.Raw}, gormqueue.Write(func(tx *gorm.DB) error {
 			var old inputRow
 			err := tx.First(&old, "id = ?", req.ID).Error
 			if err == nil {
@@ -76,7 +76,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 				return err
 			}
 			return tx.Create(&req).Error
-		})))
+		}))
 		switch {
 		case err == nil:
 			demoruntime.JSON(w, 202, map[string]string{"id": req.ID})
