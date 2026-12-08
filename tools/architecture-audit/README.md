@@ -1,19 +1,30 @@
 # Architecture audit
 
-Independent, standard-library-only Go source inventory. Run from a module:
+Independent Go source audit tool. Run from a module:
 
     go run ./tools/architecture-audit -root . -output architecture-report
 
-For baseline comparison pass -base /path/to/baseline-checkout. Reports contain
-package import edges with file/line evidence, internal fan-in/out and dependency
-depth, declaration counts, complexity, nesting, function length and single-call
-forwarder candidates. The scan excludes generated files, tests, vendor,
-testdata and nested modules; it includes all build-tag variants, so the graph
-is not a platform-specific compiler call graph. Export counts are declarations,
-not distinct externally reachable APIs. It does not prove generality or
-semantic equivalence and does not count actual callers or interface
-implementations yet. Review candidates are warnings only.
+For baseline comparison pass -base /path/to/baseline-checkout. The report
+contains package import edges with file/line evidence, fan-in/fan-out, strongly
+connected components (SCCs), representative cycle paths, and dependency depth
+computed on the SCC-condensed DAG in O(V+E). Packages in one cycle share the
+depth of their condensed component.
 
-Use -core-plugin-boundary -gate to reject new core-to-plugin import violations.
-Self-CI compares against the PR merge base and publishes JSON and Markdown.
-Thresholds: -complexity 15, -lines 100, -nesting 4. No runtime dependencies.
+The function graph resolves direct same-package calls and qualified calls to
+packages in the same module. Selector/method calls are emitted separately as
+name-based candidates because this source-only analyzer does not perform Go
+type checking; a candidate is not proof that the call targets that method.
+Function literals are represented as synthetic nodes. Calls to external
+packages are counted but omitted from the internal call graph.
+
+The scanner excludes generated files, tests, vendor, testdata, hidden
+directories, and nested modules. It includes all source build-tag variants,
+so package dependency cycles may describe mutually exclusive variants and
+remain warnings rather than hard CI failures. Export counts are declarations,
+not distinct externally reachable APIs. Forwarders, method candidates, and
+complexity thresholds are review evidence, not proof of redundant design.
+
+Use -core-plugin-boundary -gate to reject new core-to-plugin import
+violations. Self-CI compares findings against the PR merge base and publishes
+JSON and Markdown reports. Thresholds: -complexity 15, -lines 100,
+-nesting 4. The implementation uses only the Go standard library.

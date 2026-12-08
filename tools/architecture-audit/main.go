@@ -5,9 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,51 +14,63 @@ import (
 )
 
 type Finding struct {
-	Rule string
-	Symbol string
-	File string
-	Line int
-	Value int
-	Limit int
+	Rule     string
+	Symbol   string
+	File     string
+	Line     int
+	Value    int
+	Limit    int
 	Evidence string
-	Hard bool
+	Hard     bool
 }
 
 type Edge struct {
 	From string
-	To string
+	To   string
 	File string
 	Line int
 }
 
 type Package struct {
-	Name string
+	Name      string
 	Functions int
-	Exports int
-	FanIn int
-	FanOut int
-	Depth int
+	Exports   int
+	FanIn     int
+	FanOut    int
+	Depth     int
+	Component int
+	Cyclic    bool
 }
 
 type Report struct {
-	Packages []Package
-	Edges []Edge
-	Findings []Finding
-	Regressions []Finding
+	Packages      []Package
+	Edges         []Edge
+	Components    []Component
+	Cycles        []Cycle
+	FunctionGraph FunctionGraph
+	Findings      []Finding
+	Regressions   []Finding
 }
 
 type Limits struct {
 	Complexity int
-	Lines int
-	Nesting int
+	Lines      int
+	Nesting    int
 }
 
 func measure(body *ast.BlockStmt) (complexity, nesting int) {
 	complexity = 1
+	if body == nil {
+		return complexity, 0
+	}
+
 	depth := 0
 	var stack []bool
 	ast.Inspect(body, func(n ast.Node) bool {
 		if n == nil {
+			if len(stack) == 0 {
+				return true
+			}
 			last := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			if last {
@@ -68,6 +78,7 @@ func measure(body *ast.BlockStmt) (complexity, nesting int) {
 			}
 			return true
 		}
+
 		control := false
 		switch x := n.(type) {
 		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt:
@@ -88,6 +99,7 @@ func measure(body *ast.BlockStmt) (complexity, nesting int) {
 				complexity++
 			}
 		}
+
 		if control {
 			depth++
 			if depth > nesting {
@@ -97,7 +109,7 @@ func measure(body *ast.BlockStmt) (complexity, nesting int) {
 		stack = append(stack, control)
 		return true
 	})
-	return
+	return complexity, nesting
 }
 
 func moduleName(root string) (string, error) {
@@ -114,71 +126,64 @@ func moduleName(root string) (string, error) {
 	return "", fmt.Errorf("missing module directive")
 }
 
-func scan(root string, limits Limits, boundary bool) (Report, error) {
+func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Report, error) {
 	var report Report
 	module, err := moduleName(root)
 	if err != nil {
 		return report, err
 	}
+	sources, err := loadSourceFiles(root, module)
+	if err != nil {
+		return report, err
+	}
+
 	packages := map[string]*Package{}
 	imports := map[string]map[string]bool{}
-	fset := token.NewFileSet()
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if path != root && (strings.HasPrefix(entry.Name(), ".") || entry.Name() == "vendor" || entry.Name() == "testdata") {
-				return filepath.SkipDir
-			}
-			if path != root {
-				if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
-		if err != nil {
-			return err
-		}
-		if ast.IsGenerated(f) {
-			return nil
-		}
-		pkg := module
-		if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." {
-			pkg += "/" + dir
-		}
+
+	for _, source := range sources {
+		f := source.file
+		pkg := source.pkg
 		p := packages[pkg]
 		if p == nil {
 			p = &Package{Name: pkg}
 			packages[pkg] = p
 			imports[pkg] = map[string]bool{}
 		}
+
 		for _, imp := range f.Imports {
 			target, err := strconv.Unquote(imp.Path.Value)
 			if err != nil {
-				return err
+				return report, err
 			}
 			if target != module && !strings.HasPrefix(target, module+"/") {
 				continue
 			}
+
 			imports[pkg][target] = true
-			line := fset.Position(imp.Pos()).Line
-			report.Edges = append(report.Edges, Edge{pkg, target, rel, line})
-			core := pkg == module || strings.HasPrefix(pkg, module+"/src/") || strings.HasPrefix(pkg, module+"/internal/")
+			line := source.fset.Position(imp.Pos()).Line
+			report.Edges = append(report.Edges, Edge{
+				From: pkg,
+				To:   target,
+				File: source.rel,
+				Line: line,
+			})
+
+			core := pkg == module ||
+				strings.HasPrefix(pkg, module+"/src/") ||
+				strings.HasPrefix(pkg, module+"/internal/")
 			if boundary && core && strings.HasPrefix(target, module+"/plugins/") {
-				report.Findings = append(report.Findings, Finding{"core-plugin", pkg+" -> "+target, rel, line, 1, 0, "Core directly imports a concrete plugin", true})
+				report.Findings = append(report.Findings, Finding{
+					Rule:     "core-plugin",
+					Symbol:   pkg + " -> " + target,
+					File:     source.rel,
+					Line:     line,
+					Value:    1,
+					Evidence: "Core directly imports a concrete plugin",
+					Hard:     true,
+				})
 			}
 		}
+
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
 			case *ast.GenDecl:
@@ -204,40 +209,111 @@ func scan(root string, limits Limits, boundary bool) (Report, error) {
 				if d.Body == nil {
 					continue
 				}
-				symbol := pkg+"."+d.Name.Name
-				if d.Recv != nil {
-					receiver := d.Recv.List[0].Type
-					symbol = pkg+"."+receiverName(receiver)+"."+d.Name.Name
+
+				symbol := pkg + "." + d.Name.Name
+				if d.Recv != nil && len(d.Recv.List) > 0 {
+					symbol = pkg + "." + receiverName(d.Recv.List[0].Type) + "." + d.Name.Name
 				}
-				line := fset.Position(d.Pos()).Line
-				c, n := measure(d.Body)
-				lines := fset.Position(d.End()).Line-line+1
-				for _, metric := range []struct{ name string; value, limit int }{
-					{"complexity", c, limits.Complexity}, {"function-lines", lines, limits.Lines}, {"nesting", n, limits.Nesting},
-				} {
+
+				line := source.fset.Position(d.Pos()).Line
+				complexity, nesting := measure(d.Body)
+				lines := source.fset.Position(d.End()).Line - line + 1
+				metrics := []struct {
+					name  string
+					value int
+					limit int
+				}{
+					{name: "complexity", value: complexity, limit: limits.Complexity},
+					{name: "function-lines", value: lines, limit: limits.Lines},
+					{name: "nesting", value: nesting, limit: limits.Nesting},
+				}
+				for _, metric := range metrics {
 					if metric.value > metric.limit {
-						report.Findings = append(report.Findings, Finding{metric.name, symbol, rel, line, metric.value, metric.limit, "AST threshold exceeded; review before splitting", false})
+						report.Findings = append(report.Findings, Finding{
+							Rule:     metric.name,
+							Symbol:   symbol,
+							File:     source.rel,
+							Line:     line,
+							Value:    metric.value,
+							Limit:    metric.limit,
+							Evidence: "AST threshold exceeded; review before splitting",
+						})
 					}
 				}
+
 				if len(d.Body.List) == 1 {
 					if ret, ok := d.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
 						if _, ok := ret.Results[0].(*ast.CallExpr); ok && d.Name.IsExported() {
-							report.Findings = append(report.Findings, Finding{"forwarder", symbol, rel, line, 1, 0, "Single return of a call; may be a useful semantic facade", false})
+							report.Findings = append(report.Findings, Finding{
+								Rule:     "forwarder",
+								Symbol:   symbol,
+								File:     source.rel,
+								Line:     line,
+								Value:    1,
+								Evidence: "Single return of a call; may be a useful semantic facade",
+							})
 						}
 					}
 				}
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return report, err
 	}
-	graphMetrics(packages, imports)
+
+	sort.Slice(report.Edges, func(i, j int) bool {
+		a, b := report.Edges[i], report.Edges[j]
+		if a.From != b.From {
+			return a.From < b.From
+		}
+		if a.To != b.To {
+			return a.To < b.To
+		}
+		if a.File != b.File {
+			return a.File < b.File
+		}
+		return a.Line < b.Line
+	})
+
+	report.Components, report.Cycles = graphMetrics(packages, imports, report.Edges)
+	for _, cycle := range report.Cycles {
+		file, line := "", 0
+		if len(cycle.Edges) > 0 {
+			file, line = cycle.Edges[0].File, cycle.Edges[0].Line
+		}
+		report.Findings = append(report.Findings, Finding{
+			Rule:     "package-cycle",
+			Symbol:   strings.Join(cycle.Path, " -> "),
+			File:     file,
+			Line:     line,
+			Value:    len(cycle.Packages),
+			Limit:    0,
+			Evidence: "Packages belong to one strongly connected component in the source import graph; build-tag variants may be mutually exclusive",
+		})
+	}
+
 	for _, p := range packages {
 		report.Packages = append(report.Packages, *p)
 	}
-	sort.Slice(report.Packages, func(i,j int) bool { return report.Packages[i].Name < report.Packages[j].Name })
+	sort.Slice(report.Packages, func(i, j int) bool {
+		return report.Packages[i].Name < report.Packages[j].Name
+	})
+
+	if includeFunctionGraph {
+		report.FunctionGraph = buildFunctionGraph(module, sources)
+	}
+
+	sort.Slice(report.Findings, func(i, j int) bool {
+		a, b := report.Findings[i], report.Findings[j]
+		if a.Rule != b.Rule {
+			return a.Rule < b.Rule
+		}
+		if a.File != b.File {
+			return a.File < b.File
+		}
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		return a.Symbol < b.Symbol
+	})
 	return report, nil
 }
 
@@ -249,6 +325,10 @@ func receiverName(e ast.Expr) string {
 		return receiverName(x.X)
 	case *ast.IndexListExpr:
 		return receiverName(x.X)
+	case *ast.ParenExpr:
+		return receiverName(x.X)
+	case *ast.SelectorExpr:
+		return x.Sel.Name
 	case *ast.Ident:
 		return x.Name
 	default:
@@ -256,51 +336,21 @@ func receiverName(e ast.Expr) string {
 	}
 }
 
-// Depth is the longest simple internal import path. A back edge is cut;
-// this source inventory may include mutually exclusive build-tag variants.
-func graphMetrics(packages map[string]*Package, imports map[string]map[string]bool) {
-	for from, targets := range imports {
-		for to := range targets {
-			if p := packages[to]; p != nil {
-				p.FanIn++
-				packages[from].FanOut++
-			}
-		}
-	}
-	var depth func(string, map[string]bool) int
-	depth = func(name string, visiting map[string]bool) int {
-		if visiting[name] {
-			return 0
-		}
-		visiting[name] = true
-		best := 0
-		for target := range imports[name] {
-			if packages[target] != nil && !visiting[target] {
-				if d := 1+depth(target, visiting); d > best {
-					best = d
-				}
-			}
-		}
-		delete(visiting,name)
-		return best
-	}
-	for name,p := range packages {
-		p.Depth = depth(name, map[string]bool{})
-	}
-}
-
 func regressions(current, baseline Report) []Finding {
-	key := func(f Finding) string { return f.Rule+"|"+f.Symbol+"|"+f.File }
+	key := func(f Finding) string {
+		return f.Rule + "|" + f.Symbol + "|" + f.File
+	}
 	old := map[string]int{}
 	for _, f := range baseline.Findings {
 		if f.Value > old[key(f)] {
 			old[key(f)] = f.Value
 		}
 	}
+
 	var result []Finding
 	for _, f := range current.Findings {
 		if f.Value > old[key(f)] {
-			result = append(result,f)
+			result = append(result, f)
 		}
 	}
 	return result
@@ -308,58 +358,99 @@ func regressions(current, baseline Report) []Finding {
 
 func markdown(r Report) string {
 	var b strings.Builder
-	fmt.Fprintf(&b,"# Architecture audit\n\nPackages: %d; import edges: %d; findings: %d; new/worse: %d.\n\n",len(r.Packages),len(r.Edges),len(r.Findings),len(r.Regressions))
-	b.WriteString("Metrics are source-level estimates, not proof of semantic equivalence. Forwarders and complexity are review candidates.\n\n")
-	b.WriteString("| Package | Functions | Exports | Fan-in | Fan-out | Depth |\n|---|---:|---:|---:|---:|---:|\n")
-	for _,p := range r.Packages {
-		fmt.Fprintf(&b,"| %s | %d | %d | %d | %d | %d |\n",p.Name,p.Functions,p.Exports,p.FanIn,p.FanOut,p.Depth)
+	fmt.Fprintf(
+		&b,
+		"# Architecture audit\n\nPackages: %d; import edges: %d; SCCs: %d; cycles: %d; functions: %d; resolved calls: %d; call candidates: %d; unresolved calls: %d; findings: %d; new/worse: %d.\n\n",
+		len(r.Packages),
+		len(r.Edges),
+		len(r.Components),
+		len(r.Cycles),
+		r.FunctionGraph.Stats.Functions,
+		r.FunctionGraph.Stats.ResolvedCalls,
+		r.FunctionGraph.Stats.CandidateCalls,
+		r.FunctionGraph.Stats.UnresolvedCalls,
+		len(r.Findings),
+		len(r.Regressions),
+	)
+	b.WriteString("Metrics are source-level evidence, not proof of semantic equivalence. Selector-based method links are candidates until receiver types are resolved. The package graph includes all source build-tag variants.\n\n")
+	b.WriteString("| Package | Functions | Exports | Fan-in | Fan-out | SCC | Cyclic | Depth |\n|---|---:|---:|---:|---:|---:|:---:|---:|\n")
+	for _, p := range r.Packages {
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %t | %d |\n",
+			p.Name, p.Functions, p.Exports, p.FanIn, p.FanOut, p.Component, p.Cyclic, p.Depth)
 	}
+
+	if len(r.Cycles) > 0 {
+		b.WriteString("\n## Package dependency cycles\n\n")
+		for _, cycle := range r.Cycles {
+			fmt.Fprintf(&b, "- %s\n", strings.Join(cycle.Path, " -> "))
+			for _, edge := range cycle.Edges {
+				fmt.Fprintf(&b, "  - %s:%d imports %s\n", edge.File, edge.Line, edge.To)
+			}
+		}
+	}
+
+	b.WriteString("\n## Function call graph\n\n")
+	for _, call := range r.FunctionGraph.Calls {
+		fmt.Fprintf(&b, "- %s calls %s at %s:%d (%s)\n", call.From, call.To, call.File, call.Line, call.Kind)
+	}
+	if len(r.FunctionGraph.Candidates) > 0 {
+		b.WriteString("\n### Selector candidates (not statically resolved)\n\n")
+		for _, call := range r.FunctionGraph.Candidates {
+			fmt.Fprintf(&b, "- %s may call %s at %s:%d\n", call.From, call.To, call.File, call.Line)
+		}
+	}
+
 	b.WriteString("\n## New or worsened findings\n\n")
-	for _,f := range r.Regressions {
-		fmt.Fprintf(&b,"- **%s** %s:%d — %s (%d / %d): %s\n",f.Rule,f.File,f.Line,f.Symbol,f.Value,f.Limit,f.Evidence)
+	for _, f := range r.Regressions {
+		fmt.Fprintf(&b, "- **%s** %s:%d — %s (%d / %d): %s\n",
+			f.Rule, f.File, f.Line, f.Symbol, f.Value, f.Limit, f.Evidence)
 	}
 	return b.String()
 }
 
 func main() {
-	root := flag.String("root",".","module root")
-	base := flag.String("base","","baseline checkout directory")
-	out := flag.String("output","architecture-report","report filename prefix")
-	gate := flag.Bool("gate",false,"fail on new hard violations")
-	boundary := flag.Bool("core-plugin-boundary",false,"forbid root/src/internal imports of plugins")
+	root := flag.String("root", ".", "module root")
+	base := flag.String("base", "", "baseline checkout directory")
+	out := flag.String("output", "architecture-report", "report filename prefix")
+	gate := flag.Bool("gate", false, "fail on new hard violations")
+	boundary := flag.Bool("core-plugin-boundary", false, "forbid root/src/internal imports of plugins")
 	limits := Limits{}
-	flag.IntVar(&limits.Complexity,"complexity",15,"cyclomatic complexity warning")
-	flag.IntVar(&limits.Lines,"lines",100,"function length warning")
-	flag.IntVar(&limits.Nesting,"nesting",4,"nesting warning")
+	flag.IntVar(&limits.Complexity, "complexity", 15, "cyclomatic complexity warning")
+	flag.IntVar(&limits.Lines, "lines", 100, "function length warning")
+	flag.IntVar(&limits.Nesting, "nesting", 4, "nesting warning")
 	flag.Parse()
-	r,err := scan(*root,limits,*boundary)
+
+	report, err := scan(*root, limits, *boundary, true)
 	if err != nil {
-		fmt.Fprintln(os.Stderr,err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+
 	var baseline Report
 	if *base != "" {
-		baseline,err = scan(*base,limits,*boundary)
+		baseline, err = scan(*base, limits, *boundary, false)
 		if err != nil {
-			fmt.Fprintln(os.Stderr,err)
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
 	}
-	r.Regressions = regressions(r,baseline)
-	raw,err := json.MarshalIndent(r,"","  ")
+	report.Regressions = regressions(report, baseline)
+
+	raw, err := json.MarshalIndent(report, "", "  ")
 	if err == nil {
-		err = os.WriteFile(*out+".json",append(raw,'\n'),0644)
+		err = os.WriteFile(*out+".json", append(raw, '\n'), 0644)
 	}
 	if err == nil {
-		err = os.WriteFile(*out+".md",[]byte(markdown(r)),0644)
+		err = os.WriteFile(*out+".md", []byte(markdown(report)), 0644)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr,err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+
 	if *gate {
-		for _,f := range r.Regressions {
-			if f.Hard {
+		for _, finding := range report.Regressions {
+			if finding.Hard {
 				os.Exit(1)
 			}
 		}

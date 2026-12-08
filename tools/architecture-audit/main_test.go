@@ -4,37 +4,197 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestMeasure(t *testing.T) {
-	f,err := parser.ParseFile(token.NewFileSet(),"x.go","package p; func f(a,b bool){ if a && b { for { break } } }",0)
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go",
+		"package p; func f(a,b bool){ if a && b { for { break } } }", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c,n := measure(f.Decls[0].(*ast.FuncDecl).Body)
-	if c != 4 || n != 2 {
-		t.Fatalf("complexity=%d nesting=%d",c,n)
+	complexity, nesting := measure(f.Decls[0].(*ast.FuncDecl).Body)
+	if complexity != 4 || nesting != 2 {
+		t.Fatalf("complexity=%d nesting=%d", complexity, nesting)
+	}
+}
+
+func TestMeasureNil(t *testing.T) {
+	complexity, nesting := measure(nil)
+	if complexity != 1 || nesting != 0 {
+		t.Fatalf("complexity=%d nesting=%d", complexity, nesting)
 	}
 }
 
 func TestRegressions(t *testing.T) {
-	f := Finding{Rule:"complexity",Symbol:"p.f",File:"f.go",Value:16}
-	old := Report{Findings:[]Finding{f}}
-	f.Line = 10
-	if got := regressions(Report{Findings:[]Finding{f}},old); len(got)!=0 {
+	finding := Finding{Rule: "complexity", Symbol: "p.f", File: "f.go", Value: 16}
+	baseline := Report{Findings: []Finding{finding}}
+	finding.Line = 10
+	if got := regressions(Report{Findings: []Finding{finding}}, baseline); len(got) != 0 {
 		t.Fatal(got)
 	}
-	f.Value++
-	if got := regressions(Report{Findings:[]Finding{f}},old); len(got)!=1 {
+	finding.Value++
+	if got := regressions(Report{Findings: []Finding{finding}}, baseline); len(got) != 1 {
 		t.Fatal(got)
 	}
 }
 
-func TestGraphMetrics(t *testing.T) {
-	p := map[string]*Package{"a":{},"b":{},"c":{}}
-	graphMetrics(p,map[string]map[string]bool{"a":{"b":true},"b":{"c":true}})
-	if p["a"].Depth!=2 || p["b"].FanIn!=1 || p["b"].FanOut!=1 {
-		t.Fatal(p)
+func TestGraphMetricsDAG(t *testing.T) {
+	packages := map[string]*Package{"a": {}, "b": {}, "c": {}, "d": {}}
+	imports := map[string]map[string]bool{
+		"a": {"b": true, "c": true},
+		"b": {"d": true},
+		"c": {"d": true},
+	}
+	components, cycles := graphMetrics(packages, imports, nil)
+	if len(components) != 4 || len(cycles) != 0 {
+		t.Fatalf("components=%v cycles=%v", components, cycles)
+	}
+	if packages["a"].Depth != 2 || packages["b"].Depth != 1 ||
+		packages["c"].Depth != 1 || packages["d"].Depth != 0 {
+		t.Fatalf("unexpected DAG depths: %#v", packages)
+	}
+	if packages["a"].FanOut != 2 || packages["d"].FanIn != 2 {
+		t.Fatalf("unexpected coupling metrics: %#v", packages)
+	}
+}
+
+func TestGraphMetricsSelfCycle(t *testing.T) {
+	packages := map[string]*Package{"a": {}}
+	components, cycles := graphMetrics(packages,
+		map[string]map[string]bool{"a": {"a": true}},
+		[]Edge{{From: "a", To: "a", File: "a.go", Line: 7}},
+	)
+	if len(components) != 1 || len(cycles) != 1 {
+		t.Fatalf("components=%v cycles=%v", components, cycles)
+	}
+	if !packages["a"].Cyclic || packages["a"].Depth != 0 {
+		t.Fatalf("unexpected package metrics: %#v", packages["a"])
+	}
+	if strings.Join(cycles[0].Path, " -> ") != "a -> a" {
+		t.Fatalf("cycle path=%v", cycles[0].Path)
+	}
+	if len(cycles[0].Edges) != 1 || cycles[0].Edges[0].Line != 7 {
+		t.Fatalf("cycle evidence=%v", cycles[0].Edges)
+	}
+}
+
+func TestGraphMetricsMultiPackageCycleAndCondensedDepth(t *testing.T) {
+	packages := map[string]*Package{"a": {}, "b": {}, "c": {}, "d": {}}
+	imports := map[string]map[string]bool{
+		"a": {"b": true},
+		"b": {"a": true, "c": true},
+		"c": {"d": true},
+		"d": {},
+	}
+	edges := []Edge{
+		{From: "a", To: "b", File: "a.go", Line: 3},
+		{From: "b", To: "a", File: "b.go", Line: 4},
+	}
+	components, cycles := graphMetrics(packages, imports, edges)
+	if len(components) != 3 || len(cycles) != 1 {
+		t.Fatalf("components=%v cycles=%v", components, cycles)
+	}
+	if strings.Join(cycles[0].Path, " -> ") != "a -> b -> a" {
+		t.Fatalf("cycle path=%v", cycles[0].Path)
+	}
+	if packages["a"].Component != packages["b"].Component ||
+		packages["a"].Depth != 2 || packages["b"].Depth != 2 ||
+		packages["c"].Depth != 1 || packages["d"].Depth != 0 {
+		t.Fatalf("unexpected condensed depths: %#v", packages)
+	}
+}
+
+func TestGraphMetricsEmpty(t *testing.T) {
+	components, cycles := graphMetrics(map[string]*Package{}, map[string]map[string]bool{}, nil)
+	if len(components) != 0 || len(cycles) != 0 {
+		t.Fatalf("components=%v cycles=%v", components, cycles)
+	}
+}
+
+func TestFunctionGraphCallsAndCandidates(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n\ngo 1.23.0\n")
+	writeFixture(t, root, "main.go", "package audit\n\n"+
+		"import \"example.com/auditfixture/helper\"\n\n"+
+		"type Runner interface { Run() }\n"+
+		"type worker struct{}\n"+
+		"func (worker) Run() { helperFunc() }\n"+
+		"func helperFunc() {}\n"+
+		"func recurse(n int) { if n > 0 { recurse(n - 1) } }\n"+
+		"func invoke(r Runner, w worker) { r.Run(); w.Run(); helper.Do() }\n")
+	writeFixture(t, root, "helper/helper.go", "package helper\n\nfunc Do() {}\n")
+
+	graph, err := scanFunctionGraph(root, "example.com/auditfixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hasRecursiveCall := false
+	hasQualifiedCall := false
+	for _, call := range graph.Calls {
+		if call.From == "example.com/auditfixture.recurse" &&
+			call.To == "example.com/auditfixture.recurse" {
+			hasRecursiveCall = true
+		}
+		if call.From == "example.com/auditfixture.invoke" &&
+			call.To == "example.com/auditfixture/helper.Do" {
+			hasQualifiedCall = true
+		}
+	}
+	if !hasRecursiveCall {
+		t.Fatal("recursive function call was not resolved")
+	}
+	if !hasQualifiedCall {
+		t.Fatal("qualified internal package call was not resolved")
+	}
+
+	hasWorkerCandidate := false
+	hasInterfaceNode := false
+	for _, candidate := range graph.Candidates {
+		if candidate.From == "example.com/auditfixture.invoke" &&
+			candidate.To == "example.com/auditfixture.worker.Run" {
+			hasWorkerCandidate = true
+		}
+	}
+	for _, function := range graph.Functions {
+		if function.ID == "example.com/auditfixture.Runner.Run" &&
+			function.Kind == "interface-method" {
+			hasInterfaceNode = true
+		}
+	}
+	if !hasWorkerCandidate || !hasInterfaceNode {
+		t.Fatalf("method candidate=%v interface node=%v graph=%#v",
+			hasWorkerCandidate, hasInterfaceNode, graph)
+	}
+	if graph.Stats.CandidateCalls == 0 || graph.Stats.ResolvedCalls == 0 {
+		t.Fatalf("unexpected function graph stats: %#v", graph.Stats)
+	}
+}
+
+func TestFunctionGraphEmpty(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/empty\n\ngo 1.23.0\n")
+	graph, err := scanFunctionGraph(root, "example.com/empty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(graph.Functions) != 0 || len(graph.Calls) != 0 ||
+		len(graph.Candidates) != 0 || len(graph.Unresolved) != 0 {
+		t.Fatalf("expected empty graph, got %#v", graph)
+	}
+}
+
+func writeFixture(t *testing.T, root, name, content string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
 	}
 }
