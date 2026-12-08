@@ -75,11 +75,13 @@ func TestRunReservedReturnsLivePermit(t *testing.T) {
 	if !r.TryReserve() {
 		t.Fatal("reserve failed")
 	}
-	r.RunReserved(context.Background(), func(ctx context.Context) {
+	if !r.RunReserved(context.Background(), func(ctx context.Context) {
 		if ScopeFrom(ctx) == nil || r.Stats().CPUUsed != 1 || r.Stats().LiveUsed != 1 {
 			t.Fatal("missing execution permits")
 		}
-	})
+	}) {
+		t.Fatal("reserved execution did not start")
+	}
 	if r.Stats().CPUUsed != 0 || r.Stats().LiveUsed != 0 {
 		t.Fatal("execution permits leaked")
 	}
@@ -88,9 +90,11 @@ func TestRunReservedReturnsLivePermit(t *testing.T) {
 	if !r.TryReserve() {
 		t.Fatal("reserve failed")
 	}
-	r.RunReserved(ctx, func(context.Context) {
+	if r.RunReserved(ctx, func(context.Context) {
 		t.Fatal("canceled execution started")
-	})
+	}) {
+		t.Fatal("canceled execution reported start")
+	}
 	if r.Stats().LiveUsed != 0 || r.Stats().CPUUsed != 0 {
 		t.Fatal("canceled execution leaked permits")
 	}

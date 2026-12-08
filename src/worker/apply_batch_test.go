@@ -159,3 +159,33 @@ func TestPersistenceAcknowledgmentWinsCancellation(t *testing.T) {
 		t.Fatalf("unacknowledged cancellation: %v", err)
 	}
 }
+
+func TestPersistenceResultsValidateCountAndOrder(t *testing.T) {
+	calls := []applyCall{
+		{advanced: make(chan queue.AdvanceResult, 1)},
+		{advanced: make(chan queue.AdvanceResult, 1)},
+	}
+	convert := func(result queue.AdvanceResult) queue.AdvanceResult { return result }
+	if !finishPersistenceResults(calls, []queue.AdvanceResult{{Job: queue.Job{ID: "untrusted"}}}, "invalid count", convert) {
+		t.Fatal("invalid result count was accepted")
+	}
+	for _, call := range calls {
+		result := <-call.advanced
+		if result.Err == nil || result.Err.Error() != "invalid count" || result.Job.ID != "" {
+			t.Fatalf("partial acknowledgment escaped: %+v", result)
+		}
+	}
+	results := []queue.AdvanceResult{
+		{Job: queue.Job{ID: "first"}},
+		{Err: queue.ErrLeaseLost},
+	}
+	if !finishPersistenceResults(calls, results, "invalid count", convert) {
+		t.Fatal("partial failure was not recorded")
+	}
+	if result := <-calls[0].advanced; result.Job.ID != "first" || result.Err != nil {
+		t.Fatalf("first result: %+v", result)
+	}
+	if result := <-calls[1].advanced; !errors.Is(result.Err, queue.ErrLeaseLost) {
+		t.Fatalf("second result: %+v", result)
+	}
+}
