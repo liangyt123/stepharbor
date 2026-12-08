@@ -43,6 +43,7 @@ type Package struct {
 }
 
 type Report struct {
+	Structure     StructureReport
 	Mechanisms    MechanismReport
 	Review        []ReviewFinding
 	Build         BuildConfig
@@ -301,6 +302,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 		}
 		report.Review = reviewArchitecture(module, sources, report.FunctionGraph, report.Edges)
 		report.Mechanisms = mechanismAudit(module, sources)
+		report.Structure = structuralAudit(sources, report.Review, report.Mechanisms)
 	}
 
 	sort.Slice(report.Findings, func(i, j int) bool {
@@ -532,6 +534,33 @@ func markdown(r Report) string {
 			break
 		}
 		fmt.Fprintf(&b, "- **%s** %s: %d sites, %d owners, %d packages\n", group.Category, group.Operation, group.Sites, group.Owners, len(group.Packages))
+	}
+
+	b.WriteString("\n## Structural and component overlap candidates\n\n")
+	fmt.Fprintf(&b, "Identical body groups: %d; forwarding chains: %d; component operation overlaps: %d. Full evidence in JSON.\n\n", len(r.Structure.IdenticalBodies), len(r.Structure.ForwardChains), len(r.Structure.Overlap))
+	for i, group := range r.Structure.IdenticalBodies {
+		if i >= 30 {
+			break
+		}
+		for _, member := range group.Members {
+			fmt.Fprintf(&b, "- Body group %s: %s at %s:%d\n", group.Fingerprint[:12], member.Symbol, member.File, member.Line)
+		}
+	}
+	for i, chain := range r.Structure.ForwardChains {
+		if i >= 30 {
+			break
+		}
+		var symbols []string
+		for _, member := range chain.Members {
+			symbols = append(symbols, member.Symbol)
+		}
+		fmt.Fprintf(&b, "- Forwarding chain (cycle=%t): %s\n", chain.Cycle, strings.Join(symbols, " -> "))
+	}
+	for i, overlap := range r.Structure.Overlap {
+		if i >= 30 {
+			break
+		}
+		fmt.Fprintf(&b, "- %s / %s: %d shared operations, %d / %d unique\n", overlap.Left, overlap.Right, len(overlap.Shared), len(overlap.LeftOnly), len(overlap.RightOnly))
 	}
 
 	b.WriteString("\n## Architecture review candidates (current build only)\n\n")

@@ -108,3 +108,10 @@ are also recorded. Groups count distinct owners and packages sharing an
 operation; they do not prove redundant execution or equivalent state changes.
 Unknown APIs, indirect dispatch, different predicate forms and transitive
 effects are outside this inventory. Review each site's physical source evidence.
+
+Structural review groups exact formatted multi-statement bodies with their
+compiler signature and typed reference evidence. Forwarding chains follow
+strict forwarding candidates and flag cycles. Component overlap compares
+exact typed operation sets, requiring at least two shared operations and
+one non-concurrency operation; unique operations remain visible. None of
+these review-only observations establishes semantic interchangeability.
