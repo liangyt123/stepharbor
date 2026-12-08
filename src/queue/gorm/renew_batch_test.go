@@ -36,7 +36,7 @@ func TestBatchRenewFences(t *testing.T) {
 			}
 			stale := jobs[1]
 			stale.Fence++
-			if err := db.Table(s.Tables.Jobs).Where("id = ?", jobs[2].ID).Update("lease_until", time.Now().Add(-time.Second)).Error; err != nil {
+			if err := db.Table(s.Tables.Jobs).Where("id = ?", jobs[2].ID).Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 				t.Fatal(err)
 			}
 			errs := s.RenewBatch(ctx, []queue.Job{jobs[0], stale, jobs[2], {ID: "missing", Fence: 1}}, 2*time.Minute)

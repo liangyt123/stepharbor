@@ -116,7 +116,7 @@ func TestLeaseFencingAndExplicitRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Force expiry without a timing-dependent sleep.
-	if err := db.Model(&row{}).Where("id = ?", spec.ID).Update("lease_until", time.Now().Add(-time.Second)).Error; err != nil {
+	if err := db.Model(&row{}).Where("id = ?", spec.ID).Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 		t.Fatal(err)
 	}
 	other, err = l.Claim(ctx, 1, time.Minute)

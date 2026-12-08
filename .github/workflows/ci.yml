@@ -70,38 +70,6 @@ jobs:
       - name: Fast unit tests (no external services)
         run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
 
-      # Temporary read-only formatter evidence for the API-only repair; remove
-      # this step when the exact formatted patch is committed.
-      - name: Prepare UTC fixture repair
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          files = [
-              "src/queue/gorm/apply_bulk_test.go",
-              "src/queue/gorm/continuation_test.go",
-              "src/queue/gorm/probe_test.go",
-              "src/queue/gorm/renew_batch_test.go",
-              "plugins/executor/sqlledger/ledger_test.go",
-          ]
-          for name in files:
-              p = Path(name)
-              old = p.read_text()
-              new = old.replace('time.Now().Add(-time.Second)).Error', 'time.Now().UTC().Add(-time.Second)).Error')
-              assert new != old, name
-              p.write_text(new)
-          PY
-          mapfile -t files < <(git diff --name-only -- '*.go')
-          test "${#files[@]}" -eq 5
-          gofmt -w "${files[@]}"
-          test -z "$(gofmt -l "${files[@]}")"
-          git diff --check
-          git diff -- "${files[@]}"
-          for file in "${files[@]}"; do
-            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
-          done
-
       - name: SQLite lease and readiness checks outside UTC
         env:
           TZ: Asia/Shanghai

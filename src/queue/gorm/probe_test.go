@@ -33,7 +33,7 @@ func TestReadyProbe(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(false)
-			if err := db.Table(s.Tables.Jobs).Where("id = ?", "j").Update("ready_at", time.Now().Add(-time.Second)).Error; err != nil {
+			if err := db.Table(s.Tables.Jobs).Where("id = ?", "j").Update("ready_at", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 				t.Fatal(err)
 			}
 			check(true)
@@ -42,7 +42,7 @@ func TestReadyProbe(t *testing.T) {
 				t.Fatalf("claims=%d err=%v", len(jobs), err)
 			}
 			check(false)
-			if err := db.Table(s.Tables.Jobs).Where("id = ?", "j").Update("lease_until", time.Now().Add(-time.Second)).Error; err != nil {
+			if err := db.Table(s.Tables.Jobs).Where("id = ?", "j").Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 				t.Fatal(err)
 			}
 			check(true)

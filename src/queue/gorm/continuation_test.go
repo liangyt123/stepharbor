@@ -64,7 +64,7 @@ func TestDurableContinuation(t *testing.T) {
 			}
 			// Simulate a dead worker by expiring its lease. A new worker must
 			// reclaim the durable second checkpoint, not rerun the first.
-			if err := db.Table(s.Tables.Jobs).Where("id = ?", "job").Update("lease_until", time.Now().Add(-time.Second)).Error; err != nil {
+			if err := db.Table(s.Tables.Jobs).Where("id = ?", "job").Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 				t.Fatal(err)
 			}
 			reclaimed, err := s.Claim(ctx, "test.*", "1", 1, time.Minute)
