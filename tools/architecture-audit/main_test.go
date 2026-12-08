@@ -214,6 +214,84 @@ func TestFunctionGraphCallsAndCandidates(t *testing.T) {
 	}
 }
 
+
+func TestFunctionGraphRespectsLexicalScopes(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n\ngo 1.23.0\n")
+	writeFixture(t, root, "main.go", `package audit
+
+import helper "example.com/auditfixture/helper"
+
+func target() func() { return func() {} }
+
+func invoke() {
+	target()
+	{
+		target := func() {}
+		target()
+		_ = func() { target() }
+	}
+	target()
+	if target := target(); target != nil {
+		target()
+	}
+	target()
+	_ = func() { target() }
+
+	helper.Do()
+	{
+		helper := struct{}{}
+		helper.Do()
+	}
+	helper.Do()
+}
+`)
+	writeFixture(t, root, "helper/helper.go", "package helper\n\nfunc Do() {}\n")
+
+	graph, err := scanFunctionGraph(root, "example.com/auditfixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const invokeID = "example.com/auditfixture.invoke"
+	const targetID = "example.com/auditfixture.target"
+	const helperID = "example.com/auditfixture/helper.Do"
+	directTargets, closureTargets, packageCalls := 0, 0, 0
+	for _, call := range graph.Calls {
+		if call.To == targetID {
+			if call.From == invokeID {
+				directTargets++
+			} else if strings.Contains(call.From, ".<func-literal@") {
+				closureTargets++
+			}
+		}
+		if call.From == invokeID && call.To == helperID {
+			packageCalls++
+		}
+	}
+	if directTargets != 4 || closureTargets != 1 || packageCalls != 2 {
+		t.Fatalf("resolved calls: direct=%d closure=%d package=%d", directTargets, closureTargets, packageCalls)
+	}
+
+	shadowed := map[string]int{}
+	for _, call := range graph.Unresolved {
+		if call.Reason == "identifier is shadowed by a local declaration" {
+			shadowed[call.From]++
+		}
+	}
+	if shadowed[invokeID] != 2 {
+		t.Fatalf("direct shadowed calls=%d, want 2: %#v", shadowed[invokeID], shadowed)
+	}
+	total := 0
+	for _, count := range shadowed {
+		total += count
+	}
+	if total != 3 {
+		t.Fatalf("shadowed calls=%d, want 3: %#v", total, shadowed)
+	}
+}
+
+
 func TestFunctionGraphEmpty(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.com/empty\n\ngo 1.23.0\n")

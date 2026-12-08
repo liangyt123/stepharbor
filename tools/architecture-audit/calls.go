@@ -249,23 +249,21 @@ func buildFunctionGraph(module string, sources []sourceFile) FunctionGraph {
 		if declaration.decl.Body == nil {
 			continue
 		}
-		locals := localNames(declaration.decl.Recv, declaration.decl.Type.Params,
+		locals := localBindings(declaration.decl.Recv, declaration.decl.Type.Params,
 			declaration.decl.Type.Results, declaration.decl.Body)
 		scanFunctionBody(&graph, module, declaration.id, declaration.source,
 			declaration.decl.Body, locals, functionByName, packageValues, methodByName)
 
-		var scanLiterals func(ast.Node, map[string]bool)
-		scanLiterals = func(node ast.Node, parentLocals map[string]bool) {
+		var scanLiterals func(ast.Node, []localBinding)
+		scanLiterals = func(node ast.Node, parentLocals []localBinding) {
 			collectFunctionLiterals(node, func(literal *ast.FuncLit) {
 				position := declaration.source.fset.Position(literal.Pos())
 				id := fmt.Sprintf("%s.<func-literal@%s:%d>", declaration.source.pkg,
 					declaration.source.rel, position.Offset)
 				addNode(id, declaration.source.pkg, "<func-literal>", "closure", false,
 					FunctionLocation{File: declaration.source.rel, Line: position.Line})
-				literalLocals := localNames(nil, literal.Type.Params, literal.Type.Results, literal.Body)
-				for name := range parentLocals {
-					literalLocals[name] = true
-				}
+				literalLocals := append(visibleBindings(parentLocals, literal.Pos()),
+					localBindings(nil, literal.Type.Params, literal.Type.Results, literal.Body)...)
 				scanFunctionBody(&graph, module, id, declaration.source, literal.Body,
 					literalLocals, functionByName, packageValues, methodByName)
 				scanLiterals(literal.Body, literalLocals)
@@ -341,22 +339,22 @@ func functionIdentity(pkg string, decl *ast.FuncDecl) (id, name, kind string) {
 	return pkg + "." + name, name, kind
 }
 
-func localNames(receiver *ast.FieldList, params, results *ast.FieldList, body ast.Node) map[string]bool {
-	names := map[string]bool{}
-	addFields := func(fields *ast.FieldList) {
-		if fields == nil {
-			return
-		}
-		for _, field := range fields.List {
-			for _, name := range field.Names {
-				names[name.Name] = true
-			}
-		}
-	}
-	addFields(receiver)
-	addFields(params)
-	addFields(results)
+type localBinding struct {
+	name       string
+	start, end token.Pos
+}
 
+func localBindings(receiver *ast.FieldList, params, results *ast.FieldList, body ast.Node) []localBinding {
+	if body == nil {
+		return nil
+	}
+	start, end := body.Pos(), body.End()
+	var bindings []localBinding
+	bindings = appendFieldBindings(bindings, receiver, start, end)
+	bindings = appendFieldBindings(bindings, params, start, end)
+	bindings = appendFieldBindings(bindings, results, start, end)
+
+	parents := localNodeParents(body)
 	ast.Inspect(body, func(node ast.Node) bool {
 		if node == nil {
 			return true
@@ -366,38 +364,156 @@ func localNames(receiver *ast.FieldList, params, results *ast.FieldList, body as
 		}
 		switch x := node.(type) {
 		case *ast.AssignStmt:
-			if x.Tok == token.DEFINE {
-				for _, lhs := range x.Lhs {
-					if name, ok := lhs.(*ast.Ident); ok {
-						names[name.Name] = true
-					}
+			if x.Tok != token.DEFINE {
+				break
+			}
+			if parent, ok := parents[node].(*ast.TypeSwitchStmt); ok && parent.Assign == x {
+				break
+			}
+			if parent, ok := parents[node].(*ast.CommClause); ok && parent.Comm == x {
+				break
+			}
+			scopeStart, scopeEnd := localDeclarationScope(node, parents, end)
+			for _, lhs := range x.Lhs {
+				if name, ok := lhs.(*ast.Ident); ok {
+					bindings = appendLocalBinding(bindings, name.Name, scopeStart, scopeEnd)
 				}
 			}
 		case *ast.ValueSpec:
+			scopeEnd := localScopeEnd(node, parents, end)
 			for _, name := range x.Names {
-				names[name.Name] = true
+				bindings = appendLocalBinding(bindings, name.Name, x.End(), scopeEnd)
 			}
 		case *ast.RangeStmt:
 			if x.Tok == token.DEFINE {
-				if name, ok := x.Key.(*ast.Ident); ok {
-					names[name.Name] = true
-				}
-				if name, ok := x.Value.(*ast.Ident); ok {
-					names[name.Name] = true
+				for _, expr := range []ast.Expr{x.Key, x.Value} {
+					if name, ok := expr.(*ast.Ident); ok {
+						bindings = appendLocalBinding(bindings, name.Name, x.Body.Pos(), x.Body.End())
+					}
 				}
 			}
 		case *ast.TypeSwitchStmt:
 			if assign, ok := x.Assign.(*ast.AssignStmt); ok && assign.Tok == token.DEFINE {
 				for _, lhs := range assign.Lhs {
+					name, ok := lhs.(*ast.Ident)
+					if !ok {
+						continue
+					}
+					for _, rawClause := range x.Body.List {
+						if clause, ok := rawClause.(*ast.CaseClause); ok {
+							bindings = appendLocalBinding(bindings, name.Name, clause.Colon, clause.End())
+						}
+					}
+				}
+			}
+		case *ast.CommClause:
+			if assign, ok := x.Comm.(*ast.AssignStmt); ok && assign.Tok == token.DEFINE {
+				for _, lhs := range assign.Lhs {
 					if name, ok := lhs.(*ast.Ident); ok {
-						names[name.Name] = true
+						bindings = appendLocalBinding(bindings, name.Name, x.Colon, x.End())
 					}
 				}
 			}
 		}
 		return true
 	})
-	return names
+	return bindings
+}
+
+func appendFieldBindings(bindings []localBinding, fields *ast.FieldList, start, end token.Pos) []localBinding {
+	if fields == nil {
+		return bindings
+	}
+	for _, field := range fields.List {
+		for _, name := range field.Names {
+			bindings = appendLocalBinding(bindings, name.Name, start, end)
+		}
+	}
+	return bindings
+}
+
+func appendLocalBinding(bindings []localBinding, name string, start, end token.Pos) []localBinding {
+	if name == "" || name == "_" || start == token.NoPos || end == token.NoPos || start >= end {
+		return bindings
+	}
+	return append(bindings, localBinding{name: name, start: start, end: end})
+}
+
+func localNodeParents(root ast.Node) map[ast.Node]ast.Node {
+	parents := make(map[ast.Node]ast.Node)
+	var stack []ast.Node
+	ast.Inspect(root, func(node ast.Node) bool {
+		if node == nil {
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+			return true
+		}
+		if _, ok := node.(*ast.FuncLit); ok {
+			return false
+		}
+		if len(stack) > 0 {
+			parents[node] = stack[len(stack)-1]
+		}
+		stack = append(stack, node)
+		return true
+	})
+	return parents
+}
+
+func localScopeEnd(node ast.Node, parents map[ast.Node]ast.Node, fallback token.Pos) token.Pos {
+	for parent := parents[node]; parent != nil; parent = parents[parent] {
+		switch scope := parent.(type) {
+		case *ast.BlockStmt:
+			return scope.End()
+		case *ast.CaseClause:
+			return scope.End()
+		case *ast.CommClause:
+			return scope.End()
+		}
+	}
+	return fallback
+}
+
+func localDeclarationScope(node ast.Node, parents map[ast.Node]ast.Node, fallback token.Pos) (token.Pos, token.Pos) {
+	switch parent := parents[node].(type) {
+	case *ast.IfStmt:
+		if parent.Init == node {
+			return node.End(), parent.End()
+		}
+	case *ast.ForStmt:
+		if parent.Init == node || parent.Post == node {
+			return node.End(), parent.End()
+		}
+	case *ast.SwitchStmt:
+		if parent.Init == node {
+			return node.End(), parent.End()
+		}
+	case *ast.TypeSwitchStmt:
+		if parent.Init == node {
+			return node.End(), parent.End()
+		}
+	}
+	return node.End(), localScopeEnd(node, parents, fallback)
+}
+
+func visibleBindings(bindings []localBinding, position token.Pos) []localBinding {
+	visible := make([]localBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if binding.start <= position && position < binding.end {
+			visible = append(visible, binding)
+		}
+	}
+	return visible
+}
+
+func shadowedAt(bindings []localBinding, name string, position token.Pos) bool {
+	for _, binding := range bindings {
+		if binding.name == name && binding.start <= position && position < binding.end {
+			return true
+		}
+	}
+	return false
 }
 
 func scanFunctionBody(
@@ -405,7 +521,7 @@ func scanFunctionBody(
 	module, owner string,
 	source sourceFile,
 	body ast.Node,
-	locals map[string]bool,
+	locals []localBinding,
 	functionByName map[string]map[string]string,
 	packageValues map[string]map[string]bool,
 	methodByName map[string]map[string]bool,
@@ -424,7 +540,7 @@ func scanFunctionBody(
 
 		switch fun := unwrapCallExpr(call.Fun).(type) {
 		case *ast.Ident:
-			if locals[fun.Name] {
+			if shadowedAt(locals, fun.Name, call.Pos()) {
 				addUnresolved(graph, owner, source, call, "identifier is shadowed by a local declaration", nil)
 				return true
 			}
@@ -439,7 +555,7 @@ func scanFunctionBody(
 			}
 
 		case *ast.SelectorExpr:
-			if receiver, ok := fun.X.(*ast.Ident); ok && !locals[receiver.Name] {
+			if receiver, ok := fun.X.(*ast.Ident); ok && !shadowedAt(locals, receiver.Name, call.Pos()) {
 				if targetPackage, imported := source.aliases[receiver.Name]; imported {
 					if targetPackage == module || strings.HasPrefix(targetPackage, module+"/") {
 						if target := functionByName[targetPackage][fun.Sel.Name]; target != "" {
