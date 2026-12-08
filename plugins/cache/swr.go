@@ -134,14 +134,25 @@ func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
 	if math.IsNaN(options.RefreshRate) || options.RefreshRate < 0 || options.RefreshRate > 1 {
 		panic("cache: invalid SWR refresh rate")
 	}
+	c := &SWR[K, V]{
+		options: options,
+		refresh: make(chan refreshTask[K, V], options.RefreshBuffer),
+		done:    make(chan struct{}),
+	}
+	// Count actual authority invocations, after resource admission.
+	// Lower-tier hits and rejected admissions never reach this handler.
+	authority := func(ctx context.Context, keys []K) (map[K]V, error) {
+		c.loads.Add(1)
+		return options.Load(ctx, keys)
+	}
 	loader, err := operation.New(operation.Config[[]K, map[K]V]{
-		Name: "cache-load", Resource: options.LoadResource, Handle: options.Load,
+		Name: "cache-load", Resource: options.LoadResource, Handle: authority,
 	})
 	if err != nil {
 		panic(err)
 	}
 	load := loader.Execute
-	refresh := options.Load
+	refresh := authority
 	refreshResource := options.LoadResource
 	if len(options.Tiers) > 0 {
 		reader, err := NewBatchReader(BatchPolicy[K, V]{
@@ -177,11 +188,8 @@ func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
 	if err := refreshLoader.Start(context.Background()); err != nil {
 		panic(err)
 	}
-	return &SWR[K, V]{
-		options: options, load: load, refreshLoader: refreshLoader,
-		refresh: make(chan refreshTask[K, V], options.RefreshBuffer),
-		done:    make(chan struct{}),
-	}
+	c.load, c.refreshLoader = load, refreshLoader
+	return c
 }
 
 func (c *SWR[K, V]) observe(event Event) {
@@ -327,7 +335,6 @@ func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V], load func
 	for i, f := range flights {
 		keys[i] = f.Key()
 	}
-	c.loads.Add(1)
 	data, err := load(ctx, keys)
 	if err == nil {
 		err = requireKeys(keys, data)
@@ -452,7 +459,10 @@ func (c *SWR[K, V]) refreshWorker(ctx context.Context) {
 
 // SWRStats is a read-only snapshot of the cache's execution counters.
 type SWRStats struct {
-	Fresh, Stale, Miss, RefreshDropped, RefreshSampledOut, LoadErrors, Loads int64
+	Fresh, Stale, Miss, RefreshDropped, RefreshSampledOut, LoadErrors int64
+	// Loads counts actual authoritative batch callbacks, including errors.
+	// Tier hits and resource admission failures do not count.
+	Loads int64
 }
 
 func (c *SWR[K, V]) Stats() SWRStats {

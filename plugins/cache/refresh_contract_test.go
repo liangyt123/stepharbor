@@ -214,10 +214,10 @@ func TestSWRTierPolicySeparatesHitsAndAuthority(t *testing.T) {
 			t.Fatalf("tier/local hit: %d %v", v, err)
 		}
 	}
-	if lookups != 1 || admissions != 0 || loads != 0 || fills != 0 {
+	if lookups != 1 || admissions != 0 || loads != 0 || fills != 0 || c.Stats().Loads != 0 {
 		t.Fatal("tier or local hit invoked authority")
 	}
-	if v, err := c.Get(ctx, 2); err != nil || v != 200 || lower[2] != 200 || admissions != 1 {
+	if v, err := c.Get(ctx, 2); err != nil || v != 200 || lower[2] != 200 || admissions != 1 || c.Stats().Loads != 1 {
 		t.Fatalf("authority miss: %d %v, lower=%v admissions=%d", v, err, lower, admissions)
 	}
 	// Drive the actual refresh operation synchronously without relying on timers.
@@ -226,13 +226,58 @@ func TestSWRTierPolicySeparatesHitsAndAuthority(t *testing.T) {
 		t.Fatal("refresh flight unexpectedly owned")
 	}
 	c.fill(ctx, []*Flight[int, int]{flight}, c.refreshLoader.Execute)
-	if v, err := flight.Wait(ctx); err != nil || v != 100 || lower[1] != 100 || local[1].Value != 100 || lookups != 2 || admissions != 2 {
+	if v, err := flight.Wait(ctx); err != nil || v != 100 || lower[1] != 100 || local[1].Value != 100 || lookups != 2 || admissions != 2 || c.Stats().Loads != 2 {
 		t.Fatalf("refresh reused tier or skipped admission: %d %v", v, err)
 	}
 	if _, err := c.Get(ctx, 3); err == nil || fills != 2 {
 		t.Fatal("incomplete authority result was accepted or filled")
 	}
-	if v, err := c.Get(ctx, 4); err != nil || v != 400 || cacheErrors != 1 || admissions != 4 || loads != 4 {
+	if v, err := c.Get(ctx, 4); err != nil || v != 400 || cacheErrors != 1 || admissions != 4 || loads != 4 || c.Stats().Loads != 4 {
 		t.Fatalf("tier failure fallback: %d %v, errors=%d admissions=%d loads=%d", v, err, cacheErrors, admissions, loads)
+	}
+}
+
+func TestSWRLoadsCountOnlyAdmittedAuthority(t *testing.T) {
+	denied := errors.New("denied")
+	failed := errors.New("authority failed")
+	admit := false
+	c := NewSWR(Options[int, int]{
+		Policy:        Policy{SoftTTL: time.Minute, HardTTL: time.Hour},
+		RefreshBuffer: 1, RefreshTimeout: time.Second,
+		Lookup: func(int) (Entry[int], bool) { return Entry[int]{}, false },
+		Store:  func([]int, map[int]int, time.Time) {},
+		LoadResource: func(ctx context.Context, run func(context.Context) error) error {
+			if !admit {
+				return denied
+			}
+			return run(ctx)
+		},
+		Load: func(context.Context, []int) (map[int]int, error) { return nil, failed },
+	})
+	defer c.Close()
+	ctx := context.Background()
+	if _, err := c.Get(ctx, 1); !errors.Is(err, denied) {
+		t.Fatal(err)
+	}
+	if s := c.Stats(); s.Loads != 0 || s.LoadErrors != 1 {
+		t.Fatal(s)
+	}
+	admit = true
+	if _, err := c.Get(ctx, 1); !errors.Is(err, failed) {
+		t.Fatal(err)
+	}
+	if s := c.Stats(); s.Loads != 1 || s.LoadErrors != 2 {
+		t.Fatal(s)
+	}
+	flight, owned := c.flights.Claim(1)
+	if !owned {
+		t.Fatal("flight already owned")
+	}
+	c.fill(ctx, []*Flight[int, int]{flight}, c.refreshLoader.Execute)
+	if _, err := flight.Wait(ctx); !errors.Is(err, failed) {
+		t.Fatal(err)
+	}
+	if s := c.Stats(); s.Loads != 2 || s.LoadErrors != 3 {
+		t.Fatal(s)
 	}
 }
