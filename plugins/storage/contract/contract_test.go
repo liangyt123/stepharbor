@@ -20,9 +20,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	memoryqueue "github.com/liangyt123/stepharbor/plugins/storage/memory"
 	"github.com/liangyt123/stepharbor/src/queue"
 	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
-	memoryqueue "github.com/liangyt123/stepharbor/src/queue/memory"
 	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/worker"
