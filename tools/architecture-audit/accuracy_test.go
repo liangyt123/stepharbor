@@ -329,3 +329,56 @@ func BenchmarkAuditEndToEnd(b *testing.B) {
 		_ = markdown(report)
 	}
 }
+
+func TestSSAInterproceduralEvidence(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n\ngo 1.23.0\n")
+	writeFixture(t, root, "a.go", `package audit
+
+func left() {}
+func right() {}
+func unrelated() {}
+func sink(fn func()) { fn() }
+func relay(fn func()) { sink(fn) }
+func entry() { relay(left); relay(right) }
+func factory() func() { return left }
+func pair() (int, func()) { return 0, right }
+func results() { factory()(); _, f := pair(); f() }
+func allocated() { f := left; p := &f; *p = right; (*p)() }
+func opaque(fn func()) { fn() }
+`)
+	graph, err := scanFunctionGraph(root, "example.com/auditfixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const p = "example.com/auditfixture."
+	expected := map[string][]string{}
+	expected[p+"sink"] = []string{p + "left", p + "right"}
+	expected[p+"results"] = []string{p + "left", p + "right"}
+	actual := map[string][]string{}
+	for _, site := range graph.Unresolved {
+		if site.From == p+"opaque" && len(site.FlowTargets) != 0 {
+			t.Fatalf("opaque parameter has invented target: %+v", site)
+		}
+		if site.From == p+"allocated" {
+			// SSA may eliminate the local allocation; right must survive.
+			if !strings.Contains(strings.Join(site.FlowTargets, "|"), p+"right") {
+				t.Fatalf("allocation flow lost target: %+v", site)
+			}
+		}
+		if _, ok := expected[site.From]; ok {
+			actual[site.From] = append(actual[site.From], site.FlowTargets...)
+		}
+		for _, target := range site.FlowTargets {
+			if target == p+"unrelated" {
+				t.Fatalf("unrelated target: %+v", site)
+			}
+		}
+	}
+	for from, want := range expected {
+		if strings.Join(actual[from], "|") != strings.Join(want, "|") {
+			t.Fatalf("%s: got %v want %v", from, actual[from], want)
+		}
+	}
+	t.Log("interprocedural oracle: direct argument forwarding and single/multiple returns")
+}

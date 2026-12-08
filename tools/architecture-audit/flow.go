@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 	"sort"
 
@@ -52,6 +53,7 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 		return ""
 	}
 	visited := map[*ssa.Function]bool{}
+	var functions []*ssa.Function
 	matched := map[int]bool{}
 	var visit func(*ssa.Function)
 	visit = func(fn *ssa.Function) {
@@ -59,9 +61,27 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 			return
 		}
 		visited[fn] = true
+		functions = append(functions, fn)
 		for _, child := range fn.AnonFuncs {
 			visit(child)
 		}
+	}
+	for obj := range b.objects {
+		visit(prog.FuncValue(obj))
+	}
+	for _, pkg := range pkgs {
+		visit(pkg.Func("init"))
+	}
+	// Stable order matters when the bounded traversal has to truncate.
+	sort.Slice(functions, func(i, j int) bool {
+		a, z := functions[i], functions[j]
+		if a.Pos() != z.Pos() {
+			return a.Pos() < z.Pos()
+		}
+		return a.String() < z.String()
+	})
+	flow := indexFlow(functions)
+	for _, fn := range functions {
 		for _, block := range fn.Blocks {
 			for _, instr := range block.Instrs {
 				call, ok := instr.(ssa.CallInstruction)
@@ -75,7 +95,7 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 				}
 				matched[index] = true
 				u := &b.graph.Unresolved[index]
-				for _, value := range localFlowLeaves(common.Value) {
+				for _, value := range flow.leaves(common.Value) {
 					id := ""
 					if common.IsInvoke() {
 						if boxed, ok := value.(*ssa.MakeInterface); ok {
@@ -104,12 +124,6 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 			}
 		}
 	}
-	for obj := range b.objects {
-		visit(prog.FuncValue(obj))
-	}
-	for _, pkg := range pkgs {
-		visit(pkg.Func("init"))
-	}
 	for index := range matched {
 		u := &b.graph.Unresolved[index]
 		sort.Strings(u.FlowTargets)
@@ -126,9 +140,76 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 	return nil
 }
 
-// Trace SSA copies and branch joins, with a per-site bound. Heap loads,
-// parameters, call results and unsupported instructions are opaque leaves.
-func localFlowLeaves(root ssa.Value) []ssa.Value {
+// Interprocedural evidence is context-insensitive: all observed direct
+// callers contribute arguments and all observed returns contribute values.
+// Unknown external callers, indirect callees, and heap aliases remain opaque.
+type flowIndex struct {
+	params  map[*ssa.Parameter][]ssa.Value
+	returns map[*ssa.Function][][]ssa.Value
+}
+
+func indexFlow(functions []*ssa.Function) flowIndex {
+	index := flowIndex{
+		params:  make(map[*ssa.Parameter][]ssa.Value),
+		returns: make(map[*ssa.Function][][]ssa.Value),
+	}
+	for _, fn := range functions {
+		for _, block := range fn.Blocks {
+			for _, instr := range block.Instrs {
+				switch ins := instr.(type) {
+				case *ssa.Return:
+					index.returns[fn] = append(index.returns[fn], ins.Results)
+				case ssa.CallInstruction:
+					call := ins.Common()
+					callee := call.StaticCallee()
+					if callee == nil || len(callee.Params) != len(call.Args) {
+						continue
+					}
+					for i, arg := range call.Args {
+						p := callee.Params[i]
+						index.params[p] = append(index.params[p], arg)
+					}
+				}
+			}
+		}
+	}
+	return index
+}
+
+func (index flowIndex) resultValues(call *ssa.Call, result int) []ssa.Value {
+	callee := call.Common().StaticCallee()
+	if callee == nil {
+		return nil
+	}
+	var values []ssa.Value
+	for _, results := range index.returns[callee] {
+		if result >= 0 && result < len(results) {
+			values = append(values, results[result])
+		}
+	}
+	return values
+}
+
+// A direct allocation can have multiple writes or escape. These writes
+// provide possible values, never a complete points-to set or execution order.
+func allocationStores(addr ssa.Value) []ssa.Value {
+	alloc, ok := addr.(*ssa.Alloc)
+	if !ok || alloc.Referrers() == nil {
+		return nil
+	}
+	var values []ssa.Value
+	for _, ref := range *alloc.Referrers() {
+		if store, ok := ref.(*ssa.Store); ok && store.Addr == alloc {
+			values = append(values, store.Val)
+		}
+	}
+	return values
+}
+
+// Trace local SSA copies, direct argument/result flow and direct allocation
+// stores. The bounded, cycle-safe traversal deliberately leaves unsupported
+// aliasing, reflection and indirect call results opaque.
+func (index flowIndex) leaves(root ssa.Value) []ssa.Value {
 	const maxValues = 256
 	pending := []ssa.Value{root}
 	seen := map[ssa.Value]bool{}
@@ -147,6 +228,18 @@ func localFlowLeaves(root ssa.Value) []ssa.Value {
 			pending = append(pending, v.X)
 		case *ssa.ChangeInterface:
 			pending = append(pending, v.X)
+		case *ssa.Parameter:
+			pending = append(pending, index.params[v]...)
+		case *ssa.Call:
+			pending = append(pending, index.resultValues(v, 0)...)
+		case *ssa.Extract:
+			if call, ok := v.Tuple.(*ssa.Call); ok {
+				pending = append(pending, index.resultValues(call, v.Index)...)
+			}
+		case *ssa.UnOp:
+			if v.Op == token.MUL {
+				pending = append(pending, allocationStores(v.X)...)
+			}
 		default:
 			leaves = append(leaves, value)
 		}

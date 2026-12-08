@@ -64,3 +64,10 @@ JSON/Markdown serialization on a fixture. The Self-CI workflow also measures
 whole-repository audit wall time and maximum RSS (including the baseline
 scan) separately from compilation and uploads the timing log. Benchmark
 measurements are diagnostic, not hard performance thresholds.
+
+Interprocedural SSA evidence also follows parameters of observed direct calls,
+single and tuple returns, and stores directly addressing an SSA allocation.
+The analysis is bounded and context-insensitive. These are possible values,
+not a complete alias solution, precise call-context proof, or runtime trace.
+Whole-repository CI repeats the audit with the same baseline and compares both
+report files byte-for-byte; timing stays outside deterministic reports.

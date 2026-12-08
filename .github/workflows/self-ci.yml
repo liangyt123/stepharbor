@@ -47,6 +47,10 @@ jobs:
           go build -o "$RUNNER_TEMP/architecture-audit" ./tools/architecture-audit
           /usr/bin/time -v -o architecture-audit-timing.txt "$RUNNER_TEMP/architecture-audit" "${args[@]}" -core-plugin-boundary -gate
           cat architecture-audit-timing.txt
+          "$RUNNER_TEMP/architecture-audit" "${args[@]}" -core-plugin-boundary -gate -output "$RUNNER_TEMP/architecture-repeat"
+          cmp architecture-report.json "$RUNNER_TEMP/architecture-repeat.json"
+          cmp architecture-report.md "$RUNNER_TEMP/architecture-repeat.md"
+          echo "Architecture reports are byte-for-byte reproducible"
       - name: Run real checks using StepHarbor
         shell: bash
         run: |
