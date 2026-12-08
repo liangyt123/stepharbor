@@ -56,12 +56,8 @@ def main() -> None:
     # into exactly one of Effect (SQL/memory) or Transition (Redis).
     workflow_path = "src/orchestration/workflow.go"
     workflow = read(workflow_path)
-    workflow = replace_once(
-        workflow,
-        '\t"reflect"\n',
-        "",
-        "remove reflection",
-    )
+    # Reflection remains only for typed-nil interface rejection; the old
+    # reflection-based capability switch is removed.
     workflow = replace_once(
         workflow,
         """// TransitionSpawner provides atomic fan-out through a structured queue transition.
@@ -101,6 +97,19 @@ type SpawnBackend interface {
 	JoinReader
 	SpawnTransition(Group, []queue.Job) SpawnPlan
 }
+
+func nilSpawnBackend(backend SpawnBackend) bool {
+	if backend == nil {
+		return true
+	}
+	value := reflect.ValueOf(backend)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
+}
 """,
         "replace dual spawn capabilities",
     )
@@ -115,7 +124,7 @@ type SpawnBackend interface {
         """	if !SupportsSpawn(backend) || child == nil || len(candidates) == 0 || len(candidates) > MaxChildren {
 		return zero, errors.New("orchestration: invalid spawn workflow")
 	}""",
-        """	if backend == nil || child == nil || len(candidates) == 0 || len(candidates) > MaxChildren {
+        """	if nilSpawnBackend(backend) || child == nil || len(candidates) == 0 || len(candidates) > MaxChildren {
 		return zero, errors.New("orchestration: invalid spawn workflow")
 	}""",
         "remove runtime capability probing",
