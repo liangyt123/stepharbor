@@ -57,7 +57,6 @@ func main() {
 	}
 }
 
-
 func resolveWorkflowStoreDirectory(explicit, configDirectory, tempDirectory string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
