@@ -107,8 +107,10 @@ the descriptor's pinned binding ID. Use the ordinary status, partial-result,
 result and cancel tools to observe the run.
 
 The MCP bridge stores definitions under `STEPHARBOR_WORKFLOW_DIR`, defaulting
-to the user's config directory at `stepharbor/workflows`. Saving an existing
-ID/version is rejected; use a new version.
+to the user's config directory at `stepharbor/workflows`, falling back to
+`<temp-dir>/stepharbor/workflows` when no OS config directory is available.
+Set `STEPHARBOR_WORKFLOW_DIR` explicitly when definitions must survive
+process restarts. Saving an existing ID/version is rejected; use a new version.
 
 ## Boundaries
 

@@ -24,13 +24,15 @@ func main() {
 	}
 	client, err := wire.NewClient(endpoint, os.Getenv("STEPHARBOR_TOKEN"))
 	if err == nil {
-		directory := os.Getenv("STEPHARBOR_WORKFLOW_DIR")
-		if directory == "" {
-			var configDirectory string
-			configDirectory, err = os.UserConfigDir()
-			if err == nil {
-				directory = filepath.Join(configDirectory, "stepharbor", "workflows")
-			}
+		configDirectory, configErr := os.UserConfigDir()
+		if configErr != nil {
+			configDirectory = ""
+		}
+		directory, directoryErr := resolveWorkflowStoreDirectory(
+			os.Getenv("STEPHARBOR_WORKFLOW_DIR"), configDirectory, os.TempDir(),
+		)
+		if directoryErr != nil {
+			err = directoryErr
 		}
 		var definitions *workflowplugin.FileStore
 		if err == nil {
@@ -53,4 +55,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+
+func resolveWorkflowStoreDirectory(explicit, configDirectory, tempDirectory string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	if configDirectory != "" {
+		return filepath.Join(configDirectory, "stepharbor", "workflows"), nil
+	}
+	if tempDirectory != "" {
+		return filepath.Join(tempDirectory, "stepharbor", "workflows"), nil
+	}
+	return "", errors.New("MCP workflow store requires STEPHARBOR_WORKFLOW_DIR or a writable config/temp directory")
 }

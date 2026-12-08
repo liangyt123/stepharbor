@@ -24,7 +24,8 @@ STEPHARBOR_URL=http://127.0.0.1:8787 go run .
 
 默认使用 stdio 传输。MCP 定义存储默认位于
 `<用户配置目录>/stepharbor/workflows`，可通过
-`STEPHARBOR_WORKFLOW_DIR` 指定。
+`STEPHARBOR_WORKFLOW_DIR` 指定。若进程没有系统用户配置目录，会回退到
+`<临时目录>/stepharbor/workflows`；生产环境如需跨进程保留定义，应显式指定目录。
 
 ## 定义并提交工作流
 

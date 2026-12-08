@@ -121,7 +121,10 @@ multi-tenant authorization. Use the gateway URL, not the origin URL.
 The MCP bridge enables immutable workflow definition tools by default. The
 store is local to the bridge process and defaults to
 `<user-config-dir>/stepharbor/workflows`; set `STEPHARBOR_WORKFLOW_DIR` to
-choose another directory. This store contains versioned JSON definitions,
+choose another directory. If no OS user-config directory is available (for
+example, in a sanitized child process), it falls back to
+`<temp-dir>/stepharbor/workflows`. That fallback may be ephemeral; configure
+an explicit directory when definitions must survive process restarts. This store contains versioned JSON definitions,
 not DAG checkpoints. Back up both stores independently.
 
 Additional tools:

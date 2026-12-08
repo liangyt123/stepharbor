@@ -31,7 +31,9 @@ STEPHARBOR_URL=http://127.0.0.1:8787 go run .
 The bridge uses stdio by default. Configure it as an MCP stdio server in the
 client. Its local definition store defaults to
 `<user-config-dir>/stepharbor/workflows`; set `STEPHARBOR_WORKFLOW_DIR` to
-choose another directory.
+choose another directory. If the process has no OS config directory, the
+bridge falls back to `<temp-dir>/stepharbor/workflows`; use an explicit
+directory for persistent deployments.
 
 ## Define and submit a workflow
 
