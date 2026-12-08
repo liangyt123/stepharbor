@@ -58,3 +58,9 @@ not claim exhaustive targets, interprocedural flow, heap alias analysis, or
 reflection support. Coverage reports active/generated/typed/untyped files,
 static classification, dynamic sites, matched SSA instructions, enriched sites
 and unresolved reasons. Coverage is not accuracy or runtime reachability.
+
+`BenchmarkAuditEndToEnd` includes package loading, analysis, validation and
+JSON/Markdown serialization on a fixture. The Self-CI workflow also measures
+whole-repository audit wall time and maximum RSS (including the baseline
+scan) separately from compilation and uploads the timing log. Benchmark
+measurements are diagnostic, not hard performance thresholds.
