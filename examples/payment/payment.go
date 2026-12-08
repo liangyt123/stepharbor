@@ -33,9 +33,9 @@ func settle(ctx context.Context, p *provider, s payment) (workflow.Outcome[payme
 	switch r.Status {
 	case "paid":
 		// Capture receipt and terminal workflow state commit in one transaction.
-		return workflow.CompleteWithGroupedEffect(s, postReceipt(ledgerEntry{
+		return workflow.Complete(s, workflow.GroupedEffectOption(postReceipt(ledgerEntry{
 			ID: "capture:" + s.ID, OrderID: s.ID, Amount: s.Amount, Currency: s.Currency, Kind: "capture",
-		})), nil
+		}))), nil
 	case "pending":
 		s.Status = "unknown"
 	}

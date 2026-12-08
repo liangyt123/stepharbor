@@ -34,9 +34,9 @@ func refundPlan(p *provider) (*workflow.Plan[refund, refund], error) {
 				return workflow.Outcome[refund]{}, err
 			}
 			s.Status = "refunded"
-			return workflow.CompleteWithGroupedEffect(s, postReceipt(ledgerEntry{
+			return workflow.Complete(s, workflow.GroupedEffectOption(postReceipt(ledgerEntry{
 				ID: "refund:" + s.ID, OrderID: s.OrderID, Amount: -s.Amount, Currency: paid.Currency, Kind: "refund",
-			})), nil
+			}))), nil
 		}),
 	)
 }

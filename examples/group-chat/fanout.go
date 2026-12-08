@@ -70,7 +70,7 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 				return workflow.Complete(s), nil
 			}
 			// Commit the entire shard as one grouped effect.
-			return workflow.CompleteWithGroupedEffect(s, commitDeliveries(rows)), nil
+			return workflow.Complete(s, workflow.GroupedEffectOption(commitDeliveries(rows))), nil
 		}),
 	)
 	if err != nil {

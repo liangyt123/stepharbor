@@ -15,9 +15,11 @@ func TestUnchangedCheckpointFusion(t *testing.T) {
 				if mutate {
 					return Continue(n + 1), nil
 				}
-				return ContinueUnchanged(n), nil
+				return Continue(n, WithUnchanged()), nil
 			}},
-			"b": {ReplaySafe: true, Next: []string{"c"}, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) { return ContinueUnchanged(n), nil }},
+			"b": {ReplaySafe: true, Next: []string{"c"}, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
+				return Continue(n, WithUnchanged()), nil
+			}},
 			"c": {Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) { return Complete(n), nil }},
 		}})
 		if err != nil {
@@ -58,7 +60,7 @@ func BenchmarkUnchangedCheckpoint(b *testing.B) {
 			p, err := Build(Spec[[]byte, int]{Name: "bench", Version: "1", Start: "a", Result: func(s []byte) int { return len(s) }, Steps: map[string]Step[[]byte]{
 				"a": {Next: []string{"b"}, Run: func(_ context.Context, _ StepContext, s []byte) (Outcome[[]byte], error) {
 					if keep {
-						return ContinueUnchanged(s), nil
+						return Continue(s, WithUnchanged()), nil
 					}
 					return Continue(s), nil
 				}},

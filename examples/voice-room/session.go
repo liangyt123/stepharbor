@@ -114,25 +114,25 @@ func (a *application) setup(ctx context.Context) error {
 				switch {
 				case step.HasEvent && string(step.Event) == canceled:
 					s.Status = canceled
-					return workflow.CompleteWithEffect(s, func(transaction queue.Transaction) error {
+					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
 						return finishSession(transaction.(*gorm.DB), s.SessionID, reserved, canceled)
-					}), nil
+					})), nil
 				case step.HasEvent && string(step.Event) == "joined":
 					s.Status = active
-					return workflow.CompleteWithEffect(s, func(transaction queue.Transaction) error {
+					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
 						tx := transaction.(*gorm.DB)
 						update := tx.Model(&session{}).
 							Where("id = ? AND status = ? AND joined_first = ? AND joined_peer = ?", s.SessionID, reserved, true, true).
 							Update("status", active)
 						return requireUpdate(update)
-					}), nil
+					})), nil
 				case step.HasEvent:
 					return workflow.Outcome[joinState]{}, errors.New("unexpected room event")
 				case step.TimedOut:
 					s.Status = expired
-					return workflow.CompleteWithEffect(s, func(transaction queue.Transaction) error {
+					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
 						return finishSession(transaction.(*gorm.DB), s.SessionID, reserved, expired)
-					}), nil
+					})), nil
 				default:
 					return workflow.Wait(s, joinKey, s.Deadline), nil
 				}

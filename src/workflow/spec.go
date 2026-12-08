@@ -43,63 +43,57 @@ type Outcome[S any] struct {
 	GroupedEffect *queue.GroupedEffect
 }
 
-func Continue[S any](state S) Outcome[S] { return Outcome[S]{State: state} }
-
-// ContinueUnchanged preserves the input checkpoint if no preceding fused
-// step changed it. Pass the original, unmodified state.
-func ContinueUnchanged[S any](state S) Outcome[S] {
-	return Outcome[S]{State: state, KeepState: true}
-}
-func GoToUnchanged[S any](state S, next string) Outcome[S] {
-	return Outcome[S]{State: state, Next: next, KeepState: true}
-}
-func WaitUnchanged[S any](state S, key string, deadline time.Time) Outcome[S] {
-	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}, KeepState: true}
-}
-func GoTo[S any](state S, next string) Outcome[S] {
-	return Outcome[S]{State: state, Next: next}
-}
-func Complete[S any](state S) Outcome[S] {
-	return Outcome[S]{State: state, Complete: true}
-}
-func GoToWithEffect[S any](state S, next string, effect func(queue.Transaction) error) Outcome[S] {
-	out := GoTo(state, next)
-	out.Effect = effect
-	return out
-}
-func CompleteWithEffect[S any](state S, effect func(queue.Transaction) error) Outcome[S] {
-	out := Complete(state)
-	out.Effect = effect
-	return out
+// OutcomeOption carries execution policy independently of the state type.
+// Options are applied in declaration order; the last effect wins.
+type OutcomeOption struct {
+	unchanged bool
+	effectSet bool
+	effect    func(queue.Transaction) error
+	batch     bool
+	grouped   *queue.GroupedEffect
 }
 
-// GoToWithBatchEffect and CompleteWithBatchEffect opt into shared rollback.
-// Effects must be database-only and independent of other jobs in a batch.
-func GoToWithBatchEffect[S any](state S, next string, effect func(queue.Transaction) error) Outcome[S] {
-	out := GoToWithEffect(state, next, effect)
-	out.BatchEffect = true
-	return out
+// WithUnchanged reuses the input checkpoint. Never use after mutation.
+func WithUnchanged() OutcomeOption { return OutcomeOption{unchanged: true} }
+
+// EffectOption commits a transaction effect with the transition.
+func EffectOption(effect func(queue.Transaction) error) OutcomeOption {
+	return OutcomeOption{effectSet: true, effect: effect}
 }
-func CompleteWithBatchEffect[S any](state S, effect func(queue.Transaction) error) Outcome[S] {
-	out := CompleteWithEffect(state, effect)
-	out.BatchEffect = true
+
+// BatchEffectOption opts into shared rollback for independent database effects.
+func BatchEffectOption(effect func(queue.Transaction) error) OutcomeOption {
+	return OutcomeOption{effectSet: true, effect: effect, batch: true}
+}
+
+// GroupedEffectOption permits bulk execution with a one-item fallback.
+func GroupedEffectOption(effect *queue.GroupedEffect) OutcomeOption {
+	return OutcomeOption{effectSet: true, effect: effect.Apply, batch: true, grouped: effect}
+}
+
+func withOutcome[S any](out Outcome[S], options []OutcomeOption) Outcome[S] {
+	for _, option := range options {
+		if option.unchanged {
+			out.KeepState = true
+		}
+		if option.effectSet {
+			out.Effect, out.BatchEffect, out.GroupedEffect = option.effect, option.batch, option.grouped
+		}
+	}
 	return out
 }
 
-// Grouped effects can execute a true bulk database operation when combined.
-// Stores without grouping retain the same one-item transactional callback.
-func GoToWithGroupedEffect[S any](state S, next string, effect *queue.GroupedEffect) Outcome[S] {
-	out := GoToWithBatchEffect(state, next, effect.Apply)
-	out.GroupedEffect = effect
-	return out
+func Continue[S any](state S, options ...OutcomeOption) Outcome[S] {
+	return withOutcome(Outcome[S]{State: state}, options)
 }
-func CompleteWithGroupedEffect[S any](state S, effect *queue.GroupedEffect) Outcome[S] {
-	out := CompleteWithBatchEffect(state, effect.Apply)
-	out.GroupedEffect = effect
-	return out
+func GoTo[S any](state S, next string, options ...OutcomeOption) Outcome[S] {
+	return withOutcome(Outcome[S]{State: state, Next: next}, options)
 }
-func Wait[S any](state S, key string, deadline time.Time) Outcome[S] {
-	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}
+func Complete[S any](state S, options ...OutcomeOption) Outcome[S] {
+	return withOutcome(Outcome[S]{State: state, Complete: true}, options)
+}
+func Wait[S any](state S, key string, deadline time.Time, options ...OutcomeOption) Outcome[S] {
+	return withOutcome(Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}, options)
 }
 
 type Async[S any] struct {

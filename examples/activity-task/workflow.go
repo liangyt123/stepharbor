@@ -39,14 +39,14 @@ func buildPlan() (*workflow.Plan[task, string], error) {
 					state.Status = "goal not met"
 					return workflow.Complete(state), nil
 				}
-				return workflow.ContinueUnchanged(state), nil
+				return workflow.Continue(state, workflow.WithUnchanged()), nil
 			}},
 			"award-points": {Run: func(_ context.Context, _ workflow.StepContext, state task) (workflow.Outcome[task], error) {
 				state.Status = "goal met"
 				// Commit the award and terminal checkpoint together.
-				return workflow.CompleteWithGroupedEffect(state, awards(award{
+				return workflow.Complete(state, workflow.GroupedEffectOption(awards(award{
 					Activity: state.Activity, Participant: state.Participant, Points: 100,
-				})), nil
+				}))), nil
 			}},
 		},
 		Result: func(state task) string { return state.Status },

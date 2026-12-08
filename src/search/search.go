@@ -88,22 +88,26 @@ func (s Strategy[S, C, R]) Candidates(ctx context.Context, state S, limit int) (
 	return candidates, err
 }
 
+// Option selects search execution policy without introducing another engine.
+type Option func(*buildConfig)
+type buildConfig struct{ singleRound bool }
+
+// WithSingleRound finishes directly after the first successful join.
+func WithSingleRound() Option {
+	return func(c *buildConfig) { c.singleRound = true }
+}
+
 // Build creates a parent workflow around an arbitrary child workflow.
-// The child may execute multiple durable steps or external async operations.
-// Child workers must use the backend's join-aware ChildStore. No worker is
-// occupied while the parent waits. The same backend transaction domain must
-// own the parent wait, children and join receipts.
-func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader) (*workflow.Plan[State[S, C], State[S, C]], error) {
-	return build(name, version, limits, strategy, child, backend, false)
-}
-
-// BuildFanOut uses the same durable round engine, finishing directly after a
-// successful join instead of advancing to another round checkpoint.
-func BuildFanOut[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader) (*workflow.Plan[State[S, C], State[S, C]], error) {
-	return build(name, version, limits, strategy, child, backend, true)
-}
-
-func build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader, singleRound bool) (*workflow.Plan[State[S, C], State[S, C]], error) {
+// Parent wait, children and join receipts share one transaction domain.
+func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader, options ...Option) (*workflow.Plan[State[S, C], State[S, C]], error) {
+	var config buildConfig
+	for _, option := range options {
+		if option == nil {
+			return nil, errors.New("search: nil option")
+		}
+		option(&config)
+	}
+	singleRound := config.singleRound
 	if child == nil || backend == nil || strategy.Generate == nil || strategy.Update == nil || strategy.Stop == nil ||
 		limits.MaxRounds < 1 || limits.MaxPerRound < 1 || limits.MaxPerRound > orchestration.MaxChildren || limits.MaxCandidates < 1 || limits.RoundTimeout <= 0 {
 		return nil, errors.New("search: invalid strategy or limits")
