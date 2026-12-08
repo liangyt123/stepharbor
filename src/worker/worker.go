@@ -482,7 +482,6 @@ func (w *Worker) dispatchJobs(executionCtx context.Context, jobs []queue.Job, ap
 	return inFlight
 }
 
-
 func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatcher) {
 	w.processManaged(ctx, job, applier, nil)
 }

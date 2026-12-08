@@ -281,7 +281,6 @@ func validateRecordCodec(recordCodec codec.RecordCodec) error {
 	return nil
 }
 
-
 func (p *Plan[S, R]) Name() string     { return p.name }
 func (p *Plan[S, R]) Version() string  { return p.version }
 func (p *Plan[S, R]) Start() string    { return p.start }
