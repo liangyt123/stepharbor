@@ -2,8 +2,8 @@ package main
 
 import (
 	"go/parser"
-	"io/fs"
 	"go/token"
+	"io/fs"
 	"path/filepath"
 	"strconv"
 	"strings"
