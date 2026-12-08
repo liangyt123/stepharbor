@@ -47,10 +47,10 @@ cfg.ConfigureWorker = func(info stepharbor.WorkerInfo, w *worker.Config) error {
 
 ## 3. 组件生命周期
 
-对于实现 Start(context.Context) error 与 Close() 的组件，使用 App.Manage：
+对于实现 Start(context.Context) error 与 Close() 的组件，使用 App.Use 配合 WithComponent(lifecycle.Manage(...))：
 
 ```go
-if err := app.Manage("transform", op); err != nil {
+if err := app.Use("transform", stepharbor.WithComponent(lifecycle.Manage(op))); err != nil {
     return err
 }
 // 此处绑定所有计划，然后调用 app.Start(ctx)。

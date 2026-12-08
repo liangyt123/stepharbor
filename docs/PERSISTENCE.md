@@ -96,7 +96,7 @@ Agent Harness and Voice Room scenario tests exercise this path.
 
 ## Unchanged checkpoints
 
-ContinueUnchanged, GoToUnchanged and WaitUnchanged explicitly declare that
+Continue, GoTo and Wait with workflow.WithUnchanged() explicitly declare that
 state is identical to the current step input (including nested references).
 Only use these helpers for truly read-only state transitions. The runtime
 reuses encoded bytes only if every step in a fused execution window preserves
@@ -172,8 +172,7 @@ BatchAdvancer shares the bounded worker persistence dispatcher; the SQL
 adapter commits independent Next transitions using fenced multi-row UPDATEs
 and returns successor leases only after acknowledged commit. DisableBatchAdvance
 restores individual continuation writes. Mixed Apply/Advance groups retain
-queue order. BatchEffect (workflow.GoToWithBatchEffect and
-CompleteWithBatchEffect) explicitly opts independent database-only effects
+queue order. workflow.BatchEffectOption on GoTo or Complete explicitly opts independent database-only effects
 into shared transactions. Effect failure may roll back unrelated eligible
 jobs in that chunk; use ordinary Effect when independent rollback or ordering
 is required. Stale-fence fallback occurs before effects. Advance fallback
@@ -198,7 +197,7 @@ and duration (not the count of database statements inside that dispatch).
 The callback must be non-blocking and safe across worker instances.
 
 Construct a typed group once with queue.NewEffectGroup(func(tx, []T) error),
-then use workflow.GoToWithGroupedEffect or CompleteWithGroupedEffect. The SQL
+then use workflow.GroupedEffectOption on GoTo or Complete. The SQL
 adapter invokes matching adjacent effect groups once, after all valid job
 fences and result writes. Stale items are excluded. Effects execute within the
 same transaction; failure rolls back the chunk. A singleton or a store without

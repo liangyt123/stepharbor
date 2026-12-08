@@ -128,7 +128,7 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 
 全局 `Config.Middleware` 在工作流专属中间件外层执行；`ConfigureWorker` 按 WorkerInfo 的角色和身份调整执行策略。中间件必须保持任务身份与持久化边界，不能自行重放已执行的外部副作用。观察器记录的是执行尝试，不是已提交事务。Limit 超限返回临时错误，可能耗尽重试预算。
 
-`App.Use` 与 `App.Manage` 在启动前注册生命周期组件。组件应响应上下文取消；启动失败时，已打开的组件逆序释放。不得在组件回调中同步关闭自身所在 App。
+`App.Use`（配合 `WithComponent` 或 `WithDrain`） 在启动前注册生命周期组件。组件应响应上下文取消；启动失败时，已打开的组件逆序释放。不得在组件回调中同步关闭自身所在 App。
 
 `CustomStorage` 接收已初始化的 StorageAdapter。Base、Child、Join、Tree 必须共享同一事务域，保证租约围栏、原子派生、事件及收据一致性。可选 Close 表示资源所有权转交给 App。接口满足不等于一致性认证；第三方实现需另行验证故障恢复和事务语义。
 
@@ -166,4 +166,4 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 
 Submit / Run 创建封闭图；Create / Append / Seal 支持有界追加。Snapshot 读取图状态；Await 仅观察结果，不参与调度。Done 表示全部节点终态，不代表全部成功。Cancel 撤销已准入任务租约并取消待执行节点。Await 超时不取消图。重启使用相同绑定名、版本与逻辑 ID。
 
-GraphHandle.SubmitSQL(ctx, id, nodes, func(tx *gorm.DB) error { ... }) 将 SQL 领域记录和封闭图原子提交。Redis 在执行回调前拒绝该 SQL 专用接口。详见 [DAG 边界](../src/dag/README.zh-CN.md)。
+GraphHandle.Submit(ctx, id, nodes, stepharbor.WithSQLWrite(write)) 将 SQL 领域记录和封闭图原子提交。Redis 在执行回调前拒绝该 SQL 专用接口。详见 [DAG 边界](../src/dag/README.zh-CN.md)。

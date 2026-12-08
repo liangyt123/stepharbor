@@ -13,7 +13,7 @@ curl -fsS http://127.0.0.1:8096/runs/run-c
 go test -v ./examples/model-training
 ```
 
-Run identity is separate from model identity. SubmitSQL commits the run record and workflow atomically. Identical retries reuse the existing job; conflicts return 409. GET returns 202 while pending and 200 for terminal state. Fixed executor workers claim bounded SQL work and acquire weighted permits before completing training. Callbacks resolve physical job identity through the durable run record; the workflow inspects the provider and validates its artifact rather than trusting callback data.
+Run identity is separate from model identity. Submit + WithSQLWrite commits the run record and workflow atomically. Identical retries reuse the existing job; conflicts return 409. GET returns 202 while pending and 200 for terminal state. Fixed executor workers claim bounded SQL work and acquire weighted permits before completing training. Callbacks resolve physical job identity through the durable run record; the workflow inspects the provider and validates its artifact rather than trusting callback data.
 
 HTTP tests submit four runs and verify their results. Existing scenario tests retain deterministic resource overlap, duplicate callbacks and replay checks. The service uses a persistent SQL execution ledger and terminal notification intent. Completed synthetic executions are not repeated after restart; pending synthetic calculations may be recomputed, and callbacks are retried until acknowledged. No actual GPU or exactly-once external computation; SQL claims are fenced and resource admission is process-local. Workflow timeout is not proof that external work has stopped.
 

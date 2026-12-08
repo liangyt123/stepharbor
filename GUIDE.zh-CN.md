@@ -191,7 +191,7 @@ SQLite 和 Redis 的运行步骤见 [持久化审批](examples/durable-review/RE
 
 ## 4. 缓存
 
-缓存已整体迁入 [`plugins/cache`](plugins/cache/README.md)。向量缓存可直接使用 `github.com/liangyt123/stepharbor/plugins/cache/vectors`，通过 `App.Manage` 或 `engine.WithManaged` 管理生命周期。
+缓存已整体迁入 [`plugins/cache`](plugins/cache/README.md)。向量缓存可直接使用 `github.com/liangyt123/stepharbor/plugins/cache/vectors`，通过 `App.Use 配合 WithComponent(lifecycle.Manage(...))` 或 `engine.WithManaged` 管理生命周期。
 
 `cache` 提供 typed SWR、请求合并、批量回源和 read-through 策略；存储由注入的回调或 `plugins/cache/ristretto` 提供。Redis read-through 在 `plugins/cache/redis`，可以关闭缓存而保留权威数据源读取。SWR 后台刷新需要随服务生命周期调用 `Run(ctx)`。
 
@@ -399,7 +399,7 @@ Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持�
 
 ## 扩展开发与运行边界
 
-应用级扩展优先使用 Config.Middleware、ConfigureWorker、App.Manage 与 CustomStorage。详见 [扩展开发指南](docs/EXTENSIONS.zh-CN.md)，包含观察、准入、重试、组件注册和第三方存储契约。
+应用级扩展优先使用 Config.Middleware、ConfigureWorker、App.Use 配合 WithComponent(lifecycle.Manage(...)) 与 CustomStorage。详见 [扩展开发指南](docs/EXTENSIONS.zh-CN.md)，包含观察、准入、重试、组件注册和第三方存储契约。
 
 在服务端复用一个 App：先绑定全部计划，再 Start，使用 Handle.Submit、Await、Status、Signal、Cancel。取消调用方等待不取消持久任务；复杂任务树取消通过持久化恢复继续执行。只有 BindTask 的失败任务支持 Handle.Retry。外部副作用须有独立幂等保障。参见 [任务树生命周期](docs/TREE-LIFECYCLE.zh-CN.md)。
 

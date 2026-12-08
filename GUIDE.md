@@ -168,7 +168,7 @@ Pass redisqueue.Store{Client: client, Prefix: "people"} as both queue and events
 
 ## 4. Cache
 
-Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `github.com/liangyt123/stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Manage` or `engine.WithManaged`.
+Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `github.com/liangyt123/stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Use with WithComponent(lifecycle.Manage(...))` or `engine.WithManaged`.
 
 cache provides typed stale-while-revalidate, request coalescing, batch loading and read-through. The authoritative loader remains explicit. Inject cache.BatchLoader.GetMany; use Ristretto or Redis adapters, or an in-memory fixture.
 
@@ -331,7 +331,7 @@ It exercises 100/500/1000/2000/5000 jobs/s in separate three-second phases; ordi
 
 ## Extensions and operational boundaries
 
-Prefer Config.Middleware, ConfigureWorker, App.Manage and CustomStorage for application-level extension. See the [extension guide](docs/EXTENSIONS.md) for observation, admission, retry, component registration and storage contracts.
+Prefer Config.Middleware, ConfigureWorker, App.Use with WithComponent(lifecycle.Manage(...)) and CustomStorage for application-level extension. See the [extension guide](docs/EXTENSIONS.md) for observation, admission, retry, component registration and storage contracts.
 
 Reuse one App in a service: bind all plans before Start, then use Handle.Submit, Await, Status, Signal and Cancel. Cancelling a caller's wait does not cancel the durable job; complex tree cancellation resumes through durable recovery. Handle.Retry is limited to failed BindTask jobs. External effects require independent idempotency. See [tree lifecycle](docs/TREE-LIFECYCLE.md).
 

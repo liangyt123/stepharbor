@@ -128,7 +128,7 @@ All four entry points share scoped lifecycle ownership and combine close errors 
 
 Global Config.Middleware wraps per-plan middleware configured through ConfigureWorker. WorkerInfo identifies the plan and role. Middleware must preserve job identity and durable boundaries; it must not replay external side effects independently. Observations describe attempts rather than committed transactions. Limit rejects excess work with a transient error that can exhaust the retry budget.
 
-App.Use and App.Manage register lifecycle components before Start. Components must honor cancellation; opened components close in reverse order on startup failure. Do not synchronously close the owning App from a component callback.
+App.Use with WithComponent or WithDrain register lifecycle components before Start. Components must honor cancellation; opened components close in reverse order on startup failure. Do not synchronously close the owning App from a component callback.
 
 CustomStorage accepts an initialized StorageAdapter. Base, Child, Join and Tree must share one transaction domain and preserve fencing, atomic spawning, event and receipt consistency. Optional Close transfers resource ownership to App. Interface conformance alone is not durability certification; third-party implementations require their own failure-recovery and transactional tests.
 
@@ -166,4 +166,4 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 
 Submit / Run create sealed graphs; Create / Append / Seal permit bounded append-only expansion. Snapshot reads graph metadata; Await observes persisted results, not scheduling. Done means every node is terminal, not all succeeded. Cancel fences admitted jobs and cancels pending nodes. A timed-out Await does not cancel work. Reattach using the same binding name, version and logical ID.
 
-GraphHandle.SubmitSQL(ctx, id, nodes, func(tx *gorm.DB) error { ... }) atomically commits SQL domain records and a sealed graph. Redis rejects this SQL-only operation before the callback. See [DAG limits](../src/dag/README.md).
+GraphHandle.Submit(ctx, id, nodes, stepharbor.WithSQLWrite(write)) atomically commits SQL domain records and a sealed graph. Redis rejects this SQL-only operation before the callback. See [DAG limits](../src/dag/README.md).

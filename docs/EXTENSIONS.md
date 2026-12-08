@@ -47,10 +47,10 @@ Roles are StandaloneWorker, CoordinatorWorker and ChildWorker. Do not replace St
 
 ## 3. Component lifecycle
 
-Register components implementing Start(context.Context) error and Close() through App.Manage:
+Register components implementing Start(context.Context) error and Close() through App.Use with WithComponent(lifecycle.Manage(...)):
 
 ```go
-if err := app.Manage("transform", op); err != nil {
+if err := app.Use("transform", stepharbor.WithComponent(lifecycle.Manage(op))); err != nil {
     return err
 }
 // Bind all plans, then call app.Start(ctx).
