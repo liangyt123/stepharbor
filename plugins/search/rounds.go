@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag/model"
 )
 
 // RoundNodes builds a repeated, fixed topology. Roles in one phase run
@@ -23,7 +24,7 @@ func RoundNodes[Q any](rounds int, phases [][]string, input func(int, string) Q)
 			return nil
 		}
 		for _, role := range phase {
-			if !dag.ValidID(fmt.Sprintf("r%02d-%s", rounds, role)) || role == "" || seen[role] {
+			if !model.ValidID(fmt.Sprintf("r%02d-%s", rounds, role)) || role == "" || seen[role] {
 				return nil
 			}
 			seen[role] = true

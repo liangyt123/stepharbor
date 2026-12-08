@@ -6,6 +6,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 // RegisterHandle exposes a typed Task, Workflow, Search, Tree or FanOut
@@ -25,13 +26,13 @@ func RegisterHandle[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Ha
 	d = cloneDescriptor(d)
 	return registry.register(capability{descriptor: d, call: func(ctx context.Context, req Request) Response {
 		if len(req.Nodes) != 0 {
-			return Failure("invalid_request", "ordinary capabilities require input, not nodes")
+			return wire.Failure("invalid_request", "ordinary capabilities require input, not nodes")
 		}
 		switch req.Operation {
 		case "validate", "submit":
 			input, message := decodeInput(req.Input, validate)
 			if message != "" {
-				return Failure("invalid_input", message)
+				return wire.Failure("invalid_input", message)
 			}
 			if req.Operation == "validate" {
 				return Response{Data: map[string]any{"valid": true}}
@@ -40,14 +41,14 @@ func RegisterHandle[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Ha
 			// different unique-constraint errors. The store still owns
 			// atomic rejection of simultaneous submissions.
 			if _, err := h.Status(ctx, req.RunID); err == nil {
-				return Failure("already_exists", "reconcile the existing run_id")
+				return wire.Failure("already_exists", "reconcile the existing run_id")
 			} else if !errors.Is(err, queue.ErrJobNotFound) {
 				return graphError(err)
 			}
 			if err := h.Submit(ctx, req.RunID, input); err != nil {
 				// A lost response can also mean a successful commit.
 				if _, inspectErr := h.Status(ctx, req.RunID); inspectErr == nil {
-					return Failure("already_exists", "reconcile the existing run_id")
+					return wire.Failure("already_exists", "reconcile the existing run_id")
 				}
 				return graphError(err)
 			}
@@ -72,17 +73,17 @@ func RegisterHandle[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Ha
 			case queue.JobCancelled:
 				return graphError(queue.ErrJobCancelled)
 			default:
-				return Failure("not_ready", "execution is not terminal; query status")
+				return wire.Failure("not_ready", "execution is not terminal; query status")
 			}
 		case "cancel":
 			if req.Reason == "" || len(req.Reason) > 2048 {
-				return Failure("invalid_request", "cancellation reason required (max 2048 bytes)")
+				return wire.Failure("invalid_request", "cancellation reason required (max 2048 bytes)")
 			}
 			if err := h.Cancel(ctx, req.RunID, req.Reason); err != nil {
 				return graphError(err)
 			}
 		default:
-			return Failure("invalid_operation", "operation not supported for this capability")
+			return wire.Failure("invalid_operation", "operation not supported for this capability")
 		}
 		return Response{Data: map[string]any{"accepted": true, "run_id": req.RunID}}
 	}})

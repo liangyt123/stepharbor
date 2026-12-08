@@ -17,6 +17,7 @@ import (
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -55,7 +56,7 @@ func TestRegisteredGraphService(t *testing.T) {
 	must(err)
 	server := httptest.NewServer(handler)
 	defer server.Close()
-	client, err := service.NewClient(server.URL, token)
+	client, err := wire.NewClient(server.URL, token)
 	must(err)
 	call := func(req service.Request) service.Response {
 		t.Helper()

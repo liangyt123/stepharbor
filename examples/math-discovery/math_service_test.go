@@ -17,6 +17,7 @@ import (
 	"github.com/liangyt123/stepharbor/plugins/lean"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
@@ -118,7 +119,7 @@ func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	client, err := service.NewClient(server.URL, token)
+	client, err := wire.NewClient(server.URL, token)
 	if err != nil {
 		t.Fatal(err)
 	}

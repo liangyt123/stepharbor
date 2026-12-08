@@ -111,7 +111,7 @@ func (s *Store) CreateWithEffect(ctx context.Context, spec dag.GraphSpec, nodes 
 	if err := spec.Validate(); err != nil {
 		return err
 	}
-	if err := dag.ValidateNodes(spec.ID, nodes); err != nil {
+	if err := model.ValidateNodes(spec.ID, nodes); err != nil {
 		return err
 	}
 	return s.base.Transact(ctx, func(transaction queue.Transaction) error {
@@ -134,7 +134,7 @@ func (s *Store) CreateWithEffect(ctx context.Context, spec dag.GraphSpec, nodes 
 }
 
 func (s *Store) Append(ctx context.Context, id string, nodes []dag.NodeSpec) error {
-	if err := dag.ValidateNodes(id, nodes); err != nil {
+	if err := model.ValidateNodes(id, nodes); err != nil {
 		return err
 	}
 	return s.base.Transact(ctx, func(transaction queue.Transaction) error {
@@ -151,7 +151,7 @@ func (s *Store) Append(ctx context.Context, id string, nodes []dag.NodeSpec) err
 }
 
 func (s *Store) Seal(ctx context.Context, id string) error {
-	if !dag.ValidID(id) {
+	if !model.ValidID(id) {
 		return dag.ErrGraphAbsent
 	}
 	return s.base.Transact(ctx, func(transaction queue.Transaction) error {
@@ -189,7 +189,7 @@ func (s *Store) append(tx *gorm.DB, run *runRow, specs []dag.NodeSpec) error {
 		edges := make([]edgeRow, 0, len(spec.Parents))
 		for i, p := range spec.Parents {
 			var parent nodeRow
-			err := tx.Table(s.nodes).Select("id", "status").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND run_id = ?", dag.JobID(run.ID, p), run.ID).Take(&parent).Error
+			err := tx.Table(s.nodes).Select("id", "status").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND run_id = ?", model.JobID(run.ID, p), run.ID).Take(&parent).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return fmt.Errorf("dag sql: dependency %q not declared", p)
 			}
@@ -338,7 +338,7 @@ func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string)
 
 func (s *Store) Snapshot(ctx context.Context, id string) (dag.GraphSnapshot, error) {
 	var snapshot dag.GraphSnapshot
-	if !dag.ValidID(id) {
+	if !model.ValidID(id) {
 		return snapshot, dag.ErrGraphAbsent
 	}
 	err := s.base.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -371,11 +371,11 @@ func (s *Store) Snapshot(ctx context.Context, id string) (dag.GraphSnapshot, err
 // loads values through the existing ResultReader; retention must keep parent
 // results until all downstream consumers have finished.
 func (s *Store) Parents(ctx context.Context, run, node string) ([]dag.ParentRef, error) {
-	if !dag.ValidID(run) || !dag.ValidID(node) {
+	if !model.ValidID(run) || !model.ValidID(node) {
 		return nil, errors.New("dag sql: invalid node identity")
 	}
 	db := s.base.DB.WithContext(ctx)
-	id := dag.JobID(run, node)
+	id := model.JobID(run, node)
 	var member nodeRow
 	if err := db.Table(s.nodes).Select("id").Where("id = ? AND run_id = ?", id, run).Take(&member).Error; err != nil {
 		return nil, err

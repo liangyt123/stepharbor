@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -82,7 +83,7 @@ func (h *GraphHandle[Q, R]) specs(ctx context.Context, id string, nodes []dag.No
 	out := make([]dag.NodeSpec, 0, len(nodes))
 	now := time.Now()
 	for _, n := range nodes {
-		job, err := h.plan.NewJob(ctx, dag.JobID(run, n.ID), run, dag.Task[Q, R]{ID: n.ID, GraphID: id, Input: n.Input}, now)
+		job, err := h.plan.NewJob(ctx, model.JobID(run, n.ID), run, dag.Task[Q, R]{ID: n.ID, GraphID: id, Input: n.Input}, now)
 		if err != nil {
 			return nil, err
 		}

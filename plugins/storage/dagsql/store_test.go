@@ -17,6 +17,7 @@ import (
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -60,7 +61,7 @@ func TestIndependentDAG(t *testing.T) {
 			}
 			s := open()
 			node := func(run, id string, parents ...string) dag.NodeSpec {
-				return dag.NodeSpec{ID: id, Parents: parents, Job: queue.Job{ID: dag.JobID(run, id), Kind: "dag-node", Version: "1", Subject: run, Payload: []byte("0"), ReadyAt: time.Now()}}
+				return dag.NodeSpec{ID: id, Parents: parents, Job: queue.Job{ID: model.JobID(run, id), Kind: "dag-node", Version: "1", Subject: run, Payload: []byte("0"), ReadyAt: time.Now()}}
 			}
 			claim := func(n int) []queue.Job {
 				t.Helper()
@@ -86,13 +87,13 @@ func TestIndependentDAG(t *testing.T) {
 			spec := dag.GraphSpec{ID: run, MaxNodes: 5, MaxParallel: 2}
 			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a"), node(run, "b"), node(run, "c", "a"), node(run, "d", "b", "c")}))
 			initial := claim(2)
-			a, b := byID(initial, dag.JobID(run, "a")), byID(initial, dag.JobID(run, "b"))
+			a, b := byID(initial, model.JobID(run, "a")), byID(initial, model.JobID(run, "b"))
 			if jobs := claim(1); len(jobs) != 0 {
 				t.Fatal("parallel budget exceeded")
 			}
 			finish(a)
 			// No wave barrier: C is ready while B remains leased.
-			c := byID(claim(1), dag.JobID(run, "c"))
+			c := byID(claim(1), model.JobID(run, "c"))
 			if err := s.WorkerStore().Apply(ctx, a, queue.Transition{Complete: true, Result: []byte("42")}); !errors.Is(err, queue.ErrLeaseLost) {
 				t.Fatalf("duplicate completion: %v", err)
 			}
@@ -112,15 +113,15 @@ func TestIndependentDAG(t *testing.T) {
 				t.Fatal("multi-parent node released early")
 			}
 			finish(b)
-			finish(byID(claim(1), dag.JobID(run, "d")))
-			finish(byID(claim(1), dag.JobID(run, "e")))
+			finish(byID(claim(1), model.JobID(run, "d")))
+			finish(byID(claim(1), model.JobID(run, "e")))
 			snap, err := s.Snapshot(ctx, run)
 			must(err)
 			if !snap.Done() || snap.InFlight != 0 || snap.Terminal != 5 {
 				t.Fatal(snap)
 			}
 			var result int
-			must(base.LoadResult(ctx, dag.JobID(run, "a"), &result, recordcodec.UnmarshalRecord))
+			must(base.LoadResult(ctx, model.JobID(run, "a"), &result, recordcodec.UnmarshalRecord))
 			if result != 42 {
 				t.Fatal(result)
 			}
@@ -140,11 +141,11 @@ func TestIndependentDAG(t *testing.T) {
 			if err := s.Create(ctx, spec, []dag.NodeSpec{node(run, "a")}); err == nil {
 				t.Fatal("duplicate graph accepted")
 			}
-			finish(byID(claim(1), dag.JobID(run, "a")))
+			finish(byID(claim(1), model.JobID(run, "a")))
 			// Append after the graph temporarily becomes idle.
 			must(s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "a")}))
 			must(s.Seal(ctx, run))
-			finish(byID(claim(1), dag.JobID(run, "b")))
+			finish(byID(claim(1), model.JobID(run, "b")))
 
 			// Concurrent terminal commits serialize on the run row. The
 			// shared child is enqueued exactly once by the last parent.
@@ -170,7 +171,7 @@ func TestIndependentDAG(t *testing.T) {
 			if len(ready) != 1 {
 				t.Fatalf("shared child must be issued once: %+v", ready)
 			}
-			finish(byID(ready, dag.JobID(run, "c")))
+			finish(byID(ready, model.JobID(run, "c")))
 			snap, err = s.Snapshot(ctx, run)
 			must(err)
 			if !snap.Done() || snap.Terminal != 3 {
@@ -182,10 +183,10 @@ func TestIndependentDAG(t *testing.T) {
 			spec = dag.GraphSpec{ID: run, MaxNodes: 4, MaxParallel: 2}
 			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a"), node(run, "b"), node(run, "c", "a"), node(run, "d", "b")}))
 			initial = claim(2)
-			a = byID(initial, dag.JobID(run, "a"))
-			b = byID(initial, dag.JobID(run, "b"))
+			a = byID(initial, model.JobID(run, "a"))
+			b = byID(initial, model.JobID(run, "b"))
 			finish(a)
-			c = byID(claim(1), dag.JobID(run, "c"))
+			c = byID(claim(1), model.JobID(run, "c"))
 			must(s.Cancel(ctx, run, "stop"))
 			must(s.Cancel(ctx, run, "ignored"))
 			for _, job := range []queue.Job{b, c} {
@@ -206,9 +207,9 @@ func TestIndependentDAG(t *testing.T) {
 			spec = dag.GraphSpec{ID: run, MaxNodes: 5, MaxParallel: 2, Sealed: true}
 			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a"), node(run, "b"), node(run, "c", "a", "b"), node(run, "d", "c"), node(run, "e", "b")}))
 			initial = claim(2)
-			must(s.WorkerStore().Fail(ctx, byID(initial, dag.JobID(run, "a")), errors.New("failure")))
-			finish(byID(initial, dag.JobID(run, "b")))
-			finish(byID(claim(1), dag.JobID(run, "e")))
+			must(s.WorkerStore().Fail(ctx, byID(initial, model.JobID(run, "a")), errors.New("failure")))
+			finish(byID(initial, model.JobID(run, "b")))
+			finish(byID(claim(1), model.JobID(run, "e")))
 			snap, err = s.Snapshot(ctx, run)
 			must(err)
 			if !snap.Done() || snap.InFlight != 0 || snap.Nodes[0].Status != dag.Failed || snap.Nodes[2].Status != dag.Blocked || snap.Nodes[3].Status != dag.Blocked || snap.Nodes[4].Status != dag.Succeeded {

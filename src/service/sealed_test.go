@@ -15,6 +15,7 @@ import (
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -43,7 +44,7 @@ func TestRunSealedGraph(t *testing.T) {
 	must(err)
 	server := httptest.NewServer(handler)
 	defer server.Close()
-	c, err := service.NewClient(server.URL, token)
+	c, err := wire.NewClient(server.URL, token)
 	must(err)
 	response, err := c.Call(ctx, service.Request{Operation: "describe", Capability: "double"})
 	must(err)

@@ -8,12 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"sync"
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/service/wire"
 )
@@ -26,10 +26,6 @@ type Request = wire.Request
 type Descriptor = wire.Descriptor
 type Fault = wire.Fault
 type Response = wire.Response
-
-func Failure(code, message string) Response { return wire.Failure(code, message) }
-
-func Decode(r io.Reader, dst any) error { return wire.Decode(r, dst) }
 
 type capability struct {
 	descriptor Descriptor
@@ -59,16 +55,16 @@ func (r *Registry) Call(ctx context.Context, req Request) Response {
 	c, exists := r.items[req.Capability]
 	r.mu.RUnlock()
 	if !exists {
-		return Failure("unknown_capability", "capability is not registered")
+		return wire.Failure("unknown_capability", "capability is not registered")
 	}
 	if req.BindingID != "" && req.BindingID != c.descriptor.BindingID {
-		return Failure("binding_changed", "registered capability binding has changed; do not resume the previous run")
+		return wire.Failure("binding_changed", "registered capability binding has changed; do not resume the previous run")
 	}
 	if req.Operation == "describe" {
 		return Response{Data: cloneDescriptor(c.descriptor)}
 	}
-	if !dag.ValidID(req.RunID) && req.Operation != "validate" {
-		return Failure("invalid_request", "run_id must be 1-128 lower-case ASCII letters, digits, underscores or hyphens")
+	if !model.ValidID(req.RunID) && req.Operation != "validate" {
+		return wire.Failure("invalid_request", "run_id must be 1-128 lower-case ASCII letters, digits, underscores or hyphens")
 	}
 	return c.call(ctx, req)
 }
@@ -80,7 +76,7 @@ func cloneDescriptor(d Descriptor) Descriptor {
 }
 
 func validDescriptor(d Descriptor) bool {
-	if !dag.ValidID(d.Name) || d.Description == "" || len(d.Description) > 4096 || !json.Valid(d.InputSchema) || len(d.InputSchema) > 16384 {
+	if !model.ValidID(d.Name) || d.Description == "" || len(d.Description) > 4096 || !json.Valid(d.InputSchema) || len(d.InputSchema) > 16384 {
 		return false
 	}
 	var schema map[string]any
@@ -111,7 +107,7 @@ func decodeInput[Q any](raw json.RawMessage, validate func(Q) error) (Q, string)
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return input, "input is required and cannot be null"
 	}
-	if err := Decode(bytes.NewReader(raw), &input); err != nil {
+	if err := wire.Decode(bytes.NewReader(raw), &input); err != nil {
 		return input, "invalid JSON or argument types; check input_schema and unknown fields"
 	}
 	if err := validate(input); err != nil {
@@ -143,7 +139,7 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 	d = cloneDescriptor(d)
 	c := capability{descriptor: d, call: func(ctx context.Context, req Request) Response {
 		if len(req.Input) != 0 {
-			return Failure("invalid_request", "graph capabilities require nodes, not input")
+			return wire.Failure("invalid_request", "graph capabilities require nodes, not input")
 		}
 		switch req.Operation {
 		case "validate", "submit", "create", "append":
@@ -161,23 +157,23 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 				}
 			}
 			if len(req.Nodes) < 1 || len(seen)+len(req.Nodes) > d.MaxNodes {
-				return Failure("invalid_graph", "node budget exceeded or empty batch")
+				return wire.Failure("invalid_graph", "node budget exceeded or empty batch")
 			}
 			nodes := make([]dag.Node[Q], 0, len(req.Nodes))
 			for _, n := range req.Nodes {
-				if !dag.ValidID(n.ID) || seen[n.ID] {
-					return Failure("invalid_graph", "invalid or duplicate node ID")
+				if !model.ValidID(n.ID) || seen[n.ID] {
+					return wire.Failure("invalid_graph", "invalid or duplicate node ID")
 				}
 				parents := map[string]bool{}
 				for _, p := range n.DependsOn {
 					if !seen[p] || parents[p] {
-						return Failure("invalid_graph", "dependencies must refer to distinct earlier nodes")
+						return wire.Failure("invalid_graph", "dependencies must refer to distinct earlier nodes")
 					}
 					parents[p] = true
 				}
 				input, message := decodeInput(n.Input, validate)
 				if message != "" {
-					return Failure("invalid_input", fmt.Sprintf("node %q: %s", n.ID, message))
+					return wire.Failure("invalid_input", fmt.Sprintf("node %q: %s", n.ID, message))
 				}
 				seen[n.ID] = true
 				nodes = append(nodes, dag.Node[Q]{ID: n.ID, Input: input, DependsOn: n.DependsOn})
@@ -202,7 +198,7 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 			}
 		case "cancel":
 			if req.Reason == "" || len(req.Reason) > 2048 {
-				return Failure("invalid_request", "cancellation reason required (max 2048 bytes)")
+				return wire.Failure("invalid_request", "cancellation reason required (max 2048 bytes)")
 			}
 			if err := h.Cancel(ctx, req.RunID, req.Reason); err != nil {
 				return graphError(err)
@@ -222,7 +218,7 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 				return Response{Data: map[string]any{"done": s.Done(), "graph": s}}
 			}
 			if !s.Done() {
-				return Failure("not_ready", "graph is not sealed and terminal; query status")
+				return wire.Failure("not_ready", "graph is not sealed and terminal; query status")
 			}
 			result, err := h.Await(ctx, req.RunID)
 			if err != nil {
@@ -230,7 +226,7 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 			}
 			return Response{Data: result}
 		default:
-			return Failure("invalid_operation", "unsupported operation")
+			return wire.Failure("invalid_operation", "unsupported operation")
 		}
 		return Response{Data: map[string]any{"accepted": true, "run_id": req.RunID}}
 	}}
@@ -240,18 +236,18 @@ func RegisterGraph[Q, R any](registry *Registry, d Descriptor, h *stepharbor.Gra
 func graphError(err error) Response {
 	switch {
 	case errors.Is(err, dag.ErrGraphExists):
-		return Failure("already_exists", "reconcile the existing run_id")
+		return wire.Failure("already_exists", "reconcile the existing run_id")
 	case errors.Is(err, queue.ErrJobNotFound), errors.Is(err, dag.ErrGraphAbsent):
-		return Failure("not_found", "graph not found")
+		return wire.Failure("not_found", "graph not found")
 	case errors.Is(err, queue.ErrJobFailed):
-		return Failure("job_failed", "execution failed; inspect status")
+		return wire.Failure("job_failed", "execution failed; inspect status")
 	case errors.Is(err, queue.ErrJobCancelled):
-		return Failure("job_cancelled", "execution cancelled; inspect status")
+		return wire.Failure("job_cancelled", "execution cancelled; inspect status")
 	case errors.Is(err, dag.ErrGraphSealed):
-		return Failure("graph_sealed", "graph is sealed")
+		return wire.Failure("graph_sealed", "graph is sealed")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return Failure("interrupted", "request interrupted; reconcile run_id before retry")
+		return wire.Failure("interrupted", "request interrupted; reconcile run_id before retry")
 	default:
-		return Failure("operation_failed", "operation failed; reconcile run_id before retry")
+		return wire.Failure("operation_failed", "operation failed; reconcile run_id before retry")
 	}
 }

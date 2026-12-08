@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
@@ -24,7 +25,7 @@ func sealedRunID(key string) string { return fmt.Sprintf("agent-%x", sha256.Sum2
 // key, without submitting or changing work. A fault remains separate from data.
 func ReadSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key string) (SealedResult, error) {
 	run := SealedResult{RunID: sealedRunID(key)}
-	if ctx == nil || c == nil || key == "" || descriptor.Kind != "dag" || !dag.ValidID(descriptor.Name) || descriptor.BindingID == "" {
+	if ctx == nil || c == nil || key == "" || descriptor.Kind != "dag" || !model.ValidID(descriptor.Name) || descriptor.BindingID == "" {
 		return run, fmt.Errorf("invalid sealed graph request")
 	}
 	graph, fault, err := wire.Call[dag.Result[json.RawMessage]](ctx, c, Request{Capability: descriptor.Name, BindingID: descriptor.BindingID, RunID: run.RunID, Operation: "result"})
@@ -47,7 +48,7 @@ func ReadSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key 
 // Node IDs commit to the input batch. A retry reconciles the same graph,
 // rejecting conflicts. Context cancellation only stops waiting, not the graph.
 func RunSealedGraph(ctx context.Context, c *Client, descriptor Descriptor, key string, inputs []json.RawMessage) (SealedResult, error) {
-	if ctx == nil || c == nil || key == "" || descriptor.Kind != "dag" || !dag.ValidID(descriptor.Name) || descriptor.BindingID == "" || len(inputs) == 0 || len(inputs) > 1000 {
+	if ctx == nil || c == nil || key == "" || descriptor.Kind != "dag" || !model.ValidID(descriptor.Name) || descriptor.BindingID == "" || len(inputs) == 0 || len(inputs) > 1000 {
 		return SealedResult{}, fmt.Errorf("invalid sealed graph request")
 	}
 	if _, ok := ctx.Deadline(); !ok {

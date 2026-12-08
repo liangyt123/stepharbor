@@ -2,6 +2,7 @@ package dag
 
 import (
 	"context"
+
 	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
@@ -20,12 +21,6 @@ var (
 )
 
 const Queued = model.Queued
-
-func ValidID(id string) bool { return model.ValidID(id) }
-
-func JobID(run, node string) string { return model.JobID(run, node) }
-
-func ValidateNodes(run string, nodes []NodeSpec) error { return model.ValidateNodes(run, nodes) }
 
 // EffectStore supports atomic graph admission and an adapter-specific effect.
 type EffectStore interface {

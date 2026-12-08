@@ -15,6 +15,7 @@ import (
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/httpkit"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -452,7 +453,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 }
 
 func serveMathCapabilities(ctx context.Context, c Config, address, projectPath string, useSage, computeOnly bool, maxNodes int, token string) error {
-	if !service.LoopbackAddress(address) || !service.ValidToken(token) {
+	if !wire.LoopbackAddress(address) || !wire.ValidToken(token) {
 		return fmt.Errorf("loopback address and STEPHARBOR_TOKEN required")
 	}
 	if maxNodes < 1 || maxNodes > 128 {

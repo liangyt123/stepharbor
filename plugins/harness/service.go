@@ -33,7 +33,7 @@ type serviceTool struct {
 
 func (t serviceTool) jobs(a Action) ([]json.RawMessage, error) {
 	var batch struct{ Jobs []json.RawMessage }
-	if a.Kind != t.descriptor.Name || len(a.Input) > 8192 || service.Decode(strings.NewReader(a.Input), &batch) != nil || len(batch.Jobs) < 1 || len(batch.Jobs) > t.limit {
+	if a.Kind != t.descriptor.Name || len(a.Input) > 8192 || wire.Decode(strings.NewReader(a.Input), &batch) != nil || len(batch.Jobs) < 1 || len(batch.Jobs) > t.limit {
 		return nil, fmt.Errorf("expected 1..%d independent Jobs for %s", t.limit, t.descriptor.Name)
 	}
 	return batch.Jobs, nil
@@ -48,7 +48,7 @@ type evidencePage struct {
 
 func evidenceInput(a Action) (evidencePage, error) {
 	var p evidencePage
-	if len(a.Input) > 8192 || service.Decode(strings.NewReader(a.Input), &p) != nil || p.Turn < 1 || p.Turn > 32 || p.Offset < 0 {
+	if len(a.Input) > 8192 || wire.Decode(strings.NewReader(a.Input), &p) != nil || p.Turn < 1 || p.Turn > 32 || p.Offset < 0 {
 		return p, fmt.Errorf("expected earlier Turn and nonnegative Offset")
 	}
 	return p, nil
@@ -164,7 +164,7 @@ func RunService(ctx context.Context, c ServiceConfig, id, task string, turns int
 	if c.Generate == nil || c.Name == "" || c.Version == "" || id == "" || strings.TrimSpace(task) == "" || len(task) > 8192 || turns < 1 || turns > 32 {
 		return AgentResult{}, fmt.Errorf("invalid service agent configuration")
 	}
-	client, err := service.NewClient(c.Endpoint, c.Token)
+	client, err := wire.NewClient(c.Endpoint, c.Token)
 	if err != nil {
 		return AgentResult{}, err
 	}
