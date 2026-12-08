@@ -272,3 +272,85 @@ func (w joinWorker) Fail(ctx context.Context, job queue.Job, cause error) error 
 }
 
 func (w joinWorker) ReadySignal() <-chan struct{} { return w.join.base.ReadySignal() }
+
+var (
+	_ orchestration.DecisionReader = (*JoinStore)(nil)
+	_ orchestration.ReceiptReader  = (*JoinStore)(nil)
+)
+
+func (s *JoinStore) Decision(ctx context.Context, g orchestration.Group) (orchestration.Decision, error) {
+	if err := ctx.Err(); err != nil {
+		return orchestration.Decision{}, err
+	}
+	tx := s.base.db.Txn(false)
+	defer tx.Abort()
+	group, err := loadJoin(tx, g)
+	if err != nil {
+		return orchestration.Decision{}, err
+	}
+	if group.DecisionAt == 0 {
+		return orchestration.Decision{}, orchestration.ErrPending
+	}
+	rows, err := joinMembers(tx, g.ID)
+	if err != nil {
+		return orchestration.Decision{}, err
+	}
+	selected := make([]joinChild, 0, group.DecisionAt)
+	for _, row := range rows {
+		if row.Sequence > 0 && row.Sequence <= group.DecisionAt {
+			selected = append(selected, row)
+		}
+	}
+	if len(selected) != group.DecisionAt {
+		return orchestration.Decision{}, errors.New("memory join: inconsistent decision snapshot")
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].Position < selected[j].Position })
+	receipts, err := joinReceipts(tx, selected)
+	if err != nil {
+		return orchestration.Decision{}, err
+	}
+	return orchestration.Decision{Satisfied: group.Satisfied, Receipts: receipts}, nil
+}
+
+func (s *JoinStore) ReceiptsAfter(ctx context.Context, g orchestration.Group, after int) (orchestration.ReceiptPage, error) {
+	if err := ctx.Err(); err != nil {
+		return orchestration.ReceiptPage{}, err
+	}
+	tx := s.base.db.Txn(false)
+	defer tx.Abort()
+	group, err := loadJoin(tx, g)
+	if err != nil {
+		return orchestration.ReceiptPage{}, err
+	}
+	if after < 0 || after > group.Finished || group.Finished > group.Expected {
+		return orchestration.ReceiptPage{}, errors.New("memory join: invalid receipt cursor")
+	}
+	page := orchestration.ReceiptPage{Cursor: group.Finished, Finished: group.Finished == group.Expected}
+	if after == page.Cursor {
+		return page, nil
+	}
+	rows, err := joinMembers(tx, g.ID)
+	if err != nil {
+		return orchestration.ReceiptPage{}, err
+	}
+	selected := make([]joinChild, 0, page.Cursor-after)
+	for _, row := range rows {
+		if row.Sequence > after && row.Sequence <= page.Cursor {
+			selected = append(selected, row)
+		}
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].Sequence < selected[j].Sequence })
+	if len(selected) != page.Cursor-after {
+		return orchestration.ReceiptPage{}, errors.New("memory join: incomplete receipt page")
+	}
+	for i, row := range selected {
+		if row.Sequence != after+i+1 || row.Position < 0 || row.Position >= group.Expected || row.ID != g.ChildID(row.Position) {
+			return orchestration.ReceiptPage{}, errors.New("memory join: inconsistent receipt sequence")
+		}
+	}
+	page.Receipts, err = joinReceipts(tx, selected)
+	if err != nil {
+		return orchestration.ReceiptPage{}, err
+	}
+	return page, nil
+}
