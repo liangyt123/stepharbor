@@ -166,7 +166,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 			}
 
 			imports[pkg][target] = true
-			line := source.fset.Position(imp.Pos()).Line
+			line := source.fset.PositionFor(imp.Pos(), false).Line
 			report.Edges = append(report.Edges, Edge{
 				From: pkg,
 				To:   target,
@@ -216,35 +216,11 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 					continue
 				}
 
-				symbol := pkg + "." + d.Name.Name
-				if d.Recv != nil && len(d.Recv.List) > 0 {
-					symbol = pkg + "." + receiverName(d.Recv.List[0].Type) + "." + d.Name.Name
-				}
-
-				line := source.fset.Position(d.Pos()).Line
-				complexity, nesting := measure(d.Body)
-				lines := source.fset.Position(d.End()).Line - line + 1
-				metrics := []struct {
-					name  string
-					value int
-					limit int
-				}{
-					{name: "complexity", value: complexity, limit: limits.Complexity},
-					{name: "function-lines", value: lines, limit: limits.Lines},
-					{name: "nesting", value: nesting, limit: limits.Nesting},
-				}
-				for _, metric := range metrics {
-					if metric.value > metric.limit {
-						report.Findings = append(report.Findings, Finding{
-							Rule:     metric.name,
-							Symbol:   symbol,
-							File:     source.rel,
-							Line:     line,
-							Value:    metric.value,
-							Limit:    metric.limit,
-							Evidence: "AST threshold exceeded; review before splitting",
-						})
-					}
+				symbol, _, _ := functionIdentity(source, d)
+				line := source.fset.PositionFor(d.Pos(), false).Line
+				addMetricFindings(&report, source, symbol, d, d.Body, limits)
+				for literal, id := range closureIDs(symbol, source.rel, d.Body) {
+					addMetricFindings(&report, source, id, literal, literal.Body, limits)
 				}
 
 				if len(d.Body.List) == 1 {
@@ -321,6 +297,34 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 		return a.Symbol < b.Symbol
 	})
 	return report, nil
+}
+
+func addMetricFindings(report *Report, source sourceFile, symbol string, node ast.Node, body *ast.BlockStmt, limits Limits) {
+	line := source.fset.PositionFor(node.Pos(), false).Line
+	complexity, nesting := measure(body)
+	lines := source.fset.PositionFor(node.End(), false).Line - line + 1
+	metrics := []struct {
+		name  string
+		value int
+		limit int
+	}{
+		{name: "complexity", value: complexity, limit: limits.Complexity},
+		{name: "function-lines", value: lines, limit: limits.Lines},
+		{name: "nesting", value: nesting, limit: limits.Nesting},
+	}
+	for _, metric := range metrics {
+		if metric.value > metric.limit {
+			report.Findings = append(report.Findings, Finding{
+				Rule:     metric.name,
+				Symbol:   symbol,
+				File:     source.rel,
+				Line:     line,
+				Value:    metric.value,
+				Limit:    metric.limit,
+				Evidence: "AST threshold exceeded; review before splitting",
+			})
+		}
+	}
 }
 
 func receiverName(e ast.Expr) string {

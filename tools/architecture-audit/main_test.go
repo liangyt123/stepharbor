@@ -239,7 +239,7 @@ func invoke() {
 
 	helper.Do()
 	{
-		helper := struct{}{}
+		helper := struct{ Do func() }{Do: func() {}}
 		helper.Do()
 	}
 	helper.Do()
@@ -260,7 +260,7 @@ func invoke() {
 		if call.To == targetID {
 			if call.From == invokeID {
 				directTargets++
-			} else if strings.Contains(call.From, ".<func-literal@") {
+			} else if strings.Contains(call.From, ".<func-literal#") {
 				closureTargets++
 			}
 		}
@@ -287,6 +287,46 @@ func invoke() {
 	}
 	if total != 3 {
 		t.Fatalf("shadowed calls=%d, want 3: %#v", total, shadowed)
+	}
+}
+
+func TestAuditClosureMetricsAndInitIdentity(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n")
+	writeFixture(t, root, "a.go", "package audit\nfunc init() {}\nfunc init() {}\nfunc run() { _ = func() { if true { for { break } } } }\n")
+	writeFixture(t, root, "b.go", "package audit\nfunc init() {}\n")
+	report, err := scan(root, Limits{Complexity: 2, Lines: 100, Nesting: 10}, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initCount, closureCount := 0, 0
+	for _, node := range report.FunctionGraph.Functions {
+		if node.Kind == "init" {
+			initCount++
+		}
+		if node.Kind == "closure" {
+			for _, finding := range report.Findings {
+				if finding.Symbol == node.ID && finding.Rule == "complexity" && finding.Value == 3 {
+					closureCount++
+				}
+			}
+		}
+	}
+	if initCount != 3 || closureCount != 1 {
+		t.Fatalf("init nodes=%d closure findings=%d", initCount, closureCount)
+	}
+}
+
+func TestAuditUnclassifiedCallsAreNotSilent(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n")
+	writeFixture(t, root, "a.go", "package audit\nfunc factory() func() { return func() {} }\nfunc run(v struct{ Fn func() }) { v.Fn(); factory()(); func() {}(); _ = len(\"x\") }\n")
+	graph, err := scanFunctionGraph(root, "example.com/auditfixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if graph.Stats.ResolvedCalls != 1 || graph.Stats.UnresolvedCalls != 4 {
+		t.Fatalf("unexpected call accounting: %+v", graph.Stats)
 	}
 }
 

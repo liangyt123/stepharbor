@@ -192,14 +192,16 @@ func buildFunctionGraph(module string, sources []sourceFile) FunctionGraph {
 		for _, decl := range source.file.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
-				id, name, kind := functionIdentity(source.pkg, d)
-				line := source.fset.Position(d.Pos()).Line
+				id, name, kind := functionIdentity(*source, d)
+				line := source.fset.PositionFor(d.Pos(), false).Line
 				addNode(id, source.pkg, name, kind, d.Name.IsExported(), FunctionLocation{
 					File: source.rel,
 					Line: line,
 				})
 				if d.Recv == nil {
-					functionByName[source.pkg][d.Name.Name] = id
+					if d.Name.Name != "init" {
+						functionByName[source.pkg][d.Name.Name] = id
+					}
 				} else {
 					addMethod(d.Name.Name, id)
 				}
@@ -231,7 +233,7 @@ func buildFunctionGraph(module string, sources []sourceFile) FunctionGraph {
 					for _, field := range iface.Methods.List {
 						for _, method := range field.Names {
 							id := source.pkg + "." + typeSpec.Name.Name + "." + method.Name
-							line := source.fset.Position(method.Pos()).Line
+							line := source.fset.PositionFor(method.Pos(), false).Line
 							addNode(id, source.pkg, typeSpec.Name.Name+"."+method.Name,
 								"interface-method", method.IsExported(), FunctionLocation{
 									File: source.rel,
@@ -249,17 +251,18 @@ func buildFunctionGraph(module string, sources []sourceFile) FunctionGraph {
 		if declaration.decl.Body == nil {
 			continue
 		}
+		ids := closureIDs(declaration.id, declaration.source.rel, declaration.decl.Body)
 		locals := localBindings(declaration.decl.Recv, declaration.decl.Type.Params,
 			declaration.decl.Type.Results, declaration.decl.Body)
+		locals = appendFieldBindings(locals, declaration.decl.Type.TypeParams, declaration.decl.Body.Pos(), declaration.decl.Body.End())
 		scanFunctionBody(&graph, module, declaration.id, declaration.source,
 			declaration.decl.Body, locals, functionByName, packageValues, methodByName)
 
 		var scanLiterals func(ast.Node, []localBinding)
 		scanLiterals = func(node ast.Node, parentLocals []localBinding) {
 			collectFunctionLiterals(node, func(literal *ast.FuncLit) {
-				position := declaration.source.fset.Position(literal.Pos())
-				id := fmt.Sprintf("%s.<func-literal@%s:%d>", declaration.source.pkg,
-					declaration.source.rel, position.Offset)
+				position := declaration.source.fset.PositionFor(literal.Pos(), false)
+				id := ids[literal]
 				addNode(id, declaration.source.pkg, "<func-literal>", "closure", false,
 					FunctionLocation{File: declaration.source.rel, Line: position.Line})
 				literalLocals := append(visibleBindings(parentLocals, literal.Pos()),
@@ -328,15 +331,41 @@ func importAliases(file *ast.File, packageNames map[string]string) map[string]st
 	return aliases
 }
 
-func functionIdentity(pkg string, decl *ast.FuncDecl) (id, name, kind string) {
+func functionIdentity(source sourceFile, decl *ast.FuncDecl) (id, name, kind string) {
+	pkg := source.pkg
 	name = decl.Name.Name
 	kind = "function"
+	if decl.Recv == nil && name == "init" {
+		ordinal := 0
+		for _, raw := range source.file.Decls {
+			if f, ok := raw.(*ast.FuncDecl); ok && f.Recv == nil && f.Name.Name == "init" {
+				ordinal++
+				if f == decl {
+					break
+				}
+			}
+		}
+		return fmt.Sprintf("%s.init@%s#%d", pkg, source.rel, ordinal), name, "init"
+	}
 	if decl.Recv != nil && len(decl.Recv.List) > 0 {
 		receiver := receiverName(decl.Recv.List[0].Type)
 		name = receiver + "." + name
 		kind = "method"
 	}
 	return pkg + "." + name, name, kind
+}
+
+// closureIDs assigns lexical ordinals within a declaration, independent of
+// comments, whitespace and line-number changes.
+func closureIDs(owner, file string, body ast.Node) map[*ast.FuncLit]string {
+	ids := map[*ast.FuncLit]string{}
+	ast.Inspect(body, func(node ast.Node) bool {
+		if literal, ok := node.(*ast.FuncLit); ok {
+			ids[literal] = fmt.Sprintf("%s.<func-literal#%d@%s>", owner, len(ids)+1, file)
+		}
+		return true
+	})
+	return ids
 }
 
 type localBinding struct {
@@ -379,6 +408,8 @@ func localBindings(receiver *ast.FieldList, params, results *ast.FieldList, body
 					bindings = appendLocalBinding(bindings, name.Name, scopeStart, scopeEnd)
 				}
 			}
+		case *ast.TypeSpec:
+			bindings = appendLocalBinding(bindings, x.Name.Name, x.Name.Pos(), localScopeEnd(node, parents, end))
 		case *ast.ValueSpec:
 			scopeEnd := localScopeEnd(node, parents, end)
 			for _, name := range x.Names {
@@ -547,11 +578,13 @@ func scanFunctionBody(
 			if target := functionByName[source.pkg][fun.Name]; target != "" {
 				graph.Calls = append(graph.Calls, CallEdge{
 					From: owner, To: target, File: source.rel,
-					Line: source.fset.Position(call.Pos()).Line,
+					Line: source.fset.PositionFor(call.Pos(), false).Line,
 					Kind: "direct", Confidence: "high",
 				})
 			} else if packageValues[source.pkg][fun.Name] {
 				addUnresolved(graph, owner, source, call, "package-level value call", nil)
+			} else {
+				addUnresolved(graph, owner, source, call, "unclassified identifier (possibly builtin, conversion or indirect call)", nil)
 			}
 
 		case *ast.SelectorExpr:
@@ -561,7 +594,7 @@ func scanFunctionBody(
 						if target := functionByName[targetPackage][fun.Sel.Name]; target != "" {
 							graph.Calls = append(graph.Calls, CallEdge{
 								From: owner, To: target, File: source.rel,
-								Line: source.fset.Position(call.Pos()).Line,
+								Line: source.fset.PositionFor(call.Pos(), false).Line,
 								Kind: "package-call", Confidence: "high",
 							})
 						} else {
@@ -580,14 +613,16 @@ func scanFunctionBody(
 				for _, target := range candidates {
 					graph.Candidates = append(graph.Candidates, CallEdge{
 						From: owner, To: target, File: source.rel,
-						Line: source.fset.Position(call.Pos()).Line,
+						Line: source.fset.PositionFor(call.Pos(), false).Line,
 						Kind: "selector-name-match", Confidence: "low",
 					})
 				}
-				addUnresolved(graph, owner, source, call,
-					"selector receiver type is not inferred; targets are method-name candidates",
-					candidates)
 			}
+			addUnresolved(graph, owner, source, call,
+				"selector receiver type is not inferred; targets are method-name candidates",
+				candidates)
+		default:
+			addUnresolved(graph, owner, source, call, "unclassified call-like expression", nil)
 		}
 		return true
 	})
@@ -637,7 +672,7 @@ func addUnresolved(graph *FunctionGraph, owner string, source sourceFile,
 		From:       owner,
 		Expression: expressionName(call.Fun),
 		File:       source.rel,
-		Line:       source.fset.Position(call.Pos()).Line,
+		Line:       source.fset.PositionFor(call.Pos(), false).Line,
 		Reason:     reason,
 		Candidates: append([]string(nil), candidates...),
 	})
