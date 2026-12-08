@@ -1,12 +1,7 @@
-# Typed knowledge catalog
+# Knowledge catalog
 
-Optional local SQLite catalog. Records are scoped by catalog, environment
-(scope), exact group and stable ID. Typed JSON values are bounded, inserts
-are idempotent (first write wins), and bounded lookup orders by priority
-then ID. View and Update provide transaction boundaries.
-
-Applications choose the record types, scope, groups, relevance scores and
-validation rules. Stored data is advisory, not a verified claim. This
-plugin does not own workflow checkpoints, jobs, embeddings or scheduling.
-It creates separate knowledge tables in the caller's database, and uses
-the existing SQLite dependency. It is not a vector database. Transaction callbacks must avoid external effects and reentrant calls.
+The knowledge package defines backend-neutral Store and Tx contracts.
+The sqlite subpackage is an optional persistent adapter using the unchanged
+knowledge_records schema. Typed JSON records, snapshot reads, atomic updates,
+first-write-wins and deterministic bounded lookup remain unchanged.
+Applications select adapters explicitly. Knowledge records are advisory.
