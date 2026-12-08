@@ -10,6 +10,7 @@ import (
 
 	"github.com/liangyt123/stepharbor/plugins/cache"
 	ristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto"
+	"github.com/liangyt123/stepharbor/src/operation"
 	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
@@ -65,16 +66,7 @@ func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(
 		},
 		loader: []ristrettostore.LoaderOption[int, string, [][]float32]{
 			ristrettostore.WithMissingZero[int, string, [][]float32](true),
-			ristrettostore.WithLoadResource[int, string, [][]float32](func(ctx context.Context, run func(context.Context) error) error {
-				call := func() error { return run(ctx) }
-				if scope := scheduler.ScopeFrom(ctx); scope != nil {
-					return scope.Database(ctx, call)
-				}
-				if resources == nil {
-					return call()
-				}
-				return resources.Database(ctx, call)
-			}),
+			ristrettostore.WithLoadResource[int, string, [][]float32](operation.DatabasePolicy(resources)),
 		},
 	}
 	for _, option := range options {
