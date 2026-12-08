@@ -1,0 +1,223 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestTypedGraphAccuracy(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n\ngo 1.23.0\n")
+	writeFixture(t, root, "a.go", `package audit
+type Runner interface { Run() }
+type Embedded struct { Runner }
+type Box[T any] struct{}
+func (Box[T]) Run() {}
+type Unrelated struct{}
+func (Unrelated) Run(n int) {}
+func Generic[T any](v T) T { return v }
+func use(r Runner, e Embedded, b Box[int], fn func(), fns []func(), m map[int]func()) {
+	Generic[int](1)
+	Generic("x")
+	b.Run()
+	Box[int].Run(b)
+	r.Run()
+	e.Run()
+	fn()
+	fns[0]()
+	m[0]()
+	(func(){})()
+	_ = int(1)
+	_ = len(fns)
+}
+func constrained[T Runner](r T) { r.Run() }
+`)
+	graph, err := scanFunctionGraph(root, "example.com/auditfixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const p = "example.com/auditfixture."
+	want := map[string]int{}
+	want[p+"use|"+p+"Generic"] = 2
+	want[p+"use|"+p+"Box.Run"] = 2
+	want[p+"use|"+p+"use.<func-literal#1@a.go>"] = 1
+	got := map[string]int{}
+	for _, edge := range graph.Calls {
+		got[edge.From+"|"+edge.To]++
+	}
+	tp, fp, fn := 0, 0, 0
+	for edge, count := range got {
+		tp += min(count, want[edge])
+		fp += max(0, count-want[edge])
+	}
+	for edge, count := range want {
+		fn += max(0, count-got[edge])
+	}
+	t.Logf("static edge oracle: TP=%d FP=%d FN=%d", tp, fp, fn)
+	if tp != 5 || fp != 0 || fn != 0 {
+		t.Fatalf("static edge accuracy: got=%v want=%v", got, want)
+	}
+	dynamic, indirect := 0, 0
+	for _, call := range graph.Unresolved {
+		switch call.Reason {
+		case "dynamic interface dispatch":
+			dynamic++
+			if len(call.Candidates) != 1 || call.Candidates[0] != p+"Runner.Run" {
+				t.Fatalf("incorrect interface contract: %+v", call)
+			}
+		case "indirect function value":
+			indirect++
+		default:
+			t.Fatalf("unexpected unresolved call: %+v", call)
+		}
+	}
+	if dynamic != 3 || indirect != 3 || graph.Stats.Conversions != 1 ||
+		graph.Stats.BuiltinCalls != 1 || graph.Stats.TotalSites != 13 {
+		t.Fatalf("incorrect call partition: dynamic=%d indirect=%d stats=%+v", dynamic, indirect, graph.Stats)
+	}
+}
+
+func TestBuildProfilesDoNotUnionEdges(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n\ngo 1.23.0\n")
+	writeFixture(t, root, "a/a.go", "package a\n")
+	writeFixture(t, root, "b/b.go", "package b\n")
+	writeFixture(t, root, "a/platform_linux.go", "package a\nimport _ \"example.com/auditfixture/b\"\n")
+	writeFixture(t, root, "b/platform_windows.go", "package b\nimport _ \"example.com/auditfixture/a\"\n")
+	writeFixture(t, root, "src/core/core.go", "package core\n")
+	writeFixture(t, root, "src/core/tag.go", "//go:build auditfixture\n\npackage core\nimport _ \"example.com/auditfixture/plugins/p\"\n")
+	writeFixture(t, root, "plugins/p/p.go", "package p\n")
+	t.Setenv("GOARCH", "amd64")
+	t.Setenv("CGO_ENABLED", "0")
+	limits := Limits{Complexity: 15, Lines: 100, Nesting: 4}
+	for _, tc := range []struct {
+		os, flags, from, to string
+		hard                int
+	}{
+		{"linux", "", "a", "b", 0},
+		{"windows", "", "b", "a", 0},
+		{"linux", "-tags=auditfixture", "a", "b", 1},
+	} {
+		t.Run(tc.os+tc.flags, func(t *testing.T) {
+			t.Setenv("GOOS", tc.os)
+			t.Setenv("GOFLAGS", tc.flags)
+			report, err := scan(root, limits, true, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Cycles) != 0 || report.Build.GOOS != tc.os {
+				t.Fatalf("wrong build graph: %+v", report)
+			}
+			const p = "example.com/auditfixture/"
+			edges, hard := 0, 0
+			for _, edge := range report.Edges {
+				if edge.From == p+tc.from && edge.To == p+tc.to {
+					edges++
+				}
+				if edge.From == p+tc.to && edge.To == p+tc.from {
+					t.Fatalf("inactive edge was included: %+v", edge)
+				}
+			}
+			for _, finding := range report.Findings {
+				if finding.Hard {
+					hard++
+				}
+			}
+			if edges != 1 || hard != tc.hard {
+				t.Fatalf("wrong profile evidence: edges=%d hard=%d", edges, hard)
+			}
+		})
+	}
+}
+
+func TestGraphValidationRejectsCorruptEvidence(t *testing.T) {
+	g := FunctionGraph{
+		Functions: []FunctionNode{
+			{ID: "p.a", Locations: []FunctionLocation{{File: "a.go", Line: 1}}},
+			{ID: "p.b", Locations: []FunctionLocation{{File: "b.go", Line: 1}}},
+		},
+		Calls: []CallEdge{{From: "p.a", To: "p.b", File: "a.go", Line: 2, Column: 3, Kind: "direct", Confidence: "typed"}},
+		Stats: FunctionStats{Functions: 2, TotalSites: 1, ResolvedCalls: 1},
+	}
+	if err := validateFunctionGraph(g); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*FunctionGraph)
+	}{
+		{"missing target", func(g *FunctionGraph) { g.Calls[0].To = "missing" }},
+		{"wrong source", func(g *FunctionGraph) { g.Calls[0].File = "b.go" }},
+		{"missing column", func(g *FunctionGraph) { g.Calls[0].Column = 0 }},
+		{"wrong confidence", func(g *FunctionGraph) { g.Calls[0].Confidence = "guess" }},
+		{"incorrect count", func(g *FunctionGraph) { g.Stats.TotalSites++ }},
+		{"duplicate site", func(g *FunctionGraph) {
+			g.Calls = append(g.Calls, g.Calls[0])
+			g.Stats.TotalSites++
+			g.Stats.ResolvedCalls++
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			copy := g
+			copy.Calls = append([]CallEdge(nil), g.Calls...)
+			tc.mutate(&copy)
+			if err := validateFunctionGraph(copy); err == nil {
+				t.Fatal("accepted corrupt evidence")
+			}
+		})
+	}
+}
+
+func TestReportDeterminism(t *testing.T) {
+	root := t.TempDir()
+	writeAuditFixture(t, root, 10)
+	limits := Limits{Complexity: 1, Lines: 100, Nesting: 4}
+	first, err := scan(root, limits, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := scan(root, limits, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(a) != string(b) || markdown(first) != markdown(second) {
+		t.Fatal("audit reports are not deterministic")
+	}
+}
+
+func BenchmarkAuditGraph(b *testing.B) {
+	root := b.TempDir()
+	writeAuditFixture(b, root, 200)
+	sources, _, err := loadSourceFiles(root, "example.com/auditfixture", true)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := buildFunctionGraph("example.com/auditfixture", sources); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func writeAuditFixture(t testing.TB, root string, count int) {
+	t.Helper()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n\ngo 1.23.0\n")
+	var source strings.Builder
+	source.WriteString("package audit\nfunc leaf() {}\n")
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&source, "func f%d() { leaf(); func() { if true { leaf() } }() }\n", i)
+	}
+	writeFixture(t, root, "a.go", source.String())
+}

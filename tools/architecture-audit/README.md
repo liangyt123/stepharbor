@@ -43,3 +43,10 @@ Thresholds: -complexity 15, -lines 100, -nesting 4.
 
 The tool uses the repository's existing golang.org/x/tools dependency; it is
 not imported by runtime packages.
+
+The test suite includes a labeled typed-call oracle (TP/FP/FN), mutually
+exclusive platform and custom-tag fixtures, corrupt graph rejection, and
+repeat-report determinism. Run the graph-construction benchmark with
+`go test ./tools/architecture-audit -run '^$' -bench BenchmarkAuditGraph -benchmem`.
+The benchmark excludes Go package loading; it measures graph construction
+and validation, not end-to-end audit latency.

@@ -391,7 +391,7 @@ func TestFunctionGraphEmpty(t *testing.T) {
 	}
 }
 
-func writeFixture(t *testing.T, root, name, content string) {
+func writeFixture(t testing.TB, root, name, content string) {
 	t.Helper()
 	path := filepath.Join(root, filepath.FromSlash(name))
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
