@@ -33,15 +33,16 @@ type CallEdge struct {
 }
 
 type UnresolvedCall struct {
-	From        string
-	Expression  string
-	File        string
-	Line        int
-	Column      int
-	Reason      string
-	Candidates  []string
-	FlowTargets []string
-	SSAMatched  bool
+	From         string
+	Expression   string
+	File         string
+	Line         int
+	Column       int
+	Reason       string
+	Candidates   []string
+	FlowTargets  []string
+	SSAMatched   bool
+	SSATruncated bool
 }
 
 type FunctionStats struct {
@@ -470,7 +471,7 @@ func validateFunctionGraph(g FunctionGraph) error {
 			return fmt.Errorf("audit: invalid unresolved site %+v", call)
 		}
 		seen[key] = true
-		if len(call.FlowTargets) > 0 && !call.SSAMatched {
+		if (len(call.FlowTargets) > 0 || call.SSATruncated) && !call.SSAMatched {
 			return fmt.Errorf("audit: SSA target without matched instruction")
 		}
 		for i, target := range call.FlowTargets {

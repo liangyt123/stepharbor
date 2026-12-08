@@ -16,6 +16,7 @@ type GraphCoverage struct {
 	DynamicSites      int
 	SSAMatchedSites   int
 	SSAEnrichedSites  int
+	SSATruncatedSites int
 	UnresolvedReasons []ReasonCount
 }
 
@@ -29,6 +30,7 @@ func summarizeCoverage(graph FunctionGraph) GraphCoverage {
 	c.DynamicSites = 0
 	c.SSAMatchedSites = 0
 	c.SSAEnrichedSites = 0
+	c.SSATruncatedSites = 0
 	c.UnresolvedReasons = nil
 	reasons := map[string]int{}
 	for _, site := range graph.Unresolved {
@@ -38,6 +40,9 @@ func summarizeCoverage(graph FunctionGraph) GraphCoverage {
 		}
 		if site.SSAMatched {
 			c.SSAMatchedSites++
+		}
+		if site.SSATruncated {
+			c.SSATruncatedSites++
 		}
 		if len(site.FlowTargets) > 0 {
 			c.SSAEnrichedSites++

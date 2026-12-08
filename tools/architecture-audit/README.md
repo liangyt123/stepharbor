@@ -71,3 +71,8 @@ The analysis is bounded and context-insensitive. These are possible values,
 not a complete alias solution, precise call-context proof, or runtime trace.
 Whole-repository CI repeats the audit with the same baseline and compares both
 report files byte-for-byte; timing stays outside deterministic reports.
+
+The per-site SSA worklist has a fixed traversal budget. Truncated sites are
+explicitly flagged and counted; missing targets must not be interpreted as
+proof that a call cannot occur. Traversal uses physical source ordering to
+reduce nondeterminism when a budget is exhausted.

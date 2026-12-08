@@ -466,8 +466,8 @@ func markdown(r Report) string {
 		fmt.Fprintf(&b, "Statically classified sites: %d/%d (%.1f%%).\n\n",
 			coverage.StaticSites, total, 100*float64(coverage.StaticSites)/float64(total))
 	}
-	fmt.Fprintf(&b, "Dynamic sites: %d; SSA-matched: %d; SSA-enriched: %d (possible targets only).\n\n",
-		coverage.DynamicSites, coverage.SSAMatchedSites, coverage.SSAEnrichedSites)
+	fmt.Fprintf(&b, "Dynamic sites: %d; SSA-matched: %d; SSA-enriched: %d; SSA-truncated: %d (possible targets only).\n\n",
+		coverage.DynamicSites, coverage.SSAMatchedSites, coverage.SSAEnrichedSites, coverage.SSATruncatedSites)
 	for _, reason := range coverage.UnresolvedReasons {
 		fmt.Fprintf(&b, "- %s: %d\n", reason.Reason, reason.Count)
 	}

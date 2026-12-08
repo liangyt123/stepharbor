@@ -75,8 +75,13 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 	// Stable order matters when the bounded traversal has to truncate.
 	sort.Slice(functions, func(i, j int) bool {
 		a, z := functions[i], functions[j]
-		if a.Pos() != z.Pos() {
-			return a.Pos() < z.Pos()
+		ap := prog.Fset.PositionFor(a.Pos(), false)
+		zp := prog.Fset.PositionFor(z.Pos(), false)
+		if ap.Filename != zp.Filename {
+			return ap.Filename < zp.Filename
+		}
+		if ap.Offset != zp.Offset {
+			return ap.Offset < zp.Offset
 		}
 		return a.String() < z.String()
 	})
@@ -95,7 +100,9 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 				}
 				matched[index] = true
 				u := &b.graph.Unresolved[index]
-				for _, value := range flow.leaves(common.Value) {
+				leaves, truncated := flow.leaves(common.Value)
+				u.SSATruncated = u.SSATruncated || truncated
+				for _, value := range leaves {
 					id := ""
 					if common.IsInvoke() {
 						if boxed, ok := value.(*ssa.MakeInterface); ok {
@@ -209,7 +216,7 @@ func allocationStores(addr ssa.Value) []ssa.Value {
 // Trace local SSA copies, direct argument/result flow and direct allocation
 // stores. The bounded, cycle-safe traversal deliberately leaves unsupported
 // aliasing, reflection and indirect call results opaque.
-func (index flowIndex) leaves(root ssa.Value) []ssa.Value {
+func (index flowIndex) leaves(root ssa.Value) ([]ssa.Value, bool) {
 	const maxValues = 256
 	pending := []ssa.Value{root}
 	seen := map[ssa.Value]bool{}
@@ -244,5 +251,5 @@ func (index flowIndex) leaves(root ssa.Value) []ssa.Value {
 			leaves = append(leaves, value)
 		}
 	}
-	return leaves
+	return leaves, len(pending) > 0
 }
