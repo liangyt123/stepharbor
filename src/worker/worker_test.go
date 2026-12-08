@@ -46,7 +46,7 @@ func TestRollingClaims(t *testing.T) {
 			third := make(chan struct{})
 			cfg := Config{
 				Store: &rollingStore{}, Kind: "demo.*", Version: "v1",
-				Concurrency: 2, ClaimBatch: 2, Poll: time.Millisecond,
+				Concurrency: 2, Poll: time.Millisecond,
 				Handler: func(ctx context.Context, job queue.Job) (queue.Transition, error) {
 					switch job.ID {
 					case "1":
@@ -58,7 +58,7 @@ func TestRollingClaims(t *testing.T) {
 						close(third)
 					}
 					return queue.Transition{Complete: true}, nil
-				},
+				}, Scheduling: SchedulingPolicy{ClaimBatch: 2},
 			}
 			if shared {
 				cfg.Resources = scheduler.NewResources(scheduler.ResourceConfig{CPUSlots: 2, LiveSlots: 2})

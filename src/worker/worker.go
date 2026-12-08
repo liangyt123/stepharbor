@@ -54,14 +54,19 @@ type Config struct {
 	Observe            func(Observation)
 	ObservePersistence func(PersistenceBatch)
 
-	// Advanced scheduling controls. Defaults are managed by Performance.
-	// Ordinary applications should leave these fields unset.
-	ClaimBatch    int           // defaults to Concurrency
-	PollMin       time.Duration // defaults to min(2ms, Poll)
-	MaxLocalSteps int           // defaults to 4; 1 disables durable continuation
+	// Scheduling overrides advanced claim and continuation policy.
+	// Leave zero to derive settings from concurrency and runtime defaults.
+	Scheduling SchedulingPolicy
 
 	// Persistence contains advanced tuning; Performance remains the default entry.
 	Persistence PersistencePolicy
+}
+
+// SchedulingPolicy contains advanced execution tuning, not business inputs.
+type SchedulingPolicy struct {
+	ClaimBatch    int
+	PollMin       time.Duration
+	MaxLocalSteps int
 }
 
 // PersistencePolicy groups advanced durable write execution overrides.
@@ -103,8 +108,8 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.Concurrency == 0 {
 		cfg.Concurrency = 1
 	}
-	if cfg.ClaimBatch == 0 {
-		cfg.ClaimBatch = cfg.Concurrency
+	if cfg.Scheduling.ClaimBatch == 0 {
+		cfg.Scheduling.ClaimBatch = cfg.Concurrency
 	}
 	if cfg.Lease == 0 {
 		cfg.Lease = 30 * time.Second
@@ -115,10 +120,10 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.Poll == 0 {
 		cfg.Poll = 100 * time.Millisecond
 	}
-	if cfg.PollMin == 0 {
-		cfg.PollMin = min(2*time.Millisecond, cfg.Poll)
+	if cfg.Scheduling.PollMin == 0 {
+		cfg.Scheduling.PollMin = min(2*time.Millisecond, cfg.Poll)
 	}
-	if cfg.PollMin <= 0 || cfg.PollMin > cfg.Poll {
+	if cfg.Scheduling.PollMin <= 0 || cfg.Scheduling.PollMin > cfg.Poll {
 		return nil, errors.New("worker: invalid polling limits")
 	}
 	autoPersistence := automaticPersistence(cfg)
@@ -137,14 +142,14 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.Persistence.PersistenceShards < 1 || cfg.Persistence.PersistenceShards > 16 || cfg.Persistence.PersistenceShards > cfg.Concurrency {
 		return nil, errors.New("worker: invalid persistence shards")
 	}
-	if cfg.MaxLocalSteps == 0 {
-		cfg.MaxLocalSteps = 4
+	if cfg.Scheduling.MaxLocalSteps == 0 {
+		cfg.Scheduling.MaxLocalSteps = 4
 	}
-	if cfg.MaxLocalSteps < 1 || cfg.MaxLocalSteps > 64 {
+	if cfg.Scheduling.MaxLocalSteps < 1 || cfg.Scheduling.MaxLocalSteps > 64 {
 		return nil, errors.New("worker: invalid local continuation limit")
 	}
 	cfg.Recovery = cfg.Recovery.Normalized()
-	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.ClaimBatch < 1 || cfg.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
+	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.Scheduling.ClaimBatch < 1 || cfg.Scheduling.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
 		return nil, errors.New("worker: invalid worker limits")
 	}
 	for _, middleware := range cfg.Middleware {
@@ -267,7 +272,7 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 	defer active.Wait()
 	finished := make(chan struct{}, w.cfg.Concurrency)
 	inFlight := 0
-	idleDelay := w.cfg.PollMin
+	idleDelay := w.cfg.Scheduling.PollMin
 	idle := false
 	probe, _ := w.cfg.Store.(queue.ReadyProbe)
 	for ctx.Err() == nil {
@@ -302,7 +307,7 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 				ready = source.ReadySignal()
 			}
 		}
-		limit := min(w.cfg.ClaimBatch, w.cfg.Concurrency-inFlight)
+		limit := min(w.cfg.Scheduling.ClaimBatch, w.cfg.Concurrency-inFlight)
 		claimJobs := func(capacity int) ([]queue.Job, error) {
 			if idle && probe != nil && w.cfg.Notifier == nil {
 				select {
@@ -362,13 +367,13 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 					return
 				case <-ready:
 					idle = false
-					idleDelay = w.cfg.PollMin
+					idleDelay = w.cfg.Scheduling.PollMin
 					timer.Stop()
 					continue
 				case <-finished:
 					inFlight--
 					idle = false
-					idleDelay = w.cfg.PollMin
+					idleDelay = w.cfg.Scheduling.PollMin
 					timer.Stop()
 					continue
 				case <-timer.C:
@@ -379,7 +384,7 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 			continue
 		}
 		idle = false
-		idleDelay = w.cfg.PollMin
+		idleDelay = w.cfg.Scheduling.PollMin
 		for _, job := range jobs {
 			inFlight++
 			active.Add(1)
@@ -416,7 +421,7 @@ func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *app
 		store = nil
 	}
 	handler := w.cfg.Handler
-	if store != nil && w.cfg.MaxLocalSteps > 1 && w.cfg.LocalHandler != nil {
+	if store != nil && w.cfg.Scheduling.MaxLocalSteps > 1 && w.cfg.LocalHandler != nil {
 		if local := w.cfg.LocalHandler(); local != nil {
 			handler = local
 		}
@@ -433,7 +438,7 @@ func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *app
 			return
 		}
 		var advance queue.ContinuationStore
-		if step < w.cfg.MaxLocalSteps {
+		if step < w.cfg.Scheduling.MaxLocalSteps {
 			advance = store
 		}
 		next := w.processStep(ctx, job, applier, advance, leases, handler)

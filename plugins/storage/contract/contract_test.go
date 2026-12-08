@@ -338,9 +338,9 @@ func testWorkflow(t *testing.T, store contractStore) {
 		return store.EmitEvent(ctx, tx, "with-event", workflow.CallbackKey("with-event", "review", 1, 0), []byte("accepted"))
 	}))
 	cfg := worker.Config{
-		Concurrency: 3, ClaimBatch: 3, Poll: 10 * time.Millisecond,
+		Concurrency: 3, Poll: 10 * time.Millisecond,
 		Recovery: recovery.Policy{MaxAttempts: 3, BaseDelay: 15 * time.Millisecond, MaxDelay: 15 * time.Millisecond},
-		OnError:  func(err error) { t.Error(err) },
+		OnError:  func(err error) { t.Error(err) }, Scheduling: worker.SchedulingPolicy{ClaimBatch: 3},
 	}
 	var notifierClient *redis.Client
 	var stream string

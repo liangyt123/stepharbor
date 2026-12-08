@@ -1,6 +1,8 @@
 // Assemble a content-matching service with external model calls and asynchronous review.
 package main
 
+import operation "github.com/liangyt123/stepharbor/src/operation"
+
 import (
 	"context"
 	"errors"
@@ -90,12 +92,12 @@ func run() error {
 	defer reviewClient.Close()
 	stageMetrics := map[string]*metrics.Duration{"understand": {}, "decide": {}, "worker": {}}
 	// Define the external understanding operation and observe its duration.
-	understandOp, err := httpkit.JSONOperation[state, understanding](understandClient, "understanding", "/understand", 4*time.Second, metrics.ObserveOperation(stageMetrics["understand"]))
+	understandOp, err := httpkit.JSONOperation[state, understanding](understandClient, "understanding", "/understand", operation.Policy[state, understanding](4*time.Second, metrics.ObserveOperation(stageMetrics["understand"])))
 	if err != nil {
 		return err
 	}
 	// Define the external persona decision operation.
-	decideOp, err := httpkit.JSONOperation[state, []decision](decideClient, "persona-decision", "/decide", 4*time.Second, metrics.ObserveOperation(stageMetrics["decide"]))
+	decideOp, err := httpkit.JSONOperation[state, []decision](decideClient, "persona-decision", "/decide", operation.Policy[state, []decision](4*time.Second, metrics.ObserveOperation(stageMetrics["decide"])))
 	if err != nil {
 		return err
 	}
@@ -118,10 +120,10 @@ func run() error {
 		engine.WithManaged("understanding", understandOp),
 		engine.WithManaged("persona-decision", decideOp),
 		engine.WithWorkflow("postmatch-worker", plan, store, store, worker.Config{
-			Concurrency: cfg.workers, ClaimBatch: cfg.claimBatch, Lease: 30 * time.Second,
+			Concurrency: cfg.workers, Lease: 30 * time.Second,
 			Timeout: 25 * time.Second, Poll: 100 * time.Millisecond,
 			Recovery: recovery.Policy{MaxAttempts: 5, BaseDelay: time.Second, MaxDelay: time.Minute, Permanent: permanentError},
-			Observe:  metrics.ObserveWorker(stageMetrics["worker"]), OnError: func(err error) { log.Print(err) },
+			Observe:  metrics.ObserveWorker(stageMetrics["worker"]), OnError: func(err error) { log.Print(err) }, Scheduling: worker.SchedulingPolicy{ClaimBatch: cfg.claimBatch},
 		}),
 		engine.WithComponent("http-api", func(context.Context) (lifecycle.Runner, func(), error) {
 			return func(ctx context.Context) error {

@@ -259,3 +259,9 @@ func (o *Operation[Q, R]) Close() {
 		batch.CloseAndWait(p)
 	}
 }
+
+// Policy captures the optional timeout and observation callback once.
+// Other operation settings can use the same typed configuration callback.
+func Policy[Q, R any](timeout time.Duration, observe func(Observation)) func(*Config[Q, R]) {
+	return func(cfg *Config[Q, R]) { cfg.Timeout = timeout; cfg.Observe = observe }
+}

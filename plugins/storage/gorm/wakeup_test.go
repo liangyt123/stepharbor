@@ -29,11 +29,12 @@ func TestCommitWakeup(t *testing.T) {
 	default:
 	}
 	ran := make(chan struct{}, 1)
-	w, err := worker.New(worker.Config{Store: s, Kind: "wake", Version: "1", Poll: time.Second, PollMin: time.Second,
+	w, err := worker.New(worker.Config{Store: s, Kind: "wake", Version: "1", Poll: time.Second,
 		Handler: func(context.Context, queue.Job) (queue.Transition, error) {
 			ran <- struct{}{}
 			return queue.Transition{Complete: true}, nil
-		}})
+		}, Scheduling: worker.SchedulingPolicy{PollMin: time.Second},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

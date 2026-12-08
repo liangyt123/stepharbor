@@ -103,8 +103,8 @@ func run() error {
 		app := engine.New(engine.Config{})
 		if err := app.Use(
 			engine.WithWorkflow("review-worker", plan, store, store, worker.Config{
-				Concurrency: 1, ClaimBatch: 1, Poll: 100 * time.Millisecond,
-				OnError: func(err error) { log.Print(err) },
+				Concurrency: 1, Poll: 100 * time.Millisecond,
+				OnError: func(err error) { log.Print(err) }, Scheduling: worker.SchedulingPolicy{ClaimBatch: 1},
 			}),
 			engine.WithComponent("callback-api", func(context.Context) (lifecycle.Runner, func(), error) {
 				return func(ctx context.Context) error {

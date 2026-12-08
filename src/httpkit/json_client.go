@@ -46,11 +46,11 @@ type JSONClient struct{ config JSONConfig }
 // Operation, ready to register with Engine and reference from a Workflow step.
 // Configure may customize execution policy, but not the endpoint handler or batching.
 // Resource policies must not reacquire the network permit owned by CallJSON.
-func JSONOperation[Q, R any](client *JSONClient, name, path string, timeout time.Duration, observe func(operation.Observation), configure ...func(*operation.Config[Q, R])) (*operation.Operation[Q, R], error) {
+func JSONOperation[Q, R any](client *JSONClient, name, path string, configure ...func(*operation.Config[Q, R])) (*operation.Operation[Q, R], error) {
 	if client == nil || name == "" || path == "" {
 		return nil, errors.New("httpkit: client, operation name, and endpoint path are required")
 	}
-	cfg := operation.Config[Q, R]{Name: name, Timeout: timeout, Observe: observe}
+	cfg := operation.Config[Q, R]{Name: name}
 	for _, apply := range configure {
 		if apply == nil {
 			return nil, errors.New("httpkit: nil operation configuration")

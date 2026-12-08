@@ -40,7 +40,7 @@ func TestEngineRunsManagedHTTPOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	op, err := httpkit.JSONOperation[int, int](client, "double", "/double", time.Second, nil)
+	op, err := httpkit.JSONOperation[int, int](client, "double", "/double", operation.Policy[int, int](time.Second, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
