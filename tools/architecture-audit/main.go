@@ -43,6 +43,7 @@ type Package struct {
 }
 
 type Report struct {
+	Mechanisms    MechanismReport
 	Review        []ReviewFinding
 	Build         BuildConfig
 	Packages      []Package
@@ -299,6 +300,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 			return report, err
 		}
 		report.Review = reviewArchitecture(module, sources, report.FunctionGraph, report.Edges)
+		report.Mechanisms = mechanismAudit(module, sources)
 	}
 
 	sort.Slice(report.Findings, func(i, j int) bool {
@@ -520,6 +522,16 @@ func markdown(r Report) string {
 		if omitted := len(r.FunctionGraph.Unresolved) - unresolvedLimit; omitted > 0 {
 			fmt.Fprintf(&b, "- ... %d additional unresolved call sites are available in the JSON report.\n", omitted)
 		}
+	}
+
+	b.WriteString("\n## Repeated mechanism observations\n\n")
+	fmt.Fprintf(&b, "%d typed/syntactic sites; %d groups with multiple owners. Shared use does not establish duplicated behavior. Full sites in JSON.\n\n", len(r.Mechanisms.Sites), len(r.Mechanisms.Groups))
+	for i, group := range r.Mechanisms.Groups {
+		if i >= 100 {
+			fmt.Fprintf(&b, "- ... %d additional groups in JSON.\n", len(r.Mechanisms.Groups)-i)
+			break
+		}
+		fmt.Fprintf(&b, "- **%s** %s: %d sites, %d owners, %d packages\n", group.Category, group.Operation, group.Sites, group.Owners, len(group.Packages))
 	}
 
 	b.WriteString("\n## Architecture review candidates (current build only)\n\n")

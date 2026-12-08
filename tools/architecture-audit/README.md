@@ -100,3 +100,11 @@ candidates require identical signatures and unchanged positional arguments.
 Identical nonempty ordinary interface method sets use compiler type identity;
 semantic contracts may still differ. Runtime imports of examples/tools/tests
 are flagged for review. These are current-build observations only.
+
+The mechanism inventory uses an explicit typed callee catalog for queue state
+transitions, persistence, scheduling, synchronization and serialization.
+Channel/go/select syntax and exact queue-field equality/inequality predicates
+are also recorded. Groups count distinct owners and packages sharing an
+operation; they do not prove redundant execution or equivalent state changes.
+Unknown APIs, indirect dispatch, different predicate forms and transitive
+effects are outside this inventory. Review each site's physical source evidence.
