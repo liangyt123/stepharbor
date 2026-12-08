@@ -103,6 +103,22 @@ func migrate(path string) error {
     var blocked error
     ast.Inspect(f, func(n ast.Node) bool {
         switch x := n.(type) {
+        case *ast.FuncDecl:
+            // Every ResultReader fake/adapter must implement the decoder-aware
+            // contract too. Test doubles may intentionally ignore the decoder.
+            if x.Name.Name == "LoadResult" && x.Type.Params != nil {
+                count := 0
+                for _, field := range x.Type.Params.List { count += len(field.Names); if len(field.Names) == 0 { count++ } }
+                if count == 3 {
+                    typ, err := parser.ParseExpr("func([]byte, any) error")
+                    if err != nil { blocked = err; return false }
+                    x.Type.Params.List = append(x.Type.Params.List, &ast.Field{
+                        Names: []*ast.Ident{ast.NewIdent("_")},
+                        Type: typ,
+                    })
+                    changed = true
+                }
+            }
         case *ast.CompositeLit:
             if !isWorkflow(x.Type, "Spec") { return true }
             for _, elt := range x.Elts {
