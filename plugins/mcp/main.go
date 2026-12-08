@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	workflowplugin "github.com/liangyt123/stepharbor/plugins/workflow"
 	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
@@ -22,14 +24,29 @@ func main() {
 	}
 	client, err := wire.NewClient(endpoint, os.Getenv("STEPHARBOR_TOKEN"))
 	if err == nil {
-		server := newServer(client)
-		switch os.Getenv("STEPHARBOR_MCP_TRANSPORT") {
-		case "", "stdio":
-			err = server.Run(ctx, &mcp.StdioTransport{MaxLineLength: wire.MaxRequest + 4096})
-		case "http":
-			err = serveHTTP(ctx, server, os.Getenv("STEPHARBOR_MCP_LISTEN"), os.Getenv("STEPHARBOR_MCP_TOKEN"), os.Getenv("STEPHARBOR_TOKEN"))
-		default:
-			err = fmt.Errorf("MCP transport must be stdio or http")
+		directory := os.Getenv("STEPHARBOR_WORKFLOW_DIR")
+		if directory == "" {
+			var configDirectory string
+			configDirectory, err = os.UserConfigDir()
+			if err == nil {
+				directory = filepath.Join(configDirectory, "stepharbor", "workflows")
+			}
+		}
+		var definitions *workflowplugin.FileStore
+		if err == nil {
+			definitions, err = workflowplugin.OpenFileStore(directory)
+		}
+		if err == nil {
+			defer definitions.Close()
+			server := newServer(client, definitions)
+			switch os.Getenv("STEPHARBOR_MCP_TRANSPORT") {
+			case "", "stdio":
+				err = server.Run(ctx, &mcp.StdioTransport{MaxLineLength: wire.MaxRequest + 4096})
+			case "http":
+				err = serveHTTP(ctx, server, os.Getenv("STEPHARBOR_MCP_LISTEN"), os.Getenv("STEPHARBOR_MCP_TOKEN"), os.Getenv("STEPHARBOR_TOKEN"))
+			default:
+				err = fmt.Errorf("MCP transport must be stdio or http")
+			}
 		}
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {

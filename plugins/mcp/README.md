@@ -114,3 +114,33 @@ For clients requiring OAuth rather than a static bearer, see the independent
 uses the existing Tunnel and bridge, with GitHub operator identity, scoped
 consent and standard MCP OAuth discovery. It does not add a Go dependency or
 multi-tenant authorization. Use the gateway URL, not the origin URL.
+
+
+## Data-driven workflow definitions
+
+The MCP bridge enables immutable workflow definition tools by default. The
+store is local to the bridge process and defaults to
+`<user-config-dir>/stepharbor/workflows`; set `STEPHARBOR_WORKFLOW_DIR` to
+choose another directory. This store contains versioned JSON definitions,
+not DAG checkpoints. Back up both stores independently.
+
+Additional tools:
+
+- `save_workflow_definition`: save a new immutable ID/version.
+- `list_workflow_definitions` and `get_workflow_definition`: inspect saved data.
+- `compile_workflow_definition`: preview the typed nodes for a registered DAG binding.
+- `validate_workflow_definition`: validate the compiled nodes through the application service.
+- `submit_workflow_definition`: validate, then submit using the pinned service binding ID.
+
+The application must register a generic workflow DAG using
+`plugins/workflow.BindDAG` and `service.RegisterGraph`. Its capability
+registry contains trusted Go handlers and input validators. A definition
+references only registered capability names and versions; it cannot install
+packages or execute arbitrary code. Discover the generic DAG with
+`list_workflows`, then inspect its `x-step-harbor-capabilities` input-schema
+extension with `describe_workflow`.
+
+Definitions are append-only. Saving an existing ID/version is rejected;
+publish changes under a new version. A submit request validates the same
+compiled node batch before submission and includes the registered binding ID
+so a changed application cannot silently reinterpret an old run.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	workflowplugin "github.com/liangyt123/stepharbor/plugins/workflow"
 	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
@@ -18,7 +19,7 @@ type caller interface {
 
 // All tool calls forward to the same authenticated service. Tool schemas
 // describe only the allowed operation arguments, never arbitrary commands.
-func newServer(client caller) *mcp.Server {
+func newServer(client caller, stores ...workflowplugin.Store) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "stepharbor", Version: "0.1.0"}, nil)
 	for _, op := range []struct {
 		name, description, operation          string
@@ -102,6 +103,9 @@ func newServer(client caller) *mcp.Server {
 			}
 			return output(response)
 		})
+	}
+	if len(stores) > 0 && stores[0] != nil {
+		addWorkflowTools(server, client, stores[0])
 	}
 	return server
 }
