@@ -78,8 +78,8 @@ type graphBuilder struct {
 
 func buildFunctionGraph(module string, sources []sourceFile) (FunctionGraph, error) {
 	b := graphBuilder{
-		module: module,
-		nodes: make(map[string]FunctionNode),
+		module:  module,
+		nodes:   make(map[string]FunctionNode),
 		objects: make(map[*types.Func]string),
 	}
 	for _, source := range sources {
