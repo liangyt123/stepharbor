@@ -5,6 +5,8 @@ import (
 	"errors"
 	"regexp"
 	"sort"
+	"strings"
+	"unicode/utf8"
 	"time"
 
 	"github.com/hashicorp/go-memdb"
@@ -467,4 +469,78 @@ func (s *JoinStore) ReleaseGroup(ctx context.Context, g orchestration.Group) (bo
 		return nil
 	})
 	return released && err == nil, err
+}
+
+var _ orchestration.TreeLifecycle = (*JoinStore)(nil)
+
+// CancelTree fences the root and all retained descendants in one memdb
+// transaction. Unlike durable backends, no partially committed intent
+// needs recovery: cancellation either commits entirely or rolls back.
+func (s *JoinStore) CancelTree(ctx context.Context, id, kind, version, reason string) error {
+	if !validText(id, 128) || strings.HasPrefix(id, "child:") || strings.HasPrefix(id, "dag:") ||
+		!validText(kind, 255) || strings.HasSuffix(kind, ".*") || !validText(version, 128) ||
+		!validText(reason, 2048) || !utf8.ValidString(reason) {
+		return errors.New("memory join: invalid tree cancellation")
+	}
+	return s.base.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		root, err := get(tx.inner, id)
+		if err != nil {
+			return err
+		}
+		if root.Kind != kind || root.Version != version {
+			return queue.ErrJobNotFound
+		}
+		switch root.State {
+		case queue.JobReady, queue.JobRunning:
+			if _, err := s.base.CancelJobsInTransaction(tx, []string{id}, reason); err != nil {
+				return err
+			}
+		case queue.JobCancelled:
+			// A repeated cancellation retains the first reason.
+			if root.LastError != "" {
+				reason = root.LastError
+			}
+		case queue.JobFailed:
+			// Preserve the original failure while cancelling descendants.
+		default:
+			return queue.ErrJobNotActive
+		}
+		stack := []string{id}
+		seen := map[string]bool{id: true}
+		for len(stack) > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			parent := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			it, err := tx.inner.Get("join_groups", "parent", parent)
+			if err != nil {
+				return err
+			}
+			var groups []joinGroup
+			for v := it.Next(); v != nil; v = it.Next() {
+				groups = append(groups, *v.(*joinGroup))
+			}
+			for _, group := range groups {
+				if _, err := s.cancelGroup(ctx, tx, group, reason); err != nil {
+					return err
+				}
+				for i := 0; i < group.Expected; i++ {
+					child := group.ChildID(i)
+					if seen[child] {
+						return errors.New("memory join: invalid tree lineage")
+					}
+					seen[child] = true
+					stack = append(stack, child)
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// In-memory tree cancellation never leaves a partially committed intent.
+func (s *JoinStore) RunTreeRecovery(ctx context.Context, _ func(error)) {
+	<-ctx.Done()
 }
