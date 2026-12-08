@@ -610,7 +610,7 @@ type persistenceRoute struct {
 func (w *Worker) selectPersistenceRoute(transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher) (persistenceRoute, func()) {
 	route := persistenceRoute{willAdvance: w.willAdvance(runErr, transition, advance)}
 	isolated, release := w.beginAdaptiveAdvance(runErr, applier)
-	supportsBatchAdvance := w.setFixedBatchRoute(&route, transition, applier, isolated)
+	supportsBatchAdvance := w.setFixedBatchRoute(&route, transition, runErr, applier, isolated)
 	w.setAutomaticBatchRoute(&route, transition, runErr, applier, supportsBatchAdvance)
 	return route, release
 }
@@ -621,13 +621,13 @@ func (w *Worker) willAdvance(runErr error, transition queue.Transition, advance 
 
 func (w *Worker) beginAdaptiveAdvance(runErr error, applier *applyBatcher) (bool, func()) {
 	if applier == nil || runErr != nil || !w.cfg.Persistence.AdaptiveAdvance {
-		return false, nil
+		return false, func() {}
 	}
 	isolated := applier.pending.Add(1) == 1
 	return isolated, func() { applier.pending.Add(-1) }
 }
 
-func (w *Worker) setFixedBatchRoute(route *persistenceRoute, transition queue.Transition, applier *applyBatcher, isolated bool) bool {
+func (w *Worker) setFixedBatchRoute(route *persistenceRoute, transition queue.Transition, runErr error, applier *applyBatcher, isolated bool) bool {
 	if applier == nil {
 		return false
 	}
@@ -636,7 +636,7 @@ func (w *Worker) setFixedBatchRoute(route *persistenceRoute, transition queue.Tr
 	_, supportsBatchAdvance := w.cfg.Store.(queue.BatchAdvancer)
 	route.useAdvanceBatch = route.willAdvance && canBatch && supportsBatchAdvance &&
 		!w.cfg.Persistence.DisableBatchAdvance && !(isolated && transition.Effect == nil)
-	route.useBatch = !route.willAdvance && canBatch
+	route.useBatch = runErr == nil && !route.willAdvance && canBatch
 	return supportsBatchAdvance
 }
 
