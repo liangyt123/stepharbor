@@ -1,4 +1,4 @@
-package codec
+package vector
 
 import (
 	"encoding/base64"

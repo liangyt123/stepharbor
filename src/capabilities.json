@@ -81,7 +81,7 @@
     },
     {
       "package": "src/codec",
-      "description": "Reusable value and record encoding",
+      "description": "Typed codec contract and default durable record encoding",
       "not_for": "HTTP admission policy or authoritative storage",
       "keywords": [
         "codec",

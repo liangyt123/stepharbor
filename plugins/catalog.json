@@ -88,6 +88,33 @@
       ]
     },
     {
+      "name": "codec",
+      "description": "Independent float32 vector serialization adapters",
+      "status": "active",
+      "capabilities": [
+        "vector-encoding",
+        "float32-encoding",
+        "sparse-vector-encoding"
+      ],
+      "keywords": [
+        "codec",
+        "float32",
+        "vector",
+        "base64",
+        "encoding",
+        "编码",
+        "向量"
+      ],
+      "manifest": "plugins/codec/capability.json",
+      "packages": [
+        "plugins/codec/vector"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/codec/README.md"
+      ]
+    },
+    {
       "name": "executor",
       "description": "External execution contracts, HTTP transport and durable SQL execution ledger",
       "status": "active",

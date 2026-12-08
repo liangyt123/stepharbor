@@ -1,0 +1,18 @@
+{
+  "description": "Independent float32 vector serialization adapters",
+  "status": "active",
+  "capabilities": [
+    "vector-encoding",
+    "float32-encoding",
+    "sparse-vector-encoding"
+  ],
+  "keywords": [
+    "codec",
+    "float32",
+    "vector",
+    "base64",
+    "encoding",
+    "编码",
+    "向量"
+  ]
+}
