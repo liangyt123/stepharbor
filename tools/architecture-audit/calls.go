@@ -3,23 +3,9 @@ package main
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"go/types"
 	"sort"
-	"strconv"
-	"strings"
 )
-
-type sourceFile struct {
-	rel     string
-	pkg     string
-	file    *ast.File
-	fset    *token.FileSet
-	aliases map[string]string
-}
 
 type FunctionLocation struct {
 	File string
@@ -40,6 +26,7 @@ type CallEdge struct {
 	To         string
 	File       string
 	Line       int
+	Column     int
 	Kind       string
 	Confidence string
 }
@@ -49,286 +36,303 @@ type UnresolvedCall struct {
 	Expression string
 	File       string
 	Line       int
+	Column     int
 	Reason     string
 	Candidates []string
 }
 
 type FunctionStats struct {
 	Functions       int
+	TotalSites      int
 	ResolvedCalls   int
 	CandidateCalls  int
 	UnresolvedCalls int
 	ExternalCalls   int
+	BuiltinCalls    int
+	Conversions     int
 }
 
 type FunctionGraph struct {
-	Functions  []FunctionNode
-	Calls      []CallEdge
-	Candidates []CallEdge
-	Unresolved []UnresolvedCall
-	Stats      FunctionStats
+	Functions    []FunctionNode
+	Calls        []CallEdge
+	Candidates   []CallEdge
+	Unresolved   []UnresolvedCall
+	UntypedFiles []string
+	Stats        FunctionStats
 }
 
-type functionDecl struct {
+type callBody struct {
 	source sourceFile
-	decl   *ast.FuncDecl
 	id     string
+	body   ast.Node
+	ids    map[*ast.FuncLit]string
 }
 
-func loadSourceFiles(root, module string) ([]sourceFile, error) {
-	fset := token.NewFileSet()
-	sources := make([]sourceFile, 0)
+type graphBuilder struct {
+	module  string
+	graph   FunctionGraph
+	nodes   map[string]FunctionNode
+	objects map[*types.Func]string
+	bodies  []callBody
+}
 
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+func buildFunctionGraph(module string, sources []sourceFile) (FunctionGraph, error) {
+	b := graphBuilder{
+		module: module,
+		nodes: make(map[string]FunctionNode),
+		objects: make(map[*types.Func]string),
+	}
+	for _, source := range sources {
+		if source.generated {
+			continue
 		}
-		if entry.IsDir() {
-			if path != root && (strings.HasPrefix(entry.Name(), ".") ||
-				entry.Name() == "vendor" || entry.Name() == "testdata") {
-				return filepath.SkipDir
+		if source.info == nil {
+			b.graph.UntypedFiles = append(b.graph.UntypedFiles, source.rel)
+		}
+		b.declare(source)
+	}
+	for _, body := range b.bodies {
+		b.scanBody(body)
+	}
+	for _, node := range b.nodes {
+		b.graph.Functions = append(b.graph.Functions, node)
+	}
+	sort.Slice(b.graph.Functions, func(i, j int) bool {
+		return b.graph.Functions[i].ID < b.graph.Functions[j].ID
+	})
+	sortCallEdges(b.graph.Calls)
+	sortCallEdges(b.graph.Candidates)
+	sort.Slice(b.graph.Unresolved, func(i, j int) bool {
+		a, z := b.graph.Unresolved[i], b.graph.Unresolved[j]
+		if a.File != z.File {
+			return a.File < z.File
+		}
+		if a.Line != z.Line {
+			return a.Line < z.Line
+		}
+		return a.Column < z.Column
+	})
+	b.graph.Stats.Functions = len(b.graph.Functions)
+	b.graph.Stats.ResolvedCalls = len(b.graph.Calls)
+	b.graph.Stats.CandidateCalls = len(b.graph.Candidates)
+	b.graph.Stats.UnresolvedCalls = len(b.graph.Unresolved)
+	return b.graph, validateFunctionGraph(b.graph)
+}
+
+func (b *graphBuilder) addNode(source sourceFile, id, name, kind string, exported bool, at ast.Node) {
+	line := source.fset.PositionFor(at.Pos(), false).Line
+	b.nodes[id] = FunctionNode{
+		ID: id, Package: source.pkg, Name: name, Kind: kind, Exported: exported,
+		Locations: []FunctionLocation{{File: source.rel, Line: line}},
+	}
+}
+
+func (b *graphBuilder) registerObject(source sourceFile, name *ast.Ident, id string) {
+	if source.info != nil {
+		if fn, ok := source.info.Defs[name].(*types.Func); ok {
+			b.objects[fn.Origin()] = id
+		}
+	}
+}
+
+func (b *graphBuilder) declare(source sourceFile) {
+	initOrdinal := 0
+	for _, raw := range source.file.Decls {
+		switch d := raw.(type) {
+		case *ast.FuncDecl:
+			id, name, kind := functionIdentity(source, d)
+			b.addNode(source, id, name, kind, d.Name.IsExported(), d)
+			b.registerObject(source, d.Name, id)
+			if d.Body != nil {
+				b.addBody(source, id, d.Body)
 			}
-			if path != root {
-				if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-					return filepath.SkipDir
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					b.declareInterface(source, s)
+				case *ast.ValueSpec:
+					if len(s.Values) != 0 {
+						initOrdinal++
+						id := fmt.Sprintf("%s.<initializer@%s#%d>", source.pkg, source.rel, initOrdinal)
+						b.addNode(source, id, "<initializer>", "initializer", false, s)
+						b.addBody(source, id, s)
+					}
 				}
 			}
-			return nil
 		}
-		if entry.Type()&os.ModeSymlink != 0 ||
-			!strings.HasSuffix(path, ".go") ||
-			strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-
-		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
-		if err != nil {
-			return err
-		}
-		if ast.IsGenerated(file) {
-			return nil
-		}
-
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		pkg := module
-		dir := filepath.ToSlash(filepath.Dir(rel))
-		if dir != "." {
-			pkg += "/" + dir
-		}
-		sources = append(sources, sourceFile{
-			rel:  rel,
-			pkg:  pkg,
-			file: file,
-			fset: fset,
-		})
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
-	return sources, nil
 }
 
-func buildFunctionGraph(module string, sources []sourceFile) FunctionGraph {
-	graph := FunctionGraph{
-		Functions:  make([]FunctionNode, 0),
-		Calls:      make([]CallEdge, 0),
-		Candidates: make([]CallEdge, 0),
-		Unresolved: make([]UnresolvedCall, 0),
+func (b *graphBuilder) declareInterface(source sourceFile, spec *ast.TypeSpec) {
+	iface, ok := spec.Type.(*ast.InterfaceType)
+	if !ok {
+		return
 	}
-
-	packageNames := map[string]string{}
-	functionByName := map[string]map[string]string{}
-	packageValues := map[string]map[string]bool{}
-	methodByName := map[string]map[string]bool{}
-	nodes := map[string]*FunctionNode{}
-	declarations := make([]functionDecl, 0)
-
-	addNode := func(id, pkg, name, kind string, exported bool, location FunctionLocation) {
-		node := nodes[id]
-		if node == nil {
-			node = &FunctionNode{
-				ID:       id,
-				Package:  pkg,
-				Name:     name,
-				Kind:     kind,
-				Exported: exported,
-			}
-			nodes[id] = node
+	for _, field := range iface.Methods.List {
+		for _, method := range field.Names {
+			name := spec.Name.Name + "." + method.Name
+			id := source.pkg + "." + name
+			b.addNode(source, id, name, "interface-method", method.IsExported(), method)
+			b.registerObject(source, method, id)
 		}
-		for _, existing := range node.Locations {
-			if existing == location {
+	}
+}
+
+func (b *graphBuilder) addBody(source sourceFile, owner string, body ast.Node) {
+	ids := closureIDs(owner, source.rel, body)
+	b.bodies = append(b.bodies, callBody{source: source, id: owner, body: body, ids: ids})
+	for literal, id := range ids {
+		b.addNode(source, id, "<func-literal>", "closure", false, literal)
+		b.bodies = append(b.bodies, callBody{source: source, id: id, body: literal.Body, ids: ids})
+	}
+}
+
+func (b *graphBuilder) scanBody(body callBody) {
+	ast.Inspect(body.body, func(node ast.Node) bool {
+		if _, ok := node.(*ast.FuncLit); ok {
+			return false
+		}
+		if call, ok := node.(*ast.CallExpr); ok {
+			b.graph.Stats.TotalSites++
+			b.classify(body, call)
+		}
+		return true
+	})
+}
+
+func (b *graphBuilder) classify(body callBody, call *ast.CallExpr) {
+	info := body.source.info
+	if info == nil {
+		b.unresolved(body, call, "missing type information for original source", "")
+		return
+	}
+	if info.Types[call.Fun].IsType() {
+		b.graph.Stats.Conversions++
+		return
+	}
+	fun := instantiatedCallee(info, call.Fun)
+	switch x := fun.(type) {
+	case *ast.FuncLit:
+		if id := body.ids[x]; id != "" {
+			b.graph.Calls = append(b.graph.Calls, edgeAt(body, call, id, "closure", "typed"))
+			return
+		}
+	case *ast.Ident:
+		b.classifyObject(body, call, info.Uses[x], "direct")
+		return
+	case *ast.SelectorExpr:
+		if selection := info.Selections[x]; selection != nil {
+			if selection.Kind() == types.FieldVal {
+				b.unresolved(body, call, "indirect function value", "")
 				return
 			}
-		}
-		node.Locations = append(node.Locations, location)
-	}
-
-	addMethod := func(name, id string) {
-		if methodByName[name] == nil {
-			methodByName[name] = map[string]bool{}
-		}
-		methodByName[name][id] = true
-	}
-
-	for _, source := range sources {
-		packageNames[source.pkg] = source.file.Name.Name
-		if functionByName[source.pkg] == nil {
-			functionByName[source.pkg] = map[string]string{}
-		}
-		if packageValues[source.pkg] == nil {
-			packageValues[source.pkg] = map[string]bool{}
-		}
-	}
-
-	for i := range sources {
-		source := &sources[i]
-		source.aliases = importAliases(source.file, packageNames)
-
-		for _, decl := range source.file.Decls {
-			switch d := decl.(type) {
-			case *ast.FuncDecl:
-				id, name, kind := functionIdentity(*source, d)
-				line := source.fset.PositionFor(d.Pos(), false).Line
-				addNode(id, source.pkg, name, kind, d.Name.IsExported(), FunctionLocation{
-					File: source.rel,
-					Line: line,
-				})
-				if d.Recv == nil {
-					if d.Name.Name != "init" {
-						functionByName[source.pkg][d.Name.Name] = id
-					}
-				} else {
-					addMethod(d.Name.Name, id)
+			if types.IsInterface(selection.Recv()) {
+				target := ""
+				if fn, ok := selection.Obj().(*types.Func); ok {
+					target = b.functionID(fn)
 				}
-				declarations = append(declarations, functionDecl{
-					source: *source,
-					decl:   d,
-					id:     id,
-				})
-
-			case *ast.GenDecl:
-				if d.Tok == token.VAR {
-					for _, spec := range d.Specs {
-						if values, ok := spec.(*ast.ValueSpec); ok {
-							for _, name := range values.Names {
-								packageValues[source.pkg][name.Name] = true
-							}
-						}
-					}
-				}
-				for _, spec := range d.Specs {
-					typeSpec, ok := spec.(*ast.TypeSpec)
-					if !ok {
-						continue
-					}
-					iface, ok := typeSpec.Type.(*ast.InterfaceType)
-					if !ok {
-						continue
-					}
-					for _, field := range iface.Methods.List {
-						for _, method := range field.Names {
-							id := source.pkg + "." + typeSpec.Name.Name + "." + method.Name
-							line := source.fset.PositionFor(method.Pos(), false).Line
-							addNode(id, source.pkg, typeSpec.Name.Name+"."+method.Name,
-								"interface-method", method.IsExported(), FunctionLocation{
-									File: source.rel,
-									Line: line,
-								})
-							addMethod(method.Name, id)
-						}
-					}
-				}
+				b.unresolved(body, call, "dynamic interface dispatch", target)
+				return
 			}
+			b.classifyObject(body, call, selection.Obj(), "method")
+			return
 		}
+		b.classifyObject(body, call, info.Uses[x.Sel], "package-call")
+		return
 	}
-
-	for _, declaration := range declarations {
-		if declaration.decl.Body == nil {
-			continue
-		}
-		ids := closureIDs(declaration.id, declaration.source.rel, declaration.decl.Body)
-		locals := localBindings(declaration.decl.Recv, declaration.decl.Type.Params,
-			declaration.decl.Type.Results, declaration.decl.Body)
-		locals = appendFieldBindings(locals, declaration.decl.Type.TypeParams, declaration.decl.Body.Pos(), declaration.decl.Body.End())
-		scanFunctionBody(&graph, module, declaration.id, declaration.source,
-			declaration.decl.Body, locals, functionByName, packageValues, methodByName)
-
-		var scanLiterals func(ast.Node, []localBinding)
-		scanLiterals = func(node ast.Node, parentLocals []localBinding) {
-			collectFunctionLiterals(node, func(literal *ast.FuncLit) {
-				position := declaration.source.fset.PositionFor(literal.Pos(), false)
-				id := ids[literal]
-				addNode(id, declaration.source.pkg, "<func-literal>", "closure", false,
-					FunctionLocation{File: declaration.source.rel, Line: position.Line})
-				literalLocals := append(visibleBindings(parentLocals, literal.Pos()),
-					localBindings(nil, literal.Type.Params, literal.Type.Results, literal.Body)...)
-				scanFunctionBody(&graph, module, id, declaration.source, literal.Body,
-					literalLocals, functionByName, packageValues, methodByName)
-				scanLiterals(literal.Body, literalLocals)
-			})
-		}
-		scanLiterals(declaration.decl.Body, locals)
-	}
-
-	for _, node := range nodes {
-		sort.Slice(node.Locations, func(i, j int) bool {
-			if node.Locations[i].File != node.Locations[j].File {
-				return node.Locations[i].File < node.Locations[j].File
-			}
-			return node.Locations[i].Line < node.Locations[j].Line
-		})
-		graph.Functions = append(graph.Functions, *node)
-	}
-	sort.Slice(graph.Functions, func(i, j int) bool {
-		return graph.Functions[i].ID < graph.Functions[j].ID
-	})
-	sortCallEdges(graph.Calls)
-	sortCallEdges(graph.Candidates)
-	sort.Slice(graph.Unresolved, func(i, j int) bool {
-		a, b := graph.Unresolved[i], graph.Unresolved[j]
-		if a.From != b.From {
-			return a.From < b.From
-		}
-		if a.File != b.File {
-			return a.File < b.File
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		return a.Expression < b.Expression
-	})
-	graph.Stats.Functions = len(graph.Functions)
-	graph.Stats.ResolvedCalls = len(graph.Calls)
-	graph.Stats.CandidateCalls = len(graph.Candidates)
-	graph.Stats.UnresolvedCalls = len(graph.Unresolved)
-	return graph
+	b.unresolved(body, call, "indirect function value", "")
 }
 
-func importAliases(file *ast.File, packageNames map[string]string) map[string]string {
-	aliases := map[string]string{}
-	for _, imp := range file.Imports {
-		path, err := strconv.Unquote(imp.Path.Value)
-		if err != nil {
-			continue
-		}
-		alias := packageNames[path]
-		if alias == "" {
-			alias = filepath.Base(path)
-		}
-		if imp.Name != nil {
-			alias = imp.Name.Name
-		}
-		if alias == "_" || alias == "." {
-			continue
-		}
-		aliases[alias] = path
+// An index expression denotes a generic instantiation only when the compiler
+// recorded an instance for its identifier; indexing a slice/map is indirect.
+func instantiatedCallee(info *types.Info, expr ast.Expr) ast.Expr {
+	expr = ast.Unparen(expr)
+	var base ast.Expr
+	switch x := expr.(type) {
+	case *ast.IndexExpr:
+		base = ast.Unparen(x.X)
+	case *ast.IndexListExpr:
+		base = ast.Unparen(x.X)
+	default:
+		return expr
 	}
-	return aliases
+	var ident *ast.Ident
+	switch x := base.(type) {
+	case *ast.Ident:
+		ident = x
+	case *ast.SelectorExpr:
+		ident = x.Sel
+	}
+	if ident != nil {
+		if _, ok := info.Instances[ident]; ok {
+			return base
+		}
+	}
+	return expr
+}
+
+func (b *graphBuilder) classifyObject(body callBody, call *ast.CallExpr, obj types.Object, kind string) {
+	switch x := obj.(type) {
+	case *types.Builtin:
+		b.graph.Stats.BuiltinCalls++
+	case *types.Func:
+		if x.Pkg() != nil && !withinModule(x.Pkg().Path(), b.module) {
+			b.graph.Stats.ExternalCalls++
+			return
+		}
+		id := b.functionID(x)
+		if _, ok := b.nodes[id]; ok {
+			b.graph.Calls = append(b.graph.Calls, edgeAt(body, call, id, kind, "typed"))
+			return
+		}
+		b.unresolved(body, call, "internal declaration outside graph scope", "")
+	case *types.Var:
+		b.unresolved(body, call, "indirect function value", "")
+	default:
+		b.unresolved(body, call, "unclassified typed expression", "")
+	}
+}
+
+func (b *graphBuilder) functionID(fn *types.Func) string {
+	fn = fn.Origin()
+	if id := b.objects[fn]; id != "" {
+		return id
+	}
+	if fn.Pkg() == nil {
+		return ""
+	}
+	name := fn.Name()
+	sig, ok := fn.Type().(*types.Signature)
+	if ok && sig.Recv() != nil {
+		receiver := types.Unalias(sig.Recv().Type())
+		if pointer, ok := receiver.(*types.Pointer); ok {
+			receiver = types.Unalias(pointer.Elem())
+		}
+		named, ok := receiver.(*types.Named)
+		if !ok || named.Obj().Pkg() == nil {
+			return ""
+		}
+		return named.Obj().Pkg().Path() + "." + named.Obj().Name() + "." + name
+	}
+	return fn.Pkg().Path() + "." + name
+}
+
+func edgeAt(body callBody, call *ast.CallExpr, target, kind, confidence string) CallEdge {
+	pos := body.source.fset.PositionFor(call.Lparen, false)
+	return CallEdge{From: body.id, To: target, File: body.source.rel,
+		Line: pos.Line, Column: pos.Column, Kind: kind, Confidence: confidence}
+}
+
+func (b *graphBuilder) unresolved(body callBody, call *ast.CallExpr, reason, contract string) {
+	pos := body.source.fset.PositionFor(call.Lparen, false)
+	u := UnresolvedCall{From: body.id, Expression: expressionName(call.Fun),
+		File: body.source.rel, Line: pos.Line, Column: pos.Column, Reason: reason}
+	if node, ok := b.nodes[contract]; ok && node.Kind == "interface-method" {
+		u.Candidates = []string{contract}
+		b.graph.Candidates = append(b.graph.Candidates, edgeAt(body, call, contract, "interface-contract", "contract"))
+	}
+	b.graph.Unresolved = append(b.graph.Unresolved, u)
 }
 
 func functionIdentity(source sourceFile, decl *ast.FuncDecl) (id, name, kind string) {
@@ -368,346 +372,19 @@ func closureIDs(owner, file string, body ast.Node) map[*ast.FuncLit]string {
 	return ids
 }
 
-type localBinding struct {
-	name       string
-	start, end token.Pos
-}
-
-func localBindings(receiver *ast.FieldList, params, results *ast.FieldList, body ast.Node) []localBinding {
-	if body == nil {
-		return nil
-	}
-	start, end := body.Pos(), body.End()
-	var bindings []localBinding
-	bindings = appendFieldBindings(bindings, receiver, start, end)
-	bindings = appendFieldBindings(bindings, params, start, end)
-	bindings = appendFieldBindings(bindings, results, start, end)
-
-	parents := localNodeParents(body)
-	ast.Inspect(body, func(node ast.Node) bool {
-		if node == nil {
-			return true
-		}
-		if _, ok := node.(*ast.FuncLit); ok {
-			return false
-		}
-		switch x := node.(type) {
-		case *ast.AssignStmt:
-			if x.Tok != token.DEFINE {
-				break
-			}
-			if parent, ok := parents[node].(*ast.TypeSwitchStmt); ok && parent.Assign == x {
-				break
-			}
-			if parent, ok := parents[node].(*ast.CommClause); ok && parent.Comm == x {
-				break
-			}
-			scopeStart, scopeEnd := localDeclarationScope(node, parents, end)
-			for _, lhs := range x.Lhs {
-				if name, ok := lhs.(*ast.Ident); ok {
-					bindings = appendLocalBinding(bindings, name.Name, scopeStart, scopeEnd)
-				}
-			}
-		case *ast.TypeSpec:
-			bindings = appendLocalBinding(bindings, x.Name.Name, x.Name.Pos(), localScopeEnd(node, parents, end))
-		case *ast.ValueSpec:
-			scopeEnd := localScopeEnd(node, parents, end)
-			for _, name := range x.Names {
-				bindings = appendLocalBinding(bindings, name.Name, x.End(), scopeEnd)
-			}
-		case *ast.RangeStmt:
-			if x.Tok == token.DEFINE {
-				for _, expr := range []ast.Expr{x.Key, x.Value} {
-					if name, ok := expr.(*ast.Ident); ok {
-						bindings = appendLocalBinding(bindings, name.Name, x.Body.Pos(), x.Body.End())
-					}
-				}
-			}
-		case *ast.TypeSwitchStmt:
-			if assign, ok := x.Assign.(*ast.AssignStmt); ok && assign.Tok == token.DEFINE {
-				for _, lhs := range assign.Lhs {
-					name, ok := lhs.(*ast.Ident)
-					if !ok {
-						continue
-					}
-					for _, rawClause := range x.Body.List {
-						if clause, ok := rawClause.(*ast.CaseClause); ok {
-							bindings = appendLocalBinding(bindings, name.Name, clause.Colon, clause.End())
-						}
-					}
-				}
-			}
-		case *ast.CommClause:
-			if assign, ok := x.Comm.(*ast.AssignStmt); ok && assign.Tok == token.DEFINE {
-				for _, lhs := range assign.Lhs {
-					if name, ok := lhs.(*ast.Ident); ok {
-						bindings = appendLocalBinding(bindings, name.Name, x.Colon, x.End())
-					}
-				}
-			}
-		}
-		return true
-	})
-	return bindings
-}
-
-func appendFieldBindings(bindings []localBinding, fields *ast.FieldList, start, end token.Pos) []localBinding {
-	if fields == nil {
-		return bindings
-	}
-	for _, field := range fields.List {
-		for _, name := range field.Names {
-			bindings = appendLocalBinding(bindings, name.Name, start, end)
-		}
-	}
-	return bindings
-}
-
-func appendLocalBinding(bindings []localBinding, name string, start, end token.Pos) []localBinding {
-	if name == "" || name == "_" || start == token.NoPos || end == token.NoPos || start >= end {
-		return bindings
-	}
-	return append(bindings, localBinding{name: name, start: start, end: end})
-}
-
-func localNodeParents(root ast.Node) map[ast.Node]ast.Node {
-	parents := make(map[ast.Node]ast.Node)
-	var stack []ast.Node
-	ast.Inspect(root, func(node ast.Node) bool {
-		if node == nil {
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-			return true
-		}
-		if _, ok := node.(*ast.FuncLit); ok {
-			return false
-		}
-		if len(stack) > 0 {
-			parents[node] = stack[len(stack)-1]
-		}
-		stack = append(stack, node)
-		return true
-	})
-	return parents
-}
-
-func localScopeEnd(node ast.Node, parents map[ast.Node]ast.Node, fallback token.Pos) token.Pos {
-	for parent := parents[node]; parent != nil; parent = parents[parent] {
-		switch scope := parent.(type) {
-		case *ast.BlockStmt:
-			return scope.End()
-		case *ast.CaseClause:
-			return scope.End()
-		case *ast.CommClause:
-			return scope.End()
-		}
-	}
-	return fallback
-}
-
-func localDeclarationScope(node ast.Node, parents map[ast.Node]ast.Node, fallback token.Pos) (token.Pos, token.Pos) {
-	switch parent := parents[node].(type) {
-	case *ast.IfStmt:
-		if parent.Init == node {
-			return node.End(), parent.End()
-		}
-	case *ast.ForStmt:
-		if parent.Init == node || parent.Post == node {
-			return node.End(), parent.End()
-		}
-	case *ast.SwitchStmt:
-		if parent.Init == node {
-			return node.End(), parent.End()
-		}
-	case *ast.TypeSwitchStmt:
-		if parent.Init == node {
-			return node.End(), parent.End()
-		}
-	}
-	return node.End(), localScopeEnd(node, parents, fallback)
-}
-
-func visibleBindings(bindings []localBinding, position token.Pos) []localBinding {
-	visible := make([]localBinding, 0, len(bindings))
-	for _, binding := range bindings {
-		if binding.start <= position && position < binding.end {
-			visible = append(visible, binding)
-		}
-	}
-	return visible
-}
-
-func shadowedAt(bindings []localBinding, name string, position token.Pos) bool {
-	for _, binding := range bindings {
-		if binding.name == name && binding.start <= position && position < binding.end {
-			return true
-		}
-	}
-	return false
-}
-
-func scanFunctionBody(
-	graph *FunctionGraph,
-	module, owner string,
-	source sourceFile,
-	body ast.Node,
-	locals []localBinding,
-	functionByName map[string]map[string]string,
-	packageValues map[string]map[string]bool,
-	methodByName map[string]map[string]bool,
-) {
-	ast.Inspect(body, func(node ast.Node) bool {
-		if node == nil {
-			return true
-		}
-		if _, ok := node.(*ast.FuncLit); ok {
-			return false
-		}
-		call, ok := node.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-
-		switch fun := unwrapCallExpr(call.Fun).(type) {
-		case *ast.Ident:
-			if shadowedAt(locals, fun.Name, call.Pos()) {
-				addUnresolved(graph, owner, source, call, "identifier is shadowed by a local declaration", nil)
-				return true
-			}
-			if target := functionByName[source.pkg][fun.Name]; target != "" {
-				graph.Calls = append(graph.Calls, CallEdge{
-					From: owner, To: target, File: source.rel,
-					Line: source.fset.PositionFor(call.Pos(), false).Line,
-					Kind: "direct", Confidence: "high",
-				})
-			} else if packageValues[source.pkg][fun.Name] {
-				addUnresolved(graph, owner, source, call, "package-level value call", nil)
-			} else {
-				addUnresolved(graph, owner, source, call, "unclassified identifier (possibly builtin, conversion or indirect call)", nil)
-			}
-
-		case *ast.SelectorExpr:
-			if receiver, ok := fun.X.(*ast.Ident); ok && !shadowedAt(locals, receiver.Name, call.Pos()) {
-				if targetPackage, imported := source.aliases[receiver.Name]; imported {
-					if targetPackage == module || strings.HasPrefix(targetPackage, module+"/") {
-						if target := functionByName[targetPackage][fun.Sel.Name]; target != "" {
-							graph.Calls = append(graph.Calls, CallEdge{
-								From: owner, To: target, File: source.rel,
-								Line: source.fset.PositionFor(call.Pos(), false).Line,
-								Kind: "package-call", Confidence: "high",
-							})
-						} else {
-							addUnresolved(graph, owner, source, call,
-								"internal package selector was not matched to a function declaration", nil)
-						}
-					} else {
-						graph.Stats.ExternalCalls++
-					}
-					return true
-				}
-			}
-
-			candidates := relevantMethodCandidates(methodByName[fun.Sel.Name], source, module)
-			if len(candidates) > 0 {
-				for _, target := range candidates {
-					graph.Candidates = append(graph.Candidates, CallEdge{
-						From: owner, To: target, File: source.rel,
-						Line: source.fset.PositionFor(call.Pos(), false).Line,
-						Kind: "selector-name-match", Confidence: "low",
-					})
-				}
-			}
-			addUnresolved(graph, owner, source, call,
-				"selector receiver type is not inferred; targets are method-name candidates",
-				candidates)
-		default:
-			addUnresolved(graph, owner, source, call, "unclassified call-like expression", nil)
-		}
-		return true
-	})
-}
-
-func relevantMethodCandidates(methods map[string]bool, source sourceFile, module string) []string {
-	if len(methods) == 0 {
-		return nil
-	}
-	allowed := map[string]bool{source.pkg: true}
-	for _, imported := range source.aliases {
-		if imported == module || strings.HasPrefix(imported, module+"/") {
-			allowed[imported] = true
-		}
-	}
-	var candidates []string
-	for id := range methods {
-		for pkg := range allowed {
-			if strings.HasPrefix(id, pkg+".") {
-				candidates = append(candidates, id)
-				break
-			}
-		}
-	}
-	sort.Strings(candidates)
-	return candidates
-}
-
-func unwrapCallExpr(expr ast.Expr) ast.Expr {
-	for {
-		switch x := expr.(type) {
-		case *ast.ParenExpr:
-			expr = x.X
-		case *ast.IndexExpr:
-			expr = x.X
-		case *ast.IndexListExpr:
-			expr = x.X
-		default:
-			return expr
-		}
-	}
-}
-
-func addUnresolved(graph *FunctionGraph, owner string, source sourceFile,
-	call *ast.CallExpr, reason string, candidates []string) {
-	graph.Unresolved = append(graph.Unresolved, UnresolvedCall{
-		From:       owner,
-		Expression: expressionName(call.Fun),
-		File:       source.rel,
-		Line:       source.fset.PositionFor(call.Pos(), false).Line,
-		Reason:     reason,
-		Candidates: append([]string(nil), candidates...),
-	})
-}
-
 func expressionName(expr ast.Expr) string {
-	switch x := expr.(type) {
+	switch x := ast.Unparen(expr).(type) {
 	case *ast.Ident:
 		return x.Name
 	case *ast.SelectorExpr:
 		return expressionName(x.X) + "." + x.Sel.Name
-	case *ast.IndexExpr:
-		return expressionName(x.X)
-	case *ast.IndexListExpr:
-		return expressionName(x.X)
-	case *ast.ParenExpr:
-		return expressionName(x.X)
+	case *ast.IndexExpr, *ast.IndexListExpr:
+		return "<indexed-or-instantiated>"
 	case *ast.FuncLit:
 		return "<func-literal>"
 	default:
 		return fmt.Sprintf("%T", expr)
 	}
-}
-
-func collectFunctionLiterals(node ast.Node, visit func(*ast.FuncLit)) {
-	ast.Inspect(node, func(current ast.Node) bool {
-		if current == nil {
-			return true
-		}
-		if literal, ok := current.(*ast.FuncLit); ok {
-			visit(literal)
-			return false
-		}
-		return true
-	})
 }
 
 func sortCallEdges(edges []CallEdge) {
@@ -725,14 +402,71 @@ func sortCallEdges(edges []CallEdge) {
 		if a.Line != b.Line {
 			return a.Line < b.Line
 		}
-		return a.Kind < b.Kind
+		return a.Column < b.Column
 	})
 }
 
+// A candidate is evidence attached to an unresolved site, never another
+// resolved call. Enforce the partition and all graph references.
+func validateFunctionGraph(g FunctionGraph) error {
+	nodes := make(map[string]bool, len(g.Functions))
+	for _, node := range g.Functions {
+		if node.ID == "" || nodes[node.ID] || len(node.Locations) != 1 {
+			return fmt.Errorf("audit: invalid function identity %q", node.ID)
+		}
+		nodes[node.ID] = true
+	}
+	site := func(from, file string, line, column int) string {
+		return fmt.Sprintf("%s|%s:%d:%d", from, file, line, column)
+	}
+	valid := func(from, file string, line, column int) bool {
+		return nodes[from] && file != "" && line > 0 && column > 0
+	}
+	seen := map[string]bool{}
+	contracts := map[string]bool{}
+	for _, edge := range g.Calls {
+		key := site(edge.From, edge.File, edge.Line, edge.Column)
+		if !valid(edge.From, edge.File, edge.Line, edge.Column) || !nodes[edge.To] || seen[key] {
+			return fmt.Errorf("audit: invalid resolved edge %+v", edge)
+		}
+		seen[key] = true
+	}
+	for _, call := range g.Unresolved {
+		key := site(call.From, call.File, call.Line, call.Column)
+		if !valid(call.From, call.File, call.Line, call.Column) || seen[key] || call.Reason == "" {
+			return fmt.Errorf("audit: invalid unresolved site %+v", call)
+		}
+		seen[key] = true
+		for _, target := range call.Candidates {
+			if !nodes[target] || contracts[key+"|"+target] {
+				return fmt.Errorf("audit: invalid interface contract %q", target)
+			}
+			contracts[key+"|"+target] = true
+		}
+	}
+	for _, edge := range g.Candidates {
+		key := site(edge.From, edge.File, edge.Line, edge.Column) + "|" + edge.To
+		if !contracts[key] || edge.Kind != "interface-contract" {
+			return fmt.Errorf("audit: orphan candidate %+v", edge)
+		}
+		delete(contracts, key)
+	}
+	if len(contracts) != 0 {
+		return fmt.Errorf("audit: missing candidate evidence")
+	}
+	s := g.Stats
+	if s.Functions != len(g.Functions) || s.ResolvedCalls != len(g.Calls) ||
+		s.UnresolvedCalls != len(g.Unresolved) || s.CandidateCalls != len(g.Candidates) ||
+		s.TotalSites != s.ResolvedCalls+s.UnresolvedCalls+s.ExternalCalls+s.BuiltinCalls+s.Conversions {
+		return fmt.Errorf("audit: inconsistent call accounting: %+v", s)
+	}
+	return nil
+}
+
 func scanFunctionGraph(root, module string) (FunctionGraph, error) {
-	sources, err := loadSourceFiles(root, module)
+	sources, _, err := loadSourceFiles(root, module, true)
 	if err != nil {
 		return FunctionGraph{}, err
 	}
-	return buildFunctionGraph(module, sources), nil
+	return buildFunctionGraph(module, sources)
 }

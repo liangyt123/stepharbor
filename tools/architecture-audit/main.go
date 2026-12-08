@@ -43,6 +43,7 @@ type Package struct {
 }
 
 type Report struct {
+	Build         BuildConfig
 	Packages      []Package
 	Edges         []Edge
 	Components    []Component
@@ -138,11 +139,12 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 	if err != nil {
 		return report, err
 	}
-	sources, err := loadSourceFiles(root, module)
+	sources, build, err := loadSourceFiles(root, module, includeFunctionGraph)
 	if err != nil {
 		return report, err
 	}
 
+	report.Build = build
 	packages := map[string]*Package{}
 	imports := map[string]map[string]bool{}
 
@@ -175,9 +177,9 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 			})
 
 			core := pkg == module ||
-				strings.HasPrefix(pkg, module+"/src/") ||
-				strings.HasPrefix(pkg, module+"/internal/")
-			if boundary && core && strings.HasPrefix(target, module+"/plugins/") {
+				withinModule(pkg, module+"/src") ||
+				withinModule(pkg, module+"/internal")
+			if boundary && core && withinModule(target, module+"/plugins") {
 				report.Findings = append(report.Findings, Finding{
 					Rule:     "core-plugin",
 					Symbol:   pkg + " -> " + target,
@@ -190,6 +192,9 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 			}
 		}
 
+		if source.generated {
+			continue
+		}
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
 			case *ast.GenDecl:
@@ -268,7 +273,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 			Line:     line,
 			Value:    len(cycle.Packages),
 			Limit:    0,
-			Evidence: "Packages belong to one strongly connected component in the source import graph; build-tag variants may be mutually exclusive",
+			Evidence: "Packages belong to one strongly connected component in the selected build's source import graph",
 		})
 	}
 
@@ -280,7 +285,10 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 	})
 
 	if includeFunctionGraph {
-		report.FunctionGraph = buildFunctionGraph(module, sources)
+		report.FunctionGraph, err = buildFunctionGraph(module, sources)
+		if err != nil {
+			return report, err
+		}
 	}
 
 	sort.Slice(report.Findings, func(i, j int) bool {
@@ -384,7 +392,10 @@ func regressions(current, baseline Report) []Finding {
 			continue
 		}
 		last := len(values) - 1
-		worse[i] = f.Value > values[last]
+		if f.Value > values[last] {
+			worse[i] = true
+			continue
+		}
 		old[k] = values[:last]
 	}
 
@@ -413,7 +424,8 @@ func markdown(r Report) string {
 		len(r.Findings),
 		len(r.Regressions),
 	)
-	b.WriteString("Metrics are source-level evidence, not proof of semantic equivalence. Selector-based method links are candidates until receiver types are resolved. The package graph includes all source build-tag variants.\n\n")
+	fmt.Fprintf(&b, "Build: GOOS=%s GOARCH=%s CGO_ENABLED=%s GOFLAGS=%q.\n\n", r.Build.GOOS, r.Build.GOARCH, r.Build.CGO_ENABLED, r.Build.GOFLAGS)
+	b.WriteString("Metrics are source-level evidence, not proof of semantic equivalence. Resolved calls use Go type information; interface contract edges are not concrete runtime targets. Only the selected build is analyzed.\n\n")
 	b.WriteString("| Package | Functions | Exports | Fan-in | Fan-out | SCC | Cyclic | Depth |\n|---|---:|---:|---:|---:|---:|:---:|---:|\n")
 	for _, p := range r.Packages {
 		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %t | %d |\n",
@@ -436,6 +448,9 @@ func markdown(r Report) string {
 		len(r.FunctionGraph.Unresolved),
 		r.FunctionGraph.Stats.ExternalCalls,
 	)
+	fmt.Fprintf(&b, "Call-like sites: %d; builtins: %d; conversions: %d; untyped files: %d.\n\n",
+		r.FunctionGraph.Stats.TotalSites, r.FunctionGraph.Stats.BuiltinCalls,
+		r.FunctionGraph.Stats.Conversions, len(r.FunctionGraph.UntypedFiles))
 	const maxCallDetails = 100
 	callLimit := len(r.FunctionGraph.Calls)
 	if callLimit > maxCallDetails {
@@ -450,14 +465,14 @@ func markdown(r Report) string {
 	}
 
 	if len(r.FunctionGraph.Candidates) > 0 {
-		b.WriteString("\n### Selector candidates (not statically resolved)\n\n")
+		b.WriteString("\n### Interface contracts (not concrete runtime targets)\n\n")
 		candidateLimit := len(r.FunctionGraph.Candidates)
 		if candidateLimit > maxCallDetails {
 			candidateLimit = maxCallDetails
 		}
 		for i := 0; i < candidateLimit; i++ {
 			call := r.FunctionGraph.Candidates[i]
-			fmt.Fprintf(&b, "- %s may call %s at %s:%d\n", call.From, call.To, call.File, call.Line)
+			fmt.Fprintf(&b, "- %s dispatches through %s at %s:%d\n", call.From, call.To, call.File, call.Line)
 		}
 		if omitted := len(r.FunctionGraph.Candidates) - candidateLimit; omitted > 0 {
 			fmt.Fprintf(&b, "- ... %d additional candidate edges are available in the JSON report.\n", omitted)

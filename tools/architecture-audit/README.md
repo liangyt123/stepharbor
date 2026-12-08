@@ -4,40 +4,42 @@ Independent Go source audit tool. Run from a module:
 
     go run ./tools/architecture-audit -root . -output architecture-report
 
-For baseline comparison pass -base /path/to/baseline-checkout. The report
-contains package import edges with file/line evidence, fan-in/fan-out, strongly
-connected components (SCCs), representative cycle paths, and dependency depth
-computed on the SCC-condensed DAG. Tarjan SCC detection, cycle-path recovery,
-and DAG depth use linear graph passes; deterministic ordering adds sorting
-cost. Packages in one cycle share the
-depth of their condensed component.
+The Go toolchain selects one build using GOOS, GOARCH, CGO_ENABLED and GOFLAGS
+(including -tags). The report records those values. Run separate audits for
+other supported build profiles; never merge their package edges into one graph.
+Baseline comparison uses the same environment for both checkouts. GOWORK is
+disabled to prevent accidental workspace dependencies.
 
-The function graph resolves direct same-package calls and qualified calls to
-packages in the same module. Selector/method calls are emitted separately as
-name-based candidates because this source-only analyzer does not perform Go
-type checking; a candidate is not proof that the call targets that method.
-Function literals have file- and declaration-relative lexical IDs and independent complexity
-and nesting findings; enclosing functions do not count their control flow.
-Distinct init declarations have file-relative IDs. Unclassified call-like
-expressions (including possible conversions and builtins) remain visible as
-unresolved evidence rather than being silently discarded. Qualified calls to
-external packages are counted but omitted from the internal call graph. The
-Markdown report shows bounded call-site samples; the JSON report retains the
-complete graph and all candidate evidence.
+Package edges include active generated source imports for boundary checks;
+generated function declarations and tests are excluded from function metrics.
+The graph reports fan-in/fan-out, SCCs, representative cycle paths, and depth
+on the condensed DAG. Package loading errors stop the audit rather than
+publishing a misleading successful report.
 
-The scanner excludes generated files, tests, vendor, testdata, hidden
-directories, and nested modules. It includes all source build-tag variants,
-so package dependency cycles may describe mutually exclusive variants and
-remain warnings rather than hard CI failures. Export counts are declarations,
-not distinct externally reachable APIs. Forwarders, method candidates, and
-complexity thresholds are review evidence, not proof of redundant design.
+The function graph uses go/packages and go/types. Direct calls, concrete
+methods, generic instantiations and immediately invoked closures are resolved
+using compiler type information. Interface dispatch records a contract edge
+when the declaration is in scope, not a claimed concrete implementation.
+Function values, indexed function collections, returned functions and other
+dynamic dispatch remain unresolved; no name-based guesses are emitted.
+Builtins, conversions and external calls are counted separately. Original
+cgo source without matching typed syntax is explicitly listed as untyped;
+its call-like sites are unresolved. Generated declarations outside the graph
+scope are also unresolved when referenced. Every resolved edge and contract
+reference is checked, and call-site totals must balance.
 
-Use -core-plugin-boundary -gate to reject new core-to-plugin import
-violations. Self-CI compares findings against the PR merge base and publishes
-JSON and Markdown reports. Thresholds: -complexity 15, -lines 100,
--nesting 4. The implementation uses only the Go standard library.
+Closures use declaration-relative IDs and independent complexity/nesting
+findings. Multiple init functions and package initializers have separate IDs.
+Source positions are physical file/line/column evidence. Function-line counts
+include nested source text. Forwarders and complexity thresholds are review
+evidence, not proof of redundant design.
 
-Baseline comparison preserves finding multiplicity and distinguishes hard violations
-from warnings. Identity includes rule, symbol and relative file, not line number;
-file moves and inserted/reordered closures may require review. Only new hard
-boundary violations fail the gate; metrics and candidate call edges never do.
+Use -base /path/to/baseline-checkout for regression comparison, and
+-core-plugin-boundary -gate to reject new hard core-to-plugin imports.
+Findings are compared as a multiset by rule, symbol, file and hardness, not
+line number. File moves and inserted/reordered closures may require review.
+Only hard violations fail the gate. Self-CI publishes JSON and Markdown.
+Thresholds: -complexity 15, -lines 100, -nesting 4.
+
+The tool uses the repository's existing golang.org/x/tools dependency; it is
+not imported by runtime packages.

@@ -233,12 +233,18 @@ func TestFunctionGraphCallsAndCandidates(t *testing.T) {
 		t.Fatal("qualified internal package call was not resolved")
 	}
 
-	hasWorkerCandidate := false
+	hasContract := false
+	hasConcreteMethod := false
 	hasInterfaceNode := false
+	for _, call := range graph.Calls {
+		if call.From == "example.com/auditfixture.invoke" && call.To == "example.com/auditfixture.worker.Run" {
+			hasConcreteMethod = true
+		}
+	}
 	for _, candidate := range graph.Candidates {
 		if candidate.From == "example.com/auditfixture.invoke" &&
-			candidate.To == "example.com/auditfixture.worker.Run" {
-			hasWorkerCandidate = true
+			candidate.To == "example.com/auditfixture.Runner.Run" {
+			hasContract = true
 		}
 	}
 	for _, function := range graph.Functions {
@@ -247,9 +253,9 @@ func TestFunctionGraphCallsAndCandidates(t *testing.T) {
 			hasInterfaceNode = true
 		}
 	}
-	if !hasWorkerCandidate || !hasInterfaceNode {
-		t.Fatalf("method candidate=%v interface node=%v graph=%#v",
-			hasWorkerCandidate, hasInterfaceNode, graph)
+	if !hasContract || !hasConcreteMethod || !hasInterfaceNode {
+		t.Fatalf("contract=%v concrete method=%v interface node=%v graph=%#v",
+			hasContract, hasConcreteMethod, hasInterfaceNode, graph)
 	}
 	if graph.Stats.CandidateCalls == 0 || graph.Stats.ResolvedCalls == 0 {
 		t.Fatalf("unexpected function graph stats: %#v", graph.Stats)
@@ -316,19 +322,19 @@ func invoke() {
 
 	shadowed := map[string]int{}
 	for _, call := range graph.Unresolved {
-		if call.Reason == "identifier is shadowed by a local declaration" {
+		if call.Reason == "indirect function value" {
 			shadowed[call.From]++
 		}
 	}
-	if shadowed[invokeID] != 2 {
-		t.Fatalf("direct shadowed calls=%d, want 2: %#v", shadowed[invokeID], shadowed)
+	if shadowed[invokeID] != 3 {
+		t.Fatalf("direct shadowed calls=%d, want 3: %#v", shadowed[invokeID], shadowed)
 	}
 	total := 0
 	for _, count := range shadowed {
 		total += count
 	}
-	if total != 3 {
-		t.Fatalf("shadowed calls=%d, want 3: %#v", total, shadowed)
+	if total != 4 {
+		t.Fatalf("shadowed calls=%d, want 4: %#v", total, shadowed)
 	}
 }
 
@@ -367,7 +373,7 @@ func TestAuditUnclassifiedCallsAreNotSilent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if graph.Stats.ResolvedCalls != 1 || graph.Stats.UnresolvedCalls != 4 {
+	if graph.Stats.ResolvedCalls != 2 || graph.Stats.UnresolvedCalls != 2 || graph.Stats.BuiltinCalls != 1 {
 		t.Fatalf("unexpected call accounting: %+v", graph.Stats)
 	}
 }
