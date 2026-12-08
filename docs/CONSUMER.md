@@ -118,6 +118,31 @@ For long-running services open once, bind before Start, reuse handles for
 requests, then close or shut down within a deadline. Never create a second
 scheduler in the application. See the [application guide](APPLICATION.md).
 
+For a memory-only application, do not import the combined preset. Use the native
+factory and select the existing record codec explicitly:
+
+```go
+import (
+    "github.com/liangyt123/stepharbor"
+    "github.com/liangyt123/stepharbor/plugins/codec/record"
+    "github.com/liangyt123/stepharbor/plugins/storage/memory"
+)
+
+func memoryConfig() stepharbor.Config {
+    return stepharbor.Config{
+        Storage: memory.Storage(),
+        RecordCodec: record.RecordOptions{},
+    }
+}
+```
+
+Use the returned configuration with Open or RunTask/RunFlow. No database or C
+compiler is needed for the memory backend. The independent
+[testdata/downstream-memory](../testdata/downstream-memory/main.go) fixture
+checks the CGO-disabled build and actual package dependency closure in CI.
+Module download dependencies and active compile dependencies are different.
+Memory state does not survive application close or process exit.
+
 ## 3. Configuration and resources
 
 The optional [config plugin](../plugins/config/README.md) loads ordinary typed

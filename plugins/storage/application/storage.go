@@ -42,22 +42,10 @@ func SQLite(path string) stepharbor.Storage {
 	})
 }
 
-// Memory owns a private, process-local native transactional store.
-// Every Open starts empty; Close or process exit discards the data.
+// Memory delegates to the isolated native storage factory. Import
+// plugins/storage/memory directly to avoid the combined backend dependencies.
 func Memory() stepharbor.Storage {
-	return stepharbor.CustomStorage(func(ctx context.Context) (stepharbor.StorageAdapter, error) {
-		if err := ctx.Err(); err != nil {
-			return stepharbor.StorageAdapter{}, err
-		}
-		base, err := memoryqueue.New()
-		if err != nil {
-			return stepharbor.StorageAdapter{}, err
-		}
-		join := base.Joins()
-		adapter := assemble(base, join.ChildStore(), join)
-		adapter.Graph = base.Graphs()
-		return adapter, nil
-	})
+	return memoryqueue.Storage()
 }
 
 func openOwnedSQLite(ctx context.Context, dsn string) (stepharbor.StorageAdapter, error) {

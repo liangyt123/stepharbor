@@ -156,6 +156,35 @@ jobs:
           APP_CONFIG=config.yaml APP_WORKERS=3 go run -mod=readonly . | grep -Fx 'Result: 42'
           go list -m github.com/liangyt123/stepharbor
 
+      - name: Verify native memory consumer without CGO
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          cp testdata/downstream-memory/main.go "$dir/"
+          cd "$dir"
+          go mod init example.com/memory-consumer
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            go mod edit -require=github.com/liangyt123/stepharbor@v0.0.0
+            go mod edit -replace=github.com/liangyt123/stepharbor="$GITHUB_WORKSPACE"
+          else
+            go get "github.com/liangyt123/stepharbor@$GITHUB_SHA"
+            test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/liangyt123/stepharbor)"
+          fi
+          go mod tidy
+          deps="$(go list -mod=readonly -deps .)"
+          if printf '%s\n' "$deps" | grep -E '^(runtime/cgo|database/sql|github.com/mattn/go-sqlite3|gorm.io/|github.com/redis/go-redis/|github.com/liangyt123/stepharbor/plugins/storage/(application|preset|gorm|dagsql|redis|orchestration)(/|$))'; then
+            echo "Native memory consumer imports an unused storage backend"
+            exit 1
+          fi
+          go build -mod=readonly -o memory-consumer .
+          ./memory-consumer > result.txt
+          printf 'Result: 42\nResult: 44\n' > expected.txt
+          cmp expected.txt result.txt
+
   cache-check:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -74,6 +74,25 @@ env 展示 CLI 宿主环境及可选工具是否存在，可在模块外使用�
 
 临时状态使用 preset.Memory()，本地持久文件使用 preset.SQLite(path)，外部存储使用 preset.SQL 或 preset.Redis 并由调用方管理连接。preset 导入路径为 github.com/liangyt123/stepharbor/plugins/storage/preset。常驻服务仅 Open 一次，Start 前绑定全部计划，请求复用 Handle，退出时按期限 Shutdown/Close。业务不再实现第二套调度器。详见[应用指南](APPLICATION.zh-CN.md)。
 
+仅使用 Memory 时，不要导入综合 preset 包，直接选择原生存储工厂和已有记录编解码器：
+
+```go
+import (
+    "github.com/liangyt123/stepharbor"
+    "github.com/liangyt123/stepharbor/plugins/codec/record"
+    "github.com/liangyt123/stepharbor/plugins/storage/memory"
+)
+
+func memoryConfig() stepharbor.Config {
+    return stepharbor.Config{
+        Storage: memory.Storage(),
+        RecordCodec: record.RecordOptions{},
+    }
+}
+```
+
+该配置可用于 Open、RunTask 或 RunFlow。Memory 后端不需要外部数据库和 C 编译器。[独立消费方示例](../testdata/downstream-memory/main.go) 在 CI 中检查 CGO=0 构建、实际包依赖闭包及运行结果。Go Module 下载依赖与实际编译依赖不同。关闭应用或退出进程后 Memory 状态丢失。
+
 ## 3. 配置与资源
 
 可选[配置插件](../plugins/config/README.zh-CN.md)依次加载默认值、一个 JSON/YAML 文件、env 标签覆盖，并执行领域校验。示例通过 APP_CONFIG 选择配置文件，APP_DATABASE 和 APP_WORKERS 覆盖对应值。空路径明确表示不加载文件。资源打开前必须校验成功，不打印密钥。团队自己维护部署凭证和业务约束。
