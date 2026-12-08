@@ -25,36 +25,6 @@ type BatchPolicy[K comparable, V any] struct {
 
 type BatchReader[K comparable, V any] struct{ policy BatchPolicy[K, V] }
 
-// ScopedReader adapts a versioned batch key to BatchReader while preserving a
-// concise GetMany(ctx, scope, keys) contract for application dependencies.
-type ScopedReader[S, K comparable, V any] struct {
-	reader *BatchReader[ScopedKey[S, K], V]
-}
-
-func NewScopedReader[S, K comparable, V any](policy BatchPolicy[ScopedKey[S, K], V]) (*ScopedReader[S, K, V], error) {
-	reader, err := NewBatchReader(policy)
-	if err != nil {
-		return nil, err
-	}
-	return &ScopedReader[S, K, V]{reader: reader}, nil
-}
-
-func (r *ScopedReader[S, K, V]) GetMany(ctx context.Context, scope S, keys []K) (map[K]V, error) {
-	requested := make([]ScopedKey[S, K], len(keys))
-	for i, key := range keys {
-		requested[i] = ScopedKey[S, K]{Scope: scope, Key: key}
-	}
-	loaded, err := r.reader.GetMany(ctx, requested)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[K]V, len(loaded))
-	for key, value := range loaded {
-		result[key.Key] = value
-	}
-	return result, nil
-}
-
 func NewBatchReader[K comparable, V any](policy BatchPolicy[K, V]) (*BatchReader[K, V], error) {
 	if policy.Load == nil {
 		return nil, errors.New("cache: batch reader requires an authoritative loader")
