@@ -137,7 +137,7 @@ func (s *SQL) recordTerminals(tx *gorm.DB, group groupRow, receipts []terminalRe
 				}
 			}
 			if decisionAt == 0 {
-				ready, ok := decide(JoinPolicy(group.Policy), group.Quorum, group.Expected, finished, successes)
+				ready, ok := EvaluateJoin(JoinPolicy(group.Policy), group.Quorum, group.Expected, finished, successes)
 				if ready {
 					decisionAt, satisfied = finished, ok
 				}

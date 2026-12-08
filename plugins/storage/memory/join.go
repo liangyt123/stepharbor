@@ -155,23 +155,6 @@ func (s *JoinStore) Results(ctx context.Context, g orchestration.Group) ([]orche
 	return joinReceipts(tx, rows)
 }
 
-func joinDecision(g joinGroup) (bool, bool) {
-	switch g.Policy {
-	case queue.WaitAll:
-		return g.Finished == g.Expected, g.Finished == g.Expected
-	case queue.WaitAny, queue.WaitProgress:
-		return g.Finished > 0, g.Finished > 0
-	case queue.WaitFirstSuccess, queue.WaitQuorum:
-		if g.Successes >= g.Threshold {
-			return true, true
-		}
-		if g.Successes+g.Expected-g.Finished < g.Threshold {
-			return true, false
-		}
-	}
-	return false, false
-}
-
 func (s *JoinStore) terminal(ctx context.Context, raw queue.Transaction, id string, failed, cancelled bool, reason string) error {
 	tx, err := s.base.transaction(raw)
 	if err != nil {
@@ -210,7 +193,7 @@ func (s *JoinStore) terminal(ctx context.Context, raw queue.Transaction, id stri
 	}
 	newDecision := false
 	if group.DecisionAt == 0 {
-		if ready, satisfied := joinDecision(group); ready {
+		if ready, satisfied := orchestration.EvaluateJoin(group.Policy, group.Threshold, group.Expected, group.Finished, group.Successes); ready {
 			group.DecisionAt, group.Satisfied = group.Finished, satisfied
 			newDecision = true
 		}

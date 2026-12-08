@@ -123,9 +123,9 @@ type ReceiptReader interface {
 	ReceiptsAfter(context.Context, Group, int) (ReceiptPage, error)
 }
 
-// decide returns ready and satisfied. WaitAll/WaitAny accept any terminal
+// EvaluateJoin returns ready and satisfied. WaitAll/WaitAny accept any terminal
 // state, while the success-based policies require successful receipts.
-func decide(policy JoinPolicy, quorum, expected, finished, successes int) (bool, bool) {
+func EvaluateJoin(policy JoinPolicy, quorum, expected, finished, successes int) (bool, bool) {
 	switch policy {
 	case WaitAll:
 		return finished == expected, finished == expected
