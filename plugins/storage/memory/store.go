@@ -398,6 +398,7 @@ func (s *Store) FailWithEffect(ctx context.Context, j queue.Job, cause error, ef
 }
 
 func eventID(id, key string) string { return fmt.Sprintf("%d:%s%s", len(id), id, key) }
+
 var (
 	errEventClosed = errors.New("queue memory: workflow is terminal")
 	errEventLate   = errors.New("queue memory: event late")
