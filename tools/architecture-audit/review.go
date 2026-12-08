@@ -304,7 +304,7 @@ func duplicateInterfaces(sources []sourceFile) []ReviewFinding {
 			findings = append(findings, ReviewFinding{
 				Rule: "identical-interface-method-set", Symbol: loc.Symbol, File: loc.File, Line: loc.Line,
 				Evidence: "Compiler-identical nonempty interface method sets; separate semantic contracts may be intentional",
-				Related: peers,
+				Related:  peers,
 			})
 		}
 	}
