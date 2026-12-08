@@ -104,9 +104,16 @@ jobs:
                           }
                       case *ast.SelectorExpr:
                           if !fields[x.Sel.Name] { return true }
-                          // Selector names are worker-only advanced tuning fields;
-                          // inspect the migration log and vet all packages.
-                          if inner, ok := x.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "Persistence" { return true }
+                          // Only migrate the actual worker configuration selectors.
+                          // ApplyBatch is also a queue interface method and must not change.
+                          switch receiver := x.X.(type) {
+                          case *ast.Ident:
+                              if receiver.Name != "cfg" { return true }
+                          case *ast.SelectorExpr:
+                              if receiver.Sel.Name != "cfg" { return true }
+                          default:
+                              return true
+                          }
                           fmt.Printf("PERSISTENCE_SELECTOR %s %s\n", fs.Position(x.Pos()), x.Sel.Name)
                           x.X = &ast.SelectorExpr{X: x.X, Sel: ast.NewIdent("Persistence")}
                           changed = true
