@@ -82,3 +82,9 @@ constant field/index paths. Direct pointer parameters and captured closure
 variables propagate observed addresses across functions. Unknown indices,
 indirect callees, arbitrary heap aliasing and unsafe pointer operations are
 not equated. This remains a context-insensitive, partial analysis.
+
+Self-CI also audits separate linux/amd64 purego, windows/amd64 and darwin/arm64
+profiles with CGO disabled. These are target source/type audits, not runtime
+platform tests. The host-built tool runs with each target's Go environment;
+each profile has its own baseline, report, and gate. Unsupported build profiles
+fail explicitly instead of being silently merged or reported as successful.

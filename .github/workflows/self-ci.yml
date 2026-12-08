@@ -77,3 +77,63 @@ jobs:
             architecture-report.json
             architecture-audit-timing.txt
             ${{ runner.temp }}/stepharbor-self-ci-*
+
+  architecture-profiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: linux-purego
+            goos: linux
+            goarch: amd64
+            goflags: "-tags=purego"
+          - profile: windows
+            goos: windows
+            goarch: amd64
+            goflags: ""
+          - profile: darwin
+            goos: darwin
+            goarch: arm64
+            goflags: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build host audit binary
+        run: go build -o "$RUNNER_TEMP/architecture-audit" ./tools/architecture-audit
+      - name: Audit selected target build
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOFLAGS: ${{ matrix.goflags }}
+          CGO_ENABLED: "0"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+          args=()
+          if [ -n "$BASE_SHA" ]; then
+            base=$(git merge-base HEAD "$BASE_SHA")
+            git worktree add --detach "$RUNNER_TEMP/architecture-base" "$base"
+            args=(-base "$RUNNER_TEMP/architecture-base")
+          elif [ -n "$BEFORE_SHA" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            git worktree add --detach "$RUNNER_TEMP/architecture-base" "$BEFORE_SHA"
+            args=(-base "$RUNNER_TEMP/architecture-base")
+          fi
+          "$RUNNER_TEMP/architecture-audit" "${args[@]}" -core-plugin-boundary -gate 2>&1 | tee architecture-profile.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: architecture-${{ matrix.profile }}-${{ github.run_id }}
+          path: |
+            architecture-report.json
+            architecture-report.md
+            architecture-profile.log
