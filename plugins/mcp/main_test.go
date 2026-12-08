@@ -11,25 +11,25 @@ func TestResolveWorkflowStoreDirectory(t *testing.T) {
 		wantErr                                              bool
 	}{
 		{
-			name: "explicit override",
-			explicit: "/data/stepharbor/workflows",
+			name:            "explicit override",
+			explicit:        "/data/stepharbor/workflows",
 			configDirectory: "/home/test/.config",
-			tempDirectory: "/tmp",
-			want: "/data/stepharbor/workflows",
+			tempDirectory:   "/tmp",
+			want:            "/data/stepharbor/workflows",
 		},
 		{
-			name: "user config default",
+			name:            "user config default",
 			configDirectory: "/home/test/.config",
-			tempDirectory: "/tmp",
-			want: filepath.Join("/home/test/.config", "stepharbor", "workflows"),
+			tempDirectory:   "/tmp",
+			want:            filepath.Join("/home/test/.config", "stepharbor", "workflows"),
 		},
 		{
-			name: "sanitized process fallback",
+			name:          "sanitized process fallback",
 			tempDirectory: "/tmp",
-			want: filepath.Join("/tmp", "stepharbor", "workflows"),
+			want:          filepath.Join("/tmp", "stepharbor", "workflows"),
 		},
 		{
-			name: "no writable base directory",
+			name:    "no writable base directory",
 			wantErr: true,
 		},
 	}
