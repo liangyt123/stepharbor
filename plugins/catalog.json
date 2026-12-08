@@ -418,6 +418,7 @@
       ],
       "manifest": "plugins/storage/capability.json",
       "packages": [
+        "plugins/storage/dagsql",
         "plugins/storage/memory"
       ],
       "modules": [],

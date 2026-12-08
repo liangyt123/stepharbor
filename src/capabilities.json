@@ -115,8 +115,7 @@
       "sources": [
         "src/dag/dag.go",
         "src/dag/store.go",
-        "src/dag/model/model.go",
-        "src/dag/sql/store.go"
+        "src/dag/model/model.go"
       ],
       "documentation": [
         "src/dag/README.md",

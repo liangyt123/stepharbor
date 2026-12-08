@@ -1,4 +1,4 @@
-package sql_test
+package dagsql_test
 
 import (
 	"context"
@@ -12,8 +12,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	dagsql "github.com/liangyt123/stepharbor/plugins/storage/dagsql"
 	"github.com/liangyt123/stepharbor/src/dag"
-	dagsql "github.com/liangyt123/stepharbor/src/dag/sql"
 	"github.com/liangyt123/stepharbor/src/queue"
 	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"

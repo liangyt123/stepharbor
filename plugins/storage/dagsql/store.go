@@ -1,6 +1,6 @@
-// Package sql implements the independent DAG contract with three SQL tables
+// Package dagsql implements the independent DAG contract with three SQL tables
 // and the existing GORM queue transaction. No additional worker is created.
-package sql
+package dagsql
 
 import (
 	"context"
