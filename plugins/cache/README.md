@@ -9,7 +9,7 @@ Choose the business behavior first. Import the root package `github.com/liangyt1
 | Local immutable values, explicit get/put | `ristretto.New` | Positive cost budget; defaults for string keys, unit cost and TTL |
 | Local query results, automatic loading and optional background refresh | `ristretto.NewScopedLoader` | Loader, scope/key encoding, TTLs, cost budget |
 | Shared Redis read-through | `redis.New` + `WithLoad` | Redis client, loader, cache eligibility, prefix |
-| Multi-level batch loading | `cache.NewBatchReader` / `NewScopedReader` | Authoritative batch loader, configured tiers |
+| Multi-level batch loading | `cache.NewBatchReader` with `cache.ScopedKey` | Authoritative batch loader, configured tiers |
 | Already have a value store and want custom read-through | `cache.BindReader` | Load and storage Lookup/Fill policies |
 | Keep one interpreter, model session or other live resource | `cache.BindReader` with Release | Loader, release callback |
 | Versioned float32 vector lists | `vectors.VersionedVectors` | Versioned loader, cost budget |
