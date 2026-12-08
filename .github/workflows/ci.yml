@@ -28,6 +28,56 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary read-only patch preparation; remove before merging.
+      - name: Prepare cache API convergence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          root = Path("plugins/cache")
+          loader = root / "ristretto/loader.go"
+          text = loader.read_text()
+          alias = "// ScopedKey is kept as an alias for the Ristretto loader's public API.\ntype ScopedKey[S, K comparable] = cache.ScopedKey[S, K]\n\n"
+          assert alias in text
+          text = text.replace(alias, "")
+          text = re.sub(r"(?<![.\w])ScopedKey\[", "cache.ScopedKey[", text)
+          start = text.index("// WithMissingZero treats")
+          end = text.index("// ScopedLoader owns", start)
+          text = text[:start] + """// WithMissingZero selects whether missing results become negative cache entries.
+          // False preserves strict missing-key errors and overrides preset defaults.
+          func WithMissingZero(enabled bool) LoaderOption {
+              return func(c *loaderConfig) { c.missingZero = enabled }
+          }
+
+          """ + text[end:]
+          loader.write_text(text)
+          test = root / "ristretto/loader_test.go"
+          text = test.read_text().replace('"time"\n)', '"time"\n\n\t"github.com/liangyt123/stepharbor/plugins/cache"\n)')
+          text = re.sub(r"(?<![.\w])ScopedKey\[", "cache.ScopedKey[", text)
+          test.write_text(text.replace("WithMissingZero()", "WithMissingZero(true)"))
+          vectors = root / "vectors/vectors.go"
+          text = vectors.read_text().replace('ristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto"', '"github.com/liangyt123/stepharbor/plugins/cache"\n\tristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto"')
+          vectors.write_text(text.replace("ristrettostore.ScopedKey[", "cache.ScopedKey[").replace("WithMissingZero()", "WithMissingZero(true)"))
+          test = root / "vectors/vectors_test.go"
+          test.write_text(test.read_text().replace("WithMissingZeroEnabled(false)", "WithMissingZero(false)"))
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          test "${#files[@]}" -eq 4
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          if git grep -nE 'WithMissingZeroEnabled|WithMissingZero\(\)|ristrettostore\.ScopedKey' -- '*.go'; then
+            echo "Migrate remaining callers before accepting the repair"
+            exit 1
+          fi
+          go test -short -count=1 -timeout=2m ./plugins/cache/... ./examples/postmatch
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
