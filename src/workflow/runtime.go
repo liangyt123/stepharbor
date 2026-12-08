@@ -212,7 +212,6 @@ func (p *Plan[S, R]) canInlineOutcome(step string, info StepContext, count int, 
 	return p.execution.canInline(step, outcome.Next)
 }
 
-
 func (p *Plan[S, R]) buildTransition(job queue.Job, outcome Outcome[S], keepPayload bool) (queue.Transition, error) {
 	transition := queue.Transition{
 		Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect,

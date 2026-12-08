@@ -658,7 +658,6 @@ func (w *Worker) setAutomaticBatchRoute(route *persistenceRoute, transition queu
 	route.useBatch = !route.willAdvance && route.ticket.batch()
 }
 
-
 func (w *Worker) persistTransition(ctx, persistCtx context.Context, job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher, route persistenceRoute) (next *queue.Job, persisted, terminalFailure bool, err error) {
 	commit := func() error {
 		if route.useAdvanceBatch {
