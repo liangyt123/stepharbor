@@ -22,6 +22,7 @@ import (
 
 	"github.com/liangyt123/stepharbor/src/queue"
 	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	memoryqueue "github.com/liangyt123/stepharbor/src/queue/memory"
 	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/worker"
@@ -35,7 +36,7 @@ type contractStore interface {
 }
 
 func TestDurableStoreContract(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres", "mysql", "redis"} {
+	for _, backend := range []string{"memory", "sqlite", "postgres", "mysql", "redis"} {
 		t.Run(backend, func(t *testing.T) {
 			store := openContractStore(t, backend)
 			t.Run("concurrent claims and completion", func(t *testing.T) {
@@ -94,6 +95,11 @@ func openContractStore(t *testing.T, backend string) contractStore {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	id := "contract_" + strings.ToLower(rand.Text()[:12])
+	if backend == "memory" {
+		s, err := memoryqueue.New()
+		requireOK(t, err)
+		return s
+	}
 	if backend == "redis" {
 		addr := os.Getenv("STEPHARBOR_REDIS_TEST_ADDR")
 		if addr == "" {
@@ -365,7 +371,7 @@ func testWorkflow(t *testing.T, store contractStore) {
 	for id, want := range map[string]string{"with-event": "validated:accepted", "without-event": "validated:timeout"} {
 		eventually(t, ctx, func() bool {
 			result, err := plan.LoadResult(ctx, store, id)
-			if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, redisqueue.ErrResultMissing) {
+			if errors.Is(err, queue.ErrResultPending) {
 				return false
 			}
 			requireOK(t, err)
@@ -521,5 +527,58 @@ func TestTerminalEffectComposition(t *testing.T) {
 	}
 	if _, err = original.WithTerminalEffect(nil); err == nil {
 		t.Fatal("nil terminal effect accepted")
+	}
+}
+
+func BenchmarkClaimRetryBackends(b *testing.B) {
+	for _, backend := range []string{"memory", "sqlite-memory", "sqlite-file"} {
+		b.Run(backend, func(b *testing.B) {
+			ctx := context.Background()
+			var s contractStore
+			if backend == "memory" {
+				m, err := memoryqueue.New()
+				if err != nil {
+					b.Fatal(err)
+				}
+				s = m
+			} else {
+				dsn := filepath.Join(b.TempDir(), "bench.db") + "?_journal_mode=WAL"
+				if backend == "sqlite-memory" {
+					dsn = "file:queue-benchmark?mode=memory&cache=shared&_journal_mode=MEMORY"
+				}
+				db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+				if err != nil {
+					b.Fatal(err)
+				}
+				conn, err := db.DB()
+				if err != nil {
+					b.Fatal(err)
+				}
+				conn.SetMaxOpenConns(1)
+				b.Cleanup(func() { _ = conn.Close() })
+				store := gormqueue.Store{DB: db}
+				if err := store.EnsureTables(ctx); err != nil {
+					b.Fatal(err)
+				}
+				s = store
+			}
+			if err := s.Transact(ctx, func(tx queue.Transaction) error {
+				return s.Enqueue(ctx, tx, queue.Job{ID: "same", Kind: "work", Version: "1", Subject: "same", ReadyAt: time.Now(), Payload: []byte("state")})
+			}); err != nil {
+				b.Fatal(err)
+			}
+			cause := errors.New("retry")
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				jobs, err := s.Claim(ctx, "work", "1", 1, time.Second)
+				if err != nil || len(jobs) != 1 {
+					b.Fatal(jobs, err)
+				}
+				if err := s.Retry(ctx, jobs[0], time.Now(), cause); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

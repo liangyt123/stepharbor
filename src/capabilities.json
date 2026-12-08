@@ -303,7 +303,7 @@
     },
     {
       "package": "src/queue",
-      "description": "Authoritative durable queue contracts, checkpoint/result/event state, fencing and SQL/Redis stores",
+      "description": "Queue contracts, checkpoint/result/event state, fencing and SQL/Redis or process-local memory stores",
       "not_for": "Business decisions or agent policy",
       "keywords": [
         "queue",
@@ -317,13 +317,16 @@
         "fence",
         "持久化",
         "队列",
-        "检查点"
+        "检查点",
+        "memory",
+        "内存"
       ],
       "sources": [
         "src/queue/queue.go",
         "src/queue/effects.go",
         "src/queue/gorm/store.go",
-        "src/queue/redis/store.go"
+        "src/queue/redis/store.go",
+        "src/queue/memory/store.go"
       ],
       "documentation": [
         "docs/PERSISTENCE.md",
