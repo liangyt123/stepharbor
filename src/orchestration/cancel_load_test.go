@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 func TestSQLScopeCancellationLoad(t *testing.T) {

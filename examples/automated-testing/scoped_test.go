@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"stepharbor"
-	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
-	"stepharbor/src/search"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/src/search"
 )
 
 func runPipeline(ctx context.Context, p Pipeline) (search.State[Pipeline, MatrixCase], string, error) {

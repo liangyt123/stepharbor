@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/plugins/retrieval"
-	policy "stepharbor/plugins/search"
-	"stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/plugins/retrieval"
+	policy "github.com/liangyt123/stepharbor/plugins/search"
+	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
 const vectorModel = "nomic-embed-text"

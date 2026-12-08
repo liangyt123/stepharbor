@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/dag"
-	"stepharbor/src/service"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestRegisteredGraphService(t *testing.T) {

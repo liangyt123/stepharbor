@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/worker"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestCallbackSurvivesApplicationRestart(t *testing.T) {

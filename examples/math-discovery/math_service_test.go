@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/plugins/harness"
-	"stepharbor/plugins/lean"
-	"stepharbor/src/dag"
-	"stepharbor/src/service"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/service"
 )
 
 func TestMathServiceUsesRegisteredDurableCapabilities(t *testing.T) {

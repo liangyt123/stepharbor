@@ -5,7 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor"
+	"github.com/liangyt123/stepharbor"
 )
 
 // Amounts are integer minor units. This is a single-entry receipt journal,

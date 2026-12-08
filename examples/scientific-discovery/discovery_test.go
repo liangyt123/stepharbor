@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/examples/internal/exampletest"
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/orchestration"
-	"stepharbor/src/queue"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // A single round with a cheap, pure objective isolates fan-out/Join costs.

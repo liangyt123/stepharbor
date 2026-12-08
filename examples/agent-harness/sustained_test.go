@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/plugins/harness"
-	"stepharbor/src/queue"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 // Opt-in real Agent Harness load. The model and tools are the same

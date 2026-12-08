@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"stepharbor/plugins/harness"
-	"stepharbor/plugins/sage"
+	"github.com/liangyt123/stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/plugins/sage"
 )
 
 func runMathAgent(ctx context.Context, c Config, topic, endpoint, token string, turns int) (harness.AgentResult, error) {

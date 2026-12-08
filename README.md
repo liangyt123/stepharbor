@@ -12,7 +12,7 @@ Run static graphs, asynchronous callbacks, dynamic dependency graphs (DAGs), fan
 
 ## AI integration
 
-Use the [Agent Skill](skills/stepharbor/SKILL.md) to build with StepHarbor, or connect a running local service via CLI and MCP. Registered typed capabilities share the same durable runtime; the bundled service provides a task and DAG demonstration. See [setup, tools and optional Ollama evaluation](docs/AI-INTEGRATION.md).
+Use the [Agent Skill](.agents/skills/stepharbor/SKILL.md) to build with StepHarbor, or connect a running local service via CLI and MCP. Registered typed capabilities share the same durable runtime; the bundled service provides a task and DAG demonstration. See [setup, tools and optional Ollama evaluation](docs/AI-INTEGRATION.md).
 
 ## Core capabilities
 
@@ -48,7 +48,7 @@ See the [architecture guide](ARCHITECTURE.md) for component responsibilities, pe
 
 ## Quickstart
 
-Requires Go 1.24 or later. Clone the repository and run commands from the module root. SQLite examples require CGO and a C compiler.
+Requires Go 1.25 or later. Clone the repository and run commands from the module root. SQLite examples require CGO and a C compiler.
 
 ```sh
 git clone https://github.com/liangyt123/stepharbor.git
@@ -149,17 +149,6 @@ After cloning, run `bash scripts/install-hooks.sh`. The versioned pre-commit hoo
 
 ### Agent instruction loading
 
-The repository includes `.codex/hooks.json` for Codex runtimes supporting
-`SessionStart`, `UserPromptSubmit` and `SubagentStart`. Review and trust the
-repository hooks in Codex before use. The hook reads current repository policy
-files on each event and injects their contents with a SHA-256 fingerprint.
-Missing policy blocks session start or prompt submission where supported;
-subagents receive a stop instruction rather than an enforceable block.
-For other agents, run `python3 scripts/agent-context.py` and supply its output
-as context, or fetch the same files at the target ref before API-only changes.
+Start with [AGENTS.md](AGENTS.md) and the [StepHarbor Skill](.agents/skills/stepharbor/SKILL.md). Use native agent instruction and Skill discovery where supported, or read the files explicitly at the target ref. Load relevant references and capability guides on demand. The repository does not install an AI context injection hook. Git pre-commit and required CI checks remain separate enforcement mechanisms.
 
-This does not install global hooks, bypass trust prompts, or guarantee that a
-model obeys instructions. The Git hook and required CI checks are separate
-enforcement mechanisms. Enable required status checks and PR-only merges for
-main in GitHub repository settings. CI exercises the context hook protocol
-without requiring a live Codex installation.
+For independent teams and applications, see [multi-repository development best practices](docs/DEVELOPMENT-WORKSPACE.md) for version-pinned source integration, Go Workspace, Skill discovery and upstream contributions.

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/batch"
-	"stepharbor/src/resource"
+	"github.com/liangyt123/stepharbor/src/batch"
+	"github.com/liangyt123/stepharbor/src/resource"
 )
 
 func TestExecuteReleasesMemoryAfterTimeout(t *testing.T) {

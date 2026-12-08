@@ -2,7 +2,7 @@
 // It never owns workflow execution or grants new inline permissions.
 package optimizer
 
-import "stepharbor/src/workflow"
+import "github.com/liangyt123/stepharbor/src/workflow"
 
 // Linear preserves checkpoints at branching and converging edges. A zero
 // limit keeps the configured claim limit. This is an opt-in tradeoff:

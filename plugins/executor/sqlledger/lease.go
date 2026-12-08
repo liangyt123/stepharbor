@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 )
 
 var ErrLeaseLost = errors.New("executor ledger: lease lost")

@@ -8,9 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // Handle is a typed durable workflow binding. The same name, version and

@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
 func TestVectorStoreAndEmbedding(t *testing.T) {

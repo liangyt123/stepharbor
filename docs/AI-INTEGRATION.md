@@ -6,12 +6,13 @@ Skill, CLI and MCP adapters share one local execution service. The service wraps
 
 ## Coding agent capability discovery
 
-From a trusted repository checkout, an agent should read AGENTS.md and the
-StepHarbor Skill before changing code. Supported, trusted Codex hooks load
-current policies automatically; other agents can run:
+From a trusted repository checkout, read [AGENTS.md](../AGENTS.md) and the
+[StepHarbor Skill](../.agents/skills/stepharbor/SKILL.md) before changing code. Use native
+agent discovery or explicit reads. For downstream teams follow the
+[multi-repository best practices](DEVELOPMENT-WORKSPACE.md). Run capability
+search and optional contributor-hook installation from the framework root:
 
 ```sh
-python3 scripts/agent-context.py
 python3 scripts/plugin_catalog.py --find 'HTTP JSON client'
 python3 scripts/plugin_catalog.py --find 'DAG' --scope core
 python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
@@ -27,7 +28,7 @@ capabilities through list_workflows and describe_workflow, not every Go API.
 
 ## Run
 
-From the repository root, build with Go 1.24+ and CGO:
+From the repository root, build with Go 1.25+ and CGO:
 
 ```sh
 go build -o stepharbor-cli ./cmd/stepharbor
@@ -49,11 +50,11 @@ The result is available when sealed and terminal; inspect node states. On succes
 
 Application developers register existing typed GraphHandles using service.RegisterGraph with an explicit input validator, descriptor schema and admission limits. The authoritative graph store still validates topology and budgets transactionally. JSON schema describes the input; Go decoding and the registered validator enforce it. RegisterHandle adapts existing Task, Workflow, Search, Tree and FanOut handles with one typed input. The descriptor lists supported operations. The bundled service exposes sum (DAG) and double (Task); other capabilities require explicit application registration. The CLI is a thin transport, not a code generator.
 
-Copy the complete skills/stepharbor directory to the skill directory supported by the chosen coding agent. Installation is explicit, never a remote shell pipe. The skill references the actual repository and operator contract.
+Copy the complete .agents/skills/stepharbor directory to the skill directory supported by the chosen coding agent. Installation is explicit, never a remote shell pipe. Keep the framework checkout and its revision available; resolve framework-relative source and catalog references against that checkout, not the installed Skill directory. See the multi-repository guide for coding-agent setup.
 
 ## MCP stdio adapter
 
-Build the isolated MCP module with Go 1.25+ (the core remains Go 1.24):
+Build the isolated MCP module with Go 1.25+:
 
 ```sh
 (cd plugins/mcp && go build -o ../../stepharbor-mcp .)

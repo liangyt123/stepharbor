@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/src/dag/model"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/dag/model"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // GraphStore shares the base queue's script, namespace and lease fences.

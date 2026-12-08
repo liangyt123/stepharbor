@@ -10,16 +10,16 @@ import (
 	"syscall"
 	"time"
 
-	cacheplugin "stepharbor/plugins/cache/vectors"
-	"stepharbor/src/engine"
-	"stepharbor/src/httpkit"
-	"stepharbor/src/lifecycle"
-	"stepharbor/src/metrics"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/recovery"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/worker"
+	cacheplugin "github.com/liangyt123/stepharbor/plugins/cache/vectors"
+	"github.com/liangyt123/stepharbor/src/engine"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
+	"github.com/liangyt123/stepharbor/src/metrics"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 func main() {

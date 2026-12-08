@@ -3,9 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/liangyt123/stepharbor/plugins/lean"
 	"os"
 	"path/filepath"
-	"stepharbor/plugins/lean"
 	"strings"
 	"time"
 )

@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 const MaxSubmitBatch = 128

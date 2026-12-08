@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/search"
 )
 
 func TestGate(t *testing.T) {

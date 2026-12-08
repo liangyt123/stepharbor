@@ -4,7 +4,7 @@ The single StepHarbor mathematical research example uses the native DAG, Iterati
 
 ## Run
 
-From the repository root (Go 1.24+, CGO, Python 3):
+From the repository root (Go 1.25+, CGO, Python 3):
 
 ```sh
 go test ./examples/math-discovery

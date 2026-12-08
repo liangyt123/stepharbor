@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"stepharbor/src/codec"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/codec"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 var decodeCount atomic.Int64

@@ -18,7 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"stepharbor/src/service/wire"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 // This is an opt-in model evaluation, not a mock or a default CI test.

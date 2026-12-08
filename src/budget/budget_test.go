@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	"github.com/redis/go-redis/v9"
-	"stepharbor/internal/scenariotest"
 )
 
 func testStores(t *testing.T, run func(*testing.T, Store)) {

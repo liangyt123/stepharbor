@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
 )
 
 type SQL struct {

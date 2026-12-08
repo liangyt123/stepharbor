@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestLinear(t *testing.T) {

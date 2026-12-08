@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 func TestMathServiceWorkerBudget(t *testing.T) {

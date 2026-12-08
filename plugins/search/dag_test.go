@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag"
 )
 
 type graphFixture struct {

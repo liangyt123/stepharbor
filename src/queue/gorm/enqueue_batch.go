@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func validateJob(job queue.Job) error {

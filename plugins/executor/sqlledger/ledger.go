@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 )
 
 type row struct {

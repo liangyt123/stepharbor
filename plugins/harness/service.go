@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"stepharbor"
-	"stepharbor/src/service"
-	"stepharbor/src/service/wire"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 // ServiceConfig adapts a single registered DAG to the durable Harness. The

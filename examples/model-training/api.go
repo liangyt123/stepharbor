@@ -7,8 +7,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/httpkit"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func (s *trainingService) routes() http.Handler {

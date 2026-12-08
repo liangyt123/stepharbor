@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/queue"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 	"github.com/redis/go-redis/v9"
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/queue"
-	redisqueue "stepharbor/src/queue/redis"
 )
 
 func TestRedisChildCompletionBatch(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 )
 
 func TestLedgerRestartAndNotification(t *testing.T) {

@@ -2,3 +2,6 @@
 *.db-shm
 *.db-wal
 *.db-journal
+
+__pycache__/
+*.py[cod]

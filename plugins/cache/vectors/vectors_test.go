@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	ristrettostore "stepharbor/plugins/cache/ristretto"
+	ristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto"
 
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 func TestVersionedVectorsSharesDatabaseLane(t *testing.T) {

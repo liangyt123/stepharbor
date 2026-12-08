@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // RenewBatch shares bounded transactions across every SQL backend. Each

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // Deliberate allowlist of base capabilities shared by child adapters.

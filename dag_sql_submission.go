@@ -6,8 +6,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/dag"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // SubmitSQL admits a sealed graph and database-only domain writes atomically.

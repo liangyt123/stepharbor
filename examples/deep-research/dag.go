@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"stepharbor/src/dag"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type researchNode struct {

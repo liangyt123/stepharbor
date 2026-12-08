@@ -12,8 +12,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestLargeCheckpointMetadataOperations(t *testing.T) {

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/plugins/executor"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestTrainingProviderIdempotency(t *testing.T) {

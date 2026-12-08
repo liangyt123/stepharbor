@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"stepharbor/plugins/executor"
-	"stepharbor/src/lifecycle"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
 )
 
 // RunnerConfig is deliberately separate from workflow scheduling. Execute

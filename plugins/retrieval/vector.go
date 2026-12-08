@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"regexp"
 
-	"stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
 // VectorPoint holds a caller-owned payload and a stable storage identifier.

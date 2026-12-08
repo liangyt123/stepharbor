@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"stepharbor"
-	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/plugins/harness"
-	gormqueue "stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	"github.com/liangyt123/stepharbor/plugins/harness"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 const usage = "usage: serve | enqueue ID TASK | approve ID KEY yes/no | result ID"

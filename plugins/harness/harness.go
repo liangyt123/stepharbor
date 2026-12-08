@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // Model proposes actions; the harness owns permissions and execution.

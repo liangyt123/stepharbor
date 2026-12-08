@@ -9,10 +9,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"stepharbor/plugins/sage"
-	policy "stepharbor/plugins/search"
-	"stepharbor/src/dag"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/plugins/sage"
+	policy "github.com/liangyt123/stepharbor/plugins/search"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type PowerExample struct {

@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor"
-	"stepharbor/plugins/cache"
-	"stepharbor/plugins/lean"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/cache"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 type parallelKey struct{}

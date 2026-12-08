@@ -2,10 +2,12 @@
 
 Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant package READMEs and tests for the actual version. The following are search locations, not mandatory dependencies.
 
+For independent teams, follow the framework's `docs/DEVELOPMENT-WORKSPACE.md` for pinned source checkouts, Go Workspace, native Skill discovery, separate CI and upstream contribution. Run framework scripts from the framework checkout; do not assume a copied Skill includes its referenced source tree.
+
 ## Core and plugin capability discovery
 
-Use [core capability index](../../../src/capabilities.json) and
-[plugin catalog](../../../plugins/catalog.json) together. The former records
+Use [core capability index](../../../../src/capabilities.json) and
+[plugin catalog](../../../../plugins/catalog.json) together. The former records
 core ownership, non-responsibilities, source pointers and selected API names;
 the latter is generated from plugin manifests. Both are navigation aids.
 For example:
@@ -16,7 +18,7 @@ python3 scripts/plugin_catalog.py --find '鉴权' --scope core
 python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
 ```
 
-Inspect the returned source and use `go doc stepharbor/src/httpkit.JSONClient`
+Inspect the returned source and use `go doc github.com/liangyt123/stepharbor/src/httpkit.JSONClient`
 (or the relevant package/symbol) for real signatures. Check tests and actual
 callers before introducing a replacement. Missing search hits are not proof
 that a capability is absent. For API-only work read both indexes at the target
@@ -39,7 +41,7 @@ coverage and referenced paths without generating another copy.
 
 ## Plugin discovery and maintenance
 
-Use the versioned [plugin catalog](../../../plugins/catalog.json), not a hand-maintained plugin/API table. In a checkout:
+Use the versioned [plugin catalog](../../../../plugins/catalog.json), not a hand-maintained plugin/API table. In a checkout:
 
 ```sh
 python3 scripts/plugin_catalog.py --find 'proof'
@@ -103,11 +105,16 @@ For candidate subgraphs inspect plugins/search.IterationPlan before creating a n
 
 ## Parameter-first API review
 
-Apply the Skill's parameter-first rule at the canonical business entry point. For a data cache, first inspect the existing BatchReader/BatchPolicy contract and real consumers: can the same read operation accept storage tiers, refresh and admission policies without another application-facing loader? Preserve explicit resource borrowing and direct-storage responsibilities where raw values or read-through semantics are unsafe or inapplicable. Inspect actual signatures and hot paths, reject invalid combinations before initializing third-party backends, and test every supported mode. This is a design review, not a claim that every cache mode is already implemented by BatchReader. Migrate real callers and retire superseded unpublished APIs once equivalent behavior is verified.
+Apply the Skill's parameter-first rule to each actual business path, not only the package currently being edited. For a framework-wide audit, enumerate the core and plugin capability indexes at the target commit. For each supported business responsibility, trace the documented recommended entry point, actual application callers, policy/configuration inputs, execution and state owners, lifecycle and failure boundaries, and representative tests. Compare direct reuse, a typed policy at the canonical entry point, and a separate contract. Record dispositions in the PR: reuse, extend, retire, retain with a concrete invariant, or unresolved with a blocker. Do not create a parallel inventory or a new approval system.
+
+Prioritize data cache entry points (`BatchReader`/ `BatchPolicy`, storage tiers, refresh and admission), application execution and orchestration (root facade, engine, worker, workflow, search and DAG), and plugin composition (retrieval, matching, ranking, model and tool execution). Then examine persistence, queue, scheduler/resource control, lifecycle and remaining indexed capabilities. These are audit targets, not claims that any named contracts are redundant or already unified. A data cache may need independent resource borrowing or direct storage semantics; durable task ownership and independent verification likewise must not disappear merely to unify signatures.
+
+For each accepted refactor, migrate a real caller, preserve cancellation, resource bounds, durability and trust semantics, reject invalid configurations before constructing backends, test the supported modes and important failure paths, and remove genuinely superseded unpublished interfaces. Compare the actual pre/post business call, required configuration, public API, production code, and hot-path allocations or throughput when affected. Update the owning guide and discovery metadata where necessary. Unverified equivalence is a reason to retain a boundary temporarily and document the remaining acceptance work, not to claim convergence. Apply the Skill's risk-driven review policy; validate each coherent refactor before broadening its scope.
+
 
 ## First-use API acceptance
 
-Follow the owning guide to a real executable call; compare required decisions and configuration before/after. Check imports, safe defaults, output, failure/cleanup and unsupported cases. Keep the guide and bilingual links synchronized. If the common path remains cumbersome, change the existing owner rather than merely describing the complexity. Include the findings in the existing three-round review; see the Skill for first-use acceptance.
+For an affected capability, choose a real business task and follow the existing guide to an executable call. Compare the before/after caller, mandatory parameters, concepts and setup steps; for AI discovery trace the catalog to the recommended API and example, and for operational changes exercise the documented start, observe, stop or recovery path as relevant. Check imports, safe defaults, useful errors, output, cleanup and unsupported cases. Update real examples and existing guides, keeping bilingual links synchronized. Record concrete improvements or blockers in the normal PR summary; use the Skill's usability criteria without introducing a separate checklist or review round.
 
 ## Contract and data-flow review
 
@@ -135,14 +142,16 @@ merge. Avoid unrelated commits while an important integration is running.
 
 ## Autonomous review-fix loop
 
-Use the existing Self-CI execution matrix for an independent finding pass:
+Use the Skill's risk-driven review policy. Ordinary low-risk edits need no independent model review. Complete a coherent change and run focused deterministic checks before requesting targeted independent findings for material risks.
+
+When justified and an authorized model is configured:
 
 ```sh
-# After staging the intended changes, with an authorized configured model:
+# After staging the coherent change:
 go run ./examples/self-ci --target review --base HEAD
 ```
 
-For a branch review, use the intended base commit rather than HEAD. The target reads the immutable base and staged trees, chooses actual source ranges, verifies quoted evidence, and writes independent role reports. A completed pass may contain findings; it does not decide whether they are true. The development agent independently inspects the actual implementation and callers, confirms defects using source invariants or reproducible tests, fixes only confirmed issues, and dismisses false positives with reasons. Restage the corrected code and rerun review only as needed, for at most three rounds total. Stop early when resolved; report unresolved findings after the third round. If no model is configured, the agent follows the same review-fix sequence directly. Do not create another repair scheduler or let arbitrary reviewer text execute commands. No human involvement or review credential is required before the PR; report dispositions, rounds, limitations and actual verification there.
+For a branch review, use the intended base commit rather than HEAD. The target reads the immutable base and staged trees, selects source ranges, verifies quoted evidence and writes role reports. Findings are hypotheses, not proof of defects. The developer owns verification, repair and retesting; without an authorized model, examine the relevant risk directly. Re-run only for material remaining risk, within the Skill's three-round ceiling. Report actual checks and unresolved risks in the PR. Do not add a repair scheduler or execute arbitrary reviewer text.
 
 ## Mandatory capability harvest after implementation
 
@@ -176,7 +185,7 @@ An entry contains `id`, `status` (temporary or retired), `scope` (repository-rel
 Git glob paths), `symbols` (exact retired identifiers; empty means prohibit the
 matched files themselves), `reason`, `exit_condition`, `review_trigger`, and
 `evidence` (required when retired). Scope selectors narrowly enough to avoid
-unrelated code. The ledger is injected by the existing agent context hooks.
+unrelated code. Read the ledger directly when entering a related task.
 
 At entry and before publication, inspect related open entries and the actual
 call graph, including tests, configuration, examples, docs, imports and persisted

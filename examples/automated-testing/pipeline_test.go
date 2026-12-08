@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/examples/internal/exampletest"
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestTestingPlatformScenario(t *testing.T) {

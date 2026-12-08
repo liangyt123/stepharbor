@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
-	"stepharbor/plugins/cache"
-	"stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/plugins/cache"
+	"github.com/liangyt123/stepharbor/plugins/lean"
 )
 
 // Prewarm the existing advisory session using the same import prefix as

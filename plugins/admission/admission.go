@@ -7,8 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"stepharbor/src/operation"
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/operation"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 type Config struct {

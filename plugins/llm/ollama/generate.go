@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"stepharbor/plugins/llm"
-	"stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/plugins/llm"
+	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
 type Config struct {

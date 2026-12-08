@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // EventHandler authenticates and transactionally records a workflow callback.

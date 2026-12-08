@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"stepharbor"
-	"stepharbor/src/dag"
-	core "stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/dag"
+	core "github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // IterationInput contains only a role, candidate index and the initial

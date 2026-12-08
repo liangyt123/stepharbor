@@ -1,19 +1,19 @@
-module stepharbor
+module github.com/liangyt123/stepharbor
 
-go 1.24.0
+go 1.25.0
 
 require (
 	github.com/dgraph-io/ristretto v0.2.0
-	github.com/klauspost/compress v1.18.4
-	github.com/ugorji/go/codec v1.3.0
 	github.com/gin-gonic/gin v1.11.0
+	github.com/klauspost/compress v1.18.4
 	github.com/redis/go-redis/v9 v9.4.0
+	github.com/ugorji/go/codec v1.3.0
 	gorm.io/driver/mysql v1.5.7
 	gorm.io/driver/postgres v1.5.11
 	gorm.io/gorm v1.25.10
 )
 
-require github.com/mattn/go-sqlite3 v1.14.22 // indirect
+require github.com/mattn/go-sqlite3 v1.14.22
 
 require (
 	github.com/bytedance/sonic v1.14.0 // indirect

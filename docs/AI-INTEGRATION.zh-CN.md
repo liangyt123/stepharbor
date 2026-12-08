@@ -6,18 +6,16 @@ Skill 指导 AI 开发与操作；CLI 和 MCP 复用同一 JSON 协议、能力�
 
 ## 编码 AI 如何发现框架能力
 
-在可信仓库根目录执行：
+先读取可信框架源码版本上的 [AGENTS.md](../AGENTS.md) 与 [StepHarbor Skill](../.agents/skills/stepharbor/SKILL.md)。使用原生发现或显式读取；下游团队参见[多仓库联合开发最佳实践](DEVELOPMENT-WORKSPACE.zh-CN.md)。在框架根目录查询能力及按需安装贡献者 Git Hook：
 
 ```sh
-python3 scripts/agent-context.py
 python3 scripts/plugin_catalog.py --find 'HTTP JSON client'
 python3 scripts/plugin_catalog.py --find '鉴权' --scope core
 python3 scripts/plugin_catalog.py --find 'proof' --scope plugin
 bash scripts/install-hooks.sh
 ```
 
-支持并信任仓库 Hook 的 Codex 会在会话启动、用户提交需求、子 Agent
-启动时加载当前规则；其他编码 AI 可手动读取同一规则。统一搜索覆盖
+无需 AI 上下文注入 Hook。统一搜索覆盖
 [核心职责索引](../src/capabilities.json) 与 [插件目录](../plugins/catalog.json)，
 返回匹配的包、源文件和文档入口。核心索引还记录不属于该包的职责与常用 API
 线索。实际签名、行为、依赖和测试必须查阅源码确认，不能根据搜索命中
@@ -28,14 +26,14 @@ describe_workflow 获取已注册的能力及实时 Schema，不会自动获得�
 
 ## 安装与启动
 
-从可信仓库源码在 Unix-like 环境构建，需要 Go 1.25+、CGO C 编译器、OpenSSL 和 Python 3。核心框架仍支持 Go 1.24。
+从可信仓库源码在 Unix-like 环境构建，需要 Go 1.25+、CGO C 编译器、OpenSSL 和 Python 3。核心与 MCP 模块使用相同 Go 版本要求。
 
 ```sh
 bash scripts/install-ai.sh "$HOME/.local/share/stepharbor-ai"
 "$HOME/.local/share/stepharbor-ai/stepharbor" serve
 ```
 
-安装器在新目录编译两个二进制、复制 Skill、生成私有 token 文件及 MCP 配置模板，不覆盖已有安装或 AI 客户端配置，也不自动启动。审阅 mcp-config.example.json 或 codex-config.example.toml 后合并所需配置，并将完整 skills/stepharbor 目录复制到客户端支持的 Skill 目录。默认服务地址为 http://127.0.0.1:8787。配置仅允许字面回环 IP；勿将 token 放入共享配置、日志或对话。必须保持独立的 Service 运行。
+安装器在新目录编译两个二进制、复制 Skill、生成私有 token 文件及 MCP 配置模板，不覆盖已有安装或 AI 客户端配置，也不自动启动。审阅 mcp-config.example.json 或 codex-config.example.toml 后合并所需配置，并将完整 .agents/skills/stepharbor 目录复制到客户端支持的 Skill 目录。默认服务地址为 http://127.0.0.1:8787。配置仅允许字面回环 IP；勿将 token 放入共享配置、日志或对话。必须保持独立的 Service 运行。
 
 ## 能力接口
 

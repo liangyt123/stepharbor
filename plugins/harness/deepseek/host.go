@@ -14,8 +14,8 @@ import (
 	"regexp"
 	"time"
 
-	"stepharbor/plugins/executor"
-	"stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/harness"
 )
 
 const limit = 8192

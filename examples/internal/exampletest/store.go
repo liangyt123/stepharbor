@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/orchestration"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	redisqueue "stepharbor/src/queue/redis"
-	"stepharbor/src/search"
-	"stepharbor/src/worker"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/workflow"
 
 	"github.com/redis/go-redis/v9"
 )

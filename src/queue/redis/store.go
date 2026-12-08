@@ -14,8 +14,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"stepharbor/src/codec"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/codec"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 var (

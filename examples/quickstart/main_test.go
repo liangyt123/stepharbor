@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
+	"github.com/liangyt123/stepharbor"
 )
 
 func TestGreetingBranches(t *testing.T) {

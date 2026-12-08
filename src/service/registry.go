@@ -12,10 +12,10 @@ import (
 	"sort"
 	"sync"
 
-	"stepharbor"
-	"stepharbor/src/dag"
-	"stepharbor/src/queue"
-	"stepharbor/src/service/wire"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 const MaxRequest = wire.MaxRequest

@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 var ErrReplayUnsupported = errors.New("stepharbor: retry is supported only for BindTask")

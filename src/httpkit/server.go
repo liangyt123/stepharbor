@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"stepharbor/src/lifecycle"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
 )
 
 // Serve runs an HTTP handler until ctx is canceled, then shuts it down.

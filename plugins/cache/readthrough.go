@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 // BatchLoader is the cache contract consumed by recommendation and data

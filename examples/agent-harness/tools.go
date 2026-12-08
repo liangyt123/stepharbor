@@ -8,7 +8,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/plugins/harness"
 )
 
 // The ledger IS the mock tool side effect. This demonstrates a durable

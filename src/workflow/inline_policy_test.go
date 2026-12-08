@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestInlinePolicyValidation(t *testing.T) {

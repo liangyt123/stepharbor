@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"stepharbor"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // Result serves a typed workflow result without blocking a pending HTTP request.

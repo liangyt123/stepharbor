@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"stepharbor/src/batch"
-	"stepharbor/src/resource"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/tracing"
+	"github.com/liangyt123/stepharbor/src/batch"
+	"github.com/liangyt123/stepharbor/src/resource"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/tracing"
 )
 
 var (

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
+	"github.com/liangyt123/stepharbor"
 )
 
 func request(t *testing.T, server *httptest.Server, method, path string, body any, want int, result any) {

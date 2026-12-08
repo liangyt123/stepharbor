@@ -8,10 +8,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/plugins/matching"
-	"stepharbor/plugins/retrieval"
-	"stepharbor/src/rank"
+	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	"github.com/liangyt123/stepharbor/plugins/matching"
+	"github.com/liangyt123/stepharbor/plugins/retrieval"
+	"github.com/liangyt123/stepharbor/src/rank"
 )
 
 type room struct {

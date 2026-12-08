@@ -88,7 +88,7 @@ tool, err := deepseek.OpenTrusted(nodePath, hostPath, profilePath)
 // Model action: harness.Action{Kind: "load_workspace_dependencies", Input: "{}"}
 ```
 
-Import stepharbor/plugins/harness/deepseek. Describe(ctx) returns the upstream
+Import github.com/liangyt123/stepharbor/plugins/harness/deepseek. Describe(ctx) returns the upstream
 schemas of all explicitly configured tools. The Go host reads a bounded snapshot
 of the profile once. The Node host mounts the configured plugins in order
 and routes the selected invocation through the existing guarded pipeline.

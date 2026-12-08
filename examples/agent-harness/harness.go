@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"stepharbor/plugins/harness"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func buildHarness(model harness.Model, tool harness.Tool, ask harness.ApprovalRequest, timeout time.Duration) (*workflow.Plan[harness.AgentState, harness.AgentResult], error) {

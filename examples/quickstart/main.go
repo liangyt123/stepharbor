@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type state struct {

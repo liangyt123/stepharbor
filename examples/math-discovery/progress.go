@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag"
 )
 
 // Progress is deliberately sent to stderr: stdout remains a single JSON report.

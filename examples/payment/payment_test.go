@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 func TestPaymentEndToEnd(t *testing.T) {

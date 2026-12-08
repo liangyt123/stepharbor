@@ -13,11 +13,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor/src/codec"
-	"stepharbor/src/dag"
-	"stepharbor/src/dag/model"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/codec"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag/model"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 type Store struct {

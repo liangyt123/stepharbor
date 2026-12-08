@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"stepharbor"
+	"github.com/liangyt123/stepharbor"
 )
 
 func main() {

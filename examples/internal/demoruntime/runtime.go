@@ -14,11 +14,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"stepharbor/src/orchestration"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/worker"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type Runtime struct {

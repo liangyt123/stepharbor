@@ -13,12 +13,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
-	"stepharbor/src/engine"
-	"stepharbor/src/httpkit"
-	"stepharbor/src/metrics"
-	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/recovery"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/engine"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/metrics"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type post struct {

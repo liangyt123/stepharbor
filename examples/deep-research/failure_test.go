@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"stepharbor/src/orchestration"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type failedResearchJoin struct {

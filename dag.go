@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/dag"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // GraphHandle uses the graph store, never a coordinator job or join wave.

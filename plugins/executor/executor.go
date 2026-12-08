@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"time"
 
-	"stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
 )
 
 var (

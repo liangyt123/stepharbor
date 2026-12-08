@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
 )
 
 // The fixture checks integer parsing and simulates environment-specific faults.

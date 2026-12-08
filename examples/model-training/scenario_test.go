@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/examples/internal/exampletest"
-	"stepharbor/plugins/artifact"
-	"stepharbor/src/queue"
-	"stepharbor/src/resource"
+	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/resource"
 )
 
 func TestModelTrainingScenario(t *testing.T) {

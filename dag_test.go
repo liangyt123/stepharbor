@@ -12,14 +12,14 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
-	"stepharbor"
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/dag"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	redisqueue "stepharbor/src/queue/redis"
-	"stepharbor/src/recovery"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
+	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestDAGBindingAllBackends(t *testing.T) {

@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/search"
-	"stepharbor/src/worker"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type check struct {

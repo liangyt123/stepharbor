@@ -6,7 +6,7 @@
 
 ## Run the demo
 
-From the repository root (Go 1.24+, CGO and a C compiler):
+From the repository root (Go 1.25+, CGO and a C compiler):
 
 ```sh
 go run ./examples/scientific-discovery
@@ -35,7 +35,7 @@ flowchart TD
 
 ## Run
 
-From the repository root with Go 1.24+; SQLite examples require CGO and a C compiler.
+From the repository root with Go 1.25+; SQLite examples require CGO and a C compiler.
 
 ```sh
 go test -v ./examples/scientific-discovery

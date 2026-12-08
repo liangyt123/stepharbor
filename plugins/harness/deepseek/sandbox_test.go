@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/plugins/executor"
-	"stepharbor/plugins/harness"
-	"stepharbor/plugins/harness/deepseek"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/plugins/harness"
+	"github.com/liangyt123/stepharbor/plugins/harness/deepseek"
 )
 
 type sandboxModel struct{}

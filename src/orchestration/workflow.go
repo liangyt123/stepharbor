@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // JoinReader reads terminal receipts without owning execution or scheduling.

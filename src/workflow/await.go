@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // AwaitResult waits for the durable result, not a notification payload.

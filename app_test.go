@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/queue"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func must(t *testing.T, err error) {

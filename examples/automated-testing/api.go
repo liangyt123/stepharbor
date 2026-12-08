@@ -7,8 +7,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor/src/dag"
-	"stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
 func (s *testingService) routes() http.Handler {

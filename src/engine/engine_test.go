@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/httpkit"
-	"stepharbor/src/operation"
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/operation"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 func TestEngineRunsManagedHTTPOperation(t *testing.T) {

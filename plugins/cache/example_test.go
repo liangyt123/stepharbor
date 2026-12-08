@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"stepharbor/plugins/cache"
+	"github.com/liangyt123/stepharbor/plugins/cache"
 )
 
 // Use the same reader constructor for a live resource. The example uses an

@@ -2,7 +2,7 @@
 // policies. It owns no workflow, workers, persistence, or domain scoring.
 package search
 
-import "stepharbor/src/rank"
+import "github.com/liangyt123/stepharbor/src/rank"
 
 // Branch contains a caller-scored candidate. Visits is the number of prior
 // explorations; lower visits are preferred for the optional exploration slot.

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/internal/faulttest"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/internal/faulttest"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestBatchFaultRecovery(t *testing.T) {

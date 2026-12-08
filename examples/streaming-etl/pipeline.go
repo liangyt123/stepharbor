@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/batch"
-	"stepharbor/src/operation"
-	"stepharbor/src/resource"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/batch"
+	"github.com/liangyt123/stepharbor/src/operation"
+	"github.com/liangyt123/stepharbor/src/resource"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type record struct {

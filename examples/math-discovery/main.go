@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"stepharbor/plugins/cache"
-	"stepharbor/plugins/lean"
-	"stepharbor/plugins/llm"
-	"stepharbor/plugins/sage"
+	"github.com/liangyt123/stepharbor/plugins/cache"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/plugins/llm"
+	"github.com/liangyt123/stepharbor/plugins/sage"
 )
 
 func main() {

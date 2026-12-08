@@ -6,7 +6,7 @@
 
 ## 直接运行
 
-从仓库根目录执行（Go 1.24+，需要 CGO 与 C 编译器）：
+从仓库根目录执行（Go 1.25+，需要 CGO 与 C 编译器）：
 
 ```sh
 go run ./examples/deep-research
@@ -37,7 +37,7 @@ flowchart TD
 
 ## 运行
 
-在仓库根目录使用 Go 1.24+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
+在仓库根目录使用 Go 1.25+；SQLite 需要 CGO 和 C 编译器。其他存储后端参见[场景验证](../SCENARIOS.zh-CN.md)。
 
 ```sh
 go test -v ./examples/deep-research

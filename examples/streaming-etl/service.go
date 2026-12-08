@@ -9,10 +9,10 @@ import (
 
 	"gorm.io/gorm"
 
-	"stepharbor"
-	"stepharbor/examples/internal/demoruntime"
-	"stepharbor/src/httpkit"
-	gormqueue "stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	"github.com/liangyt123/stepharbor/src/httpkit"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 type inputRow struct {

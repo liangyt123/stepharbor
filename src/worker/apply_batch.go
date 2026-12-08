@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 type applyCall struct {

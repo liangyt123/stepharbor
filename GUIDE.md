@@ -8,7 +8,7 @@ StepHarbor validates typed workflow graphs and owns persistence, concurrency, re
 
 ## 0. Choose the business expression first
 
-Run `go run ./examples/quickstart/task` from the module root. Go 1.24+ is required; SQLite examples require CGO and a C compiler.
+Run `go run ./examples/quickstart/task` from the module root. Go 1.25+ is required; SQLite examples require CGO and a C compiler.
 
 ```go
 result, err := stepharbor.RunTask(ctx, stepharbor.Config{
@@ -168,7 +168,7 @@ Pass redisqueue.Store{Client: client, Prefix: "people"} as both queue and events
 
 ## 4. Cache
 
-Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Manage` or `engine.WithManaged`.
+Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `github.com/liangyt123/stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Manage` or `engine.WithManaged`.
 
 cache provides typed stale-while-revalidate, request coalescing, batch loading and read-through. The authoritative loader remains explicit. Inject cache.BatchLoader.GetMany; use Ristretto or Redis adapters, or an in-memory fixture.
 

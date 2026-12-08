@@ -10,8 +10,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"stepharbor"
-	gormqueue "stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 func TestGroupChatReplayAndHistory(t *testing.T) {

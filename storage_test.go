@@ -9,11 +9,11 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"stepharbor"
-	"stepharbor/internal/scenariotest"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	redisqueue "stepharbor/src/queue/redis"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 )
 
 // The same application search contract is exercised on each borrowed

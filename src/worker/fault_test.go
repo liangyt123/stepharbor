@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/recovery"
 )
 
 type faultStore struct {

@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"stepharbor/plugins/artifact"
-	"stepharbor/plugins/executor"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/plugins/artifact"
+	"github.com/liangyt123/stepharbor/plugins/executor"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type config struct {

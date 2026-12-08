@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor/src/codec"
-	"stepharbor/src/queue"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/codec"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 func (p *Plan[S, R]) Kind(step string) string { return p.name + "." + step }

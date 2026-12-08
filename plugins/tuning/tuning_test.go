@@ -3,8 +3,8 @@ package tuning
 import (
 	"testing"
 
-	"stepharbor"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 func TestByRole(t *testing.T) {

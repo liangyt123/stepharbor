@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"stepharbor"
+	"github.com/liangyt123/stepharbor"
 )
 
 // Store one message body per group sequence, not one copy per recipient.

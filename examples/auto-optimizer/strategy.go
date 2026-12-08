@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/src/rank"
-	"stepharbor/src/search"
-	"stepharbor/src/worker"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/rank"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type config struct {

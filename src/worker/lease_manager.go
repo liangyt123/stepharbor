@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"stepharbor/src/queue"
-	"stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 // One manager per Run. Only jobs that survive a renewal interval generate

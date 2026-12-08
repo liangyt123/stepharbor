@@ -13,13 +13,13 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
-	"stepharbor"
-	"stepharbor/src/lifecycle"
-	"stepharbor/src/middleware"
-	"stepharbor/src/orchestration"
-	"stepharbor/src/queue"
-	gormqueue "stepharbor/src/queue/gorm"
-	"stepharbor/src/worker"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
+	"github.com/liangyt123/stepharbor/src/middleware"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/queue"
+	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	"github.com/liangyt123/stepharbor/src/worker"
 )
 
 func TestExtensionMiddlewareOrder(t *testing.T) {

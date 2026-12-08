@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"stepharbor/src/httpkit"
+	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
 // ChatConfig selects an operator-configured OpenAI-compatible endpoint.

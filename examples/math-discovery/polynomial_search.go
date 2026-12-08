@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"stepharbor/plugins/lean"
-	policy "stepharbor/plugins/search"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	policy "github.com/liangyt123/stepharbor/plugins/search"
 )
 
 func missingCoverage(s *State) []string {

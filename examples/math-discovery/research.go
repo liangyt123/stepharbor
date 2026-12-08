@@ -8,17 +8,17 @@ import (
 	"strings"
 	"time"
 
-	"stepharbor"
-	"stepharbor/plugins/cache"
-	"stepharbor/plugins/lean"
-	"stepharbor/plugins/llm"
-	"stepharbor/plugins/llm/ollama"
-	"stepharbor/plugins/sage"
-	policy "stepharbor/plugins/search"
-	"stepharbor/src/dag"
-	"stepharbor/src/scheduler"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/cache"
+	"github.com/liangyt123/stepharbor/plugins/lean"
+	"github.com/liangyt123/stepharbor/plugins/llm"
+	"github.com/liangyt123/stepharbor/plugins/llm/ollama"
+	"github.com/liangyt123/stepharbor/plugins/sage"
+	policy "github.com/liangyt123/stepharbor/plugins/search"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type Candidate struct {

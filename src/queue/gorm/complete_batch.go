@@ -3,7 +3,7 @@ package gorm
 import (
 	"context"
 	"errors"
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // CompleteBatchWithEffect commits a bounded group of distinct terminal jobs

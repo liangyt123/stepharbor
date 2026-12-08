@@ -1,6 +1,6 @@
 package matching
 
-import "stepharbor/src/similarity"
+import "github.com/liangyt123/stepharbor/src/similarity"
 
 // UnitCosine is the core prepared cosine scorer.
 type UnitCosine = similarity.UnitCosine

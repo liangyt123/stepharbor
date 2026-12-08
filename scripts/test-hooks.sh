@@ -44,12 +44,12 @@ grep -F 'application Python: +1 -0 net +1' <<<"$report"
 git restore --worktree -- 'examples/fixture/a b.go'
 # Documented dependency direction is checked against staged source, not worktree.
 mkdir -p src/httpkit src/service/wire src/dag
-printf 'package httpkit\n\nimport "stepharbor/src/lifecycle"\n' > src/httpkit/fixture.go
+printf 'package httpkit\n\nimport "github.com/liangyt123/stepharbor/src/lifecycle"\n' > src/httpkit/fixture.go
 git add src/httpkit/fixture.go
 git commit -qm 'allowed HTTP dependency'
-for spec in 'src/httpkit/fixture.go|httpkit|stepharbor/src/service/wire' \
-            'src/service/wire/fixture.go|wire|stepharbor/src/dag' \
-            'src/dag/fixture.go|dag|stepharbor/src/httpkit'; do
+for spec in 'src/httpkit/fixture.go|httpkit|github.com/liangyt123/stepharbor/src/service/wire' \
+            'src/service/wire/fixture.go|wire|github.com/liangyt123/stepharbor/src/dag' \
+            'src/dag/fixture.go|dag|github.com/liangyt123/stepharbor/src/httpkit'; do
   IFS='|' read -r path package dependency <<< "$spec"
   printf 'package %s\n\nimport alias "%s"\n' "$package" "$dependency" > "$path"
   gofmt -w "$path"

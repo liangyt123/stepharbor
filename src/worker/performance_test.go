@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 type continuationModeStore struct{ queue.Store }

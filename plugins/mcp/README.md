@@ -3,7 +3,7 @@
 Independent Go module; build from this directory using its go.mod toolchain.
 Both stdio (default) and remote Streamable HTTP use the same tool registration
 and authenticated loopback StepHarbor execution service. No extra scheduler.
-See the [operator reference](../../skills/stepharbor/references/operator.md).
+See the [operator reference](../../.agents/skills/stepharbor/references/operator.md).
 
 ## Remote service (single trusted operator)
 

@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"stepharbor/src/orchestration"
-	"stepharbor/src/search"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/search"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // WithApp owns a scoped application lifetime, including cleanup on setup,

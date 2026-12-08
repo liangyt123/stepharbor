@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	policy "stepharbor/plugins/search"
-	"stepharbor/src/httpkit"
+	policy "github.com/liangyt123/stepharbor/plugins/search"
+	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
 // A decision is a bounded scheduling preference, not mathematical evidence.

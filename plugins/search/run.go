@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"stepharbor"
-	"stepharbor/src/dag"
-	"stepharbor/src/workflow"
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 // GraphRun describes the binding and initial nodes of one durable run.
