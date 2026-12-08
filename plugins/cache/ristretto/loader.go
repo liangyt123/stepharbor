@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/liangyt123/stepharbor/plugins/cache"
 	"github.com/liangyt123/stepharbor/src/operation"
 )
 
-type loaderConfig struct {
+type loaderConfig[S, K comparable, V any] struct {
 	buffer         int
 	timeout        time.Duration
 	workers        int
@@ -22,32 +23,46 @@ type loaderConfig struct {
 	refreshRateSet bool
 	missingZero    bool
 	resource       operation.ResourcePolicy
+	tiers          []cache.BatchTier[cache.ScopedKey[S, K], V]
+	onCacheError   func(error)
 }
 
-type LoaderOption func(*loaderConfig)
+type LoaderOption[S, K comparable, V any] func(*loaderConfig[S, K, V])
 
-func WithRefresh(buffer int, timeout time.Duration) LoaderOption {
-	return func(c *loaderConfig) { c.buffer, c.timeout = buffer, timeout }
+func WithRefresh[S, K comparable, V any](buffer int, timeout time.Duration) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) { c.buffer, c.timeout = buffer, timeout }
 }
 
 // WithRefreshScheduling controls background refresh sampling, concurrency,
 // and cross-request batching. A rate of 1 refreshes every stale hit.
-func WithRefreshScheduling(workers, batchSize int, batchWait time.Duration, rate float64) LoaderOption {
-	return func(c *loaderConfig) {
+func WithRefreshScheduling[S, K comparable, V any](workers, batchSize int, batchWait time.Duration, rate float64) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) {
 		c.workers, c.batchSize, c.batchWait, c.refreshRate = workers, batchSize, batchWait, rate
 		c.refreshRateSet = true
 	}
 }
 
 // WithLoadResource shares resource admission for cache misses and refreshes.
-func WithLoadResource(policy operation.ResourcePolicy) LoaderOption {
-	return func(c *loaderConfig) { c.resource = policy }
+func WithLoadResource[S, K comparable, V any](policy operation.ResourcePolicy) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) { c.resource = policy }
 }
 
 // WithMissingZero selects whether missing results become negative cache entries.
 // False preserves strict missing-key errors and overrides preset defaults.
-func WithMissingZero(enabled bool) LoaderOption {
-	return func(c *loaderConfig) { c.missingZero = enabled }
+func WithMissingZero[S, K comparable, V any](enabled bool) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) { c.missingZero = enabled }
+}
+
+// WithTiers configures lower cache levels in lookup order. Passing no tiers
+// removes preset tiers. Each tier owns its TTL and lifecycle.
+func WithTiers[S, K comparable, V any](tiers ...cache.BatchTier[cache.ScopedKey[S, K], V]) LoaderOption[S, K, V] {
+	tiers = slices.Clone(tiers)
+	return func(c *loaderConfig[S, K, V]) { c.tiers = tiers }
+}
+
+// WithCacheError observes recoverable lower-tier failures.
+func WithCacheError[S, K comparable, V any](observe func(error)) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) { c.onCacheError = observe }
 }
 
 // ScopedLoader owns the cost-bounded backing store, SWR, in-flight loads,
@@ -61,9 +76,9 @@ func NewScopedLoader[S, K comparable, V any](
 	softTTL time.Duration,
 	load func(context.Context, S, []K) (map[K]V, error),
 	cfg Config[cache.ScopedKey[S, K], V],
-	options ...LoaderOption,
+	options ...LoaderOption[S, K, V],
 ) (*ScopedLoader[S, K, V], error) {
-	opt := loaderConfig{buffer: 64, timeout: 2 * time.Second}
+	opt := loaderConfig[S, K, V]{buffer: 64, timeout: 2 * time.Second}
 	for _, option := range options {
 		if option == nil {
 			return nil, errors.New("cache: nil loader option")
@@ -72,6 +87,11 @@ func NewScopedLoader[S, K comparable, V any](
 	}
 	if load == nil || softTTL <= 0 || softTTL > cfg.HardTTL || opt.buffer < 1 || opt.timeout <= 0 || opt.workers < 0 || opt.batchSize < 0 || opt.batchWait < 0 || math.IsNaN(opt.refreshRate) || opt.refreshRate < 0 || opt.refreshRate > 1 {
 		return nil, errors.New("cache: invalid scoped loader options")
+	}
+	for _, tier := range opt.tiers {
+		if tier.Lookup == nil && tier.Fill == nil {
+			return nil, errors.New("cache: empty cache tier")
+		}
 	}
 	backend, err := New(cfg)
 	if err != nil {
@@ -87,6 +107,8 @@ func NewScopedLoader[S, K comparable, V any](
 		RefreshRate:      opt.refreshRate,
 		RefreshRateSet:   opt.refreshRateSet,
 		LoadResource:     opt.resource,
+		Tiers:            opt.tiers,
+		OnCacheError:     opt.onCacheError,
 		Lookup:           backend.Lookup,
 		Store:            backend.Store,
 		Load: func(ctx context.Context, keys []cache.ScopedKey[S, K]) (map[cache.ScopedKey[S, K]]V, error) {

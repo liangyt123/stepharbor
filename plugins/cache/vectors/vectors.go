@@ -19,7 +19,7 @@ type StoreConfig = ristrettostore.Config[cache.ScopedKey[int, string], [][]float
 type vectorConfig struct {
 	softTTL time.Duration
 	store   StoreConfig
-	loader  []ristrettostore.LoaderOption
+	loader  []ristrettostore.LoaderOption[int, string, [][]float32]
 }
 
 // Option customizes the preset before the underlying loader is built.
@@ -39,8 +39,8 @@ func WithStoreConfig(configure func(*StoreConfig)) Option {
 }
 
 // WithLoaderOptions forwards loader options after the preset defaults.
-func WithLoaderOptions(options ...ristrettostore.LoaderOption) Option {
-	options = append([]ristrettostore.LoaderOption(nil), options...)
+func WithLoaderOptions(options ...ristrettostore.LoaderOption[int, string, [][]float32]) Option {
+	options = append([]ristrettostore.LoaderOption[int, string, [][]float32](nil), options...)
 	return func(c *vectorConfig) { c.loader = append(c.loader, options...) }
 }
 
@@ -63,9 +63,9 @@ func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(
 			},
 			HardTTL: 5 * time.Minute, MaxCost: maxBytes, NumCounters: 20000, BufferItems: 64,
 		},
-		loader: []ristrettostore.LoaderOption{
-			ristrettostore.WithMissingZero(true),
-			ristrettostore.WithLoadResource(func(ctx context.Context, run func(context.Context) error) error {
+		loader: []ristrettostore.LoaderOption[int, string, [][]float32]{
+			ristrettostore.WithMissingZero[int, string, [][]float32](true),
+			ristrettostore.WithLoadResource[int, string, [][]float32](func(ctx context.Context, run func(context.Context) error) error {
 				call := func() error { return run(ctx) }
 				if scope := scheduler.ScopeFrom(ctx); scope != nil {
 					return scope.Database(ctx, call)

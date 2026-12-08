@@ -39,7 +39,7 @@ c.Delete("answer")
 
 默认硬 TTL 一分钟、每个值成本 1、接纳计数器 20000、缓冲参数 64。MaxCost 限制主存储的成本，默认按条目单位计费，不是总内存或实时条数的严格上限；现有短时影子缓存也保留有限条目。变长数据应指定 Cost，其他键类型（含自定义 string 类型）须指定 Key；按需覆盖 TTL 和高级调优参数。Put 是尽力写入，异步接纳与淘汰可能造成未命中。所有请求复用同一 Store，停止使用者后关闭。参见[默认配置契约测试](ristretto/defaults_test.go)。只有多个类型命名空间需要共享预算时才使用 NewPool + BindRegion，参见 [Region 测试](ristretto/region_test.go)。不增加新的后端或包装层。
 
-查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、正数软/硬 TTL 和 MaxCost；Cost 默认每条为 1，NumCounters 和 BufferItems 省略时使用统一默认值。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Manage 注册；仅构造不会启动刷新。停止使用者后 Close。统一使用 `cache.ScopedKey`；默认缺失结果是错误，`WithMissingZero(true)` 启用负缓存，`WithMissingZero(false)` 可覆盖预设并恢复严格错误语义。不要用于可关闭的活跃资源。
+查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、正数软/硬 TTL 和 MaxCost；Cost 默认每条为 1，NumCounters 和 BufferItems 省略时使用统一默认值。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Manage 注册；仅构造不会启动刷新。停止使用者后 Close。统一使用 `cache.ScopedKey`；默认缺失结果是错误，`WithMissingZero[S, K, V](true)` 启用负缓存，`WithMissingZero[S, K, V](false)` 可覆盖预设并恢复严格错误语义。不要用于可关闭的活跃资源。
 
 Redis 共享缓存使用 [New](redis/loader.go)，提供已有客户端和缓存资格谓词；非空客户端须配置 WithPrefix。单键读穿使用 `WithLoad(load)`；批量缓存层直接使用 `Tier()`，不配置单键加载函数，由 BatchReader 负责权威加载。默认 TTL 一分钟，缓存操作超时 25ms，键限制 128 字节、值限制 16KiB。nil 客户端只禁用缓存，不禁用加载。参见 [Redis 测试](redis/loader_test.go)。需要多级批量缓存时通过已有 Tier 和 [BatchReader](batch.go) 组合，不自行实现调度或包装层。
 
@@ -77,3 +77,7 @@ loader, err := cacheplugin.VersionedVectors(
 ## 高级扩展
 
 仅在现有入口不能表达实际需求时使用 [SWR](swr.go)、[BatchReader](batch.go)、[Group](flight.go) 和底层存储。只配置业务真正需要的差异；学习层次不是运行时包装层。TTL、成本预算不保证进程总内存上限。自动刷新普通值与释放活跃资源是不同语义，不能混用。
+
+### 可选多级缓存
+
+业务 `GetMany(ctx, scope, keys)` 不变。使用 `ristrettostore.WithTiers(tier)` 配置 ScopedLoader，向量预设通过 `cacheplugin.WithLoaderOptions(ristrettostore.WithTiers(tier))` 透传。Tier 使用 `cache.ScopedKey[S,K]`，类型参数由编译器推断；无法从参数推断的其他策略须显式指定类型参数。`WithCacheError[S,K,V](observe)` 观察可恢复的缓存故障。空 Tier 列表清除预设层级。各层独立负责 TTL 和生命周期，仅适用于版本化不可变值或接受独立过期的业务。刷新绕过下级读取，命中下级缓存不占用数据库许可。

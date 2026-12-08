@@ -114,7 +114,7 @@ func TestScopedLoaderMissingZeroPolicy(t *testing.T) {
 	if _, err := strict.Get(context.Background(), 1, 2); err == nil {
 		t.Fatal("strict loader accepted missing key")
 	}
-	negative, err := NewScopedLoader(time.Minute, load, cfg, WithMissingZero(true))
+	negative, err := NewScopedLoader(time.Minute, load, cfg, WithMissingZero[int, int, []int](true))
 	if err != nil {
 		t.Fatal(err)
 	}
