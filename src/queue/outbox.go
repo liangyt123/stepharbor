@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/liangyt123/stepharbor/internal/ctxwait"
 )
 
 type OutboxConfig struct {
@@ -41,13 +43,13 @@ func RunOutbox(ctx context.Context, store OutboxStore, notifier Notifier, config
 			if config.OnError != nil {
 				config.OnError(err)
 			}
-			if !waitContext(ctx, config.Poll) {
+			if !ctxwait.Wait(ctx, config.Poll) {
 				return nil
 			}
 			continue
 		}
 		if len(messages) == 0 {
-			if !waitContext(ctx, config.Poll) {
+			if !ctxwait.Wait(ctx, config.Poll) {
 				return nil
 			}
 			continue
@@ -73,15 +75,4 @@ func RunOutbox(ctx context.Context, store OutboxStore, notifier Notifier, config
 		}
 	}
 	return nil
-}
-
-func waitContext(ctx context.Context, delay time.Duration) bool {
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
 }

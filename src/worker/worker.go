@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liangyt123/stepharbor/internal/ctxwait"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/scheduler"
@@ -460,14 +461,14 @@ func (w *Worker) handleClaimError(ctx context.Context, err error) bool {
 	if !errors.Is(err, queue.ErrNoJobs) {
 		w.report(fmt.Errorf("worker: claim: %w", err))
 	}
-	return pause(ctx, w.cfg.Poll)
+	return ctxwait.Wait(ctx, w.cfg.Poll)
 }
 
 func (w *Worker) waitIdle(ctx context.Context, ready <-chan struct{}, finished <-chan struct{}, idleDelay time.Duration, inFlight int) (bool, bool, time.Duration, int) {
 	if w.cfg.Notifier != nil {
 		if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, idleDelay); err != nil && ctx.Err() == nil {
 			w.report(fmt.Errorf("worker: wait for notification: %w", err))
-			if !pause(ctx, idleDelay) {
+			if !ctxwait.Wait(ctx, idleDelay) {
 				return false, true, idleDelay, inFlight
 			}
 		}
@@ -791,17 +792,6 @@ func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job qu
 func (w *Worker) report(err error) {
 	if w.cfg.OnError != nil {
 		w.cfg.OnError(err)
-	}
-}
-
-func pause(ctx context.Context, delay time.Duration) bool {
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
 	}
 }
 

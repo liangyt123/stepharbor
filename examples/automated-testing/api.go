@@ -19,7 +19,7 @@ func (s *testingService) routes() http.Handler {
 			http.Error(w, "suites unavailable", 500)
 			return
 		}
-		reply(w, 200, ids)
+		httpkit.WriteJSON(w, 200, ids)
 	})
 	mux.HandleFunc("POST /runs", func(w http.ResponseWriter, r *http.Request) {
 		var req runRequest
@@ -29,7 +29,7 @@ func (s *testingService) routes() http.Handler {
 		}
 		switch err := s.submit(r.Context(), req); {
 		case err == nil:
-			reply(w, 202, map[string]string{"id": req.ID})
+			httpkit.WriteJSON(w, 202, map[string]string{"id": req.ID})
 		case errors.Is(err, errInvalidRun):
 			http.Error(w, err.Error(), 400)
 		case errors.Is(err, errRunConflict):
@@ -52,7 +52,7 @@ func (s *testingService) routes() http.Handler {
 			return
 		}
 		if !snapshot.Done() {
-			reply(w, 202, map[string]string{"state": "ready"})
+			httpkit.WriteJSON(w, 202, map[string]string{"state": "ready"})
 			return
 		}
 		var req runRequest
@@ -71,13 +71,7 @@ func (s *testingService) routes() http.Handler {
 			return
 		}
 		report := matrixGraphReport(p, result)
-		reply(w, 200, map[string]any{"state": "done", "approved": ReleaseGate(report), "report": report})
+		httpkit.WriteJSON(w, 200, map[string]any{"state": "done", "approved": ReleaseGate(report), "report": report})
 	})
 	return mux
-}
-
-func reply(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
 }
