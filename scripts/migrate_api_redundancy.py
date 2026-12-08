@@ -297,7 +297,10 @@ func New(storage stepharbor.Storage, options ...Option) stepharbor.Config {
     for rel in tracked:
         if not rel.endswith((".go", ".md", ".mdx")) or rel == preset_path:
             continue
-        original = read(rel)
+        # Continue from any targeted rewrite already prepared above. Using
+        # read(rel) here would overwrite the Search-specific removal of
+        # SupportsSpawn and silently restore the obsolete call.
+        original = edits.get(rel, read(rel))
         changed = original.replace("preset.Custom(", "preset.New(")
         changed = changed.replace("orchestration.JoinReader", "orchestration.SpawnBackend")
         if changed != original:
