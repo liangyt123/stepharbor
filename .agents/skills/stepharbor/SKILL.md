@@ -110,6 +110,24 @@ Record the decisions in the working plan or PR.
   infrastructure. Fix the smallest demonstrated framework gap first; do not
   implement a full generic loop, scheduler, adapter or sandbox in the
   application just to extract it after it works.
+- For a demonstrated generic infrastructure gap, search and evaluate mature
+  open-source components before implementing it in-house. Prefer existing
+  framework capabilities first, then standard-library or existing dependencies,
+  then suitable maintained external libraries. Compare real contracts, licenses,
+  supported versions, maintenance/security posture, transitive dependencies,
+  concurrency, cancellation, ownership and failure semantics. For hot paths,
+  compare representative benchmarks (throughput, tail latency, allocations and
+  memory under the intended concurrency); do not equate a project's advertised
+  benchmark or popularity with fitness. Use a simple implementation when it
+  meets the requirement better. Record why a library is selected or rejected
+  and why custom implementation is necessary, with evidence proportional to
+  risk. External components own generic primitives; StepHarbor retains its
+  orchestration, state-transition and lifecycle contracts. Prefer direct
+  composition; introduce adapters only for a real semantic or substitution
+  boundary. Do not duplicate a library's scheduler, cache, queue or other
+  mechanism merely to wrap it, and remove superseded implementations once
+  acceptance passes. Do not add dependencies or bypass correctness, resource
+  bounds or isolation solely to improve a microbenchmark.
 - Establish one authoritative contract for structural fields and constraints.
   Prefer existing schema generation and typed DTOs; inspect their actual
   support and dependency direction before extension. Keep domain semantics,
