@@ -354,6 +354,11 @@ func (s *Store) Retry(ctx context.Context, j queue.Job, at time.Time, cause erro
 	})
 }
 func (s *Store) Fail(ctx context.Context, j queue.Job, cause error) error {
+	return s.FailWithEffect(ctx, j, cause, nil)
+}
+
+// FailWithEffect commits terminal accounting in the same fenced transaction.
+func (s *Store) FailWithEffect(ctx context.Context, j queue.Job, cause error, effect func(queue.Transaction) error) error {
 	if cause == nil {
 		return errors.New("queue memory: failure cause required")
 	}
@@ -362,7 +367,13 @@ func (s *Store) Fail(ctx context.Context, j queue.Job, cause error) error {
 		r.LeaseUntil = time.Time{}
 		r.LastError = cause.Error()
 		tx.results = append(tx.results, j.ID)
-		return put(tx, r)
+		if err := put(tx, r); err != nil {
+			return err
+		}
+		if effect != nil {
+			return effect(tx)
+		}
+		return nil
 	})
 }
 
