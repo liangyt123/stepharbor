@@ -37,7 +37,7 @@ coverage and referenced paths without generating another copy.
 | Resource admission and budgets | src/scheduler, src/resource, src/operation, src/middleware, src/budget |
 | HTTP infrastructure | src/httpkit |
 | Registered capability protocol and operator client | src/service, src/service/wire, cmd/stepharbor |
-| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, src/diagnostics, src/metrics, src/tracing |
+| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, plugins/observability/pprof, plugins/observability/prometheus, src/tracing |
 
 ## Plugin discovery and maintenance
 

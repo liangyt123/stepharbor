@@ -14,10 +14,11 @@ import (
 	"gorm.io/gorm"
 
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+	metrics "github.com/liangyt123/stepharbor/plugins/observability/prometheus"
+	recoveryhttp "github.com/liangyt123/stepharbor/plugins/recovery/http"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/engine"
 	"github.com/liangyt123/stepharbor/src/httpkit"
-	"github.com/liangyt123/stepharbor/src/metrics"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -131,7 +132,7 @@ func newRouter(db *gorm.DB, store gormqueue.Store, plan *workflow.Plan[state, re
 		c.JSON(200, reply)
 	})
 	manager := recovery.Manager{Store: store, Kind: "postmatch.*", Version: "v1"}
-	r.Any("/admin/*path", gin.WrapH(recovery.HTTPHandler(manager, func(r *http.Request) bool { return r.Header.Get("X-Admin-Token") == adminToken })))
+	r.Any("/admin/*path", gin.WrapH(recoveryhttp.HTTPHandler(manager, func(r *http.Request) bool { return r.Header.Get("X-Admin-Token") == adminToken })))
 	r.GET("/workflow", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", plan.MermaidHTML()) })
 	r.GET("/metrics", func(c *gin.Context) {
 		c.Header("Content-Type", "text/plain; version=0.0.4")

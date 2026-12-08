@@ -1,5 +1,5 @@
-// Package diagnostics serves opt-in Go runtime profiles on a separate listener.
-package diagnostics
+// Package runtimeprofile serves opt-in Go runtime profiles on a separate listener.
+package runtimeprofile
 
 import (
 	"log"

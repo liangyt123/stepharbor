@@ -1,5 +1,5 @@
-// Package metrics provides allocation-free duration recording and text exposition.
-package metrics
+// Package prometheus provides allocation-free duration recording and text exposition.
+package prometheus
 
 import (
 	"database/sql"

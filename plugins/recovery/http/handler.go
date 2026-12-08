@@ -1,14 +1,15 @@
-package recovery
+package recoveryhttp
 
 import (
 	"encoding/json"
+	"github.com/liangyt123/stepharbor/src/recovery"
 	"net/http"
 	"strconv"
 )
 
 // HTTPHandler exposes the generic failed-job listing and replay endpoints.
 // The application supplies authorization; a nil authorizer denies requests.
-func HTTPHandler(manager Manager, authorize func(*http.Request) bool) http.Handler {
+func HTTPHandler(manager recovery.Manager, authorize func(*http.Request) bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /admin/failed", func(w http.ResponseWriter, r *http.Request) {
 		if authorize == nil || !authorize(r) {

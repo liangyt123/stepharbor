@@ -356,6 +356,31 @@
       ]
     },
     {
+      "name": "observability",
+      "description": "Optional Prometheus metrics and Go runtime profiling adapters",
+      "status": "active",
+      "capabilities": [
+        "prometheus-metrics",
+        "runtime-profiling"
+      ],
+      "keywords": [
+        "metrics",
+        "prometheus",
+        "pprof",
+        "diagnostics",
+        "监控"
+      ],
+      "manifest": "plugins/observability/capability.json",
+      "packages": [
+        "plugins/observability/pprof",
+        "plugins/observability/prometheus"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/observability/README.md"
+      ]
+    },
+    {
       "name": "optimizer",
       "description": "Conservative build-time workflow inline and checkpoint policy",
       "status": "active",
@@ -377,6 +402,30 @@
       "modules": [],
       "documentation": [
         "plugins/optimizer/README.md"
+      ]
+    },
+    {
+      "name": "recovery",
+      "description": "Optional HTTP transport for failed-job listing and replay",
+      "status": "active",
+      "capabilities": [
+        "recovery-http",
+        "failed-job-admin"
+      ],
+      "keywords": [
+        "recovery",
+        "retry",
+        "replay",
+        "http",
+        "恢复"
+      ],
+      "manifest": "plugins/recovery/capability.json",
+      "packages": [
+        "plugins/recovery/http"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/recovery/README.md"
       ]
     },
     {

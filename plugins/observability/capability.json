@@ -1,0 +1,15 @@
+{
+  "description": "Optional Prometheus metrics and Go runtime profiling adapters",
+  "status": "active",
+  "capabilities": [
+    "prometheus-metrics",
+    "runtime-profiling"
+  ],
+  "keywords": [
+    "metrics",
+    "prometheus",
+    "pprof",
+    "diagnostics",
+    "监控"
+  ]
+}

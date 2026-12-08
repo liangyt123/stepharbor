@@ -128,22 +128,6 @@
       ]
     },
     {
-      "package": "src/diagnostics",
-      "description": "HTTP diagnostics and health/inspection entry points",
-      "not_for": "Metrics collection or business endpoints",
-      "keywords": [
-        "diagnostics",
-        "health",
-        "debug",
-        "诊断"
-      ],
-      "sources": [
-        "src/diagnostics/http.go"
-      ],
-      "documentation": [],
-      "apis": []
-    },
-    {
       "package": "src/engine",
       "description": "Shared runtime and resource assembly",
       "not_for": "Application domain rules or another worker runtime",
@@ -218,23 +202,6 @@
       ],
       "sources": [
         "src/lifecycle/group.go"
-      ],
-      "documentation": [],
-      "apis": []
-    },
-    {
-      "package": "src/metrics",
-      "description": "Prometheus metrics integration",
-      "not_for": "Tracing or execution policy",
-      "keywords": [
-        "metrics",
-        "prometheus",
-        "monitoring",
-        "指标",
-        "监控"
-      ],
-      "sources": [
-        "src/metrics/prometheus.go"
       ],
       "documentation": [],
       "apis": []
@@ -347,7 +314,7 @@
     },
     {
       "package": "src/recovery",
-      "description": "Shared retry/recovery and HTTP failure policy",
+      "description": "Durable retry decisions, permanent error classification and failed-job replay contract",
       "not_for": "Application-owned retry loop or authoritative store",
       "keywords": [
         "retry",
@@ -358,8 +325,7 @@
         "恢复"
       ],
       "sources": [
-        "src/recovery/policy.go",
-        "src/recovery/http.go"
+        "src/recovery/policy.go"
       ],
       "documentation": [],
       "apis": []
