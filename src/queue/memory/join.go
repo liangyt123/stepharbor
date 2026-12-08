@@ -354,3 +354,117 @@ func (s *JoinStore) ReceiptsAfter(ctx context.Context, g orchestration.Group, af
 	}
 	return page, nil
 }
+
+var (
+	_ orchestration.ScopeStore     = (*JoinStore)(nil)
+	_ orchestration.RetentionStore = (*JoinStore)(nil)
+)
+
+func (s *JoinStore) Cancel(ctx context.Context, g orchestration.Group, reason string) (int, error) {
+	if !joinIDPattern.MatchString(g.ID) || !validText(g.ParentID, 128) || !validText(reason, 2048) {
+		return 0, errors.New("memory join: invalid cancellation")
+	}
+	count := 0
+	err := s.base.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		group, err := loadJoin(tx.inner, g)
+		if err != nil {
+			return err
+		}
+		count, err = s.cancelGroup(ctx, tx, group, reason)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (s *JoinStore) cancelGroup(ctx context.Context, tx *transaction, group joinGroup, reason string) (int, error) {
+	rows, err := joinMembers(tx.inner, group.ID)
+	if err != nil {
+		return 0, err
+	}
+	if len(rows) != group.Expected {
+		return 0, errors.New("memory join: inconsistent membership")
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Position < rows[j].Position })
+	ids := make([]string, 0, group.Expected-group.Finished)
+	for _, row := range rows {
+		if row.Sequence == 0 {
+			ids = append(ids, row.ID)
+		}
+	}
+	cancelled, err := s.base.CancelJobsInTransaction(tx, ids, reason)
+	if err != nil {
+		return 0, err
+	}
+	if len(cancelled) != len(ids) || group.Finished+len(cancelled) != group.Expected {
+		return 0, errors.New("memory join: missing terminal receipt")
+	}
+	for _, id := range cancelled {
+		if err := s.terminal(ctx, tx, id, true, true, reason); err != nil {
+			return 0, err
+		}
+	}
+	return len(cancelled), nil
+}
+
+func (s *JoinStore) ReleaseGroup(ctx context.Context, g orchestration.Group) (bool, error) {
+	if !joinIDPattern.MatchString(g.ID) || !validText(g.ParentID, 128) {
+		return false, errors.New("memory join: invalid group identity")
+	}
+	released := false
+	err := s.base.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		v, err := tx.inner.First("join_groups", "id", g.ID)
+		if err != nil || v == nil {
+			return err
+		}
+		group := v.(*joinGroup)
+		if group.ParentID != g.ParentID {
+			return errors.New("memory join: parent identity mismatch")
+		}
+		if group.Finished != group.Expected {
+			return orchestration.ErrGroupBusy
+		}
+		parent, err := get(tx.inner, g.ParentID)
+		if errors.Is(err, queue.ErrJobNotFound) {
+			return orchestration.ErrGroupBusy
+		}
+		if err != nil {
+			return err
+		}
+		if parent.State != queue.JobDone {
+			return orchestration.ErrGroupBusy
+		}
+		rows, err := joinMembers(tx.inner, g.ID)
+		if err != nil {
+			return err
+		}
+		if len(rows) != group.Expected {
+			return errors.New("memory join: inconsistent membership")
+		}
+		for _, row := range rows {
+			if row.Sequence == 0 {
+				return errors.New("memory join: missing terminal receipt")
+			}
+			childGroup, err := tx.inner.First("join_groups", "parent", row.ID)
+			if err != nil {
+				return err
+			}
+			if childGroup != nil {
+				return orchestration.ErrGroupBusy
+			}
+			if err := tx.inner.Delete("join_children", &row); err != nil {
+				return err
+			}
+		}
+		if err := tx.inner.Delete("join_groups", group); err != nil {
+			return err
+		}
+		released = true
+		return nil
+	})
+	return released && err == nil, err
+}
