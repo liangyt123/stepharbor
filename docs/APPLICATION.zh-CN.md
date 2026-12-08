@@ -125,7 +125,7 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 - [自动优化](../examples/auto-optimizer/README.zh-CN.md)：外层采用应用 API，内层实测保留独立 Worker 性能配置。
 - [科学发现](../examples/scientific-discovery/README.zh-CN.md)：借用 SQL 连接，保留业务预算与独立执行账本。
 
-- [深度研究](../examples/deep-research/README.zh-CN.md)：RunTree 自动管理递归计划的生命周期。
+- [深度研究](../examples/deep-research/README.zh-CN.md)：HTTP 使用 DAG；递归 RunTree 保留为回归场景。
 - [模型训练](../examples/model-training/README.zh-CN.md)：批量提交、Signal 与显式资源准入。
 - [流式处理](../examples/streaming-etl/README.zh-CN.md)：有界窗口原子提交与 Operation 批处理。
 
@@ -192,4 +192,4 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 
 Submit / Run 创建封闭图；Create / Append / Seal 支持有界追加。Snapshot 读取图状态；Await 仅观察结果，不参与调度。Done 表示全部节点终态，不代表全部成功。Cancel 撤销已准入任务租约并取消待执行节点。Await 超时不取消图。重启使用相同绑定名、版本与逻辑 ID。
 
-GraphHandle.Submit(ctx, id, nodes, stepharbor.WithSQLWrite(write)) 将 SQL 领域记录和封闭图原子提交。Redis 在执行回调前拒绝该 SQL 专用接口。详见 [DAG 边界](../src/dag/README.zh-CN.md)。
+GraphHandle.Submit(ctx, id, nodes, gormqueue.Write(write)) 将 SQL 领域记录和封闭图原子提交。Redis 在执行回调前拒绝该 SQL 专用接口。其中 `gormqueue` 为 `github.com/liangyt123/stepharbor/plugins/storage/gorm` 的导入别名，`write` 类型为 `func(*gorm.DB) error`。详见 [DAG 边界](../src/dag/README.zh-CN.md)。

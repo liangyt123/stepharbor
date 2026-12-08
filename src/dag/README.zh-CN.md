@@ -42,13 +42,13 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 | Snapshot | 读取图状态 |
 | Await | 观察持久化结果，不参与调度 |
 | Cancel | 原子封闭并撤销在途节点租约 |
-| Submit + WithSQLWrite | SQL 领域记录与封闭图原子提交 |
+| Submit + gormqueue.Write | SQL 领域记录与封闭图原子提交 |
 
 开放图空闲后仍可追加。节点 ID 只允许小写 ASCII 字母、数字、下划线和连字符；依赖必须先声明。响应不确定时先 Snapshot 对账。重启使用相同绑定名、版本、逻辑 ID；不兼容的计划语义或编码需提升版本。父节点结果按声明顺序加载。Done 表示封闭且全部终态，不保证全部成功。
 
 ## 存储与边界
 
-SQL 三表与 Redis 原生 Hash、邻接及 ZSet 支持同一逻辑契约。围栏终态、依赖释放、并发额度补充、下游入队同一事务提交。失败阻断待执行后代，独立节点继续。取消不撤销外部副作用；任务尝试可能重复。最大 1000 节点，Redis 单批输入 16 MiB。SQL Outbox 不支持，图级清理接口尚未提供。图节点不能走普通重放、独立取消或嵌套 Join。没有新增图级持久截止时间；节点沿用 Worker 策略。Submit + WithSQLWrite 仅支持 SQL。
+SQL 三表与 Redis 原生 Hash、邻接及 ZSet 支持同一逻辑契约。围栏终态、依赖释放、并发额度补充、下游入队同一事务提交。失败阻断待执行后代，独立节点继续。取消不撤销外部副作用；任务尝试可能重复。最大 1000 节点，Redis 单批输入 16 MiB。SQL Outbox 不支持，图级清理接口尚未提供。图节点不能走普通重放、独立取消或嵌套 Join。没有新增图级持久截止时间；节点沿用 Worker 策略。Submit + gormqueue.Write 仅支持 SQL。
 
 ## 业务示例
 

@@ -125,7 +125,7 @@ Workers defaults to four per normal or child plan, plus one coordinator per sear
 - [Auto optimizer](../examples/auto-optimizer/README.md): application-level search with explicit worker profiles inside measurement trials.
 - [Scientific discovery](../examples/scientific-discovery/README.md): borrowed SQL connection with domain budgets and a separate execution ledger.
 
-- [Deep research](../examples/deep-research/README.md): recursive plans executed through RunTree.
+- [Deep research](../examples/deep-research/README.md): HTTP DAG execution; recursive RunTree remains a regression scenario.
 - [Model training](../examples/model-training/README.md): batch submission, Signal and explicit resource admission.
 - [Streaming ETL](../examples/streaming-etl/README.md): bounded atomic submission windows and batched Operations.
 
@@ -192,4 +192,4 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 
 Submit / Run create sealed graphs; Create / Append / Seal permit bounded append-only expansion. Snapshot reads graph metadata; Await observes persisted results, not scheduling. Done means every node is terminal, not all succeeded. Cancel fences admitted jobs and cancels pending nodes. A timed-out Await does not cancel work. Reattach using the same binding name, version and logical ID.
 
-GraphHandle.Submit(ctx, id, nodes, stepharbor.WithSQLWrite(write)) atomically commits SQL domain records and a sealed graph. Redis rejects this SQL-only operation before the callback. See [DAG limits](../src/dag/README.md).
+GraphHandle.Submit(ctx, id, nodes, gormqueue.Write(write)) atomically commits SQL domain records and a sealed graph. Redis rejects this SQL-only operation before the callback. Here `gormqueue` is the alias for `github.com/liangyt123/stepharbor/plugins/storage/gorm`, and `write` is a `func(*gorm.DB) error`. See [DAG limits](../src/dag/README.md).

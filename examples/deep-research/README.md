@@ -12,11 +12,11 @@ From the repository root (Go 1.25+, CGO and a C compiler):
 go run ./examples/deep-research
 ```
 
-Recursive decomposition; prints four leaf topics and a completion report. The topics are illustrative, not retrieved evidence. Start with `main.go`; the scenario tests exercise the same domain implementation.
+Starts a request-driven HTTP service on port 8097; submit a depth-two request to obtain four illustrative leaf topics and a completion report. Start with `main.go` and `dag.go`; the recursive-tree implementation is a separate regression scenario.
 
 ## Overview
 
-A bounded root creates two recursive subquestions, each creating two leaves; a single recursive child worker must finish without blocking on joins.
+In the recursive-tree regression scenario, a bounded root creates two recursive subquestions, each creating two leaves; a single recursive child worker must finish without blocking on joins.
 
 ## Architecture
 
@@ -67,7 +67,7 @@ Run `go test -v ./examples/deep-research`.
 
 The recursive workflow uses `orchestration.SpawnWait`, the same typed fan-out helper as Search. It supplies only domain questions and validates evidence lineage.
 
-The entry point uses `stepharbor.RunTree` for binding, startup, waiting and cleanup; recursive policy remains in `research.go`.
+The regression scenario uses `stepharbor.RunTree` for binding, startup, waiting and cleanup; recursive policy lives in `research_test.go`. The HTTP entry point uses `BindDAG`.
 
 ## HTTP service
 

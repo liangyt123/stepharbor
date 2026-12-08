@@ -12,11 +12,11 @@
 go run ./examples/deep-research
 ```
 
-递归拆解问题，输出四个叶子主题与汇总；主题为示意，不是检索到的证据。 从 `main.go` 开始阅读；原有场景测试复用相同的业务实现。
+启动 8097 端口的 HTTP 服务；提交深度为 2 的请求后可查询四个示意叶子主题与汇总。运行代码从 `main.go` 与 `dag.go` 开始阅读；递归任务树是独立回归场景。
 
 ## 概述
 
-根任务拆分两个子问题，每个子问题再拆成两个叶子；仅一个递归子 Worker 也必须能完成，不能阻塞等待自己的子任务。
+递归树回归场景中，根任务拆分两个子问题，每个子问题再拆成两个叶子；仅一个递归子 Worker 也必须能完成，不能阻塞等待自己的子任务。
 
 ## 架构
 
@@ -55,7 +55,7 @@ go test -v ./examples/deep-research
 
 递归工作流复用 Search 所使用的 `orchestration.SpawnWait` 类型化派生辅助接口，仅提供子问题与证据谱系校验策略。
 
-入口使用 `stepharbor.RunTree` 统一管理绑定、启动、等待和关闭；递归策略仍定义在 `research.go`。
+回归场景使用 `stepharbor.RunTree` 管理绑定、启动、等待和关闭；递归策略位于 `research_test.go`。HTTP 入口使用 `BindDAG`。
 
 ## HTTP 服务
 

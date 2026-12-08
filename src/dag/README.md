@@ -88,4 +88,4 @@ not exactly-once external effects. No wave barrier exists.
 The same storage contract test and typed binding test run on SQLite,
 PostgreSQL, MySQL and Redis with the configured CI service addresses.
 
-SQL applications can use GraphHandle.Submit with WithSQLWrite to atomically commit a sealed graph with domain records, using only the supplied GORM transaction. Redis explicitly rejects this SQL-specific operation. See the automated-testing and deep-research HTTP examples. Scientific-discovery combines the existing adaptive Search with a separately submitted DAG for immutable evidence validation.
+SQL applications can use GraphHandle.Submit with gormqueue.Write to atomically commit a sealed graph with domain records, using only the supplied GORM transaction. Redis explicitly rejects this SQL-specific operation. See the automated-testing and deep-research HTTP examples. Scientific-discovery combines the existing adaptive Search with a separately submitted DAG for immutable evidence validation.
