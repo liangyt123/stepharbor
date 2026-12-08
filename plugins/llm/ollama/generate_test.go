@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/liangyt123/stepharbor/plugins/llm"
 )
 
 func TestGenerateJSON(t *testing.T) {
@@ -114,7 +116,7 @@ func TestOutputSchema(t *testing.T) {
 		Items []item
 		Next  *item
 	}
-	s, err := outputSchema[result]()
+	s, err := llm.Schema[result]()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +125,7 @@ func TestOutputSchema(t *testing.T) {
 		t.Fatalf("schema=%s err=%v", raw, err)
 	}
 	type recursive struct{ Next *recursive }
-	if _, err := outputSchema[recursive](); err == nil {
+	if _, err := llm.Schema[recursive](); err == nil {
 		t.Fatal("accepted recursive schema")
 	}
 }
