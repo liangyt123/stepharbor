@@ -389,14 +389,52 @@ func markdown(r Report) string {
 		}
 	}
 
-	b.WriteString("\n## Function call graph\n\n")
-	for _, call := range r.FunctionGraph.Calls {
+	fmt.Fprintf(&b, "\n## Function call graph\n\nResolved: %d; candidates: %d; unresolved: %d; external: %d.\n\n",
+		len(r.FunctionGraph.Calls),
+		len(r.FunctionGraph.Candidates),
+		len(r.FunctionGraph.Unresolved),
+		r.FunctionGraph.Stats.ExternalCalls,
+	)
+	const maxCallDetails = 100
+	callLimit := len(r.FunctionGraph.Calls)
+	if callLimit > maxCallDetails {
+		callLimit = maxCallDetails
+	}
+	for i := 0; i < callLimit; i++ {
+		call := r.FunctionGraph.Calls[i]
 		fmt.Fprintf(&b, "- %s calls %s at %s:%d (%s)\n", call.From, call.To, call.File, call.Line, call.Kind)
 	}
+	if omitted := len(r.FunctionGraph.Calls) - callLimit; omitted > 0 {
+		fmt.Fprintf(&b, "- ... %d additional resolved call edges are available in the JSON report.\n", omitted)
+	}
+
 	if len(r.FunctionGraph.Candidates) > 0 {
 		b.WriteString("\n### Selector candidates (not statically resolved)\n\n")
-		for _, call := range r.FunctionGraph.Candidates {
+		candidateLimit := len(r.FunctionGraph.Candidates)
+		if candidateLimit > maxCallDetails {
+			candidateLimit = maxCallDetails
+		}
+		for i := 0; i < candidateLimit; i++ {
+			call := r.FunctionGraph.Candidates[i]
 			fmt.Fprintf(&b, "- %s may call %s at %s:%d\n", call.From, call.To, call.File, call.Line)
+		}
+		if omitted := len(r.FunctionGraph.Candidates) - candidateLimit; omitted > 0 {
+			fmt.Fprintf(&b, "- ... %d additional candidate edges are available in the JSON report.\n", omitted)
+		}
+	}
+
+	if len(r.FunctionGraph.Unresolved) > 0 {
+		b.WriteString("\n### Unresolved call sites\n\n")
+		unresolvedLimit := len(r.FunctionGraph.Unresolved)
+		if unresolvedLimit > 50 {
+			unresolvedLimit = 50
+		}
+		for i := 0; i < unresolvedLimit; i++ {
+			call := r.FunctionGraph.Unresolved[i]
+			fmt.Fprintf(&b, "- %s: %s at %s:%d — %s\n", call.From, call.Expression, call.File, call.Line, call.Reason)
+		}
+		if omitted := len(r.FunctionGraph.Unresolved) - unresolvedLimit; omitted > 0 {
+			fmt.Fprintf(&b, "- ... %d additional unresolved call sites are available in the JSON report.\n", omitted)
 		}
 	}
 

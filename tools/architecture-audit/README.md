@@ -16,8 +16,10 @@ The function graph resolves direct same-package calls and qualified calls to
 packages in the same module. Selector/method calls are emitted separately as
 name-based candidates because this source-only analyzer does not perform Go
 type checking; a candidate is not proof that the call targets that method.
-Function literals are represented as synthetic nodes. Calls to external
-packages are counted but omitted from the internal call graph.
+Function literals are represented as synthetic nodes. Qualified calls to
+external packages are counted but omitted from the internal call graph. The
+Markdown report shows bounded call-site samples; the JSON report retains the
+complete graph and all candidate evidence.
 
 The scanner excludes generated files, tests, vendor, testdata, hidden
 directories, and nested modules. It includes all source build-tag variants,
