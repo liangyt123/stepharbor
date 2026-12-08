@@ -129,6 +129,14 @@ func submissionEffect(writes []TransactionWrite) (TransactionWrite, error) {
             if "TransactionWrite" not in item["apis"]:
                 item["apis"].append("TransactionWrite")
     edits["src/capabilities.json"] = json.dumps(capabilities, ensure_ascii=False, indent=2) + "\n"
+    for rel in tracked:
+        if not rel.endswith(".go"):
+            continue
+        final_source = edits.get(rel, (ROOT / rel).read_text(encoding="utf-8"))
+        if rel == "submission_effect.go":
+            final_source = new_effect
+        require("SubmitOption" not in final_source and "WithWrite" not in final_source,
+                f"Unmigrated submission wrapper reference in {rel}")
 
     # Report documentation references rather than silently rewriting prose.
     prose_refs = []
