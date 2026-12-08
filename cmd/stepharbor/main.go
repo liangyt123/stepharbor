@@ -27,7 +27,8 @@ func main() {
 
 const usage = `Usage: stepharbor <command>
   init       Install development guidance from the project's pinned module
-  doctor     Inspect Go, Git and the selected framework version
+  doctor     Check the selected development environment
+  env        Inspect, check, export or prepare the project environment
   audit      Run the architecture audit at the project's pinned version
   version    Show CLI build version
   serve      Start the local SQLite demonstration service (CGO build)
@@ -42,7 +43,9 @@ func run(ctx context.Context, args []string) error {
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return nil
-	case "version", "doctor", "init", "audit":
+	case "env", "doctor":
+		return environment(ctx, args)
+	case "version", "init", "audit":
 		return development(ctx, args)
 	case "serve":
 		return serveCommand(ctx, args[1:])

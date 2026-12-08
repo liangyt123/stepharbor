@@ -62,6 +62,43 @@ source development use the workspace guide. The pure-Go CLI does not provide the
 SQLite `serve` command; build with CGO enabled for that demonstration service.
 No automatic update, CI installation or contribution submission is performed.
 
+### Environment management
+
+The standalone binary has no mandatory Python, Docker, database or C compiler
+dependency. Use Go and Git only for the workflows that need them. From your
+application module, use:
+
+```sh
+stepharbor env
+stepharbor doctor
+stepharbor env check --profile build
+stepharbor env check --profile contribute
+stepharbor env check --profile development --require python3 --require docker
+stepharbor env export --profile build > environment.json
+stepharbor env setup
+```
+
+`env` inventories the CLI host and optional executable availability; it works
+outside a module. `doctor` and `env check` default to the development profile.
+Choose `cli`, `development`, `build`, `contribute` or `serve`. Only the build
+profile loads the selected Go package dependency graph to detect active CGO
+files and the configured compiler. An imported SQLite driver with CGO disabled
+is a warning, not evidence of runtime SQLite use. Actual compilation and backend
+tests are still required. The serve profile checks whether the CLI was built with
+CGO, not whether a database is healthy.
+
+Repeated `--require TOOL` flags check only presence on PATH, not executable
+versions or service readiness. Explicitly select the tools your business uses.
+Inspection uses the installed local Go toolchain and cached modules, disables
+workspaces and remote module lookup, and has a 15-second timeout. Required failed
+or unknown checks cause `doctor` and `env check` to return nonzero. `env export`
+writes a versioned JSON inventory to stdout, without raw paths or subprocess
+errors; review any report before sharing. `env setup` explicitly downloads
+only the pinned framework module with Go's normal proxy and checksum settings;
+it may populate the module cache and go.sum. It neither upgrades dependencies
+nor installs OS software. Use Go, your platform package manager, virtual
+environments or pinned container images to manage any additional requirements.
+
 ## 2. Choose the right API
 
 | Need | Use |

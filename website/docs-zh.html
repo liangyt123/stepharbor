@@ -132,7 +132,12 @@ go mod download github.com/liangyt123/stepharbor
 CGO_ENABLED=0 go install github.com/liangyt123/stepharbor/cmd/stepharbor@&lt;reviewed-revision&gt;
 stepharbor init
 stepharbor doctor
-stepharbor audit</code></pre></div><p class="note">init 保留已有 AGENTS.md，拒绝覆盖冲突的 Skill。audit 调用固定依赖版本的现有架构审计工具，仍需要 Go 及目标工程实际编译依赖。CLI 的 SQLite 演示 serve 命令需要启用 CGO 的构建。</p></section><section id="engineering"><div class="section-tag">AI-NATIVE ENGINEERING</div><h2>跨团队使用 StepHarbor 开发</h2><p>普通依赖使用包含标准 Go 模块路径的可信版本或提交。将命令中的占位符替换为实际验证过的版本。</p><div class="terminal"><pre tabindex="0"><code>go get github.com/liangyt123/stepharbor@&lt;version-or-commit&gt;</code></pre></div><p>联合开发时，将框架与业务模块检出为相邻目录，从父目录运行：</p><div class="terminal"><pre tabindex="0"><code>go work init ./stepharbor ./business
+stepharbor audit</code></pre></div><p class="note">init 保留已有 AGENTS.md，拒绝覆盖冲突的 Skill。audit 调用固定依赖版本的现有架构审计工具，仍需要 Go 及目标工程实际编译依赖。CLI 的 SQLite 演示 serve 命令需要启用 CGO 的构建。</p><h3>按需检查开发环境</h3><p>基础 CLI 不强制依赖 Python、Docker 或 C 编译器。按实际开发、构建、贡献或服务场景检查；可选工具显式检查 PATH，build 检测当前 Go 包依赖。检查默认离线，setup 显式下载固定框架模块，不安装系统软件。</p><div class="terminal"><pre tabindex="0"><code>stepharbor env
+stepharbor doctor
+stepharbor env check --profile build
+stepharbor env check --require docker
+stepharbor env export --profile build
+stepharbor env setup</code></pre></div></section><section id="engineering"><div class="section-tag">AI-NATIVE ENGINEERING</div><h2>跨团队使用 StepHarbor 开发</h2><p>普通依赖使用包含标准 Go 模块路径的可信版本或提交。将命令中的占位符替换为实际验证过的版本。</p><div class="terminal"><pre tabindex="0"><code>go get github.com/liangyt123/stepharbor@&lt;version-or-commit&gt;</code></pre></div><p>联合开发时，将框架与业务模块检出为相邻目录，从父目录运行：</p><div class="terminal"><pre tabindex="0"><code>go work init ./stepharbor ./business
 (cd stepharbor &amp;&amp; go test ./...)
 (cd business &amp;&amp; go test ./...)</code></pre></div><p>在业务 AGENTS.md 中导航至固定版本的框架 Skill，使用原生发现或显式读取。私有业务留在自己的仓库，正式发布前以 GOWORK=off 且无本地 replace 验证发布依赖。仅使用开发规范不需要启动运行时服务。</p><p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/DEVELOPMENT-WORKSPACE.zh-CN.md">完整团队最佳实践 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/src/capabilities.json">核心能力索引 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/plugins/catalog.json">插件目录 ↗</a></p></section>
 <section id="ai"><div class="section-tag">AI INTEGRATION</div><h2>安装 Skill、CLI 和 MCP</h2><p>从可信源码目录运行。Unix-like 环境需要 Go 1.25+、CGO 编译器、OpenSSL 与 Python 3。</p><div class="terminal"><div class="terminal-head">Shell</div><pre tabindex="0"><code>bash scripts/install-ai.sh "$HOME/.local/share/stepharbor-ai"

@@ -43,6 +43,24 @@ stepharbor audit
 
 将 Go 二进制目录加入 PATH。init 使用当前固定依赖的模块源码，仅在 AGENTS.md 不存在时创建，拒绝覆盖不同的 Skill。已有 AGENTS.md 由团队维护，请补充固定源码及 Skill 的导航。audit 调用依赖版本对应的现有架构审计工具，仍需要 Go 和目标工程的编译环境。这些开发命令禁用 GOWORK 并拒绝本地 replace；源码联合开发遵循多仓库指南。纯 Go CLI 不提供 SQLite serve 命令；需要演示服务时使用启用 CGO 的构建。当前不会自动更新、安装 CI 或提交贡献。
 
+### 环境管理
+
+基础二进制不强制依赖 Python、Docker、数据库或 C 编译器；Go、Git 仅在相应流程中需要。在业务工程执行：
+
+```sh
+stepharbor env
+stepharbor doctor
+stepharbor env check --profile build
+stepharbor env check --profile contribute
+stepharbor env check --profile development --require python3 --require docker
+stepharbor env export --profile build > environment.json
+stepharbor env setup
+```
+
+env 展示 CLI 宿主环境及可选工具是否存在，可在模块外使用。doctor 和 env check 默认使用 development。支持 cli、development、build、contribute、serve 五种检查场景。只有 build 场景加载当前构建的 Go 包依赖图，检测实际选中的 CGO 源文件及配置的 C 编译器。CGO 禁用时发现 SQLite 驱动引用仅产生警告，不代表业务实际使用 SQLite；仍须进行真实编译及后端测试。serve 只检查 CLI 是否启用 CGO 构建，不代表数据库健康。
+
+可重复使用 --require TOOL 显式选择业务所需工具，只检测 PATH 中是否存在，不代表版本兼容或服务可用。检查使用本地 Go 工具链和模块缓存，关闭 Workspace 及远程模块查询，超时为 15 秒。必需项失败或无法确认时，doctor 和 env check 返回非零退出码。env export 输出版本化 JSON 到 stdout，不包含原始路径和子进程错误，分享前仍应审阅。env setup 显式使用 Go 的正常代理和校验配置下载已固定的框架模块，可能更新缓存和 go.sum；不升级依赖、不安装系统软件。其他环境由 Go、系统包管理器、独立虚拟环境或固定版本的容器镜像管理。
+
 ## 2. 选择业务入口
 
 | 需求 | 推荐 API |

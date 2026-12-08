@@ -22,6 +22,8 @@ import (
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
+const sqliteServiceEnabled = true
+
 func serveCommand(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	addr := flags.String("listen", "127.0.0.1:8787", "literal loopback IP and port")

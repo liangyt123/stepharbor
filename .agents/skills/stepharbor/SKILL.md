@@ -19,6 +19,8 @@ Apply root AGENTS.md before every new development task or delegated task. Use na
 
 Apply the same engineering principles to framework maintenance and downstream business development. Read the application repository's instructions as well as this Skill at the actual framework revision. Resolve framework-relative paths from the framework checkout, not the application's working directory or a copied Skill directory. Use existing Git and Go workspace mechanisms for joint development; see the framework's `docs/DEVELOPMENT-WORKSPACE.md`. Keep separate Git permissions and release identities. Modify a framework capability, its metadata and tests at its owner; maintain application capabilities and retirement obligations in their owning repository. Scale local catalogs and mechanical checks to demonstrated need, not a mandatory directory layout. Do not send private business code to upstream or change another repository without authorization.
 
+**Optional environment isolation:** A capability must not impose an unused storage driver, native compiler, language runtime or external service on unrelated callers. Check the actual build dependency closure, selected build profile and real runtime behavior; an import, manifest or successful cross-compile alone is not evidence of runtime readiness. Reuse native package and environment managers rather than implementing another installer. Keep diagnostic reports local and review them before sharing.
+
 ## Required development sequence
 
 1. Identify domain inputs, rules, decisions, effects, results and invariants. Separate these from generic execution mechanics.

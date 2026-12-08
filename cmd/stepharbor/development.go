@@ -43,6 +43,11 @@ func projectModule(ctx context.Context) (moduleInfo, error) {
 	if err != nil {
 		return m, fmt.Errorf("resolve pinned dependency %s: %w; run go get with a reviewed version from the business module", frameworkModule, err)
 	}
+	return decodeProjectModule(raw)
+}
+
+func decodeProjectModule(raw []byte) (moduleInfo, error) {
+	var m moduleInfo
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return m, err
 	}
@@ -71,22 +76,6 @@ func development(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "version":
 		fmt.Printf("stepharbor %s (%s/%s, %s)\n", buildVersion(), runtime.GOOS, runtime.GOARCH, runtime.Version())
-		return nil
-	case "doctor":
-		fmt.Printf("CLI: %s (%s/%s)\n", buildVersion(), runtime.GOOS, runtime.GOARCH)
-		for _, name := range []string{"go", "git"} {
-			path, err := exec.LookPath(name)
-			if err != nil {
-				fmt.Printf("%s: not found\n", name)
-			} else {
-				fmt.Printf("%s: %s\n", name, path)
-			}
-		}
-		m, err := projectModule(ctx)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("Framework: %s\n", m.Version)
 		return nil
 	case "init":
 		root, err := projectRoot(ctx)
