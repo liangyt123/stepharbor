@@ -15,8 +15,8 @@ var _ queue.BatchAdvancer = Store{}
 func (s Store) AdvanceBatch(ctx context.Context, items []queue.ApplyItem, lease time.Duration) []queue.AdvanceResult {
 	out := make([]queue.AdvanceResult, len(items))
 	t, err := s.names()
-	if err == nil && (!s.SupportsContinuation() || lease < time.Millisecond || lease > 24*time.Hour) {
-		err = errors.New("queue gorm: invalid batch continuation")
+	if err == nil {
+		err = s.validateContinuation(lease)
 	}
 	if err != nil {
 		for i := range out {
@@ -30,11 +30,7 @@ func (s Store) AdvanceBatch(ctx context.Context, items []queue.ApplyItem, lease 
 		seen := make(map[string]bool, end-start)
 		for i := start; i < end; i++ {
 			item := items[i]
-			if item.Job.ID == "" || item.Job.Fence == 0 || item.Transition.Next == "" {
-				out[i].Err = errors.New("queue gorm: invalid continuation")
-				continue
-			}
-			if err := item.Transition.Validate(); err != nil {
+			if err := validateAdvance(item.Job, item.Transition); err != nil {
 				out[i].Err = err
 				continue
 			}
@@ -122,12 +118,12 @@ func successor(item queue.ApplyItem, now time.Time, lease time.Duration) queue.J
 }
 
 func advanceGroup(tx *gorm.DB, t queue.TableNames, items []queue.ApplyItem, ids []int, lease time.Duration, now time.Time, keep bool) error {
-	set := "state = ?, kind = ?, ready_at = ?, lease_until = ?, attempt = 1, fence = fence + 2, generation = generation + 1, last_error = ?, wait_key = ?, wait_until = NULL"
-	args := []any{"running", caseByID(items, ids, "kind", func(item queue.ApplyItem) any { return item.Transition.Next }), now, now.Add(lease), "", ""}
+	kind := caseByID(items, ids, "kind", func(item queue.ApplyItem) any { return item.Transition.Next })
+	var payload any
 	if !keep {
-		set += ", payload = ?"
-		args = append(args, caseByID(items, ids, "payload", func(item queue.ApplyItem) any { return item.Transition.Payload }))
+		payload = caseByID(items, ids, "payload", func(item queue.ApplyItem) any { return item.Transition.Payload })
 	}
+	set, args := advanceAssignment(kind, payload, keep, now, now.Add(lease))
 	rows, err := bulkFencedUpdate(tx, t.Jobs, set, args, items, ids, now)
 	if err != nil {
 		return err
