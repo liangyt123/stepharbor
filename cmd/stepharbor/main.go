@@ -37,6 +37,7 @@ const usage = `Usage: stepharbor <command>
   check      Check Go formatting, vet and tests (or staged formatting)
   hooks      Install, inspect or remove the consumer pre-commit hook
   ci         Initialize a pinned consumer workflow or run local checks
+  sync       Preview or apply version-matched Skill synchronization
   outdated   Check stable release availability without changing the project
   update     Check releases or preview a version change
   version    Show CLI build version
@@ -52,6 +53,8 @@ func run(ctx context.Context, args []string) error {
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return nil
+	case "sync":
+		return syncCommand(ctx, args[1:])
 	case "outdated", "update":
 		return updateCommand(ctx, args)
 	case "check", "hooks", "ci":

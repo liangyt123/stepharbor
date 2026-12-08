@@ -90,9 +90,9 @@ stepharbor audit
 ```
 
 Add the Go binary directory to PATH. `init` uses the selected module source,
-creates AGENTS.md only if absent, and refuses to overwrite a differing Skill.
-An existing AGENTS.md remains the team's responsibility; add navigation to the
-pinned source and Skill. `audit` delegates to the existing architecture tool at
+creates AGENTS.md if absent, and appends only a missing StepHarbor navigation
+section to an existing file. Existing team instructions and custom navigation
+are preserved; repeated init is idempotent. A differing Skill is never overwritten. `audit` delegates to the existing architecture tool at
 the dependency version. It requires Go and the audited project's build environment.
 These development commands reject local replacements and disable GOWORK. For joint
 source development use the workspace guide. The pure-Go CLI does not provide the
@@ -127,8 +127,35 @@ may be stale. The preview is a read-only command plan, not proof that the
 specified release exists or that the change is compatible. Verify the
 release and its checksums first. The CLI can be upgraded independently of
 the application module. Use the reviewed Go module upgrade and Git-based
-rollback below; Skill and workflow synchronization remain manual. Do not
-overwrite business-owned instructions or roll back durable data implicitly.
+rollback below; Skill synchronization is available separately and workflow
+changes remain manual. Do not overwrite business-owned instructions or roll
+back durable data implicitly.
+
+### Synchronize the installed Skill
+
+After a reviewed Go module upgrade, use the exact previously installed
+module version (not a branch or floating tag). Both versions must be present
+in the module cache. Download them explicitly using Go before syncing if
+needed. For example, replace v0.1.0 with the actual previous version:
+
+```sh
+go mod download github.com/liangyt123/stepharbor@v0.1.0
+stepharbor env setup
+stepharbor sync --from v0.1.0
+stepharbor sync --from v0.1.0 --apply
+```
+
+Preview is read-only. Apply replaces only the installed StepHarbor Skill
+when its complete contents match the previous module exactly. Local edits,
+extra files, missing files and symlinked directories are rejected; an
+already-current Skill is a no-op. The replacement is staged beside the old
+tree and restores it if the installation rename fails; if restoration fails,
+the backup location is reported. Run with exclusive project access and keep
+the changes in Git. To reverse a Skill upgrade, first restore the project's
+reviewed previous Go dependency and then sync from the newer installed
+version. This is not automatic dependency, binary, CI or durable-data
+rollback. Sync never changes AGENTS.md or any other application rules.
+Run init to append missing navigation, and review the resulting Git diff.
 
 ### Environment management
 

@@ -70,7 +70,7 @@ stepharbor doctor
 stepharbor audit
 ```
 
-将 Go 二进制目录加入 PATH。init 使用当前固定依赖的模块源码，仅在 AGENTS.md 不存在时创建，拒绝覆盖不同的 Skill。已有 AGENTS.md 由团队维护，请补充固定源码及 Skill 的导航。audit 调用依赖版本对应的现有架构审计工具，仍需要 Go 和目标工程的编译环境。这些开发命令禁用 GOWORK 并拒绝本地 replace；源码联合开发遵循多仓库指南。纯 Go CLI 不提供 SQLite serve 命令；需要演示服务时使用启用 CGO 的构建。当前不会自动更新、安装 CI 或提交贡献；下文说明显式审阅后提交 Issue 的方式。
+将 Go 二进制目录加入 PATH。init 使用当前固定依赖的模块源码，AGENTS.md 不存在时创建；已有文件缺少 StepHarbor Skill 导航时仅在末尾追加独立说明，保留原规则与自定义导航；重复执行不会重复追加。拒绝覆盖不同的 Skill。audit 调用依赖版本对应的现有架构审计工具，仍需要 Go 和目标工程的编译环境。这些开发命令禁用 GOWORK 并拒绝本地 replace；源码联合开发遵循多仓库指南。纯 Go CLI 不提供 SQLite serve 命令；需要演示服务时使用启用 CGO 的构建。当前不会自动更新、安装 CI 或提交贡献；下文说明显式审阅后提交 Issue 的方式。
 
 ### 更新提醒与升级预览
 
@@ -92,8 +92,27 @@ JSON 分别报告 CLI 版本、业务工程选定的框架版本、稳定 Releas
 源码开发构建和 Go 伪版本不直接与稳定标签比较。没有 Release、网络失败或未知状态
 均不代表已经是最新版；缓存结果可能过期。preview 只生成升级命令计划，不证明目标
 版本存在或兼容。先核实 Release 和校验值。CLI 自身可独立升级，业务依赖继续使用
-下方经审阅的 Go Module 升级和 Git 回滚流程；Skill 和 Workflow 目前仍需手动同步。
+下方经审阅的 Go Module 升级和 Git 回滚流程；Skill 可单独同步，Workflow 仍需手动审阅修改。
 不要覆盖业务团队规则，也不要隐式回滚持久数据。
+
+### 同步已安装的 Skill
+
+完成经过审阅的 Go Module 升级后，明确指定实际安装过的旧模块版本。新旧两个版本
+都必须在本地模块缓存中；如缺失，先显式下载。以下 v0.1.0 应替换为真实旧版本：
+
+```sh
+go mod download github.com/liangyt123/stepharbor@v0.1.0
+stepharbor env setup
+stepharbor sync --from v0.1.0
+stepharbor sync --from v0.1.0 --apply
+```
+
+默认仅预览。只有本地 StepHarbor Skill 完整内容与指定旧版本完全一致时，apply 才会
+替换为当前依赖版本。拒绝覆盖本地修改、多余或缺失文件及符号链接目录；已匹配当前
+版本时不重复修改。新目录先在同级暂存，替换失败时恢复旧目录；若恢复失败则报告备份
+位置。操作时确保工程未被同时编辑，并使用 Git 保存变更。反向同步时先恢复经过审阅的
+旧 Go 依赖，再从已经安装的新 Skill 版本同步。此操作不是自动依赖、二进制、CI 或持久化
+数据回滚。sync 不修改 AGENTS.md 或其他业务规则；缺少导航时执行 init 追加，审查 Git 差异。
 
 ### 环境管理
 

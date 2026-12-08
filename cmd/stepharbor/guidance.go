@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -82,15 +83,9 @@ func createFile(path string, data []byte) error {
 }
 
 func installGuidance(root string, m moduleInfo) error {
-	source := filepath.Join(m.Dir, filepath.FromSlash(skillPath))
-	files, err := regularTree(source)
+	files, err := skillTree(m)
 	if err != nil {
 		return fmt.Errorf("read framework Skill: %w", err)
-	}
-	for _, name := range []string{"SKILL.md", filepath.Join("references", "development.md")} {
-		if len(files[name]) == 0 {
-			return fmt.Errorf("framework Skill is incomplete: %s", name)
-		}
 	}
 	for _, path := range []string{"AGENTS.md", "src/capabilities.json", "plugins/catalog.json"} {
 		info, err := os.Lstat(filepath.Join(m.Dir, filepath.FromSlash(path)))
@@ -139,22 +134,75 @@ func installGuidance(root string, m moduleInfo) error {
 	} else {
 		return err
 	}
-	guidance := []byte(`# Application instructions
+	if err := ensureAgentNavigation(agents); err != nil {
+		return err
+	}
+	fmt.Printf("Installed StepHarbor guidance for %s\n", m.Version)
+	return nil
+}
 
-For StepHarbor development, use .agents/skills/stepharbor/SKILL.md.
+const agentNavigation = `## StepHarbor development
+
+For StepHarbor-related work, use .agents/skills/stepharbor/SKILL.md.
 Resolve the pinned framework source directory with:
 
     GOWORK=off go list -m -f '{{.Dir}}' github.com/liangyt123/stepharbor
 
 Read its AGENTS.md, Skill, capability indexes and relevant source/tests before editing.
-Keep business rules and tests in this repository; do not modify upstream or disclose private code without authorization.
+Keep the application's own rules and tests in this repository. Do not modify upstream or disclose private code without authorization.
 Run gofmt and appropriate tests before committing. Review and contribute reusable capabilities upstream separately.
-`)
-	if err := createFile(agents, guidance); errors.Is(err, fs.ErrExist) {
-		fmt.Println("Preserved existing AGENTS.md; ensure it directs agents to the pinned framework Skill and source.")
-	} else if err != nil {
+`
+
+// Preserve the original bytes and permissions. Existing navigation, including
+// hand-written instructions, is owned by the application and is never replaced.
+// As with Skill sync, run initialization with exclusive project access.
+func ensureAgentNavigation(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return createFile(path, []byte("# Application instructions\n\n"+agentNavigation))
+	}
+	if err != nil {
 		return err
 	}
-	fmt.Printf("Installed StepHarbor guidance for %s\n", m.Version)
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("not a regular file: %s", path)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return errors.New("AGENTS.md changed during initialization")
+	}
+	const limit = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return errors.New("cannot safely read AGENTS.md; add StepHarbor navigation manually")
+	}
+	if strings.Contains(strings.ReplaceAll(string(data), "\\", "/"), skillPath+"/SKILL.md") {
+		fmt.Println("Preserved existing AGENTS.md and StepHarbor navigation")
+		return nil
+	}
+	newline := "\n"
+	if bytes.Contains(data, []byte("\r\n")) {
+		newline = "\r\n"
+	}
+	prefix := ""
+	if len(data) != 0 {
+		prefix = newline
+		if !bytes.HasSuffix(data, []byte("\n")) {
+			prefix += newline
+		}
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !current.Mode().IsRegular() || !os.SameFile(opened, current) || current.Size() != int64(len(data)) || !current.ModTime().Equal(info.ModTime()) {
+		return errors.New("AGENTS.md changed during initialization")
+	}
+	if _, err := f.WriteString(prefix + strings.ReplaceAll(agentNavigation, "\n", newline)); err != nil {
+		return err
+	}
+	fmt.Println("Appended StepHarbor navigation to existing AGENTS.md; review the Git diff")
 	return nil
 }
