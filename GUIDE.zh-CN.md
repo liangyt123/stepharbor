@@ -208,7 +208,7 @@ Auto 以同 Runner A/B 实验选择的策略启动，并对无 Effect、非 Wait
 
 ### Redis 持久化后端
 
-使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `github.com/liangyt123/stepharbor/src/queue/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
+使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `github.com/liangyt123/stepharbor/plugins/storage/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
 
 Redis Store 的 `Transact` 暂存 `Enqueue` 和 `EmitEvent` 写入，由 Redis 一次校验和提交。包含 `Transition.Effect` 的流程使用 SQL Store 保留同事务业务写入语义。Redis Store 针对单实例，支持结构化 Outcome.Spawn，但不支持任意应用事务 Effect。任务和回调默认长期保留，可显式清理已完成任务。用独立实例配置 AOF、持久卷与 `noeviction` 时，应为任务积累留出内存容量。
 
@@ -414,7 +414,7 @@ Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取�
 
 ## 阶梯负载测试
 
-设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。常规 CI 自动运行 100/5000 jobs/s 端点；完整阶梯与业务 profiles 使用手动 Performance workflow。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。
+设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./plugins/storage/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。常规 CI 自动运行 100/5000 jobs/s 端点；完整阶梯与业务 profiles 使用手动 Performance workflow。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。
 
 ## 动态编排与多轮搜索
 

@@ -4,6 +4,7 @@ package demoruntime
 
 import (
 	"context"
+	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,16 +15,15 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/liangyt123/stepharbor/src/orchestration"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 type Runtime struct {
 	Base gormqueue.Store
-	Join *orchestration.SQL
+	Join *storagejoin.SQL
 }
 
 // OpenSQLite opens a demo-owned connection without initializing a queue.
@@ -52,7 +52,7 @@ func Open(ctx context.Context, dir string) (*Runtime, func(), error) {
 		return nil, nil, err
 	}
 	base := gormqueue.Store{DB: db, Wakeup: &queue.Wakeup{}}
-	join, err := orchestration.NewSQL(base, "demo")
+	join, err := storagejoin.NewSQL(base, "demo")
 	if err == nil {
 		err = join.EnsureTables(ctx)
 	}

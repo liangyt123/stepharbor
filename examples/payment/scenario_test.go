@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 )
 
 func run(ctx context.Context, dir string, demonstrateTimeout bool) error {

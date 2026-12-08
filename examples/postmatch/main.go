@@ -11,12 +11,12 @@ import (
 	"time"
 
 	cacheplugin "github.com/liangyt123/stepharbor/plugins/cache/vectors"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/engine"
 	"github.com/liangyt123/stepharbor/src/httpkit"
 	"github.com/liangyt123/stepharbor/src/lifecycle"
 	"github.com/liangyt123/stepharbor/src/metrics"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/scheduler"
 	"github.com/liangyt123/stepharbor/src/worker"

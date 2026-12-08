@@ -419,7 +419,10 @@
       "manifest": "plugins/storage/capability.json",
       "packages": [
         "plugins/storage/dagsql",
-        "plugins/storage/memory"
+        "plugins/storage/gorm",
+        "plugins/storage/memory",
+        "plugins/storage/orchestration",
+        "plugins/storage/redis"
       ],
       "modules": [],
       "documentation": [

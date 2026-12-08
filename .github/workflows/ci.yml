@@ -73,7 +73,7 @@ jobs:
       - name: SQLite lease and readiness checks outside UTC
         env:
           TZ: Asia/Shanghai
-        run: go test -short -count=1 -timeout=2m ./src/queue/gorm ./plugins/executor/sqlledger
+        run: go test -short -count=1 -timeout=2m ./plugins/storage/gorm ./plugins/executor/sqlledger
 
       - name: Agent harness local demo (approval and denial)
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
@@ -302,7 +302,7 @@ jobs:
           STEPHARBOR_SCENARIO_LOAD: "1"
         run: |
           set -o pipefail
-          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./src/orchestration ./src/budget | tee orchestration-load.txt
+          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./plugins/storage/orchestration ./src/budget | tee orchestration-load.txt
           grep 'SCENARIO_REPORT ' orchestration-load.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -481,7 +481,7 @@ jobs:
           GOMEMLIMIT: 1GiB
         run: |
           set -o pipefail
-          go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./src/queue/redis | tee load.txt
+          go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./plugins/storage/redis | tee load.txt
           grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
           cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

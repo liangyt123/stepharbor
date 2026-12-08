@@ -13,10 +13,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/engine"
 	"github.com/liangyt123/stepharbor/src/httpkit"
 	"github.com/liangyt123/stepharbor/src/metrics"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )

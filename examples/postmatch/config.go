@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 )
 
 type serviceConfig struct {

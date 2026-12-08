@@ -15,8 +15,8 @@ import (
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
 	"github.com/liangyt123/stepharbor/plugins/artifact"
 	"github.com/liangyt123/stepharbor/plugins/executor"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/dag"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 type suiteRow struct {

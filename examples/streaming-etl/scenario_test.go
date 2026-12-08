@@ -9,8 +9,8 @@ import (
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/batch"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 func TestStreamingETLScenario(t *testing.T) {

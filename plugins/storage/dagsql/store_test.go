@@ -13,10 +13,10 @@ import (
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	dagsql "github.com/liangyt123/stepharbor/plugins/storage/dagsql"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
-	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 )
 
 func TestIndependentDAG(t *testing.T) {

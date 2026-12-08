@@ -4,15 +4,16 @@ package exampletest
 import (
 	"context"
 	"fmt"
+	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
-	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -47,13 +48,13 @@ func Open(t *testing.T, ctx context.Context, backend, prefix string) Fixture {
 		client := redis.NewClient(&redis.Options{Addr: addr})
 		t.Cleanup(func() { client.Close() })
 		base := redisqueue.Store{Client: client, Prefix: fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano()), Wakeup: &queue.Wakeup{}}
-		join := orchestration.Redis{Base: base}
+		join := storagejoin.Redis{Base: base}
 		return Fixture{base, join.ChildStore(), join}
 	}
 	names := queue.TableNames{Jobs: prefix + "_jobs", Events: prefix + "_events", Results: prefix + "_results"}
 	db := scenariotest.Open(t, backend, names.Jobs, names.Events, names.Results, prefix+"_groups", prefix+"_children")
 	base := gormqueue.Store{DB: db, Tables: names, Wakeup: &queue.Wakeup{}}
-	join, err := orchestration.NewSQL(base, prefix)
+	join, err := storagejoin.NewSQL(base, prefix)
 	Must(t, err)
 	Must(t, join.EnsureTables(ctx))
 	return Fixture{base, join.ChildStore(), join}

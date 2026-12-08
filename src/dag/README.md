@@ -51,7 +51,7 @@ scheduling; a timed-out caller can reattach to the same logical graph ID.
 ## Storage contract
 
 `dag.Store` is implemented by `plugins/storage/dagsql` and
-`src/queue/redis.NewGraphStore`. Both share one transaction domain with
+`plugins/storage/redis.NewGraphStore`. Both share one transaction domain with
 the base queue. CustomStorage can supply an optional Graph implementation.
 
 SQL uses three tables: `<prefix>_dag_runs`, `<prefix>_dag_nodes`,

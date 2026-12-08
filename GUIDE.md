@@ -349,7 +349,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 For the paced Redis load test, set STEPHARBOR_LOAD_TEST=1 and STEPHARBOR_REDIS_TEST_ADDR, then run:
 
 ```sh
-go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis
+go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./plugins/storage/redis
 ```
 
 It exercises 100/500/1000/2000/5000 jobs/s in separate three-second phases; ordinary CI uses the endpoints, full profiling is manual. GOMEMLIMIT=1GiB is a GC target, not a hard RSS limit. Results describe synthetic workflows, not external API throughput. See [validation](examples/SCENARIOS.md) and [performance](examples/PERFORMANCE.md).

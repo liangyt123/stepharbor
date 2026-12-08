@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"strings"
 
 	"gorm.io/driver/sqlite"
@@ -11,12 +12,12 @@ import (
 	"gorm.io/gorm/logger"
 
 	dagsql "github.com/liangyt123/stepharbor/plugins/storage/dagsql"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	memoryqueue "github.com/liangyt123/stepharbor/plugins/storage/memory"
+	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
-	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 )
 
 // Storage describes one transaction domain. Its zero value is invalid.
@@ -154,7 +155,7 @@ func SQL(adapter gormqueue.Store, prefix string) Storage {
 		if base.Wakeup == nil {
 			base.Wakeup = &queue.Wakeup{}
 		}
-		join, err := orchestration.NewSQL(base, prefix)
+		join, err := storagejoin.NewSQL(base, prefix)
 		if err != nil {
 			return backend{}, err
 		}
@@ -189,7 +190,7 @@ func Redis(adapter redisqueue.Store) Storage {
 		if base.Wakeup == nil {
 			base.Wakeup = &queue.Wakeup{}
 		}
-		join := orchestration.Redis{Base: base}
+		join := storagejoin.Redis{Base: base}
 		graph := func(context.Context) (dag.Store, error) { return redisqueue.NewGraphStore(base) }
 		return backend{base: base, child: join.ChildStore(), join: join, tree: join, graph: graph}, nil
 	}}

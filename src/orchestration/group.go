@@ -104,10 +104,10 @@ func (g Group) ProgressWait(cursor int) (*queue.Wait, error) {
 	if g.Policy != WaitProgress || !groupIDPattern.MatchString(g.ID) || g.ParentID == "" || g.Deadline.IsZero() || cursor < 0 || cursor >= MaxChildren {
 		return nil, errors.New("orchestration: invalid progress wait")
 	}
-	return &queue.Wait{Key: progressKey(g.ID, cursor), Deadline: g.Deadline}, nil
+	return &queue.Wait{Key: ProgressKey(g.ID, cursor), Deadline: g.Deadline}, nil
 }
 
-func progressKey(groupID string, cursor int) string {
+func ProgressKey(groupID string, cursor int) string {
 	if cursor == 0 {
 		return "join:" + groupID
 	}
@@ -160,3 +160,10 @@ type RetentionStore interface {
 }
 
 var ErrGroupBusy = errors.New("orchestration: group or parent not terminal")
+
+// ValidGroupID validates the canonical group identifier.
+func ValidGroupID(id string) bool {
+	return groupIDPattern.MatchString(id)
+}
+
+var ErrChildReplay = errors.New("orchestration: terminal child replay requires a new group")

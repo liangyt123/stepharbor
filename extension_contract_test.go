@@ -3,6 +3,7 @@ package stepharbor_test
 import (
 	"context"
 	"errors"
+	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -14,11 +15,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/liangyt123/stepharbor"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/lifecycle"
 	"github.com/liangyt123/stepharbor/src/middleware"
-	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/worker"
 )
 
@@ -153,7 +153,7 @@ func TestExtensionStorageRoundTrip(t *testing.T) {
 		}
 		conn.SetMaxOpenConns(1)
 		base := gormqueue.Store{DB: db, Wakeup: &queue.Wakeup{}}
-		join, err := orchestration.NewSQL(base, "custom")
+		join, err := storagejoin.NewSQL(base, "custom")
 		if err != nil {
 			_ = conn.Close()
 			return stepharbor.StorageAdapter{}, err

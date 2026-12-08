@@ -3,13 +3,14 @@ package search_test
 import (
 	"context"
 	"errors"
+	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"testing"
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/rank"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -31,7 +32,7 @@ func TestParameterSearch(t *testing.T) {
 	defer cancel()
 	db := scenariotest.Open(t, "sqlite", "tuning_jobs", "tuning_events", "tuning_results", "tuning_groups", "tuning_children")
 	base := gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "tuning_jobs", Events: "tuning_events", Results: "tuning_results"}}
-	join, err := orchestration.NewSQL(base, "tuning")
+	join, err := storagejoin.NewSQL(base, "tuning")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func TestSearchLimitsAndTimeout(t *testing.T) {
 	// These paths need no database I/O. Use a valid SQL adapter type so
 	// Build can choose its spawn contract, but never commit an effect.
 	db := scenariotest.Open(t, "sqlite", "limits_jobs", "limits_events", "limits_results", "limits_groups", "limits_children")
-	join, err := orchestration.NewSQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "limits_jobs", Events: "limits_events", Results: "limits_results"}}, "limits")
+	join, err := storagejoin.NewSQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "limits_jobs", Events: "limits_events", Results: "limits_results"}}, "limits")
 	if err != nil {
 		t.Fatal(err)
 	}
