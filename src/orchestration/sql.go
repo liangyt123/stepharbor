@@ -221,25 +221,17 @@ func (s ChildStore) Apply(ctx context.Context, job queue.Job, change queue.Trans
 	if !change.Complete {
 		return s.base.Apply(ctx, job, change)
 	}
-	// Validate before injecting the internal effect so invalid caller
-	// BatchEffect flags cannot become valid merely by wrapping them.
-	if err := change.Validate(); err != nil {
-		return err
-	}
-	prior := change.Effect
-	change.Effect = func(tx queue.Transaction) error {
-		if prior != nil {
-			if err := prior(tx); err != nil {
-				return err
-			}
-		}
+	composed, err := change.WithTerminalEffect(func(tx queue.Transaction) error {
 		db, ok := tx.(*gorm.DB)
-		if !ok {
+		if !ok || db == nil {
 			return errors.New("orchestration: invalid child transaction")
 		}
 		return s.join.terminal(db, job.ID, false, false, "", change.Result)
+	})
+	if err != nil {
+		return err
 	}
-	return s.base.Apply(ctx, job, change)
+	return s.base.Apply(ctx, job, composed)
 }
 func (s ChildStore) Fail(ctx context.Context, job queue.Job, cause error) error {
 	if cause == nil {

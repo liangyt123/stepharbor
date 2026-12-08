@@ -411,17 +411,17 @@ func (w workerStore) Apply(ctx context.Context, job queue.Job, change queue.Tran
 	if !change.Complete {
 		return w.graph.base.Apply(ctx, job, change)
 	}
-	prior := change.Effect
-	change.BatchEffect, change.GroupedEffect = false, nil
-	change.Effect = func(transaction queue.Transaction) error {
-		if prior != nil {
-			if err := prior(transaction); err != nil {
-				return err
-			}
+	composed, err := change.WithTerminalEffect(func(transaction queue.Transaction) error {
+		db, ok := transaction.(*gorm.DB)
+		if !ok || db == nil {
+			return errors.New("dag sql: invalid terminal transaction")
 		}
-		return w.graph.finish(transaction.(*gorm.DB), job.ID, dag.Succeeded, "")
+		return w.graph.finish(db, job.ID, dag.Succeeded, "")
+	})
+	if err != nil {
+		return err
 	}
-	return w.graph.base.Apply(ctx, job, change)
+	return w.graph.base.Apply(ctx, job, composed)
 }
 
 func (w workerStore) Fail(ctx context.Context, job queue.Job, cause error) error {

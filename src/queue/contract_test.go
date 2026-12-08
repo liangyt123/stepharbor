@@ -482,3 +482,44 @@ func testReleaseUnstarted(t *testing.T, store contractStore) {
 	}
 	requireOK(t, store.Apply(ctx, second, queue.Transition{Complete: true, Result: []byte("42")}))
 }
+
+func TestTerminalEffectComposition(t *testing.T) {
+	var order []string
+	sentinel := errors.New("abort")
+	group := queue.NewEffectGroup(func(_ queue.Transaction, values []int) error {
+		if len(values) != 1 || values[0] != 7 {
+			t.Fatal(values)
+		}
+		order = append(order, "domain")
+		return nil
+	})(7)
+	original := queue.Transition{Complete: true, Effect: group.Apply, BatchEffect: true, GroupedEffect: group}
+	composed, err := original.WithTerminalEffect(func(queue.Transaction) error {
+		order = append(order, "terminal")
+		return sentinel
+	})
+	if err != nil || composed.BatchEffect || composed.GroupedEffect != nil || !original.BatchEffect {
+		t.Fatalf("composition: %+v %v", composed, err)
+	}
+	if err := composed.Effect(nil); !errors.Is(err, sentinel) || strings.Join(order, ",") != "domain,terminal" {
+		t.Fatalf("order=%v error=%v", order, err)
+	}
+	order = nil
+	original.Effect = func(queue.Transaction) error { return sentinel }
+	composed, err = original.WithTerminalEffect(func(queue.Transaction) error { t.Fatal("terminal after failed domain effect"); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = composed.Effect(nil); !errors.Is(err, sentinel) {
+		t.Fatal(err)
+	}
+	if _, err = (queue.Transition{Complete: true, BatchEffect: true}).WithTerminalEffect(group.Apply); err == nil {
+		t.Fatal("invalid original accepted")
+	}
+	if _, err = (queue.Transition{Next: "next"}).WithTerminalEffect(group.Apply); err == nil {
+		t.Fatal("nonterminal accepted")
+	}
+	if _, err = original.WithTerminalEffect(nil); err == nil {
+		t.Fatal("nil terminal effect accepted")
+	}
+}
