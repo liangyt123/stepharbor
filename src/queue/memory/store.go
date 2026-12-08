@@ -44,6 +44,18 @@ func New() (*Store, error) {
 			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
 			"active": {Name: "active", AllowMissing: true, Indexer: &memdb.StringFieldIndex{Field: "ActiveKind"}},
 		}},
+		"dag_runs": {Name: "dag_runs", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+		}},
+		"dag_nodes": {Name: "dag_nodes", Indexes: map[string]*memdb.IndexSchema{
+			"id":  {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"run": {Name: "run", Indexer: &memdb.StringFieldIndex{Field: "RunID"}},
+		}},
+		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
+			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"parent": {Name: "parent", Indexer: &memdb.StringFieldIndex{Field: "ParentID"}},
+			"child":  {Name: "child", Indexer: &memdb.StringFieldIndex{Field: "ChildID"}},
+		}},
 		"events": {Name: "events", Indexes: map[string]*memdb.IndexSchema{
 			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
 		}},
