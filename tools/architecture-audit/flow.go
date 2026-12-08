@@ -151,14 +151,20 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 // callers contribute arguments and all observed returns contribute values.
 // Unknown external callers, indirect callees, and heap aliases remain opaque.
 type flowIndex struct {
-	params  map[*ssa.Parameter][]ssa.Value
-	returns map[*ssa.Function][][]ssa.Value
+	params   map[*ssa.Parameter][]ssa.Value
+	captures map[*ssa.FreeVar][]ssa.Value
+	returns  map[*ssa.Function][][]ssa.Value
+	stores   map[ssa.Value][]ssa.Value
+	memory   map[addressKey][]ssa.Value
 }
 
 func indexFlow(functions []*ssa.Function) flowIndex {
 	index := flowIndex{
-		params:  make(map[*ssa.Parameter][]ssa.Value),
-		returns: make(map[*ssa.Function][][]ssa.Value),
+		params:   make(map[*ssa.Parameter][]ssa.Value),
+		captures: make(map[*ssa.FreeVar][]ssa.Value),
+		returns:  make(map[*ssa.Function][][]ssa.Value),
+		stores:   make(map[ssa.Value][]ssa.Value),
+		memory:   make(map[addressKey][]ssa.Value),
 	}
 	for _, fn := range functions {
 		for _, block := range fn.Blocks {
@@ -166,6 +172,15 @@ func indexFlow(functions []*ssa.Function) flowIndex {
 				switch ins := instr.(type) {
 				case *ssa.Return:
 					index.returns[fn] = append(index.returns[fn], ins.Results)
+				case *ssa.Store:
+					index.stores[ins.Addr] = append(index.stores[ins.Addr], ins.Val)
+				case *ssa.MakeClosure:
+					if callee, ok := ins.Fn.(*ssa.Function); ok && len(callee.FreeVars) == len(ins.Bindings) {
+						for i, binding := range ins.Bindings {
+							free := callee.FreeVars[i]
+							index.captures[free] = append(index.captures[free], binding)
+						}
+					}
 				case ssa.CallInstruction:
 					call := ins.Common()
 					callee := call.StaticCallee()
@@ -175,6 +190,17 @@ func indexFlow(functions []*ssa.Function) flowIndex {
 					for i, arg := range call.Args {
 						p := callee.Params[i]
 						index.params[p] = append(index.params[p], arg)
+					}
+				}
+			}
+		}
+	}
+	for _, fn := range functions {
+		for _, block := range fn.Blocks {
+			for _, instr := range block.Instrs {
+				if store, ok := instr.(*ssa.Store); ok {
+					for _, key := range index.addresses(store.Addr) {
+						index.memory[key] = append(index.memory[key], store.Val)
 					}
 				}
 			}
@@ -197,18 +223,73 @@ func (index flowIndex) resultValues(call *ssa.Call, result int) []ssa.Value {
 	return values
 }
 
-// A direct allocation can have multiple writes or escape. These writes
-// provide possible values, never a complete points-to set or execution order.
-func allocationStores(addr ssa.Value) []ssa.Value {
-	alloc, ok := addr.(*ssa.Alloc)
-	if !ok || alloc.Referrers() == nil {
-		return nil
-	}
-	var values []ssa.Value
-	for _, ref := range *alloc.Referrers() {
-		if store, ok := ref.(*ssa.Store); ok && store.Addr == alloc {
-			values = append(values, store.Val)
+// addressKey distinguishes fields and constant indices of the same allocation.
+// Unknown indices or pointer arithmetic are not treated as equal addresses.
+type addressKey struct {
+	root ssa.Value
+	path string
+}
+
+func concreteAddress(value ssa.Value) (addressKey, bool) {
+	var path string
+	for depth := 0; depth < 32; depth++ {
+		switch v := value.(type) {
+		case *ssa.Alloc, *ssa.Global:
+			return addressKey{root: value, path: path}, true
+		case *ssa.FieldAddr:
+			path = fmt.Sprintf(".f%d%s", v.Field, path)
+			value = v.X
+		case *ssa.IndexAddr:
+			index, ok := v.Index.(*ssa.Const)
+			if !ok || index.Value == nil {
+				return addressKey{}, false
+			}
+			path = "[" + index.Value.ExactString() + "]" + path
+			value = v.X
+		default:
+			return addressKey{}, false
 		}
+	}
+	return addressKey{}, false
+}
+
+// Direct pointer arguments and closure captures can carry address identities
+// across functions. The bounded traversal collects only witnessed roots.
+func (index flowIndex) addresses(root ssa.Value) []addressKey {
+	pending := []ssa.Value{root}
+	seen := map[ssa.Value]bool{}
+	var keys []addressKey
+	for len(pending) > 0 && len(seen) < 128 {
+		v := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if v == nil || seen[v] {
+			continue
+		}
+		seen[v] = true
+		if key, ok := concreteAddress(v); ok {
+			keys = append(keys, key)
+			continue
+		}
+		switch x := v.(type) {
+		case *ssa.Parameter:
+			pending = append(pending, index.params[x]...)
+		case *ssa.FreeVar:
+			pending = append(pending, index.captures[x]...)
+		case *ssa.Phi:
+			pending = append(pending, x.Edges...)
+		case *ssa.ChangeType:
+			pending = append(pending, x.X)
+		}
+	}
+	return keys
+}
+
+// Index writes once, rather than scanning all stores at every dereference.
+// Ordering follows the sorted SSA function and instruction traversal.
+func (index flowIndex) memoryValues(addr ssa.Value) []ssa.Value {
+	values := append([]ssa.Value(nil), index.stores[addr]...)
+	for _, key := range index.addresses(addr) {
+		values = append(values, index.memory[key]...)
 	}
 	return values
 }
@@ -237,6 +318,8 @@ func (index flowIndex) leaves(root ssa.Value) ([]ssa.Value, bool) {
 			pending = append(pending, v.X)
 		case *ssa.Parameter:
 			pending = append(pending, index.params[v]...)
+		case *ssa.FreeVar:
+			pending = append(pending, index.captures[v]...)
 		case *ssa.Call:
 			pending = append(pending, index.resultValues(v, 0)...)
 		case *ssa.Extract:
@@ -245,7 +328,7 @@ func (index flowIndex) leaves(root ssa.Value) ([]ssa.Value, bool) {
 			}
 		case *ssa.UnOp:
 			if v.Op == token.MUL {
-				pending = append(pending, allocationStores(v.X)...)
+				pending = append(pending, index.memoryValues(v.X)...)
 			}
 		default:
 			leaves = append(leaves, value)

@@ -382,3 +382,59 @@ func opaque(fn func()) { fn() }
 	}
 	t.Log("interprocedural oracle: direct argument forwarding and single/multiple returns")
 }
+
+func TestSSACrossPackageAndAliasEvidence(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n\ngo 1.23.0\n")
+	writeFixture(t, root, "helper/helper.go", `package helper
+
+func Invoke(fn func()) { fn() }
+func Store(p *func(), fn func()) { *p = fn }
+func Identity(fn func()) func() { return fn }
+`)
+	writeFixture(t, root, "a.go", `package audit
+
+import "example.com/auditfixture/helper"
+
+func left() {}
+func right() {}
+func unrelated() {}
+func cross() { helper.Invoke(left); helper.Identity(right)() }
+func alias() { f := left; helper.Store(&f, right); f() }
+func fields() {
+	var s struct{ A, B func() }
+	s.A = left
+	s.B = unrelated
+	s.A()
+}
+func capture() {
+	f := left
+	g := func() { f() }
+	f = right
+	g()
+}
+`)
+	graph, err := scanFunctionGraph(root, "example.com/auditfixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const p = "example.com/auditfixture."
+	want := map[string][]string{}
+	want["example.com/auditfixture/helper.Invoke"] = []string{p + "left"}
+	want[p+"cross"] = []string{p + "right"}
+	want[p+"alias"] = []string{p + "left", p + "right"}
+	want[p+"fields"] = []string{p + "left"}
+	want[p+"capture.<func-literal#1@a.go>"] = []string{p + "left", p + "right"}
+	for _, site := range graph.Unresolved {
+		if expected, ok := want[site.From]; ok {
+			if strings.Join(site.FlowTargets, "|") != strings.Join(expected, "|") {
+				t.Fatalf("cross-package/alias evidence: %+v, want %v", site, expected)
+			}
+			delete(want, site.From)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing evidence sites: %v", want)
+	}
+	t.Log("cross-package and alias oracle: five labeled sites")
+}

@@ -76,3 +76,9 @@ The per-site SSA worklist has a fixed traversal budget. Truncated sites are
 explicitly flagged and counted; missing targets must not be interpreted as
 proof that a call cannot occur. Traversal uses physical source ordering to
 reduce nondeterminism when a budget is exhausted.
+
+Alias evidence indexes observed stores by allocation/global identity and
+constant field/index paths. Direct pointer parameters and captured closure
+variables propagate observed addresses across functions. Unknown indices,
+indirect callees, arbitrary heap aliasing and unsafe pointer operations are
+not equated. This remains a context-insensitive, partial analysis.
