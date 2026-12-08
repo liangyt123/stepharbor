@@ -8,7 +8,7 @@ import (
 func TestResolveWorkflowStoreDirectory(t *testing.T) {
 	tests := []struct {
 		name, explicit, configDirectory, tempDirectory, want string
-		wantErr bool
+		wantErr                                              bool
 	}{
 		{
 			name: "explicit override",
