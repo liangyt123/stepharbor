@@ -87,7 +87,7 @@ func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error 
 				s.applyChunk(ctx, t, items, ids, errs)
 				ids = ids[:0]
 				clear(seen)
-				errs[i] = s.Apply(ctx, item.Job, item.Transition)
+				errs[i] = s.apply(ctx, item.Job, item.Transition)
 				continue
 			}
 			seen[item.Job.ID] = true
@@ -95,22 +95,8 @@ func (s Store) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error 
 		}
 		s.applyChunk(ctx, t, items, ids, errs)
 	}
-	s.notifyApplied(items, errs)
+	s.Wakeup.NotifyApplied(items, errs)
 	return errs
-}
-
-func (s Store) notifyApplied(items []queue.ApplyItem, errs []error) {
-	for i, err := range errs {
-		if err == nil && items[i].Transition.Complete {
-			s.Wakeup.NotifyResult(items[i].Job.ID)
-		}
-	}
-	for _, err := range errs {
-		if err == nil {
-			s.Wakeup.Notify()
-			break
-		}
-	}
 }
 
 // batchEffect runs after the fenced writes and result inserts, in the same

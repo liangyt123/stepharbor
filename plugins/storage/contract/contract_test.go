@@ -49,6 +49,9 @@ func TestDurableStoreContract(t *testing.T) {
 			t.Run("literal prefix and non-UTC scheduling", func(t *testing.T) {
 				testPrefixAndTime(t, store)
 			})
+			t.Run("transition state and fence invariants", func(t *testing.T) {
+				testTransitionInvariants(t, store)
+			})
 			t.Run("worker retry callback and timeout", func(t *testing.T) {
 				testWorkflow(t, store)
 			})

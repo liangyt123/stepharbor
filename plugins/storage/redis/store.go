@@ -302,10 +302,7 @@ func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition
 	}
 	_, err = s.run(ctx, "apply", req)
 	if err == nil {
-		if change.Complete {
-			s.Wakeup.NotifyResult(job.ID)
-		}
-		s.Wakeup.Notify()
+		s.Wakeup.NotifyApplied([]queue.ApplyItem{{Job: job, Transition: change}}, []error{nil})
 	}
 	return err
 }
@@ -570,17 +567,7 @@ func (s Store) applyBatch(ctx context.Context, items []queue.ApplyItem, children
 			out[i] = storeError(ops[i], err)
 		}
 	}
-	for i, err := range out {
-		if err == nil && items[i].Transition.Complete {
-			s.Wakeup.NotifyResult(items[i].Job.ID)
-		}
-	}
-	for _, err := range out {
-		if err == nil {
-			s.Wakeup.Notify()
-			break
-		}
-	}
+	s.Wakeup.NotifyApplied(items, out)
 	return out
 }
 

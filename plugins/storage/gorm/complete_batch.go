@@ -43,6 +43,6 @@ func (s Store) CompleteBatchWithEffect(ctx context.Context, items []queue.ApplyI
 	// Use the same transaction, lock ordering, fence fallback and
 	// post-commit notification path as ordinary queue.ApplyBatch.
 	s.applyChunkWithEffect(ctx, t, items, ids, out, effect)
-	s.notifyApplied(items, out)
+	s.Wakeup.NotifyApplied(items, out)
 	return out
 }

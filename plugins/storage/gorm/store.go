@@ -355,15 +355,17 @@ func renewFenced(tx *gorm.DB, table string, job queue.Job, lease time.Duration, 
 	return nil
 }
 
-func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) (err error) {
-	defer func() {
-		if err == nil {
-			if change.Complete {
-				s.Wakeup.NotifyResult(job.ID)
-			}
-			s.Wakeup.Notify()
-		}
-	}()
+func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+	err := s.apply(ctx, job, change)
+	if err == nil {
+		s.Wakeup.NotifyApplied([]queue.ApplyItem{{Job: job, Transition: change}}, []error{nil})
+	}
+	return err
+}
+
+// apply commits one transition without publishing a local hint. Batch
+// callers publish once after all acknowledged outcomes are known.
+func (s Store) apply(ctx context.Context, job queue.Job, change queue.Transition) error {
 	if s.DB == nil || job.ID == "" || job.Fence == 0 {
 		return errors.New("queue gorm: invalid transition job")
 	}
