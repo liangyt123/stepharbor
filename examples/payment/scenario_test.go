@@ -1,6 +1,6 @@
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 
 import (
 	"context"
@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 )
 
 func run(ctx context.Context, dir string, demonstrateTimeout bool) error {
@@ -31,7 +33,7 @@ func run(ctx context.Context, dir string, demonstrateTimeout bool) error {
 	}
 	p := &provider{db: remote}
 	// Bind business plans before starting the durable workers.
-	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "payment_demo", preset.WithWorkers(2)))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "payment_demo"), RecordCodec: recordcodec.RecordOptions{}, Workers: 2})
 	if err != nil {
 		return err
 	}

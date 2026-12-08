@@ -1,7 +1,5 @@
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
 import (
 	"context"
 	"encoding/json"
@@ -17,7 +15,9 @@ import (
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
 	"github.com/liangyt123/stepharbor/plugins/artifact"
 	"github.com/liangyt123/stepharbor/plugins/executor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"github.com/liangyt123/stepharbor/src/dag"
 )
 
@@ -101,7 +101,7 @@ func openTesting(ctx context.Context, dir string) (*testingService, error) {
 	if err != nil {
 		return failRunner(err)
 	}
-	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "autotest", preset.WithWorkers(4)))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "autotest"), RecordCodec: recordcodec.RecordOptions{}, Workers: 4})
 	if err != nil {
 		return failRunner(err)
 	}

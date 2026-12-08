@@ -1,6 +1,6 @@
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 
 import (
 	"context"
@@ -13,7 +13,9 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 )
 
 func TestGroupChatReplayAndHistory(t *testing.T) {
@@ -57,7 +59,7 @@ func TestGroupChatReplayAndHistory(t *testing.T) {
 	// Reopen the app between fan-outs, then deliberately use a new execution
 	// ID for the same message. The unique receipt identity prevents duplicates.
 	for _, id := range []string{"first", "replay"} {
-		app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "chat_test", preset.WithWorkers(2)))
+		app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "chat_test"), RecordCodec: recordcodec.RecordOptions{}, Workers: 2})
 		if err != nil {
 			t.Fatal(err)
 		}

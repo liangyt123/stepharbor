@@ -1,7 +1,5 @@
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
 import (
 	"context"
 	"errors"
@@ -18,7 +16,9 @@ import (
 	"github.com/liangyt123/stepharbor/plugins/artifact"
 	"github.com/liangyt123/stepharbor/plugins/executor"
 	"github.com/liangyt123/stepharbor/plugins/executor/sqlledger"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"github.com/liangyt123/stepharbor/src/resource"
 )
 
@@ -86,7 +86,7 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 	if err != nil {
 		return fail(err)
 	}
-	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "training", preset.WithWorkers(2)))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "training"), RecordCodec: recordcodec.RecordOptions{}, Workers: 2})
 	if err != nil {
 		return fail(err)
 	}

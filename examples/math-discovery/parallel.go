@@ -1,7 +1,7 @@
 package main
 
 import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+import sqlitequeue "github.com/liangyt123/stepharbor/plugins/storage/sqlite"
 
 import (
 	"context"
@@ -36,7 +36,7 @@ func (c Config) parallelContext(ctx context.Context) context.Context {
 func (c Config) graphConfig() stepharbor.Config {
 	n := max(1, c.Workers)
 	return stepharbor.Config{
-		Storage: appstorage.SQLite(c.DB), Workers: n,
+		Storage: sqlitequeue.Storage(c.DB), Workers: n,
 		Resources: scheduler.ResourceConfig{CPUSlots: n + 2, NetworkSlots: n, LiveSlots: n + 4},
 		ConfigureWorker: func(info stepharbor.WorkerInfo, cfg *worker.Config) error {
 			switch info.Name {

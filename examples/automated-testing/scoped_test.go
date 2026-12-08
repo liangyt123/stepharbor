@@ -1,7 +1,7 @@
 package main
 
 import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+import sqlitequeue "github.com/liangyt123/stepharbor/plugins/storage/sqlite"
 
 import (
 	"context"
@@ -51,6 +51,6 @@ func runPipeline(ctx context.Context, p Pipeline) (search.State[Pipeline, Matrix
 	// Bound the number of rounds and test attempts, including infrastructure retries.
 	limits := search.Limits{MaxRounds: len(p.Stages) * 2, MaxPerRound: 64, MaxCandidates: len(p.Stages) * 128, RoundTimeout: 15 * time.Second}
 	// Execute the complete bounded search using a scoped runtime.
-	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(dir, "workflow.db")), Workers: 4, OnError: func(err error) { log.Print(err) }, RecordCodec: recordcodec.RecordOptions{}}, "test-pipeline", "1", limits, matrixStrategy(), child, "release", p)
+	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: sqlitequeue.Storage(filepath.Join(dir, "workflow.db")), Workers: 4, OnError: func(err error) { log.Print(err) }, RecordCodec: recordcodec.RecordOptions{}}, "test-pipeline", "1", limits, matrixStrategy(), child, "release", p)
 	return result, dir, err
 }

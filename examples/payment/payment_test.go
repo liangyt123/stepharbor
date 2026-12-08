@@ -1,7 +1,7 @@
 package main
 
 import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"github.com/liangyt123/stepharbor/src/worker"
 )
 
@@ -105,7 +106,7 @@ func TestPaymentRestartAndDuplicateReconciliation(t *testing.T) {
 	}
 	p := &provider{db: remote}
 	order := payment{ID: "restart", Amount: 100, Currency: "USD"}
-	cfg := stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "restart"), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
+	cfg := stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "restart"), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
 		// Keep crash-recovery leases within the test lifetime.
 		cfg.Lease = 2 * time.Second
 		cfg.Timeout = time.Second
