@@ -78,6 +78,7 @@ func NewScopedLoader[S, K comparable, V any](
 	cfg Config[cache.ScopedKey[S, K], V],
 	options ...LoaderOption[S, K, V],
 ) (*ScopedLoader[S, K, V], error) {
+	cfg.HardTTL = hardTTL(cfg.HardTTL)
 	opt := loaderConfig[S, K, V]{buffer: 64, timeout: 2 * time.Second}
 	for _, option := range options {
 		if option == nil {

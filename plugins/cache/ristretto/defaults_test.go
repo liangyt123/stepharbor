@@ -1,8 +1,11 @@
 package ristrettostore
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/liangyt123/stepharbor/plugins/cache"
 )
 
 func TestStoreSimpleDefaults(t *testing.T) {
@@ -47,5 +50,30 @@ func TestStoreDefaultsPreservePolicy(t *testing.T) {
 			s.Close()
 			t.Fatalf("accepted invalid configuration: %+v", cfg)
 		}
+	}
+}
+
+func TestScopedLoaderUsesStoreTTLDefault(t *testing.T) {
+	load := func(_ context.Context, _ string, keys []string) (map[string]int, error) {
+		result := make(map[string]int, len(keys))
+		for _, key := range keys {
+			result[key] = 42
+		}
+		return result, nil
+	}
+	cfg := Config[cache.ScopedKey[string, string], int]{
+		Key:     func(k cache.ScopedKey[string, string]) string { return k.Scope + ":" + k.Key },
+		MaxCost: 100,
+	}
+	loader, err := NewScopedLoader(30*time.Second, load, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loader.Close()
+	if loader.backend.config.HardTTL != time.Minute {
+		t.Fatal("loader and store TTL defaults differ")
+	}
+	if value, err := loader.Get(context.Background(), "scope", "key"); err != nil || value != 42 {
+		t.Fatalf("value=%d err=%v", value, err)
 	}
 }

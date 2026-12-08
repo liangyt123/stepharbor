@@ -1,8 +1,6 @@
 package search
 
 import (
-	"fmt"
-
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/dag/model"
 )
@@ -24,7 +22,7 @@ func RoundNodes[Q any](rounds int, phases [][]string, input func(int, string) Q)
 			return nil
 		}
 		for _, role := range phase {
-			if !model.ValidID(fmt.Sprintf("r%02d-%s", rounds, role)) || role == "" || seen[role] {
+			if !model.ValidID(roundID(rounds, role)) || role == "" || seen[role] {
 				return nil
 			}
 			seen[role] = true
@@ -45,7 +43,7 @@ func RoundNodes[Q any](rounds int, phases [][]string, input func(int, string) Q)
 			}
 			current := make([]string, 0, len(phase))
 			for _, role := range phase {
-				id := fmt.Sprintf("r%02d-%s", round, role)
+				id := roundID(round, role)
 				nodes = append(nodes, dag.Node[Q]{ID: id, Input: input(round, role), DependsOn: append([]string(nil), deps...)})
 				current = append(current, id)
 			}

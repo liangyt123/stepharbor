@@ -54,6 +54,13 @@ type shadowEntry[V any] struct {
 	deleted bool
 }
 
+func hardTTL(ttl time.Duration) time.Duration {
+	if ttl == 0 {
+		return time.Minute
+	}
+	return ttl
+}
+
 // New creates a typed backend with a minimum cost of one per entry.
 func New[K comparable, V any](cfg Config[K, V]) (*Store[K, V], error) {
 	if cfg.MaxCost <= 0 || cfg.HardTTL < 0 {
@@ -68,9 +75,7 @@ func New[K comparable, V any](cfg Config[K, V]) (*Store[K, V], error) {
 	if cfg.Cost == nil {
 		cfg.Cost = func(V) int64 { return 1 }
 	}
-	if cfg.HardTTL == 0 {
-		cfg.HardTTL = time.Minute
-	}
+	cfg.HardTTL = hardTTL(cfg.HardTTL)
 	if cfg.ShadowTTL == 0 {
 		cfg.ShadowTTL = 250 * time.Millisecond
 	}

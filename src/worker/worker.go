@@ -645,11 +645,18 @@ func (w *Worker) startRenewal(leaseCtx context.Context, cancelLease context.Canc
 	}
 }
 
+type persistenceMode uint8
+
+const (
+	persistImmediately persistenceMode = iota
+	persistInBatch
+	persistAdvanceBatch
+)
+
 type persistenceRoute struct {
-	willAdvance     bool
-	useAdvanceBatch bool
-	useBatch        bool
-	ticket          persistenceTicket
+	willAdvance bool
+	mode        persistenceMode
+	ticket      persistenceTicket
 }
 
 func (w *Worker) selectPersistenceRoute(transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher) (persistenceRoute, func()) {
@@ -679,9 +686,12 @@ func (w *Worker) setFixedBatchRoute(route *persistenceRoute, transition queue.Tr
 	canBatch := transition.Spawn == nil &&
 		(transition.Effect == nil || (transition.BatchEffect && !w.cfg.Persistence.DisableBatchEffects))
 	_, supportsBatchAdvance := w.cfg.Store.(queue.BatchAdvancer)
-	route.useAdvanceBatch = route.willAdvance && canBatch && supportsBatchAdvance &&
-		!w.cfg.Persistence.DisableBatchAdvance && !(isolated && transition.Effect == nil)
-	route.useBatch = runErr == nil && !route.willAdvance && canBatch
+	if route.willAdvance && canBatch && supportsBatchAdvance &&
+		!w.cfg.Persistence.DisableBatchAdvance && !(isolated && transition.Effect == nil) {
+		route.mode = persistAdvanceBatch
+	} else if runErr == nil && !route.willAdvance && canBatch {
+		route.mode = persistInBatch
+	}
 	return supportsBatchAdvance
 }
 
@@ -691,7 +701,7 @@ func (w *Worker) setAutomaticBatchRoute(route *persistenceRoute, transition queu
 	}
 	// Auto explores only effect-free, non-Wait transitions. Explicit
 	// effects and waits retain isolated transaction semantics.
-	route.useBatch, route.useAdvanceBatch = false, false
+	route.mode = persistImmediately
 	if transition.Spawn != nil || transition.Effect != nil || transition.Wait != nil {
 		return
 	}
@@ -699,20 +709,24 @@ func (w *Worker) setAutomaticBatchRoute(route *persistenceRoute, transition queu
 		return
 	}
 	route.ticket = applier.controller.admit(route.willAdvance, time.Now())
-	route.useAdvanceBatch = route.willAdvance && route.ticket.batch()
-	route.useBatch = !route.willAdvance && route.ticket.batch()
+	if route.ticket.batch() {
+		route.mode = persistInBatch
+		if route.willAdvance {
+			route.mode = persistAdvanceBatch
+		}
+	}
 }
 
 func (w *Worker) persistTransition(ctx, persistCtx context.Context, job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher, route persistenceRoute) (next *queue.Job, persisted, terminalFailure bool, err error) {
 	commit := func() error {
-		if route.useAdvanceBatch {
+		if route.mode == persistAdvanceBatch {
 			leased, commitErr := applier.submitAdvance(persistCtx, queue.ApplyItem{Job: job, Transition: transition}, w.cfg.Lease)
 			if commitErr == nil {
 				next = &leased
 			}
 			return commitErr
 		}
-		if route.useBatch {
+		if route.mode == persistInBatch {
 			// Only the batch dispatcher acquires a database permit.
 			return applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
 		}
@@ -750,7 +764,7 @@ func (w *Worker) persistDirect(ctx context.Context, job queue.Job, transition qu
 			}
 			return w.cfg.Store.Retry(ctx, job, decision.RetryAt, runErr)
 		}
-		if advance != nil && transition.Next != "" && w.acceptsKind(transition.Next) {
+		if willAdvance {
 			leased, err := advance.Advance(ctx, job, transition, w.cfg.Lease)
 			if err == nil {
 				next = &leased
