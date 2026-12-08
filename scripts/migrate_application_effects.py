@@ -146,7 +146,9 @@ func main() {
         if len(call.Args)!=1 { panic("unexpected effect arity") }
         if name=="WithSQLWrite" {
             switch x:=fun.(type) {case *ast.SelectorExpr: x.Sel.Name="WithWrite"; case *ast.Ident: x.Name="WithWrite"}
-            call.Args[0]=&ast.CallExpr{Fun:&ast.SelectorExpr{X:ast.NewIdent(gormAlias),Sel:ast.NewIdent("Write")},Args:call.Args}
+            // Allocate a new argument slice: reusing call.Args creates an AST cycle.
+            original := call.Args[0]
+            call.Args[0]=&ast.CallExpr{Fun:&ast.SelectorExpr{X:ast.NewIdent(gormAlias),Sel:ast.NewIdent("Write")},Args:[]ast.Expr{original}}
         } else {
             replacement:=&ast.SelectorExpr{X:ast.NewIdent(gormAlias),Sel:ast.NewIdent("Effect")}
             switch x:=call.Fun.(type) {case *ast.IndexExpr:x.X=replacement;case *ast.IndexListExpr:x.X=replacement;default:call.Fun=replacement}
@@ -192,7 +194,11 @@ func main() {
                 continue
             file=Path(d)/"input.go"
             file.write_text(s,encoding="utf-8")
-            changed=subprocess.check_output([str(binary),str(file)],text=True)
+            print("Rewriting:", p, flush=True)
+            try:
+                changed=subprocess.check_output([str(binary),str(file)],text=True)
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError("AST rewrite failed for " + p) from exc
             require(not re.search(r"\b(?:WithSQLWrite|SQLEffect)\b", re.sub(r"(?m)//.*$", "", changed)),
                     "Review non-call legacy API reference: "+p)
             if changed!=s:
