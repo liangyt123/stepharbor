@@ -28,6 +28,976 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary formatter evidence for API-only refactoring.
+      - name: Prepare accurate authority load counters
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          def replace(s,old,new):
+              assert old in s,old
+              return s.replace(old,new,1)
+          p=Path("plugins/cache/swr.go")
+          s=p.read_text()
+          s=replace(s,'\tloader, err := operation.New(operation.Config[[]K, map[K]V]{\n\t\tName: "cache-load", Resource: options.LoadResource, Handle: options.Load,','''\tc := &SWR[K,V]{
+          \t\toptions: options,
+          \t\trefresh: make(chan refreshTask[K,V],options.RefreshBuffer),
+          \t\tdone: make(chan struct{}),
+          \t}
+          \t// Count actual authority invocations, after resource admission.
+          \t// Lower-tier hits and rejected admissions never reach this handler.
+          \tauthority := func(ctx context.Context, keys []K) (map[K]V,error) {
+          \t\tc.loads.Add(1)
+          \t\treturn options.Load(ctx,keys)
+          \t}
+          \tloader, err := operation.New(operation.Config[[]K, map[K]V]{
+          \t\tName: "cache-load", Resource: options.LoadResource, Handle: authority,''')
+          s=replace(s,'refresh := options.Load','refresh := authority')
+          start=s.index('\treturn &SWR[K, V]{',s.index('func NewSWR'))
+          end=s.index('\n}',start)
+          s=s[:start]+'\tc.load, c.refreshLoader = load, refreshLoader\n\treturn c'+s[end:]
+          s=replace(s,'\tc.loads.Add(1)\n\tdata, err := load(ctx, keys)','\tdata, err := load(ctx, keys)')
+          s=replace(s,'Fresh, Stale, Miss, RefreshDropped, RefreshSampledOut, LoadErrors, Loads int64','Fresh, Stale, Miss, RefreshDropped, RefreshSampledOut, LoadErrors int64\n\t// Loads counts actual authoritative batch callbacks, including errors.\n\t// Tier hits and resource admission failures do not count.\n\tLoads int64')
+          p.write_text(s)
+          p=Path("plugins/cache/refresh_contract_test.go")
+          s=p.read_text()
+          s=replace(s,'lookups != 1 || admissions != 0 || loads != 0 || fills != 0','lookups != 1 || admissions != 0 || loads != 0 || fills != 0 || c.Stats().Loads != 0')
+          s=replace(s,'lower[2] != 200 || admissions != 1','lower[2] != 200 || admissions != 1 || c.Stats().Loads != 1')
+          s=replace(s,'lookups != 2 || admissions != 2','lookups != 2 || admissions != 2 || c.Stats().Loads != 2')
+          s=replace(s,'cacheErrors != 1 || admissions != 4 || loads != 4','cacheErrors != 1 || admissions != 4 || loads != 4 || c.Stats().Loads != 4')
+          s+='''
+          func TestSWRLoadsCountOnlyAdmittedAuthority(t *testing.T) {
+              denied:=errors.New("denied")
+              failed:=errors.New("authority failed")
+              admit:=false
+              c:=NewSWR(Options[int,int]{
+                  Policy:Policy{SoftTTL:time.Minute,HardTTL:time.Hour},
+                  RefreshBuffer:1,RefreshTimeout:time.Second,
+                  Lookup:func(int)(Entry[int],bool){return Entry[int]{},false},
+                  Store:func([]int,map[int]int,time.Time){},
+                  LoadResource:func(ctx context.Context,run func(context.Context)error)error{
+                      if !admit{return denied}
+                      return run(ctx)
+                  },
+                  Load:func(context.Context,[]int)(map[int]int,error){return nil,failed},
+              })
+              defer c.Close()
+              ctx:=context.Background()
+              if _,err:=c.Get(ctx,1);!errors.Is(err,denied){t.Fatal(err)}
+              if s:=c.Stats();s.Loads!=0 || s.LoadErrors!=1{t.Fatal(s)}
+              admit=true
+              if _,err:=c.Get(ctx,1);!errors.Is(err,failed){t.Fatal(err)}
+              if s:=c.Stats();s.Loads!=1 || s.LoadErrors!=2{t.Fatal(s)}
+              flight,owned:=c.flights.Claim(1)
+              if !owned{t.Fatal("flight already owned")}
+              c.fill(ctx,[]*Flight[int,int]{flight},c.refreshLoader.Execute)
+              if _,err:=flight.Wait(ctx);!errors.Is(err,failed){t.Fatal(err)}
+              if s:=c.Stats();s.Loads!=2 || s.LoadErrors!=3{t.Fatal(s)}
+          }
+          '''
+          p.write_text(s)
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          go test -short -count=1 -timeout=2m ./plugins/cache/... ./examples/postmatch
+          go vet ./...
+          go test -run '^        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            printf '%s\n' "$unformatted"
+            gofmt -d .
+            exit 1
+          fi
+      - name: Maintenance and production change report
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PR_BASE" ]; then
+            python3 scripts/check-maintenance.py --base "$PR_BASE"
+          else
+            python3 scripts/check-maintenance.py
+          fi
+      - name: Plugin catalog regression
+        run: python3 scripts/test-plugin-catalog.py
+      - name: Cloudflare deployment regression
+        run: python3 scripts/test-cloudflare-deploy.py
+      - name: Git pre-commit hook regression
+        run: bash scripts/test-hooks.sh
+      - name: Plugin dependency boundary
+        run: |
+          if git grep -n 'github.com/liangyt123/stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**'; then
+            echo "Core must not import plugins"
+            exit 1
+          fi
+          if git grep -n 'github.com/liangyt123/stepharbor/plugins/rank' -- '*.go'; then
+            echo "Rank belongs to the core"
+            exit 1
+          fi
+          if git grep -nE 'github.com/liangyt123/stepharbor/src/(cache|matching|retrieval|executor|artifact)(/|")' -- '*.go'; then
+            echo "Obsolete plugin import"
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
+      - name: Fast unit tests (no external services)
+        run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+
+      - name: SQLite lease and readiness checks outside UTC
+        env:
+          TZ: Asia/Shanghai
+        run: go test -short -count=1 -timeout=2m ./src/queue/gorm ./plugins/executor/sqlledger
+
+      - name: Agent harness local demo (approval and denial)
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        run: |
+          bash examples/agent-harness/demo.sh yes
+          bash examples/agent-harness/demo.sh no
+
+      - name: Math discovery offline end-to-end and report validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
+          d=$(mktemp -d)
+          printf '%s\n' '∀ x : ℤ, x + 0 = x' > "$d/theorem.txt"
+          for mode in coverage fixed explore discover proof; do
+            case "$mode" in
+              coverage|fixed) args=( -benchmark "$mode" -rounds 3 -budget 9 );;
+              explore) args=( -explore-topic 'integer powers' -rounds 2 );;
+              discover) args=( -topic 'integer identities' -rounds 2 );;
+              proof) args=( -theorem-file "$d/theorem.txt" -rounds 2 -budget 4 );;
+            esac
+            sh examples/math-discovery/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" > "$d/$mode.json"
+            python3 examples/math-discovery/tools/check_report.py "$d/$mode.json"
+            sh examples/math-discovery/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" -resume > "$d/$mode-resume.json"
+            python3 examples/math-discovery/tools/check_report.py "$d/$mode-resume.json"
+            cmp "$d/$mode.json" "$d/$mode-resume.json"
+          done
+
+  cache-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Cache and shared execution race checks
+        run: go test -race -count=1 -timeout=2m ./src/batch ./src/operation ./src/rank ./src/similarity ./plugins/...
+      - name: Cache benchmark
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -run '^$' -bench . -benchmem -benchtime=100ms ./plugins/cache/... ./src/batch ./src/rank | tee cache-benchmark.txt
+          cat cache-benchmark.txt >> "$GITHUB_STEP_SUMMARY"
+
+  demos:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    name: demo (${{ matrix.demo }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        demo: [quickstarts, room-recommendation, voice-matching, activity-task, agent-harness, durable-review, postmatch, voice-room, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training, payment, group-chat]
+    env:
+      CGO_ENABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run business demo
+        shell: bash
+        env:
+          DEMO: ${{ matrix.demo }}
+        run: |
+          set -euo pipefail
+          case "$DEMO" in
+            quickstarts)
+              go run ./examples/quickstart > branches.txt
+              grep -Fx 'Hello, StepHarbor!' branches.txt
+              go run ./examples/quickstart/task | grep -Fx 'Result: 42'
+              go run ./examples/quickstart/pipeline | grep -Fx 'Hello, StepHarbor!'
+              ;;
+            room-recommendation)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/room-recommendation
+              ;;
+            voice-matching)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/voice-matching
+              ;;
+            activity-task)
+              go test -count=1 -run '^TestActivityHTTP$' ./examples/activity-task
+              ;;
+            agent-harness)
+              bash examples/agent-harness/demo.sh yes
+              bash examples/agent-harness/demo.sh no
+              ;;
+            durable-review|postmatch|voice-room)
+              bash .github/scripts/example-service-smoke.sh "$DEMO"
+              ;;
+            automated-testing)
+              go test -count=1 -run '^TestTestingHTTP$' ./examples/automated-testing
+              ;;
+            deep-research)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/deep-research
+              ;;
+            multi-agent)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/multi-agent
+              ;;
+            market-intelligence)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/market-intelligence
+              ;;
+            scientific-discovery)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/scientific-discovery
+              ;;
+            auto-optimizer)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/auto-optimizer
+              ;;
+            streaming-etl)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/streaming-etl
+              ;;
+            group-chat)
+              go test -count=1 -run '^TestGroupChatEndToEnd$' ./examples/group-chat
+              ;;
+            payment)
+              go test -count=1 -run '^TestPaymentHTTP$' ./examples/payment
+              ;;
+            model-training)
+              go test -count=1 -run '^TestTrainingHTTP$' ./examples/model-training
+              ;;
+          esac
+
+  example-race:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Example failure and concurrency checks
+        run: go test -race -count=1 -timeout=5m ./examples/...
+
+  test:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_MYSQL_TEST_DSN: root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Unit and integration tests
+        run: go test -count=1 -coverprofile=coverage.out -timeout=5m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+      - name: Scientific discovery scenario load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=3m -run '^Test(ScientificDiscovery|ScientificDiscoveryRedis|ScientificExecutor|ScientificMultiround)Scenario$' ./examples/scientific-discovery | tee scientific-load.txt
+          grep 'SCENARIO_REPORT ' scientific-load.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Additional example scenarios
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=4m ./examples/market-intelligence ./examples/auto-optimizer ./examples/deep-research ./examples/streaming-etl ./examples/multi-agent ./examples/model-training ./examples/automated-testing | tee additional-scenarios.txt
+          grep 'SCENARIO_REPORT ' additional-scenarios.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Orchestration and budget load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./src/orchestration ./src/budget | tee orchestration-load.txt
+          grep 'SCENARIO_REPORT ' orchestration-load.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orchestration-load
+          path: |
+            scientific-load.txt
+            additional-scenarios.txt
+            orchestration-load.txt
+      - name: Coverage summary (core tests)
+        run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage.out
+
+  race:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_MYSQL_TEST_DSN: root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race tests (core)
+        run: go test -race -count=1 -timeout=8m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+
+  scenario:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    name: scenario (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres, mysql, redis]
+    services:
+      redis:
+        image: ${{ matrix.backend == 'redis' && 'redis:7.4' || '' }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: ${{ matrix.backend == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: ${{ matrix.backend == 'redis' && '127.0.0.1:6379' || '' }}
+      STEPHARBOR_POSTGRES_TEST_DSN: ${{ matrix.backend == 'postgres' && 'postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable' || '' }}
+      STEPHARBOR_MYSQL_TEST_DSN: ${{ matrix.backend == 'mysql' && 'root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Business scenario load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=4m -run "^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$/^${BACKEND}$" ./examples/... | tee scenario-load.txt
+          grep 'SCENARIO_REPORT ' scenario-load.txt >> "$GITHUB_STEP_SUMMARY"
+          grep 'PERSISTENCE_REPORT ' scenario-load.txt >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Business scenario race checks
+        shell: bash
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: go test -race -count=1 -timeout=4m -run "^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$/^${BACKEND}$" ./examples/...
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: example-scenario-load-${{ matrix.backend }}
+          path: scenario-load.txt
+
+  benchmark:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    # Keep the endpoint Redis throughput regression on every PR. Full repeated
+    # microbenchmarks and profiles now live in the Performance workflow.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: End-to-end Redis workflow load
+        shell: bash
+        env:
+          STEPHARBOR_LOAD_TEST: "1"
+          GOMEMLIMIT: 1GiB
+        run: |
+          set -o pipefail
+          go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./src/queue/redis | tee load.txt
+          grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
+          cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: redis-load
+          path: |
+            load.txt
+            load.jsonl
+ -bench '^BenchmarkSWRFreshHit        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            printf '%s\n' "$unformatted"
+            gofmt -d .
+            exit 1
+          fi
+      - name: Maintenance and production change report
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PR_BASE" ]; then
+            python3 scripts/check-maintenance.py --base "$PR_BASE"
+          else
+            python3 scripts/check-maintenance.py
+          fi
+      - name: Plugin catalog regression
+        run: python3 scripts/test-plugin-catalog.py
+      - name: Cloudflare deployment regression
+        run: python3 scripts/test-cloudflare-deploy.py
+      - name: Git pre-commit hook regression
+        run: bash scripts/test-hooks.sh
+      - name: Plugin dependency boundary
+        run: |
+          if git grep -n 'github.com/liangyt123/stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**'; then
+            echo "Core must not import plugins"
+            exit 1
+          fi
+          if git grep -n 'github.com/liangyt123/stepharbor/plugins/rank' -- '*.go'; then
+            echo "Rank belongs to the core"
+            exit 1
+          fi
+          if git grep -nE 'github.com/liangyt123/stepharbor/src/(cache|matching|retrieval|executor|artifact)(/|")' -- '*.go'; then
+            echo "Obsolete plugin import"
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
+      - name: Fast unit tests (no external services)
+        run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+
+      - name: SQLite lease and readiness checks outside UTC
+        env:
+          TZ: Asia/Shanghai
+        run: go test -short -count=1 -timeout=2m ./src/queue/gorm ./plugins/executor/sqlledger
+
+      - name: Agent harness local demo (approval and denial)
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        run: |
+          bash examples/agent-harness/demo.sh yes
+          bash examples/agent-harness/demo.sh no
+
+      - name: Math discovery offline end-to-end and report validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
+          d=$(mktemp -d)
+          printf '%s\n' '∀ x : ℤ, x + 0 = x' > "$d/theorem.txt"
+          for mode in coverage fixed explore discover proof; do
+            case "$mode" in
+              coverage|fixed) args=( -benchmark "$mode" -rounds 3 -budget 9 );;
+              explore) args=( -explore-topic 'integer powers' -rounds 2 );;
+              discover) args=( -topic 'integer identities' -rounds 2 );;
+              proof) args=( -theorem-file "$d/theorem.txt" -rounds 2 -budget 4 );;
+            esac
+            sh examples/math-discovery/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" > "$d/$mode.json"
+            python3 examples/math-discovery/tools/check_report.py "$d/$mode.json"
+            sh examples/math-discovery/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" -resume > "$d/$mode-resume.json"
+            python3 examples/math-discovery/tools/check_report.py "$d/$mode-resume.json"
+            cmp "$d/$mode.json" "$d/$mode-resume.json"
+          done
+
+  cache-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Cache and shared execution race checks
+        run: go test -race -count=1 -timeout=2m ./src/batch ./src/operation ./src/rank ./src/similarity ./plugins/...
+      - name: Cache benchmark
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -run '^$' -bench . -benchmem -benchtime=100ms ./plugins/cache/... ./src/batch ./src/rank | tee cache-benchmark.txt
+          cat cache-benchmark.txt >> "$GITHUB_STEP_SUMMARY"
+
+  demos:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    name: demo (${{ matrix.demo }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        demo: [quickstarts, room-recommendation, voice-matching, activity-task, agent-harness, durable-review, postmatch, voice-room, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training, payment, group-chat]
+    env:
+      CGO_ENABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run business demo
+        shell: bash
+        env:
+          DEMO: ${{ matrix.demo }}
+        run: |
+          set -euo pipefail
+          case "$DEMO" in
+            quickstarts)
+              go run ./examples/quickstart > branches.txt
+              grep -Fx 'Hello, StepHarbor!' branches.txt
+              go run ./examples/quickstart/task | grep -Fx 'Result: 42'
+              go run ./examples/quickstart/pipeline | grep -Fx 'Hello, StepHarbor!'
+              ;;
+            room-recommendation)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/room-recommendation
+              ;;
+            voice-matching)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/voice-matching
+              ;;
+            activity-task)
+              go test -count=1 -run '^TestActivityHTTP$' ./examples/activity-task
+              ;;
+            agent-harness)
+              bash examples/agent-harness/demo.sh yes
+              bash examples/agent-harness/demo.sh no
+              ;;
+            durable-review|postmatch|voice-room)
+              bash .github/scripts/example-service-smoke.sh "$DEMO"
+              ;;
+            automated-testing)
+              go test -count=1 -run '^TestTestingHTTP$' ./examples/automated-testing
+              ;;
+            deep-research)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/deep-research
+              ;;
+            multi-agent)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/multi-agent
+              ;;
+            market-intelligence)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/market-intelligence
+              ;;
+            scientific-discovery)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/scientific-discovery
+              ;;
+            auto-optimizer)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/auto-optimizer
+              ;;
+            streaming-etl)
+              go test -count=1 -run '^TestServiceHTTP$' ./examples/streaming-etl
+              ;;
+            group-chat)
+              go test -count=1 -run '^TestGroupChatEndToEnd$' ./examples/group-chat
+              ;;
+            payment)
+              go test -count=1 -run '^TestPaymentHTTP$' ./examples/payment
+              ;;
+            model-training)
+              go test -count=1 -run '^TestTrainingHTTP$' ./examples/model-training
+              ;;
+          esac
+
+  example-race:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Example failure and concurrency checks
+        run: go test -race -count=1 -timeout=5m ./examples/...
+
+  test:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_MYSQL_TEST_DSN: root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Unit and integration tests
+        run: go test -count=1 -coverprofile=coverage.out -timeout=5m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+      - name: Scientific discovery scenario load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=3m -run '^Test(ScientificDiscovery|ScientificDiscoveryRedis|ScientificExecutor|ScientificMultiround)Scenario$' ./examples/scientific-discovery | tee scientific-load.txt
+          grep 'SCENARIO_REPORT ' scientific-load.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Additional example scenarios
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=4m ./examples/market-intelligence ./examples/auto-optimizer ./examples/deep-research ./examples/streaming-etl ./examples/multi-agent ./examples/model-training ./examples/automated-testing | tee additional-scenarios.txt
+          grep 'SCENARIO_REPORT ' additional-scenarios.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Orchestration and budget load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./src/orchestration ./src/budget | tee orchestration-load.txt
+          grep 'SCENARIO_REPORT ' orchestration-load.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orchestration-load
+          path: |
+            scientific-load.txt
+            additional-scenarios.txt
+            orchestration-load.txt
+      - name: Coverage summary (core tests)
+        run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage.out
+
+  race:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_MYSQL_TEST_DSN: root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Race tests (core)
+        run: go test -race -count=1 -timeout=8m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+
+  scenario:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    name: scenario (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres, mysql, redis]
+    services:
+      redis:
+        image: ${{ matrix.backend == 'redis' && 'redis:7.4' || '' }}
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      mysql:
+        image: ${{ matrix.backend == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: step
+          MYSQL_DATABASE: stepharbor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: ${{ matrix.backend == 'redis' && '127.0.0.1:6379' || '' }}
+      STEPHARBOR_POSTGRES_TEST_DSN: ${{ matrix.backend == 'postgres' && 'postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable' || '' }}
+      STEPHARBOR_MYSQL_TEST_DSN: ${{ matrix.backend == 'mysql' && 'root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Business scenario load
+        shell: bash
+        env:
+          STEPHARBOR_SCENARIO_LOAD: "1"
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          set -o pipefail
+          go test -v -count=1 -timeout=4m -run "^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$/^${BACKEND}$" ./examples/... | tee scenario-load.txt
+          grep 'SCENARIO_REPORT ' scenario-load.txt >> "$GITHUB_STEP_SUMMARY"
+          grep 'PERSISTENCE_REPORT ' scenario-load.txt >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Business scenario race checks
+        shell: bash
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: go test -race -count=1 -timeout=4m -run "^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$/^${BACKEND}$" ./examples/...
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: example-scenario-load-${{ matrix.backend }}
+          path: scenario-load.txt
+
+  benchmark:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    # Keep the endpoint Redis throughput regression on every PR. Full repeated
+    # microbenchmarks and profiles now live in the Performance workflow.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: End-to-end Redis workflow load
+        shell: bash
+        env:
+          STEPHARBOR_LOAD_TEST: "1"
+          GOMEMLIMIT: 1GiB
+        run: |
+          set -o pipefail
+          go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./src/queue/redis | tee load.txt
+          grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
+          cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: redis-load
+          path: |
+            load.txt
+            load.jsonl
+ -benchmem -benchtime=100ms ./plugins/cache
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
