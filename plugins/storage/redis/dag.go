@@ -1,0 +1,205 @@
+package redis
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/liangyt123/stepharbor/src/dag/model"
+	"github.com/liangyt123/stepharbor/src/queue"
+)
+
+// GraphStore shares the base queue's script, namespace and lease fences.
+type GraphStore struct{ base Store }
+
+var _ model.Store = (*GraphStore)(nil)
+
+func NewGraphStore(base Store) (*GraphStore, error) {
+	if base.Client == nil || strings.TrimSpace(base.Prefix) == "" {
+		return nil, errors.New("dag redis: invalid store")
+	}
+	return &GraphStore{base: base}, nil
+}
+
+type graphInput struct {
+	Name    string   `json:"name"`
+	Job     record   `json:"job"`
+	Parents []string `json:"parents"`
+}
+
+type graphRequest struct {
+	Run         string       `json:"run"`
+	MaxNodes    int          `json:"max_nodes,omitempty"`
+	MaxParallel int          `json:"max_parallel,omitempty"`
+	Sealed      bool         `json:"sealed,omitempty"`
+	Node        string       `json:"node,omitempty"`
+	Reason      string       `json:"reason,omitempty"`
+	Nodes       []graphInput `json:"nodes,omitempty"`
+	payloads    [][]byte
+}
+
+func (s *GraphStore) graphRun(ctx context.Context, op string, req graphRequest) (any, error) {
+	v, err := s.base.run(ctx, op, req)
+	if err != nil {
+		if strings.Contains(err.Error(), "SH_DAG_EXISTS") {
+			return nil, model.ErrGraphExists
+		}
+		if strings.Contains(err.Error(), "SH_DAG_ABSENT") {
+			return nil, model.ErrGraphAbsent
+		}
+		if strings.Contains(err.Error(), "SH_DAG_SEALED") {
+			return nil, model.ErrGraphSealed
+		}
+		return nil, err
+	}
+	return v, nil
+}
+
+func (s *GraphStore) add(ctx context.Context, op string, req graphRequest, nodes []model.NodeSpec) error {
+	if err := model.ValidateNodes(req.Run, nodes); err != nil {
+		return err
+	}
+	tx := &storeTx{store: s.base}
+	size := 0
+	for _, node := range nodes {
+		size += len(node.Job.Payload)
+		if size > 16<<20 {
+			return errors.New("dag redis: append payload exceeds 16 MiB")
+		}
+		if err := s.base.Enqueue(ctx, tx, node.Job); err != nil {
+			return err
+		}
+		u := tx.updates[len(tx.updates)-1]
+		parents := make([]string, 0, len(node.Parents))
+		for _, id := range node.Parents {
+			parents = append(parents, model.JobID(req.Run, id))
+		}
+		req.Nodes = append(req.Nodes, graphInput{Name: node.ID, Job: *u.Job, Parents: parents})
+		req.payloads = append(req.payloads, u.Payload)
+	}
+	_, err := s.graphRun(ctx, op, req)
+	if err == nil {
+		s.base.Wakeup.Notify()
+	}
+	return err
+}
+
+func (s *GraphStore) Create(ctx context.Context, spec model.GraphSpec, nodes []model.NodeSpec) error {
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	return s.add(ctx, "dag_create", graphRequest{Run: spec.ID, MaxNodes: spec.MaxNodes, MaxParallel: spec.MaxParallel, Sealed: spec.Sealed}, nodes)
+}
+
+func (s *GraphStore) Append(ctx context.Context, run string, nodes []model.NodeSpec) error {
+	return s.add(ctx, "dag_append", graphRequest{Run: run}, nodes)
+}
+
+func (s *GraphStore) Seal(ctx context.Context, run string) error {
+	if !model.ValidID(run) {
+		return model.ErrGraphAbsent
+	}
+	_, err := s.graphRun(ctx, "dag_seal", graphRequest{Run: run})
+	return err
+}
+
+func (s *GraphStore) Snapshot(ctx context.Context, run string) (model.GraphSnapshot, error) {
+	var out model.GraphSnapshot
+	if !model.ValidID(run) {
+		return out, model.ErrGraphAbsent
+	}
+	v, err := s.graphRun(ctx, "dag_snapshot", graphRequest{Run: run})
+	if err != nil {
+		return out, err
+	}
+	raw, ok := v.(string)
+	if !ok {
+		return out, fmt.Errorf("dag redis: invalid snapshot %T", v)
+	}
+	err = json.Unmarshal([]byte(raw), &out)
+	return out, err
+}
+
+func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.ParentRef, error) {
+	if !model.ValidID(run) || !model.ValidID(node) {
+		return nil, errors.New("dag redis: invalid node identity")
+	}
+	v, err := s.graphRun(ctx, "dag_parents", graphRequest{Run: run, Node: model.JobID(run, node)})
+	if err != nil {
+		return nil, err
+	}
+	raw, ok := v.(string)
+	if !ok {
+		return nil, fmt.Errorf("dag redis: invalid parent refs %T", v)
+	}
+	var out []model.ParentRef
+	err = json.Unmarshal([]byte(raw), &out)
+	return out, err
+}
+
+// Do not expose the base store's batch, continuation or standalone replay
+// methods: each terminal graph transition must traverse the graph script.
+type graphWorker struct {
+	queue.Store
+	base Store
+}
+
+func (s *GraphStore) WorkerStore() queue.Store { return graphWorker{Store: s.base, base: s.base} }
+
+func (w graphWorker) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
+	if !change.Complete {
+		if change.Spawn != nil {
+			return ErrUnsupportedEffect
+		}
+		return w.base.Apply(ctx, job, change)
+	}
+	req, err := applyRequest(job, change)
+	if err != nil {
+		return err
+	}
+	_, err = w.base.run(ctx, "dag_apply", req)
+	if err == nil {
+		w.base.Wakeup.NotifyResult(job.ID)
+		w.base.Wakeup.Notify()
+	}
+	return err
+}
+
+func (w graphWorker) Fail(ctx context.Context, job queue.Job, cause error) error {
+	if cause == nil {
+		return errors.New("dag redis: failure cause required")
+	}
+	reason := strings.ToValidUTF8(cause.Error(), "")
+	if len(reason) > 2048 {
+		reason = strings.ToValidUTF8(reason[:2048], "")
+	}
+	err := w.base.update(ctx, "dag_fail", job, request{Cause: reason})
+	if err == nil {
+		w.base.Wakeup.Notify()
+	}
+	return err
+}
+
+func (w graphWorker) ReadySignal() <-chan struct{} { return w.base.ReadySignal() }
+
+func (w graphWorker) ReleaseUnstarted(ctx context.Context, job queue.Job) error {
+	return w.base.ReleaseUnstarted(ctx, job)
+}
+
+func (w graphWorker) RenewBatch(ctx context.Context, jobs []queue.Job, lease time.Duration) []error {
+	return w.base.RenewBatch(ctx, jobs, lease)
+}
+
+func (s *GraphStore) Cancel(ctx context.Context, run, reason string) error {
+	if err := model.ValidateCancel(run, reason); err != nil {
+		return err
+	}
+	_, err := s.graphRun(ctx, "dag_cancel", graphRequest{Run: run, Reason: reason})
+	if err == nil {
+		s.base.Wakeup.Notify()
+	}
+	return err
+}
