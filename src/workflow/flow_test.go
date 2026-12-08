@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
+
+	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestFlowTransform(t *testing.T) {
@@ -35,5 +38,54 @@ func TestFlowTransform(t *testing.T) {
 	}
 	if _, err := p.Execute(ctx, p.Start(), StepContext{}, 1); !errors.Is(err, failure) {
 		t.Fatal(err)
+	}
+}
+
+func TestDirectRun(t *testing.T) {
+	ctx := context.Background()
+	identity := func(n int) int { return n }
+	p, err := Flow("direct", "1", identity, Transform("add", func(_ context.Context, n int) (int, error) { return n + 1, nil }), Transform("double", func(_ context.Context, n int) (int, error) { return n * 2, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := p.Run(ctx, 20); err != nil || got != 42 {
+		t.Fatal(got, err)
+	}
+	if _, err := p.Run(ctx, 20, WithMaxSteps(1)); err == nil {
+		t.Fatal("step limit ignored")
+	}
+	if _, err := p.Run(ctx, 20, WithMaxSteps(0)); err == nil {
+		t.Fatal("invalid limit accepted")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := p.Run(cancelled, 20); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	calls := 0
+	effect := func(queue.Transaction) error { calls++; return nil }
+	for _, out := range []Outcome[int]{Wait(1, "callback", time.Now().Add(time.Second)), Complete(1, EffectOption(effect)), {Complete: true, Spawn: &queue.Spawn{}}, {Complete: true, BatchEffect: true}} {
+		p, err := Flow("unsupported", "1", identity, Do("run", func(context.Context, int) (Outcome[int], error) { return out, nil }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.Run(ctx, 1); err == nil {
+			t.Fatal("queued outcome accepted")
+		}
+	}
+	if calls != 0 {
+		t.Fatal("transaction effect ran")
+	}
+	p, err = Flow("async", "1", identity, Transform("before", func(_ context.Context, n int) (int, error) { calls++; return n, nil }), Await("wait", Async[int]{
+		Start:     func(context.Context, StepContext, int, string) error { calls++; return nil },
+		OnEvent:   func(context.Context, StepContext, int, []byte) (Outcome[int], error) { return Complete(1), nil },
+		OnTimeout: func(context.Context, StepContext, int) (Outcome[int], error) { return Complete(0), nil },
+		Timeout:   time.Second,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Run(ctx, 1); err == nil || calls != 0 {
+		t.Fatal("async preflight", calls, err)
 	}
 }

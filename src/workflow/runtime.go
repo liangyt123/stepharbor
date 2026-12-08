@@ -204,3 +204,54 @@ func (p *Plan[S, R]) NewWorker(store queue.Store, events queue.Events, config wo
 	}
 	return worker.New(config)
 }
+
+// RunOption configures the bounded direct execution of a synchronous plan.
+type RunOption struct{ maxSteps int }
+
+// WithMaxSteps sets the maximum number of handler invocations (default 1024).
+func WithMaxSteps(n int) RunOption { return RunOption{maxSteps: n} }
+
+// Run executes the same typed plan and declared edges directly in the
+// caller's goroutine. No queue, checkpoint, codec or worker is created.
+// The caller owns concurrency, cancellation, external effects and retries.
+// Async steps are rejected before execution. Runtime waits, spawn and
+// transactional effects are rejected, never silently discarded.
+func (p *Plan[S, R]) Run(ctx context.Context, state S, options ...RunOption) (R, error) {
+	var zero R
+	if ctx == nil || p == nil || p.result == nil {
+		return zero, errors.New("workflow: context and plan required")
+	}
+	limit := 1024
+	for _, option := range options {
+		if option.maxSteps <= 0 {
+			return zero, errors.New("workflow: positive direct step limit required")
+		}
+		limit = option.maxSteps
+	}
+	for _, step := range p.steps {
+		if step.Async != nil {
+			return zero, errors.New("workflow: direct execution does not support async steps")
+		}
+	}
+	step := p.start
+	for n := 0; n < limit; n++ {
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		out, err := p.Execute(ctx, step, StepContext{Attempt: 1, Generation: uint64(n)}, state)
+		if err != nil {
+			return zero, fmt.Errorf("workflow: step %s: %w", step, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		if out.Wait != nil || out.Spawn != nil || out.Effect != nil || out.BatchEffect || out.GroupedEffect != nil {
+			return zero, fmt.Errorf("workflow: step %s requires queued execution", step)
+		}
+		if out.Complete {
+			return p.Result(out.State), nil
+		}
+		step, state = out.Next, out.State
+	}
+	return zero, errors.New("workflow: direct step limit exceeded")
+}

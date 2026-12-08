@@ -23,12 +23,14 @@ import (
 )
 
 func TestDAGBindingAllBackends(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres", "mysql", "redis"} {
+	for _, backend := range []string{"memory", "sqlite", "postgres", "mysql", "redis"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			var storage stepharbor.Storage
 			switch backend {
+			case "memory":
+				storage = stepharbor.Memory()
 			case "sqlite":
 				storage = stepharbor.SQLite(filepath.Join(t.TempDir(), "dag.db"))
 			case "redis":
@@ -121,10 +123,16 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			must(t, app.Close())
 			app, h = open()
 			defer app.Close()
-			got, err = h.Await(ctx, "graph")
-			must(t, err)
-			if !got.Done() || got.Values["d"] != 10 {
-				t.Fatalf("restored=%+v", got)
+			if backend == "memory" {
+				if _, err := h.Snapshot(ctx, "graph"); !errors.Is(err, dag.ErrGraphAbsent) {
+					t.Fatalf("memory graph survived reopen: %v", err)
+				}
+			} else {
+				got, err = h.Await(ctx, "graph")
+				must(t, err)
+				if !got.Done() || got.Values["d"] != 10 {
+					t.Fatalf("restored=%+v", got)
+				}
 			}
 
 			got, err = h.Run(ctx, "failure", []dag.Node[int]{

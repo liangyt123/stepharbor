@@ -50,3 +50,45 @@ func TestApplicationBorrowedStorage(t *testing.T) {
 		})
 	}
 }
+
+func TestApplicationMemory(t *testing.T) {
+	storage := stepharbor.Memory()
+	t.Run("search", func(t *testing.T) { testApplicationSearch(t, storage) })
+	t.Run("status-retry", func(t *testing.T) { testApplicationStatusRetry(t, storage) })
+	t.Run("batch-callback", func(t *testing.T) { testApplicationBatchAndSignal(t, storage) })
+	t.Run("cancel", func(t *testing.T) { testApplicationCancel(t, storage) })
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	open := func() (*stepharbor.App, *stepharbor.Handle[int, int]) {
+		t.Helper()
+		app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage})
+		must(t, err)
+		t.Cleanup(func() { must(t, app.Close()) })
+		task, err := stepharbor.BindTask(app, "memory-task", "1", double)
+		must(t, err)
+		must(t, app.Start(ctx))
+		return app, task
+	}
+	a, one := open()
+	b, two := open()
+	for _, h := range []*stepharbor.Handle[int, int]{one, two} {
+		got, err := h.Run(ctx, "same", 21)
+		must(t, err)
+		if got != 42 {
+			t.Fatal(got)
+		}
+	}
+	must(t, a.Close())
+	got, err := two.Await(ctx, "same")
+	must(t, err)
+	if got != 42 {
+		t.Fatal(got)
+	}
+	must(t, b.Close())
+	_, three := open()
+	got, err = three.Run(ctx, "same", 7)
+	must(t, err)
+	if got != 14 {
+		t.Fatal(got)
+	}
+}
