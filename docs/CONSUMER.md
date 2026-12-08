@@ -131,6 +131,31 @@ rollback below; Skill synchronization is available separately and workflow
 changes remain manual. Do not overwrite business-owned instructions or roll
 back durable data implicitly.
 
+### Recover from initialization errors
+
+Run `stepharbor init --json` for a JSON success result on stdout or a
+structured error on stderr with exit code 1. Other CLI commands accept the
+global prefix `stepharbor --json-errors COMMAND` to emit the same error envelope
+for returned errors; this does not change subprocess output or command-specific
+success output. The envelope has schema, status (failed or partial), code,
+phase, file, message, action, retryable, completed and pending fields where
+applicable. Unclassified errors use COMMAND_FAILED; JSON omits raw OS errors
+and private paths. Run in human mode for local details.
+
+Initialization checks existing navigation, append access (when needed),
+Skill destination and module guidance before installing. A complete Skill
+is staged before being installed. Existing AGENTS.md with navigation requires
+no write access. AGENTS_INVALID_FILE, AGENTS_READ_FAILED, AGENTS_WRITE_DENIED,
+AGENTS_CONCURRENT_CHANGE and SKILL_CONFLICT identify common preflight failures.
+Correct the indicated problem and retry; do not replace business rules.
+If Skill is ready but navigation fails, status is partial, completed contains
+skill and pending contains agents_navigation. AGENTS_WRITE_FAILED may mean
+a partial append or newly created file; inspect the Git diff and repair only
+the missing navigation before retrying. Retryable is guidance, not permission
+to retry blindly. Apply-time errors can leave newly created parent directories.
+This is not an atomic transaction over the entire project; use exclusive
+project access. No automatic truncation or deletion of AGENTS.md is attempted.
+
 ### Synchronize the installed Skill
 
 After a reviewed Go module upgrade, use the exact previously installed

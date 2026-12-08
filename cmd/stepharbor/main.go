@@ -19,15 +19,25 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	notifyUpdate(ctx, os.Args[1:])
-	if err := run(ctx, os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	args := os.Args[1:]
+	machine := len(args) > 0 && args[0] == "--json-errors"
+	if machine {
+		args = args[1:]
+	}
+	if len(args) == 2 && args[0] == "init" && args[1] == "--json" {
+		machine = true
+	}
+	if !machine {
+		notifyUpdate(ctx, args)
+	}
+	if err := run(ctx, args); err != nil {
+		_ = emitCLIError(os.Stderr, err, machine)
 		os.Exit(1)
 	}
 }
 
-const usage = `Usage: stepharbor <command>
-  init       Install development guidance from the project's pinned module
+const usage = `Usage: stepharbor [--json-errors] <command>
+  init       Install development guidance from the project's pinned module [--json]
   doctor     Check the selected development environment
   env        Inspect, check, export or prepare the project environment
   audit      Run the architecture audit at the project's pinned version

@@ -95,6 +95,12 @@ JSON 分别报告 CLI 版本、业务工程选定的框架版本、稳定 Releas
 下方经审阅的 Go Module 升级和 Git 回滚流程；Skill 可单独同步，Workflow 仍需手动审阅修改。
 不要覆盖业务团队规则，也不要隐式回滚持久数据。
 
+### 初始化错误与恢复
+
+执行 `stepharbor init --json`，成功时 stdout 输出 JSON，失败时 stderr 输出结构化错误且退出码为 1。其他命令可使用全局前缀 `stepharbor --json-errors COMMAND` 统一输出返回错误；不会改变子进程输出或各命令自身成功输出。错误包含 schema、status（failed 或 partial）、code、phase、file、message、action、retryable、completed 和 pending 等适用字段。尚未分类的错误使用 COMMAND_FAILED；JSON 不输出原始系统错误或私有路径，人类模式可查看本地详情。
+
+初始化先预检已有导航、需要时的追加权限、Skill 目标与模块规范，再安装完整暂存的 Skill。已有导航的只读 AGENTS.md 不需要写入权限。常见错误码包括 AGENTS_INVALID_FILE、AGENTS_READ_FAILED、AGENTS_WRITE_DENIED、AGENTS_CONCURRENT_CHANGE 和 SKILL_CONFLICT。修复相应问题后再重试，不覆盖业务规则。Skill 已就绪但导航失败时 status 为 partial，completed 包含 skill，pending 包含 agents_navigation。AGENTS_WRITE_FAILED 可能意味着部分追加或新文件未完整写入；先检查 Git diff，仅修复缺失导航，再重试。retryable 是恢复建议，不代表可以盲目重试。应用阶段失败可能保留新建的父目录；整个初始化并非原子事务，须确保工程未被同时编辑。不自动截断或删除 AGENTS.md。
+
 ### 同步已安装的 Skill
 
 完成经过审阅的 Go Module 升级后，明确指定实际安装过的旧模块版本。新旧两个版本

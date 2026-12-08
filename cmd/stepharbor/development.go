@@ -77,7 +77,7 @@ func projectRoot(ctx context.Context) (string, error) {
 }
 
 func development(ctx context.Context, args []string) error {
-	if args[0] != "audit" && len(args) != 1 {
+	if args[0] != "audit" && args[0] != "init" && len(args) != 1 {
 		return fmt.Errorf("%s does not accept arguments", args[0])
 	}
 	switch args[0] {
@@ -85,18 +85,26 @@ func development(ctx context.Context, args []string) error {
 		fmt.Printf("stepharbor %s (%s/%s, %s)\n", buildVersion(), runtime.GOOS, runtime.GOARCH, runtime.Version())
 		return nil
 	case "init":
+		machine := len(args) == 2 && args[1] == "--json"
+		if len(args) != 1 && !machine {
+			return errors.New("usage: stepharbor init [--json]")
+		}
 		root, err := projectRoot(ctx)
 		if err != nil {
-			return err
+			return guidanceFailure("PROJECT_MODULE_INVALID", "preflight", "go.mod", "Cannot resolve the business module", "Initialize the Go module and run doctor", true, err)
 		}
 		m, err := projectModule(ctx)
-		if err != nil {
+		if err != nil || m.Dir == "" {
+			return guidanceFailure("SKILL_SOURCE_INVALID", "preflight", skillPath, "Cannot resolve the pinned framework source", "Run doctor and env setup", true, err)
+		}
+		if err := installGuidance(root, m); err != nil {
 			return err
 		}
-		if m.Dir == "" {
-			return errors.New("framework source is not downloaded; run go mod download github.com/liangyt123/stepharbor")
+		if machine {
+			return json.NewEncoder(os.Stdout).Encode(map[string]any{"schema": 1, "status": "ok", "framework": m.Version, "completed": []string{"skill", "agents_navigation"}})
 		}
-		return installGuidance(root, m)
+		fmt.Printf("StepHarbor guidance ready for %s; review the Git diff\n", m.Version)
+		return nil
 	case "audit":
 		root, err := projectRoot(ctx)
 		if err != nil {

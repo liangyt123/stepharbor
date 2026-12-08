@@ -85,60 +85,75 @@ func createFile(path string, data []byte) error {
 func installGuidance(root string, m moduleInfo) error {
 	files, err := skillTree(m)
 	if err != nil {
-		return fmt.Errorf("read framework Skill: %w", err)
+		return guidanceFailure("SKILL_SOURCE_INVALID", "preflight", skillPath, "Framework Skill is unavailable or incomplete", "Run env setup and verify the pinned module", true, err)
 	}
 	for _, path := range []string{"AGENTS.md", "src/capabilities.json", "plugins/catalog.json"} {
 		info, err := os.Lstat(filepath.Join(m.Dir, filepath.FromSlash(path)))
 		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("framework guidance missing: %s", path)
+			return guidanceFailure("SKILL_SOURCE_INVALID", "preflight", skillPath, "Framework guidance is incomplete", "Run env setup and verify the pinned module", true, err)
 		}
 	}
-	target := filepath.Join(root, filepath.FromSlash(skillPath))
-	_, err = ensureDirectories(root, ".agents/skills")
+	agents := filepath.Join(root, "AGENTS.md")
+	if err := agentNavigationChange(agents, false); err != nil {
+		return err
+	}
+	// Check existing destination components without creating directories.
+	target := root
+	for _, part := range []string{".agents", "skills", "stepharbor"} {
+		target = filepath.Join(target, part)
+		info, err := os.Lstat(target)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil || !info.IsDir() {
+			return guidanceFailure("SKILL_CONFLICT", "preflight", skillPath, "Skill destination is not a regular directory", "Inspect the existing directory; never replace team files", true, err)
+		}
+	}
+	target = filepath.Join(root, filepath.FromSlash(skillPath))
+	if _, err := os.Lstat(target); err == nil {
+		existing, err := regularTree(target)
+		if err != nil || !sameTree(files, existing) {
+			return guidanceFailure("SKILL_CONFLICT", "preflight", skillPath, "Existing StepHarbor Skill differs", "Review local changes or use sync with the exact previous version", true, err)
+		}
+	} else if errors.Is(err, fs.ErrNotExist) {
+		if err := installNewSkill(root, target, files); err != nil {
+			return guidanceFailure("SKILL_INSTALL_FAILED", "apply", skillPath, "Skill installation did not complete", "Inspect destination directories and retry after correcting the problem", true, err)
+		}
+	} else {
+		return guidanceFailure("SKILL_CONFLICT", "preflight", skillPath, "Cannot inspect Skill destination", "Inspect the existing directory", true, err)
+	}
+	if err := ensureAgentNavigation(agents); err != nil {
+		return afterSkill(err)
+	}
+	return nil
+}
+
+// Stage the complete tree before exposing it. Exclusive project access is
+// required, as in sync. On failure only newly created parent directories may
+// remain; never remove an existing target or business file.
+func installNewSkill(root, target string, files map[string][]byte) error {
+	parent, err := ensureDirectories(root, ".agents/skills")
 	if err != nil {
 		return err
 	}
-	agents := filepath.Join(root, "AGENTS.md")
-	if info, err := os.Lstat(agents); err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("not a regular file: %s", agents)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	staging, err := os.MkdirTemp(parent, ".stepharbor-init-")
+	if err != nil {
 		return err
 	}
-	if info, err := os.Lstat(target); err == nil {
-		if !info.IsDir() {
-			return fmt.Errorf("not a directory: %s", target)
-		}
-		existing, err := regularTree(target)
-		if err != nil {
+	defer os.RemoveAll(staging)
+	for name, data := range files {
+		path := filepath.Join(staging, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return err
 		}
-		if !sameTree(files, existing) {
-			return errors.New("existing StepHarbor Skill differs; review and move it aside before reinstalling")
-		}
-	} else if errors.Is(err, fs.ErrNotExist) {
-		// Reserve the destination, so concurrent initialization cannot overwrite it.
-		if err := os.Mkdir(target, 0755); err != nil {
+		if err := createFile(path, data); err != nil {
 			return err
 		}
-		for name, data := range files {
-			path := filepath.Join(target, name)
-			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-				return err
-			}
-			if err := createFile(path, data); err != nil {
-				return err
-			}
-		}
-	} else {
-		return err
 	}
-	if err := ensureAgentNavigation(agents); err != nil {
-		return err
+	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("Skill destination appeared during initialization")
 	}
-	fmt.Printf("Installed StepHarbor guidance for %s\n", m.Version)
-	return nil
+	return os.Rename(staging, target)
 }
 
 const agentNavigation = `## StepHarbor development
@@ -157,32 +172,63 @@ Run gofmt and appropriate tests before committing. Review and contribute reusabl
 // hand-written instructions, is owned by the application and is never replaced.
 // As with Skill sync, run initialization with exclusive project access.
 func ensureAgentNavigation(path string) error {
+	return agentNavigationChange(path, true)
+}
+
+func agentNavigationChange(path string, apply bool) error {
+	phase := "preflight"
+	if apply {
+		phase = "apply"
+	}
+	fail := func(code, message string, cause error) error {
+		return agentsFailure(code, phase, message, cause)
+	}
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return createFile(path, []byte("# Application instructions\n\n"+agentNavigation))
+		if !apply {
+			return nil
+		}
+		if err := createFile(path, []byte("# Application instructions\n\n"+agentNavigation)); err != nil {
+			return fail("AGENTS_WRITE_FAILED", "Could not create AGENTS.md; inspect for a partial file", err)
+		}
+		return nil
 	}
 	if err != nil {
-		return err
+		return fail("AGENTS_READ_FAILED", "Cannot inspect AGENTS.md", err)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("not a regular file: %s", path)
+		return fail("AGENTS_INVALID_FILE", "AGENTS.md must be a regular file", nil)
 	}
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0)
+	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return fail("AGENTS_READ_FAILED", "Cannot open AGENTS.md", err)
 	}
-	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return errors.New("AGENTS.md changed during initialization")
+		_ = f.Close()
+		return fail("AGENTS_CONCURRENT_CHANGE", "AGENTS.md changed during initialization", err)
 	}
 	const limit = 4 << 20
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || len(data) > limit {
-		return errors.New("cannot safely read AGENTS.md; add StepHarbor navigation manually")
+	if err = errors.Join(err, f.Close()); err != nil || len(data) > limit {
+		return fail("AGENTS_READ_FAILED", "Cannot safely read AGENTS.md; limit is 4 MiB", err)
 	}
 	if strings.Contains(strings.ReplaceAll(string(data), "\\", "/"), skillPath+"/SKILL.md") {
-		fmt.Println("Preserved existing AGENTS.md and StepHarbor navigation")
+		return nil
+	}
+	f, err = os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return fail("AGENTS_WRITE_FAILED", "Cannot append navigation to AGENTS.md", err)
+	}
+	current, err := f.Stat()
+	if err != nil || !current.Mode().IsRegular() || !os.SameFile(opened, current) || current.Size() != int64(len(data)) || !current.ModTime().Equal(info.ModTime()) {
+		_ = f.Close()
+		return fail("AGENTS_CONCURRENT_CHANGE", "AGENTS.md changed during initialization", err)
+	}
+	if !apply {
+		if err := f.Close(); err != nil {
+			return fail("AGENTS_WRITE_FAILED", "Cannot verify append access", err)
+		}
 		return nil
 	}
 	newline := "\n"
@@ -196,13 +242,9 @@ func ensureAgentNavigation(path string) error {
 			prefix += newline
 		}
 	}
-	current, err := os.Lstat(path)
-	if err != nil || !current.Mode().IsRegular() || !os.SameFile(opened, current) || current.Size() != int64(len(data)) || !current.ModTime().Equal(info.ModTime()) {
-		return errors.New("AGENTS.md changed during initialization")
+	_, err = f.WriteString(prefix + strings.ReplaceAll(agentNavigation, "\n", newline))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return fail("AGENTS_WRITE_FAILED", "Navigation write failed; inspect the Git diff for a partial append before retrying", err)
 	}
-	if _, err := f.WriteString(prefix + strings.ReplaceAll(agentNavigation, "\n", newline)); err != nil {
-		return err
-	}
-	fmt.Println("Appended StepHarbor navigation to existing AGENTS.md; review the Git diff")
 	return nil
 }
