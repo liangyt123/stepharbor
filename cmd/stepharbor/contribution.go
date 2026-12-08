@@ -15,13 +15,17 @@ import (
 	"unicode/utf8"
 )
 
-const contributionRepo = "github.com/liangyt123/stepharbor"
+const upstream = "liangyt123/stepharbor"
+const contributionRepo = "github.com/" + upstream
 const contributionLimit = 32 << 10
 const contributionUsage = `Usage: stepharbor harvest FILE
        stepharbor harvest scan REPORT.json
        stepharbor contribute init|check|preview FILE
        stepharbor contribute issue FILE --reviewed SHA256
-Fill the local JSON proposal, review the exact public issue preview, then explicitly submit using gh. No source, audit report or credentials are collected automatically.`
+       stepharbor contribute pr-preview FILE OWNER:BRANCH
+       stepharbor contribute pr FILE OWNER:BRANCH --reviewed SHA256
+       stepharbor contribute status issue|pr NUMBER
+Fill the local JSON proposal, review the exact public issue or draft PR, then explicitly submit using gh. No source, audit report or credentials are collected automatically.`
 
 type proposal struct {
 	Schema           int    `json:"schema"`
@@ -125,6 +129,10 @@ func contribution(ctx context.Context, args []string) error {
 		return errors.New(contributionUsage)
 	}
 	action, path := args[1], args[2]
+	switch action {
+	case "pr-preview", "pr", "status":
+		return contributionRemote(ctx, args[1:], githubAPI, os.Stdout)
+	}
 	if action == "issue" {
 		if len(args) != 5 || args[3] != "--reviewed" {
 			return errors.New(contributionUsage)

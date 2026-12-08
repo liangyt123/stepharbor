@@ -187,4 +187,19 @@ search 和 harvest scan 离线读取业务工程已下载的固定版本能力�
 
 harvest FILE 是 contribute init 的别名，只生成空白结构化提案，不自动判断架构或导出源码。填写实际测试的框架版本（可参考 doctor）、已有最接近的契约、缺口、独立复用场景、归属边界、处理方式、脱敏最小复现及验收证据或待执行测试。支持 capability、rule、bug、documentation 四类提案，以及 extend、extract、fix 三种处理方式；直接复用或保留本地的决策留在业务工程。check 校验格式及必填字段，不保证证据真实或材料已脱敏。公开前逐项审阅，不包含私有仓库、凭证、客户数据和专有代码。
 
-preview 输出公开目标仓库、标题、正文及审阅 SHA256。修改内容后必须重新预览审阅。仅 issue 命令通过已登录的 GitHub CLI（gh）联网提交至固定上游仓库，发送审阅过的标题和正文，不收集源码、审计报告、附件或工程配置。需要登录时由用户执行 gh auth login。代码贡献在 StepHarbor 独立 Fork/分支完成通用实现和测试，在 PR 中关联 Issue，经上游验收发布后迁移业务调用者。CLI 不自动复制代码、创建 Fork 或合并 PR。
+preview 输出公开目标仓库、标题、正文及审阅 SHA256。修改内容后必须重新预览审阅。issue 提交及下文显式 PR、状态命令通过已登录的 GitHub CLI（gh）联网，固定上游仓库为目标；issue，发送审阅过的标题和正文，不收集源码、审计报告、附件或工程配置。需要登录时由用户执行 gh auth login。代码贡献在 StepHarbor 独立 Fork/分支完成通用实现和测试，在 PR 中关联 Issue，经上游验收发布后迁移业务调用者。CLI 不自动复制代码、创建 Fork 或合并 PR。
+
+### 提交并跟踪代码贡献
+
+在独立公开 StepHarbor Fork（仓库名称为 stepharbor）或已授权的上游开发分支完成通用实现和测试，用户自行推送分支。使用已审阅提案和明确的远端分支：
+
+```sh
+stepharbor env check --profile contribute --require gh
+stepharbor contribute pr-preview proposal.json YOUR_ACCOUNT:feat/generic
+# 核对公开标题、正文、目标及实际远端代码差异。
+stepharbor contribute pr proposal.json YOUR_ACCOUNT:feat/generic --reviewed REVIEW_DIGEST
+stepharbor contribute status issue 123
+stepharbor contribute status pr 124
+```
+
+PR 预览检查公开 Fork 归属（或上游仓库本身）、解析远端 head 提交号，并将其与准确 Draft PR 请求共同计算校验值。提交时再次检查，拒绝已变更的提案或 head。GitHub 按分支创建 PR，因此这不是服务端原子锁定：保持审阅过的分支不变并核对创建后的 PR head，不能用校验值代替代码审阅。CLI 只创建指向上游 main 的 Draft PR，不自动 clone、Fork、push、merge，也不读取业务工作区代码。status 对指定上游 Issue 或 PR 编号返回只读 JSON。继续在 GitHub 查看 CI、评审，待可信版本发布后再升级业务依赖。不会自动关联 Issue 或自动升级；可自行在提案中添加已审阅的 Issue 引用。

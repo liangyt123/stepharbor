@@ -304,10 +304,39 @@ credentials, customer data or proprietary code.
 
 The preview prints the public destination, title, body and review SHA256.
 Submitting requires that exact digest; changed content requires a new review.
-Only the issue command uses the network, via the existing authenticated GitHub
-CLI (`gh`) with the fixed upstream destination. It sends the reviewed title and
+Issue submission and the explicit PR and status commands below use the network,
+via the existing authenticated GitHub CLI (`gh`) with the fixed upstream destination. It sends the reviewed title and
 body, not source files, audit reports, attachments or project configuration.
 Use `gh auth login` yourself if needed. For a code contribution, create a
 separate fork/branch of StepHarbor, implement the generic change with tests,
 link the issue in its PR and migrate the original caller after a reviewed
 release. The CLI does not automatically copy code, create forks or merge PRs.
+
+### Submit and track a code contribution
+
+After implementing and testing the generic change in a separate public
+StepHarbor fork named stepharbor (or an authorized upstream feature branch),
+push that branch yourself. Use the reviewed proposal and the explicit remote
+owner and branch:
+
+```sh
+stepharbor env check --profile contribute --require gh
+stepharbor contribute pr-preview proposal.json YOUR_ACCOUNT:feat/generic
+# Review the displayed title, body, destination and actual remote code diff.
+stepharbor contribute pr proposal.json YOUR_ACCOUNT:feat/generic --reviewed REVIEW_DIGEST
+stepharbor contribute status issue 123
+stepharbor contribute status pr 124
+```
+
+The PR preview checks that the repository is a public StepHarbor fork (or
+upstream), resolves the remote head commit and hashes it with the exact
+draft PR request. The submit command checks again and rejects a changed head
+or changed proposal. GitHub creates the PR against a branch, so this check is
+not an atomic server-side ref lock: keep the reviewed branch unchanged and
+verify the resulting PR head. Review the code itself, not only its digest.
+The CLI creates a draft targeting upstream main, without cloning, forking,
+pushing, merging or inspecting the business worktree. Status is a read-only
+JSON response for the explicitly supplied upstream issue or PR number.
+Follow upstream CI and review in GitHub, and upgrade the application only
+after a verified release. No automatic issue-to-PR linking or release upgrade
+is performed; add any reviewed issue reference in the proposal yourself.
