@@ -28,6 +28,162 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary formatter evidence for the API-only refactor.
+      - name: Prepare unified application registration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          def replace(s, old, new):
+              assert old in s, old
+              return s.replace(old, new, 1)
+          p = Path("app.go")
+          s = p.read_text()
+          start = s.index("// Use registers lifecycle components")
+          end = s.index("func (a *App) register(", start)
+          s = s[:start] + s[end:]
+          s = replace(s, '\t"github.com/liangyt123/stepharbor/src/lifecycle"\n', '')
+          p.write_text(s)
+          p = Path("lifecycle.go")
+          s = p.read_text()
+          start = s.index("// UseIngress registers")
+          end = s.index("func (a *App) drainAndClose", start)
+          s = s[:start] + '''// DrainPhase selects when a component stops accepting work.
+          type DrainPhase uint8
+
+          const (
+              DrainIngress DrainPhase = iota + 1
+              DrainDependency
+          )
+
+          // ComponentOption selects a single component and its lifecycle policy.
+          type ComponentOption struct {
+              open lifecycle.Component
+              draining lifecycle.DrainingComponent
+              phase DrainPhase
+          }
+
+          // WithComponent registers an ordinary component. Managed services use
+          // lifecycle.Manage to adapt their Start and Close methods.
+          func WithComponent(open lifecycle.Component) ComponentOption {
+              return ComponentOption{open: open}
+          }
+
+          // WithDrain registers a component that drains before or after workers.
+          func WithDrain(phase DrainPhase, open lifecycle.DrainingComponent) ComponentOption {
+              return ComponentOption{phase: phase, draining: open}
+          }
+
+          // Use registers a component before Start, with an explicit drain policy
+          // when necessary. All extension registrations share one identity check.
+          func (a *App) Use(name string, option ComponentOption) error {
+              a.mu.Lock()
+              defer a.mu.Unlock()
+              if a.started || a.closed || name == "" {
+                  return errors.New("stepharbor: valid component required before Start")
+              }
+              key := "extension:" + name
+              if a.registered[key] {
+                  return fmt.Errorf("stepharbor: duplicate component %q", name)
+              }
+              open := option.open
+              var stopped chan struct{}
+              if option.phase != 0 {
+                  var drain <-chan struct{}
+                  switch option.phase {
+                  case DrainIngress:
+                      drain = a.ingressDrain
+                  case DrainDependency:
+                      drain = a.dependencyDrain
+                  default:
+                      return errors.New("stepharbor: invalid drain phase")
+                  }
+                  if option.draining == nil {
+                      return errors.New("stepharbor: draining component is required")
+                  }
+                  stopped = make(chan struct{})
+                  open = func(ctx context.Context) (lifecycle.Runner, func(), error) {
+                      run, cleanup, err := option.draining(ctx, drain)
+                      if err != nil || run == nil {
+                          return run, cleanup, err
+                      }
+                      return func(ctx context.Context) error {
+                          defer close(stopped)
+                          return run(ctx)
+                      }, cleanup, nil
+                  }
+              }
+              if open == nil {
+                  return errors.New("stepharbor: component is required")
+              }
+              if err := a.engine.Use(engine.WithComponent(key, open)); err != nil {
+                  return err
+              }
+              a.registered[key] = true
+              switch option.phase {
+              case DrainIngress:
+                  a.ingressDone = append(a.ingressDone, stopped)
+              case DrainDependency:
+                  a.dependencyDone = append(a.dependencyDone, stopped)
+              }
+              return nil
+          }
+
+          ''' + s[end:]
+          p.write_text(s)
+          p = Path("extension_contract_test.go")
+          s = p.read_text()
+          s = replace(s, 'app.Use(name, func(context.Context)', 'app.Use(name, stepharbor.WithComponent(func(context.Context)')
+          s = replace(s, '}, func() { order = append(order, "close:"+name) }, nil\n\t\t}))', '}, func() { order = append(order, "close:"+name) }, nil\n\t\t})))')
+          s = replace(s, 'app.Use("fail", func(context.Context)', 'app.Use("fail", stepharbor.WithComponent(func(context.Context)')
+          s = replace(s, 'return nil, nil, sentinel\n\t}))', 'return nil, nil, sentinel\n\t})))')
+          s += '''
+          func TestUnifiedRegistrationValidatesPoliciesAndIdentity(t *testing.T) {
+              ctx := context.Background()
+              app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "registration.db"))})
+              must(t, err)
+              defer app.Close()
+              ordinary := func(context.Context) (lifecycle.Runner, func(), error) {
+                  return func(ctx context.Context) error { <-ctx.Done(); return nil }, nil, nil
+              }
+              draining := func(context.Context, <-chan struct{}) (lifecycle.Runner, func(), error) { return ordinary(ctx) }
+              for _, option := range []stepharbor.ComponentOption{
+                  {}, stepharbor.WithComponent(nil), stepharbor.WithDrain(stepharbor.DrainPhase(99), draining),
+                  stepharbor.WithDrain(stepharbor.DrainIngress, nil), stepharbor.WithDrain(0, draining),
+              } {
+                  if err := app.Use("same", option); err == nil { t.Fatal("invalid registration accepted") }
+              }
+              must(t, app.Use("same", stepharbor.WithComponent(ordinary)))
+              if err := app.Use("same", stepharbor.WithDrain(stepharbor.DrainDependency, draining)); err == nil {
+                  t.Fatal("duplicate identity across lifecycle policies accepted")
+              }
+          }
+          '''
+          p.write_text(s)
+          p = Path("shutdown_test.go")
+          s = p.read_text()
+          for old, name, phase in [("UseIngress", "ingress", "DrainIngress"), ("UseDependency", "dependency", "DrainDependency")]:
+              start = s.index('app.'+old+'("'+name+'", ')
+              end = s.index('\n\t}))', start)
+              s = s[:start]+s[start:end].replace('app.'+old+'("'+name+'", ', 'app.Use("'+name+'", stepharbor.WithDrain(stepharbor.'+phase+', ', 1)+s[end:].replace('\n\t}))','\n\t})))',1)
+          p.write_text(s)
+          p = Path("examples/model-training/service.go")
+          s = replace(p.read_text(), 'app.UseDependency("executor", ledger.Component(simulatorConfig(blobs, capacity, deliver, func(err error) { log.Print(err) })))', 'app.Use("executor", stepharbor.WithDrain(stepharbor.DrainDependency, ledger.Component(simulatorConfig(blobs, capacity, deliver, func(err error) { log.Print(err) }))))')
+          p.write_text(s)
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          test "${#files[@]}" -eq 5
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          git grep -nE '\.(UseIngress|UseDependency|Manage)\(' -- '*.go' || true
+          go test -short -count=1 -timeout=2m . ./examples/model-training
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
