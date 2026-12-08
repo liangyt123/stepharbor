@@ -61,11 +61,14 @@ func loadSourceFiles(root, module string, typed bool) ([]sourceFile, BuildConfig
 	}
 	var sources []sourceFile
 	for _, pkg := range pkgs {
-		if !withinModule(pkg.PkgPath, module) {
-			continue
-		}
 		if len(pkg.Errors) != 0 {
 			return nil, build, fmt.Errorf("audit: %s: %s", pkg.PkgPath, pkg.Errors[0])
+		}
+		if !withinModule(pkg.PkgPath, module) {
+			return nil, build, fmt.Errorf("audit: unexpected package %s outside module %s", pkg.PkgPath, module)
+		}
+		if typed && pkg.IllTyped {
+			return nil, build, fmt.Errorf("audit: incomplete type information for %s", pkg.PkgPath)
 		}
 		if typed && pkg.TypesInfo == nil && len(pkg.GoFiles) != 0 {
 			return nil, build, fmt.Errorf("audit: missing type information for %s", pkg.PkgPath)

@@ -227,7 +227,7 @@ func (b *graphBuilder) classify(body callBody, call *ast.CallExpr) {
 				b.unresolved(body, call, "indirect function value", "")
 				return
 			}
-			if types.IsInterface(selection.Recv()) {
+			if types.IsInterface(selection.Recv()) || b.isInterfaceMethod(selection.Obj()) {
 				target := ""
 				if fn, ok := selection.Obj().(*types.Func); ok {
 					target = b.functionID(fn)
@@ -292,6 +292,20 @@ func (b *graphBuilder) classifyObject(body callBody, call *ast.CallExpr, obj typ
 	default:
 		b.unresolved(body, call, "unclassified typed expression", "")
 	}
+}
+
+// A concrete struct can promote an embedded interface's method. Its
+// receiver at the call site is concrete, but the implementation is dynamic.
+func (b *graphBuilder) isInterfaceMethod(obj types.Object) bool {
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return false
+	}
+	if b.nodes[b.functionID(fn)].Kind == "interface-method" {
+		return true
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	return ok && sig.Recv() != nil && types.IsInterface(sig.Recv().Type())
 }
 
 func (b *graphBuilder) functionID(fn *types.Func) string {
@@ -409,24 +423,26 @@ func sortCallEdges(edges []CallEdge) {
 // A candidate is evidence attached to an unresolved site, never another
 // resolved call. Enforce the partition and all graph references.
 func validateFunctionGraph(g FunctionGraph) error {
-	nodes := make(map[string]bool, len(g.Functions))
+	nodes := make(map[string]FunctionNode, len(g.Functions))
 	for _, node := range g.Functions {
-		if node.ID == "" || nodes[node.ID] || len(node.Locations) != 1 {
+		if node.ID == "" || nodes[node.ID].ID != "" || len(node.Locations) != 1 ||
+			node.Locations[0].File == "" || node.Locations[0].Line <= 0 {
 			return fmt.Errorf("audit: invalid function identity %q", node.ID)
 		}
-		nodes[node.ID] = true
+		nodes[node.ID] = node
 	}
 	site := func(from, file string, line, column int) string {
 		return fmt.Sprintf("%s|%s:%d:%d", from, file, line, column)
 	}
 	valid := func(from, file string, line, column int) bool {
-		return nodes[from] && file != "" && line > 0 && column > 0
+		node, ok := nodes[from]
+		return ok && node.Locations[0].File == file && line >= node.Locations[0].Line && column > 0
 	}
 	seen := map[string]bool{}
 	contracts := map[string]bool{}
 	for _, edge := range g.Calls {
 		key := site(edge.From, edge.File, edge.Line, edge.Column)
-		if !valid(edge.From, edge.File, edge.Line, edge.Column) || !nodes[edge.To] || seen[key] {
+		if !valid(edge.From, edge.File, edge.Line, edge.Column) || nodes[edge.To].ID == "" || seen[key] || edge.Confidence != "typed" {
 			return fmt.Errorf("audit: invalid resolved edge %+v", edge)
 		}
 		seen[key] = true
@@ -438,7 +454,7 @@ func validateFunctionGraph(g FunctionGraph) error {
 		}
 		seen[key] = true
 		for _, target := range call.Candidates {
-			if !nodes[target] || contracts[key+"|"+target] {
+			if nodes[target].Kind != "interface-method" || contracts[key+"|"+target] {
 				return fmt.Errorf("audit: invalid interface contract %q", target)
 			}
 			contracts[key+"|"+target] = true
@@ -446,7 +462,7 @@ func validateFunctionGraph(g FunctionGraph) error {
 	}
 	for _, edge := range g.Candidates {
 		key := site(edge.From, edge.File, edge.Line, edge.Column) + "|" + edge.To
-		if !contracts[key] || edge.Kind != "interface-contract" {
+		if !contracts[key] || edge.Kind != "interface-contract" || edge.Confidence != "contract" {
 			return fmt.Errorf("audit: orphan candidate %+v", edge)
 		}
 		delete(contracts, key)
@@ -455,7 +471,8 @@ func validateFunctionGraph(g FunctionGraph) error {
 		return fmt.Errorf("audit: missing candidate evidence")
 	}
 	s := g.Stats
-	if s.Functions != len(g.Functions) || s.ResolvedCalls != len(g.Calls) ||
+	if s.ExternalCalls < 0 || s.BuiltinCalls < 0 || s.Conversions < 0 ||
+		s.Functions != len(g.Functions) || s.ResolvedCalls != len(g.Calls) ||
 		s.UnresolvedCalls != len(g.Unresolved) || s.CandidateCalls != len(g.Candidates) ||
 		s.TotalSites != s.ResolvedCalls+s.UnresolvedCalls+s.ExternalCalls+s.BuiltinCalls+s.Conversions {
 		return fmt.Errorf("audit: inconsistent call accounting: %+v", s)

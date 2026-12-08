@@ -195,6 +195,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 		if source.generated {
 			continue
 		}
+		initOrdinal := 0
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
 			case *ast.GenDecl:
@@ -205,6 +206,13 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 							p.Exports++
 						}
 					case *ast.ValueSpec:
+						if len(s.Values) != 0 {
+							initOrdinal++
+							owner := fmt.Sprintf("%s.<initializer@%s#%d>", pkg, source.rel, initOrdinal)
+							for literal, id := range closureIDs(owner, source.rel, s) {
+								addMetricFindings(&report, source, id, literal, literal.Body, limits)
+							}
+						}
 						for _, name := range s.Names {
 							if name.IsExported() {
 								p.Exports++
@@ -237,7 +245,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 								File:     source.rel,
 								Line:     line,
 								Value:    1,
-								Evidence: "Single return of a call; may be a useful semantic facade",
+								Evidence: "Single return of a call-like expression (including conversions); review before changing",
 							})
 						}
 					}
