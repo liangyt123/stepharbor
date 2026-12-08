@@ -1,0 +1,111 @@
+package memory
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/liangyt123/stepharbor/src/dag/model"
+	"github.com/liangyt123/stepharbor/src/queue"
+)
+
+func graphSpecNode(run, id string, parents ...string) model.NodeSpec {
+	return model.NodeSpec{ID: id, Parents: parents, Job: queue.Job{
+		ID: model.JobID(run, id), Kind: "graph.run", Version: "1", Subject: run, ReadyAt: time.Now(),
+	}}
+}
+
+func TestGraphTerminalAccounting(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	worker := graph.WorkerStore()
+	spec := model.GraphSpec{ID: "run", MaxNodes: 4, MaxParallel: 1}
+	if err := graph.Create(ctx, spec, []model.NodeSpec{
+		graphSpecNode("run", "a"),
+		graphSpecNode("run", "b", "a"),
+		graphSpecNode("run", "c", "b"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(id string) queue.Job {
+		t.Helper()
+		jobs, err := worker.Claim(ctx, "graph.run", "1", 2, time.Minute)
+		if err != nil || len(jobs) != 1 || jobs[0].ID != model.JobID("run", id) {
+			t.Fatal(jobs, err)
+		}
+		return jobs[0]
+	}
+	a := claim("a")
+	rollback := errors.New("rollback")
+	if err := worker.Apply(ctx, a, queue.Transition{Complete: true, Effect: func(queue.Transaction) error {
+		return rollback
+	}}); !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	snap, err := graph.Snapshot(ctx, "run")
+	if err != nil || snap.Terminal != 0 || snap.InFlight != 1 || snap.Nodes[1].Status != model.Pending {
+		t.Fatal(snap, err)
+	}
+	if err := worker.Apply(ctx, a, queue.Transition{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Apply(ctx, a, queue.Transition{Complete: true}); !errors.Is(err, queue.ErrLeaseLost) {
+		t.Fatal(err)
+	}
+	b := claim("b")
+	if err := worker.Fail(ctx, b, errors.New("failed")); err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.Append(ctx, "run", []model.NodeSpec{graphSpecNode("run", "d", "c")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.Seal(ctx, "run"); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = graph.Snapshot(ctx, "run")
+	if err != nil || !snap.Done() || snap.InFlight != 0 || snap.Terminal != 4 {
+		t.Fatal(snap, err)
+	}
+	want := []model.Status{model.Succeeded, model.Failed, model.Blocked, model.Blocked}
+	for i, status := range want {
+		if snap.Nodes[i].Status != status {
+			t.Fatal(snap.Nodes)
+		}
+	}
+}
+
+func TestGraphCancellationFencesWorker(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	spec := model.GraphSpec{ID: "cancel", MaxNodes: 2, MaxParallel: 1}
+	if err := graph.Create(ctx, spec, []model.NodeSpec{
+		graphSpecNode("cancel", "a"),
+		graphSpecNode("cancel", "b", "a"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	worker := graph.WorkerStore()
+	jobs, err := worker.Claim(ctx, "graph.run", "1", 1, time.Minute)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal(jobs, err)
+	}
+	if err := graph.Cancel(ctx, "cancel", "stop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Apply(ctx, jobs[0], queue.Transition{Complete: true}); !errors.Is(err, queue.ErrLeaseLost) {
+		t.Fatal(err)
+	}
+	snap, err := graph.Snapshot(ctx, "cancel")
+	if err != nil || !snap.Done() || snap.InFlight != 0 || snap.Nodes[0].Status != model.Cancelled || snap.Nodes[1].Status != model.Cancelled {
+		t.Fatal(snap, err)
+	}
+}
