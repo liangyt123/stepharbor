@@ -79,6 +79,12 @@ func measure(body *ast.BlockStmt) (complexity, nesting int) {
 			return true
 		}
 
+		// Function literals are measured as independent graph nodes. Do not
+		// charge their branches or nesting to the enclosing function.
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+
 		control := false
 		switch x := n.(type) {
 		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt:

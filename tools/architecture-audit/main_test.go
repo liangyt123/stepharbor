@@ -22,6 +22,45 @@ func TestMeasure(t *testing.T) {
 	}
 }
 
+func TestMeasureExcludesNestedFunctionLiterals(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go", `package p
+func outer() {
+	if true {
+		_ = func() {
+			if true {
+				for {
+					break
+				}
+			}
+		}
+	}
+}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := f.Decls[0].(*ast.FuncDecl)
+	complexity, nesting := measure(outer.Body)
+	if complexity != 2 || nesting != 1 {
+		t.Fatalf("outer complexity=%d nesting=%d", complexity, nesting)
+	}
+
+	var inner *ast.FuncLit
+	ast.Inspect(outer.Body, func(node ast.Node) bool {
+		if literal, ok := node.(*ast.FuncLit); ok {
+			inner = literal
+			return false
+		}
+		return true
+	})
+	if inner == nil {
+		t.Fatal("nested function literal not found")
+	}
+	complexity, nesting = measure(inner.Body)
+	if complexity != 3 || nesting != 2 {
+		t.Fatalf("closure complexity=%d nesting=%d", complexity, nesting)
+	}
+}
+
 func TestMeasureNil(t *testing.T) {
 	complexity, nesting := measure(nil)
 	if complexity != 1 || nesting != 0 {
