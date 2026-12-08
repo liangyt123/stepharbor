@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -14,17 +15,28 @@ type JoinReader interface {
 	Results(context.Context, Group) ([]ChildResult, error)
 }
 
-// SupportsSpawn reports whether the reader also implements a supported
-// atomic spawn contract. SQL uses a transaction effect; standalone Redis
-// uses a structured transition.
-func SupportsSpawn(backend JoinReader) bool {
-	switch b := backend.(type) {
-	case *SQL:
-		return b != nil
-	case *Redis:
-		return b != nil
-	case Store, Redis:
+// SpawnPlan is the backend-native atomic fan-out representation.
+// Exactly one field is set: Effect for transaction-bound SQL/memory stores,
+// Transition for stores that persist structured queue transitions.
+type SpawnPlan struct {
+	Effect     func(queue.Transaction) error
+	Transition *queue.Spawn
+}
+
+// SpawnBackend reads join receipts and creates the backend's atomic spawn plan.
+type SpawnBackend interface {
+	JoinReader
+	SpawnTransition(Group, []queue.Job) SpawnPlan
+}
+
+func nilSpawnBackend(backend SpawnBackend) bool {
+	if backend == nil {
 		return true
+	}
+	value := reflect.ValueOf(backend)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
 	default:
 		return false
 	}
@@ -33,9 +45,9 @@ func SupportsSpawn(backend JoinReader) bool {
 // SpawnWait constructs a typed fan-out and its parent wait. The caller must
 // include group identity in state and commit the outcome through the
 // parent's fenced worker. Child workers must use the join-aware store.
-func SpawnWait[S, C, R any](ctx context.Context, backend JoinReader, group Group, subject string, readyAt time.Time, state S, child *workflow.Plan[C, R], candidates []C) (workflow.Outcome[S], error) {
+func SpawnWait[S, C, R any](ctx context.Context, backend SpawnBackend, group Group, subject string, readyAt time.Time, state S, child *workflow.Plan[C, R], candidates []C) (workflow.Outcome[S], error) {
 	var zero workflow.Outcome[S]
-	if !SupportsSpawn(backend) || child == nil || len(candidates) == 0 || len(candidates) > MaxChildren {
+	if nilSpawnBackend(backend) || child == nil || len(candidates) == 0 || len(candidates) > MaxChildren {
 		return zero, errors.New("orchestration: invalid spawn workflow")
 	}
 	jobs := make([]queue.Job, len(candidates))
@@ -47,10 +59,10 @@ func SpawnWait[S, C, R any](ctx context.Context, backend JoinReader, group Group
 		jobs[i] = job
 	}
 	out := workflow.Wait(state, group.Key(), group.Deadline)
-	if sql, ok := backend.(Store); ok {
-		out.Effect = SpawnEffect(sql, group, jobs)
-	} else {
-		out.Spawn = group.Spawn(jobs)
+	plan := backend.SpawnTransition(group, jobs)
+	if (plan.Effect == nil) == (plan.Transition == nil) {
+		return zero, errors.New("orchestration: backend must provide exactly one atomic spawn mechanism")
 	}
+	out.Effect, out.Spawn = plan.Effect, plan.Transition
 	return out, nil
 }

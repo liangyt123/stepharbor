@@ -4,6 +4,31 @@
 
 根包 `stepharbor` 负责应用装配，并非第二套执行引擎。它创建普通 Workflow Worker，共享现有 Engine 的资源协调器。
 
+## 执行模式
+
+同一份类型化计划按业务需要选择执行机制，不需要重新定义工作流。
+
+| 模式 | 入口 | 语义 |
+|---|---|---|
+| Direct（直接执行） | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | 同步类型化阶段与声明分支，不使用 Queue、序列化或 Store。 |
+| Memory（内存编排） | `stepharbor.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
+| Durable（持久编排） | `stepharbor.SQLite(path)`、`SQL(...)`、`Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
+
+```go
+// Direct：无需应用或存储初始化。
+result, err := plan.Run(ctx, input)
+
+// Memory：沿用 Bind / Start / Submit / Await / Close。
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.Memory(),
+    Workers: 4,
+})
+```
+
+Direct 在调用者 goroutine 中运行，默认最多执行 1024 次阶段处理函数，复用声明边校验。包含 Async 阶段的计划在执行任何处理函数前拒绝；运行中返回 Wait、Spawn 或事务 Effect 也会明确报错。并发、重试、取消与外部副作用由调用方负责，可显式组合现有 Operation 与 scheduler 策略；Direct 不自动运行 Worker 中间件或恢复机制。
+
+Memory 每次 Open 创建独立的进程内 SQLite 数据库，拥有一个执行连接与保活连接。需要 CGO 和 C 编译器，仍有 SQL、队列及序列化开销，但无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
+
 ## 生命周期
 
 1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` 初始化存储，此上下文限定初始化过程。
@@ -78,6 +103,7 @@ go run ./examples/quickstart/pipeline
 
 ## 存储与边界
 
+- Memory()：应用自有、进程内 SQLite；不跨 Open 或进程保留状态。
 - SQLite(path)：应用拥有本地文件连接；需要 CGO 和 C 编译器。
 - SQL(gormqueue.Store, prefix)：借用 GORM 连接，使用稳定、独立的汇聚表前缀；支持 SQLite、PostgreSQL、MySQL。
 - Redis(redisqueue.Store)：借用单实例 Redis 客户端及稳定前缀，需配置持久化和 noeviction。
@@ -99,7 +125,7 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 - [自动优化](../examples/auto-optimizer/README.zh-CN.md)：外层采用应用 API，内层实测保留独立 Worker 性能配置。
 - [科学发现](../examples/scientific-discovery/README.zh-CN.md)：借用 SQL 连接，保留业务预算与独立执行账本。
 
-- [深度研究](../examples/deep-research/README.zh-CN.md)：RunTree 自动管理递归计划的生命周期。
+- [深度研究](../examples/deep-research/README.zh-CN.md)：HTTP 使用 DAG；递归 RunTree 保留为回归场景。
 - [模型训练](../examples/model-training/README.zh-CN.md)：批量提交、Signal 与显式资源准入。
 - [流式处理](../examples/streaming-etl/README.zh-CN.md)：有界窗口原子提交与 Operation 批处理。
 
@@ -128,7 +154,7 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 
 全局 `Config.Middleware` 在工作流专属中间件外层执行；`ConfigureWorker` 按 WorkerInfo 的角色和身份调整执行策略。中间件必须保持任务身份与持久化边界，不能自行重放已执行的外部副作用。观察器记录的是执行尝试，不是已提交事务。Limit 超限返回临时错误，可能耗尽重试预算。
 
-`App.Use` 与 `App.Manage` 在启动前注册生命周期组件。组件应响应上下文取消；启动失败时，已打开的组件逆序释放。不得在组件回调中同步关闭自身所在 App。
+`App.Use`（配合 `WithComponent` 或 `WithDrain`） 在启动前注册生命周期组件。组件应响应上下文取消；启动失败时，已打开的组件逆序释放。不得在组件回调中同步关闭自身所在 App。
 
 `CustomStorage` 接收已初始化的 StorageAdapter。Base、Child、Join、Tree 必须共享同一事务域，保证租约围栏、原子派生、事件及收据一致性。可选 Close 表示资源所有权转交给 App。接口满足不等于一致性认证；第三方实现需另行验证故障恢复和事务语义。
 
@@ -166,4 +192,4 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 
 Submit / Run 创建封闭图；Create / Append / Seal 支持有界追加。Snapshot 读取图状态；Await 仅观察结果，不参与调度。Done 表示全部节点终态，不代表全部成功。Cancel 撤销已准入任务租约并取消待执行节点。Await 超时不取消图。重启使用相同绑定名、版本与逻辑 ID。
 
-GraphHandle.SubmitSQL(ctx, id, nodes, func(tx *gorm.DB) error { ... }) 将 SQL 领域记录和封闭图原子提交。Redis 在执行回调前拒绝该 SQL 专用接口。详见 [DAG 边界](../src/dag/README.zh-CN.md)。
+GraphHandle.Submit(ctx, id, nodes, gormqueue.Write(write)) 将 SQL 领域记录和封闭图原子提交。Redis 在执行回调前拒绝该 SQL 专用接口。其中 `gormqueue` 为 `github.com/liangyt123/stepharbor/plugins/storage/gorm` 的导入别名，`write` 类型为 `func(*gorm.DB) error`。详见 [DAG 边界](../src/dag/README.zh-CN.md)。

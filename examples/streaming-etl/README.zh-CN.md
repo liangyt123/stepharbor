@@ -12,7 +12,7 @@
 go run ./examples/streaming-etl
 ```
 
-以 16 项窗口、至多 8 项一批，分三阶段处理 128 条模拟记录，输出清洗有效数和汇总。 从 `main.go` 开始阅读；原有场景测试复用相同的业务实现。
+启动 8102 端口的 HTTP 服务，使用下方 HTTP 命令逐条提交记录。三阶段 128 条模拟记录场景通过 `go test` 执行，负载驱动位于 `pipeline_test.go`；两条路径复用同一个绑定操作。
 
 ## 概述
 
@@ -56,7 +56,7 @@ STEPHARBOR_SCENARIO_LOAD=1 go test -v ./examples/streaming-etl
 
 ## 应用契约
 
-通过 App.Manage 注册批处理 Operation，统一启动与关闭；业务窗口负责背压，Operation 负责批量执行及内存预算。
+通过 App.Use 配合 WithComponent(lifecycle.Manage(...)) 注册批处理 Operation，统一启动与关闭；业务窗口负责背压，Operation 负责批量执行及内存预算。
 
 ## HTTP
 

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liangyt123/stepharbor/internal/ctxwait"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/scheduler"
@@ -54,13 +55,24 @@ type Config struct {
 	Observe            func(Observation)
 	ObservePersistence func(PersistenceBatch)
 
-	// Advanced scheduling controls. Defaults are managed by Performance.
-	// Ordinary applications should leave these fields unset.
-	ClaimBatch    int           // defaults to Concurrency
-	PollMin       time.Duration // defaults to min(2ms, Poll)
-	MaxLocalSteps int           // defaults to 4; 1 disables durable continuation
+	// Scheduling overrides advanced claim and continuation policy.
+	// Leave zero to derive settings from concurrency and runtime defaults.
+	Scheduling SchedulingPolicy
 
-	// Advanced overrides for controlled tuning and diagnostics.
+	// Persistence contains advanced tuning; Performance remains the default entry.
+	Persistence PersistencePolicy
+}
+
+// SchedulingPolicy contains advanced execution tuning, not business inputs.
+type SchedulingPolicy struct {
+	ClaimBatch    int
+	PollMin       time.Duration
+	MaxLocalSteps int
+}
+
+// PersistencePolicy groups advanced durable write execution overrides.
+// The zero value delegates to the configured performance profile.
+type PersistencePolicy struct {
 	ApplyBatch          int           // explicit 1 disables batching
 	ApplyDelay          time.Duration // defaults to 500 microseconds
 	AdaptiveApply       bool
@@ -75,6 +87,7 @@ type Worker struct {
 	autoPersistence bool
 }
 
+// New creates a worker that claims and executes durable jobs.
 // New creates a worker that claims and executes durable jobs.
 func New(cfg Config) (*Worker, error) {
 	if cfg.Store == nil || cfg.Kind == "" || cfg.Version == "" || cfg.Handler == nil {
@@ -94,11 +107,39 @@ func New(cfg Config) (*Worker, error) {
 			return nil, errors.New("worker: store outbox is disabled")
 		}
 	}
+
+	autoPersistence, err := normalizeWorkerConfig(&cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := configureHandlerMiddleware(&cfg); err != nil {
+		return nil, err
+	}
+	return &Worker{cfg: cfg, autoPersistence: autoPersistence}, nil
+}
+
+func normalizeWorkerConfig(cfg *Config) (bool, error) {
+	applyWorkerDefaults(cfg)
+	if cfg.Scheduling.PollMin <= 0 || cfg.Scheduling.PollMin > cfg.Poll {
+		return false, errors.New("worker: invalid polling limits")
+	}
+	autoPersistence, err := normalizePersistenceConfig(cfg)
+	if err != nil {
+		return false, err
+	}
+	cfg.Recovery = cfg.Recovery.Normalized()
+	if err := validateWorkerLimits(*cfg); err != nil {
+		return false, err
+	}
+	return autoPersistence, nil
+}
+
+func applyWorkerDefaults(cfg *Config) {
 	if cfg.Concurrency == 0 {
 		cfg.Concurrency = 1
 	}
-	if cfg.ClaimBatch == 0 {
-		cfg.ClaimBatch = cfg.Concurrency
+	if cfg.Scheduling.ClaimBatch == 0 {
+		cfg.Scheduling.ClaimBatch = cfg.Concurrency
 	}
 	if cfg.Lease == 0 {
 		cfg.Lease = 30 * time.Second
@@ -109,43 +150,70 @@ func New(cfg Config) (*Worker, error) {
 	if cfg.Poll == 0 {
 		cfg.Poll = 100 * time.Millisecond
 	}
-	if cfg.PollMin == 0 {
-		cfg.PollMin = min(2*time.Millisecond, cfg.Poll)
+	if cfg.Scheduling.PollMin == 0 {
+		cfg.Scheduling.PollMin = min(2*time.Millisecond, cfg.Poll)
 	}
-	if cfg.PollMin <= 0 || cfg.PollMin > cfg.Poll {
-		return nil, errors.New("worker: invalid polling limits")
+}
+
+func normalizePersistenceConfig(cfg *Config) (bool, error) {
+	autoPersistence := automaticPersistence(*cfg)
+	if err := normalizePersistence(cfg); err != nil {
+		return false, err
 	}
-	autoPersistence := automaticPersistence(cfg)
-	if err := normalizePersistence(&cfg); err != nil {
-		return nil, err
+	if cfg.Persistence.ApplyDelay == 0 {
+		cfg.Persistence.ApplyDelay = 500 * time.Microsecond
 	}
-	if cfg.ApplyDelay == 0 {
-		cfg.ApplyDelay = 500 * time.Microsecond
+	if err := validateApplyBatch(*cfg); err != nil {
+		return false, err
 	}
-	if cfg.ApplyBatch < 1 || cfg.ApplyBatch > cfg.Concurrency || cfg.ApplyDelay < 0 || cfg.ApplyDelay > cfg.Lease/10 {
-		return nil, errors.New("worker: invalid apply batch limits")
+	if cfg.Persistence.PersistenceShards == 0 {
+		cfg.Persistence.PersistenceShards = 1
 	}
-	if cfg.PersistenceShards == 0 {
-		cfg.PersistenceShards = 1
+	if err := validatePersistenceShards(*cfg); err != nil {
+		return false, err
 	}
-	if cfg.PersistenceShards < 1 || cfg.PersistenceShards > 16 || cfg.PersistenceShards > cfg.Concurrency {
-		return nil, errors.New("worker: invalid persistence shards")
+	if cfg.Scheduling.MaxLocalSteps == 0 {
+		cfg.Scheduling.MaxLocalSteps = 4
 	}
-	if cfg.MaxLocalSteps == 0 {
-		cfg.MaxLocalSteps = 4
+	if cfg.Scheduling.MaxLocalSteps < 1 || cfg.Scheduling.MaxLocalSteps > 64 {
+		return false, errors.New("worker: invalid local continuation limit")
 	}
-	if cfg.MaxLocalSteps < 1 || cfg.MaxLocalSteps > 64 {
-		return nil, errors.New("worker: invalid local continuation limit")
+	return autoPersistence, nil
+}
+
+func validateApplyBatch(cfg Config) error {
+	if cfg.Persistence.ApplyBatch < 1 || cfg.Persistence.ApplyBatch > cfg.Concurrency ||
+		cfg.Persistence.ApplyDelay < 0 || cfg.Persistence.ApplyDelay > cfg.Lease/10 {
+		return errors.New("worker: invalid apply batch limits")
 	}
-	cfg.Recovery = cfg.Recovery.Normalized()
-	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.ClaimBatch < 1 || cfg.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
-		return nil, errors.New("worker: invalid worker limits")
+	return nil
+}
+
+func validatePersistenceShards(cfg Config) error {
+	if cfg.Persistence.PersistenceShards < 1 || cfg.Persistence.PersistenceShards > 16 ||
+		cfg.Persistence.PersistenceShards > cfg.Concurrency {
+		return errors.New("worker: invalid persistence shards")
 	}
+	return nil
+}
+
+func validateWorkerLimits(cfg Config) error {
+	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 ||
+		cfg.Scheduling.ClaimBatch < 1 || cfg.Scheduling.ClaimBatch > cfg.Concurrency ||
+		cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour ||
+		cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
+		return errors.New("worker: invalid worker limits")
+	}
+	return nil
+}
+
+func configureHandlerMiddleware(cfg *Config) error {
 	for _, middleware := range cfg.Middleware {
 		if middleware == nil {
-			return nil, errors.New("worker: nil middleware")
+			return errors.New("worker: nil middleware")
 		}
 	}
+	cfg.Middleware = append([]Middleware(nil), cfg.Middleware...)
 	wrap := func(handler Handler) Handler {
 		if handler == nil {
 			return nil
@@ -158,35 +226,58 @@ func New(cfg Config) (*Worker, error) {
 		}
 		return handler
 	}
-	cfg.Middleware = append([]Middleware(nil), cfg.Middleware...)
 	cfg.Handler = wrap(cfg.Handler)
 	if cfg.Handler == nil {
-		return nil, errors.New("worker: middleware returned nil handler")
+		return errors.New("worker: middleware returned nil handler")
 	}
 	if local := cfg.LocalHandler; local != nil && len(cfg.Middleware) != 0 {
 		cfg.LocalHandler = func() Handler { return wrap(local()) }
 	}
-	return &Worker{cfg: cfg, autoPersistence: autoPersistence}, nil
+	return nil
 }
 
-// Run starts the configured worker loops and returns after cancellation and
-// all currently executing handlers have stopped.
-func (w *Worker) Run(ctx context.Context) {
-	w.RunDraining(ctx, nil)
+// RunOption configures the execution lifetime without changing worker policy.
+type RunOption func(*runConfig)
+type runConfig struct{ drain <-chan struct{} }
+
+// WithDrain stops claiming new work when the signal closes, while allowing
+// claimed jobs to reach their durable boundary with renewals still alive.
+func WithDrain(drain <-chan struct{}) RunOption {
+	return func(c *runConfig) { c.drain = drain }
 }
 
-// RunDraining stops claiming when drain closes, but lets already claimed
-// work reach its durable boundary with renewals and persistence still alive.
-// Cancellation of ctx remains an immediate stop. Pending jobs and durable
-// waits are not drained to completion; another worker may resume them.
-func (w *Worker) RunDraining(ctx context.Context, drain <-chan struct{}) {
-	// A worker owns its execution scopes. Preserve the caller's cancellation
-	// and other values, but never inherit a goroutine-local CPU permit.
-	ctx = scheduler.WithScope(ctx, nil)
-	ctx, stopSupport := context.WithCancel(ctx)
-	defer stopSupport()
-	claimCtx, stopClaim := context.WithCancel(ctx)
+// Run starts the worker and joins all claimed work. Context cancellation
+// immediately stops execution; WithDrain instead stops admission first.
+func (w *Worker) Run(ctx context.Context, options ...RunOption) {
+	config := parseRunOptions(options)
+	executionCtx, claimCtx, stopExecution, stopClaim := workerContexts(ctx, config.drain)
+	defer stopExecution()
 	defer stopClaim()
+
+	var workers sync.WaitGroup
+	w.startOutbox(executionCtx, &workers)
+	applier := w.startApplyBatcher(executionCtx, &workers)
+	leases := w.startLeaseManager(executionCtx, &workers)
+	w.loop(claimCtx, executionCtx, config.drain, applier, leases)
+	stopExecution()
+	workers.Wait()
+}
+
+func parseRunOptions(options []RunOption) runConfig {
+	var config runConfig
+	for _, option := range options {
+		if option == nil {
+			panic("worker: nil run option")
+		}
+		option(&config)
+	}
+	return config
+}
+
+func workerContexts(ctx context.Context, drain <-chan struct{}) (context.Context, context.Context, context.CancelFunc, context.CancelFunc) {
+	executionCtx := scheduler.WithScope(ctx, nil)
+	executionCtx, stopExecution := context.WithCancel(executionCtx)
+	claimCtx, stopClaim := context.WithCancel(executionCtx)
 	if drain != nil {
 		select {
 		case <-drain:
@@ -201,47 +292,63 @@ func (w *Worker) RunDraining(ctx context.Context, drain <-chan struct{}) {
 			}()
 		}
 	}
-	var workers sync.WaitGroup
-	if w.cfg.Outbox != nil {
+	return executionCtx, claimCtx, stopExecution, stopClaim
+}
+
+func (w *Worker) startOutbox(ctx context.Context, workers *sync.WaitGroup) {
+	if w.cfg.Outbox == nil {
+		return
+	}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		store := w.cfg.Store.(queue.OutboxStore)
+		if err := queue.RunOutbox(ctx, store, w.cfg.Notifier, *w.cfg.Outbox); err != nil && ctx.Err() == nil {
+			w.report(fmt.Errorf("worker: outbox: %w", err))
+		}
+	}()
+}
+
+func (w *Worker) startApplyBatcher(ctx context.Context, workers *sync.WaitGroup) *applyBatcher {
+	store, ok := w.cfg.Store.(queue.BatchApplier)
+	if !ok || (w.cfg.Persistence.ApplyBatch <= 1 && !w.autoPersistence) {
+		return nil
+	}
+	size := w.cfg.Persistence.ApplyBatch
+	if w.autoPersistence {
+		size = min(16, w.cfg.Concurrency)
+	}
+	applier := newApplyBatcher(store, size, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
+	if w.autoPersistence {
+		applier.controller = newPersistenceController(false)
+	}
+	applier.shards = make([]*applyBatcher, w.cfg.Persistence.PersistenceShards)
+	for i := range applier.shards {
+		lane := applier
+		if i > 0 {
+			lane = newApplyBatcher(store, w.cfg.Persistence.ApplyBatch, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
+		}
+		lane.resources = w.cfg.Resources
+		lane.adaptive = w.cfg.Persistence.AdaptiveApply || w.autoPersistence
+		lane.observe = w.cfg.ObservePersistence
+		applier.shards[i] = lane
 		workers.Add(1)
-		go func() {
+		go func(lane *applyBatcher) {
 			defer workers.Done()
-			store := w.cfg.Store.(queue.OutboxStore)
-			if err := queue.RunOutbox(ctx, store, w.cfg.Notifier, *w.cfg.Outbox); err != nil && ctx.Err() == nil {
-				w.report(fmt.Errorf("worker: outbox: %w", err))
-			}
-		}()
+			lane.run(ctx)
+		}(lane)
 	}
-	var applier *applyBatcher
-	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && (w.cfg.ApplyBatch > 1 || w.autoPersistence) {
-		size := w.cfg.ApplyBatch
-		if w.autoPersistence {
-			size = min(16, w.cfg.Concurrency)
-		}
-		applier = newApplyBatcher(store, size, w.cfg.ApplyDelay, w.cfg.Concurrency)
-		if w.autoPersistence {
-			applier.controller = newPersistenceController(false)
-		}
-		applier.shards = make([]*applyBatcher, w.cfg.PersistenceShards)
-		for i := range applier.shards {
-			lane := applier
-			if i > 0 {
-				lane = newApplyBatcher(store, w.cfg.ApplyBatch, w.cfg.ApplyDelay, w.cfg.Concurrency)
-			}
-			lane.resources = w.cfg.Resources
-			lane.adaptive = w.cfg.AdaptiveApply || w.autoPersistence
-			lane.observe = w.cfg.ObservePersistence
-			applier.shards[i] = lane
-			workers.Add(1)
-			go func(lane *applyBatcher) { defer workers.Done(); lane.run(ctx) }(lane)
-		}
-	}
+	return applier
+}
+
+func (w *Worker) startLeaseManager(ctx context.Context, workers *sync.WaitGroup) *leaseManager {
 	leases := newLeaseManager(w.cfg.Store, w.cfg.Lease)
 	workers.Add(1)
-	go func() { defer workers.Done(); leases.run(ctx) }()
-	w.loop(claimCtx, ctx, drain, applier, leases)
-	stopSupport()
-	workers.Wait()
+	go func() {
+		defer workers.Done()
+		leases.run(ctx)
+	}()
+	return leases
 }
 
 // loop maintains a rolling window of claimed jobs. Only the claim loop
@@ -251,19 +358,12 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 	defer active.Wait()
 	finished := make(chan struct{}, w.cfg.Concurrency)
 	inFlight := 0
-	idleDelay := w.cfg.PollMin
+	idleDelay := w.cfg.Scheduling.PollMin
 	idle := false
 	probe, _ := w.cfg.Store.(queue.ReadyProbe)
+
 	for ctx.Err() == nil {
-		for inFlight > 0 {
-			select {
-			case <-finished:
-				inFlight--
-			default:
-				goto claim
-			}
-		}
-	claim:
+		inFlight = drainFinished(finished, inFlight)
 		select {
 		case <-drain:
 			return
@@ -278,118 +378,139 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 			}
 			continue
 		}
-		// Subscribe before Claim: a commit concurrent with the empty
-		// result closes this channel and cannot be lost before the wait.
-		var ready <-chan struct{}
-		if w.cfg.Notifier == nil {
-			if source, ok := w.cfg.Store.(queue.ReadySource); ok {
-				ready = source.ReadySignal()
-			}
-		}
-		limit := min(w.cfg.ClaimBatch, w.cfg.Concurrency-inFlight)
-		claimJobs := func(capacity int) ([]queue.Job, error) {
-			if idle && probe != nil && w.cfg.Notifier == nil {
-				select {
-				case <-ready: // a local notification bypasses the probe
-				default:
-					ok, err := probe.HasReady(ctx, w.cfg.Kind, w.cfg.Version)
-					if err != nil || !ok {
-						return nil, err
-					}
-				}
-			}
-			return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, capacity, w.cfg.Lease)
-		}
-		var jobs []queue.Job
-		var err error
-		if w.cfg.Resources != nil {
-			jobs, err = scheduler.ClaimReserved(ctx, w.cfg.Resources, limit, func(capacity func() int) ([]queue.Job, error) {
-				var claimed []queue.Job
-				err := w.cfg.Resources.Database(ctx, func() error {
-					var e error
-					claimed, e = claimJobs(capacity())
-					return e
-				})
-				return claimed, err
-			})
-		} else {
-			jobs, err = claimJobs(limit)
-		}
+
+		ready := w.readySignal()
+		limit := min(w.cfg.Scheduling.ClaimBatch, w.cfg.Concurrency-inFlight)
+		jobs, err := w.claimJobs(ctx, idle, ready, limit, probe)
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if !errors.Is(err, queue.ErrNoJobs) {
-				w.report(fmt.Errorf("worker: claim: %w", err))
-			}
-			if !pause(ctx, w.cfg.Poll) {
+			if !w.handleClaimError(ctx, err) {
 				return
 			}
 			continue
 		}
 		if len(jobs) == 0 {
 			idle = true
-			if w.cfg.Notifier != nil {
-				if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, idleDelay); err != nil && ctx.Err() == nil {
-					w.report(fmt.Errorf("worker: wait for notification: %w", err))
-					if !pause(ctx, idleDelay) {
-						return
-					}
-				}
-			} else {
-				// A local completion may have made the next step ready.
-				// Wake early rather than waiting for a full idle poll.
-				timer := time.NewTimer(idleDelay)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return
-				case <-ready:
-					idle = false
-					idleDelay = w.cfg.PollMin
-					timer.Stop()
-					continue
-				case <-finished:
-					inFlight--
-					idle = false
-					idleDelay = w.cfg.PollMin
-					timer.Stop()
-					continue
-				case <-timer.C:
-				}
-				timer.Stop()
+			var keepGoing bool
+			keepGoing, idle, idleDelay, inFlight = w.waitIdle(ctx, ready, finished, idleDelay, inFlight)
+			if !keepGoing {
+				return
 			}
-			idleDelay = nextPollDelay(idleDelay, w.cfg.Poll)
 			continue
 		}
+
 		idle = false
-		idleDelay = w.cfg.PollMin
-		for _, job := range jobs {
-			inFlight++
-			active.Add(1)
-			go func(job queue.Job) {
-				defer active.Done()
-				defer func() { finished <- struct{}{} }()
-				if w.cfg.Resources != nil {
-					started := false
-					w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) {
-						started = true
-						w.processManaged(scoped, job, applier, leases)
-					})
-					if !started {
-						w.releaseUnstarted(executionCtx, job)
-					}
-				} else {
-					w.processManaged(executionCtx, job, applier, leases)
-				}
-			}(job)
-		}
+		idleDelay = w.cfg.Scheduling.PollMin
+		inFlight = w.dispatchJobs(executionCtx, jobs, applier, leases, &active, finished, inFlight)
 	}
 }
 
-// process keeps a bounded execution window under one live permit. Each
-// successful Advance is still a durable checkpoint, so a crash resumes the
-// next step, not the entire window. Yield after MaxLocalSteps for fairness.
+func drainFinished(finished <-chan struct{}, inFlight int) int {
+	for inFlight > 0 {
+		select {
+		case <-finished:
+			inFlight--
+		default:
+			return inFlight
+		}
+	}
+	return inFlight
+}
+
+func (w *Worker) readySignal() <-chan struct{} {
+	if w.cfg.Notifier != nil {
+		return nil
+	}
+	if source, ok := w.cfg.Store.(queue.ReadySource); ok {
+		return source.ReadySignal()
+	}
+	return nil
+}
+
+func (w *Worker) claimJobs(ctx context.Context, idle bool, ready <-chan struct{}, limit int, probe queue.ReadyProbe) ([]queue.Job, error) {
+	claim := func(capacity int) ([]queue.Job, error) {
+		if idle && probe != nil && w.cfg.Notifier == nil {
+			select {
+			case <-ready: // a local notification bypasses the probe
+			default:
+				ok, err := probe.HasReady(ctx, w.cfg.Kind, w.cfg.Version)
+				if err != nil || !ok {
+					return nil, err
+				}
+			}
+		}
+		return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, capacity, w.cfg.Lease)
+	}
+	if w.cfg.Resources == nil {
+		return claim(limit)
+	}
+	return scheduler.ClaimReserved(ctx, w.cfg.Resources, limit, func(capacity func() int) ([]queue.Job, error) {
+		var claimed []queue.Job
+		err := w.cfg.Resources.Database(ctx, func() error {
+			var claimErr error
+			claimed, claimErr = claim(capacity())
+			return claimErr
+		})
+		return claimed, err
+	})
+}
+
+func (w *Worker) handleClaimError(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if !errors.Is(err, queue.ErrNoJobs) {
+		w.report(fmt.Errorf("worker: claim: %w", err))
+	}
+	return ctxwait.Wait(ctx, w.cfg.Poll)
+}
+
+func (w *Worker) waitIdle(ctx context.Context, ready <-chan struct{}, finished <-chan struct{}, idleDelay time.Duration, inFlight int) (bool, bool, time.Duration, int) {
+	if w.cfg.Notifier != nil {
+		if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, idleDelay); err != nil && ctx.Err() == nil {
+			w.report(fmt.Errorf("worker: wait for notification: %w", err))
+			if !ctxwait.Wait(ctx, idleDelay) {
+				return false, true, idleDelay, inFlight
+			}
+		}
+		return true, true, nextPollDelay(idleDelay, w.cfg.Poll), inFlight
+	}
+
+	timer := time.NewTimer(idleDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false, true, idleDelay, inFlight
+	case <-ready:
+		return true, false, w.cfg.Scheduling.PollMin, inFlight
+	case <-finished:
+		return true, false, w.cfg.Scheduling.PollMin, inFlight - 1
+	case <-timer.C:
+		return true, true, nextPollDelay(idleDelay, w.cfg.Poll), inFlight
+	}
+}
+
+func (w *Worker) dispatchJobs(executionCtx context.Context, jobs []queue.Job, applier *applyBatcher, leases *leaseManager, active *sync.WaitGroup, finished chan<- struct{}, inFlight int) int {
+	for _, job := range jobs {
+		inFlight++
+		active.Add(1)
+		go func(job queue.Job) {
+			defer active.Done()
+			defer func() { finished <- struct{}{} }()
+			if w.cfg.Resources != nil {
+				started := w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) {
+					w.processManaged(scoped, job, applier, leases)
+				})
+				if !started {
+					w.releaseUnstarted(executionCtx, job)
+				}
+			} else {
+				w.processManaged(executionCtx, job, applier, leases)
+			}
+		}(job)
+	}
+	return inFlight
+}
+
 func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatcher) {
 	w.processManaged(ctx, job, applier, nil)
 }
@@ -400,7 +521,7 @@ func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *app
 		store = nil
 	}
 	handler := w.cfg.Handler
-	if store != nil && w.cfg.MaxLocalSteps > 1 && w.cfg.LocalHandler != nil {
+	if store != nil && w.cfg.Scheduling.MaxLocalSteps > 1 && w.cfg.LocalHandler != nil {
 		if local := w.cfg.LocalHandler(); local != nil {
 			handler = local
 		}
@@ -417,7 +538,7 @@ func (w *Worker) processManaged(ctx context.Context, job queue.Job, applier *app
 			return
 		}
 		var advance queue.ContinuationStore
-		if step < w.cfg.MaxLocalSteps {
+		if step < w.cfg.Scheduling.MaxLocalSteps {
 			advance = store
 		}
 		next := w.processStep(ctx, job, applier, advance, leases, handler)
@@ -462,22 +583,9 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 		jobCtx = w.cfg.Propagator.Extract(jobCtx, tracing.Carrier{TraceParent: job.TraceParent, TraceState: job.TraceState})
 	}
 	jobCtx, endSpan := tracing.Start(jobCtx, w.cfg.Tracer, "workflow/"+job.Kind)
-	var finishRenewal func() error
-	if leases != nil {
-		finishRenewal = leases.register(leaseCtx, cancelLease, job)
-	} else {
-		// Direct execution in tests retains the standalone renewal path.
-		renewStop := make(chan struct{})
-		renewDone := make(chan error, 1)
-		go w.renew(leaseCtx, cancelLease, job, renewStop, renewDone)
-		finishRenewal = func() error {
-			close(renewStop)
-			cancelLease()
-			return <-renewDone
-		}
-	}
+	finishRenewal := w.startRenewal(leaseCtx, cancelLease, job, leases)
+
 	persisted := false
-	terminalFailure := false
 	defer func() {
 		err := finishRenewal()
 		cancelLease()
@@ -502,82 +610,17 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	if w.cfg.Observe != nil {
 		w.cfg.Observe(Observation{Kind: job.Kind, Duration: time.Since(started), Err: runErr})
 	}
+
 	persistCtx, cancelPersist := context.WithTimeout(leaseCtx, w.cfg.Timeout)
 	defer cancelPersist()
-	// Park CPU while waiting for the store, but keep the live permit until
-	// persistence completes. An acknowledged commit is authoritative even
-	// if a concurrent renewal observes its now-stale fence.
-	willAdvance := runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)
-	canBatch := applier != nil && transition.Spawn == nil && (transition.Effect == nil || (transition.BatchEffect && !w.cfg.DisableBatchEffects))
-	isolated := false
-	if applier != nil && runErr == nil && w.cfg.AdaptiveAdvance {
-		isolated = applier.pending.Add(1) == 1
-		defer applier.pending.Add(-1)
-	}
-	_, supportsBatchAdvance := w.cfg.Store.(queue.BatchAdvancer)
-	useAdvanceBatch := willAdvance && canBatch && supportsBatchAdvance && !w.cfg.DisableBatchAdvance && !(isolated && transition.Effect == nil)
-	useBatch := runErr == nil && !willAdvance && canBatch
-	var ticket persistenceTicket
-	if applier != nil && applier.controller != nil && runErr == nil {
-		// Auto explores only effect-free, non-Wait transitions. Explicit
-		// effects and waits retain isolated transaction semantics.
-		useBatch, useAdvanceBatch = false, false
-		if transition.Spawn == nil && transition.Effect == nil && transition.Wait == nil && (!willAdvance || supportsBatchAdvance) {
-			ticket = applier.controller.admit(willAdvance, time.Now())
-			useAdvanceBatch = willAdvance && ticket.batch()
-			useBatch = !willAdvance && ticket.batch()
-		}
-	}
-	commit := func() error {
-		var err error
-		if useAdvanceBatch {
-			var leased queue.Job
-			leased, err = applier.submitAdvance(persistCtx, queue.ApplyItem{Job: job, Transition: transition}, w.cfg.Lease)
-			if err == nil {
-				next = &leased
-			}
-		} else if useBatch {
-			// Only the batch dispatcher acquires a database permit.
-			err = applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
-		} else {
-			err = w.cfg.Resources.Database(persistCtx, func() error {
-				if w.cfg.ObservePersistence != nil && runErr == nil {
-					started := time.Now()
-					defer func() {
-						w.cfg.ObservePersistence(PersistenceBatch{Advance: willAdvance, Direct: true, Size: 1, Capacity: 1, Duration: time.Since(started)})
-					}()
-				}
-				var err error
-				if runErr != nil {
-					decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
-					if decision.Fail {
-						err = w.cfg.Store.Fail(persistCtx, job, runErr)
-						terminalFailure = err == nil
-					} else {
-						err = w.cfg.Store.Retry(persistCtx, job, decision.RetryAt, runErr)
-					}
-				} else if advance != nil && transition.Next != "" && w.acceptsKind(transition.Next) {
-					var leased queue.Job
-					leased, err = advance.Advance(persistCtx, job, transition, w.cfg.Lease)
-					if err == nil {
-						next = &leased
-					}
-				} else {
-					err = w.cfg.Store.Apply(persistCtx, job, transition)
-				}
-				return err
-			})
-		}
-		persisted = err == nil
-		return err
-	}
+	route, release := w.selectPersistenceRoute(transition, runErr, advance, applier)
+	defer release()
+
+	var terminalFailure bool
 	var err error
-	if park := scheduler.Wait(ctx, scheduler.PhaseDatabase); park != nil {
-		err = park(commit)
-	} else {
-		err = commit()
-	}
-	ticket.finish(time.Now(), persisted, ctx.Err() != nil)
+	next, persisted, terminalFailure, err = w.persistTransition(
+		ctx, persistCtx, job, transition, runErr, advance, applier, route,
+	)
 	if err != nil && !persisted && ctx.Err() == nil {
 		w.report(fmt.Errorf("worker: persist job %s: %w", job.ID, err))
 	}
@@ -585,6 +628,152 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 		w.report(fmt.Errorf("worker: job %s (%s@%s) failed after attempt %d: %w", job.ID, job.Kind, job.Version, job.Attempt, runErr))
 	}
 	return next
+}
+
+func (w *Worker) startRenewal(leaseCtx context.Context, cancelLease context.CancelFunc, job queue.Job, leases *leaseManager) func() error {
+	if leases != nil {
+		return leases.register(leaseCtx, cancelLease, job)
+	}
+	// Direct execution in tests retains the standalone renewal path.
+	renewStop := make(chan struct{})
+	renewDone := make(chan error, 1)
+	go w.renew(leaseCtx, cancelLease, job, renewStop, renewDone)
+	return func() error {
+		close(renewStop)
+		cancelLease()
+		return <-renewDone
+	}
+}
+
+type persistenceMode uint8
+
+const (
+	persistImmediately persistenceMode = iota
+	persistInBatch
+	persistAdvanceBatch
+)
+
+type persistenceRoute struct {
+	willAdvance bool
+	mode        persistenceMode
+	ticket      persistenceTicket
+}
+
+func (w *Worker) selectPersistenceRoute(transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher) (persistenceRoute, func()) {
+	route := persistenceRoute{willAdvance: w.willAdvance(runErr, transition, advance)}
+	isolated, release := w.beginAdaptiveAdvance(runErr, applier)
+	supportsBatchAdvance := w.setFixedBatchRoute(&route, transition, runErr, applier, isolated)
+	w.setAutomaticBatchRoute(&route, transition, runErr, applier, supportsBatchAdvance)
+	return route, release
+}
+
+func (w *Worker) willAdvance(runErr error, transition queue.Transition, advance queue.ContinuationStore) bool {
+	return runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)
+}
+
+func (w *Worker) beginAdaptiveAdvance(runErr error, applier *applyBatcher) (bool, func()) {
+	if applier == nil || runErr != nil || !w.cfg.Persistence.AdaptiveAdvance {
+		return false, func() {}
+	}
+	isolated := applier.pending.Add(1) == 1
+	return isolated, func() { applier.pending.Add(-1) }
+}
+
+func (w *Worker) setFixedBatchRoute(route *persistenceRoute, transition queue.Transition, runErr error, applier *applyBatcher, isolated bool) bool {
+	if applier == nil {
+		return false
+	}
+	canBatch := transition.Spawn == nil &&
+		(transition.Effect == nil || (transition.BatchEffect && !w.cfg.Persistence.DisableBatchEffects))
+	_, supportsBatchAdvance := w.cfg.Store.(queue.BatchAdvancer)
+	if route.willAdvance && canBatch && supportsBatchAdvance &&
+		!w.cfg.Persistence.DisableBatchAdvance && !(isolated && transition.Effect == nil) {
+		route.mode = persistAdvanceBatch
+	} else if runErr == nil && !route.willAdvance && canBatch {
+		route.mode = persistInBatch
+	}
+	return supportsBatchAdvance
+}
+
+func (w *Worker) setAutomaticBatchRoute(route *persistenceRoute, transition queue.Transition, runErr error, applier *applyBatcher, supportsBatchAdvance bool) {
+	if applier == nil || applier.controller == nil || runErr != nil {
+		return
+	}
+	// Auto explores only effect-free, non-Wait transitions. Explicit
+	// effects and waits retain isolated transaction semantics.
+	route.mode = persistImmediately
+	if transition.Spawn != nil || transition.Effect != nil || transition.Wait != nil {
+		return
+	}
+	if route.willAdvance && !supportsBatchAdvance {
+		return
+	}
+	route.ticket = applier.controller.admit(route.willAdvance, time.Now())
+	if route.ticket.batch() {
+		route.mode = persistInBatch
+		if route.willAdvance {
+			route.mode = persistAdvanceBatch
+		}
+	}
+}
+
+func (w *Worker) persistTransition(ctx, persistCtx context.Context, job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher, route persistenceRoute) (next *queue.Job, persisted, terminalFailure bool, err error) {
+	commit := func() error {
+		if route.mode == persistAdvanceBatch {
+			leased, commitErr := applier.submitAdvance(persistCtx, queue.ApplyItem{Job: job, Transition: transition}, w.cfg.Lease)
+			if commitErr == nil {
+				next = &leased
+			}
+			return commitErr
+		}
+		if route.mode == persistInBatch {
+			// Only the batch dispatcher acquires a database permit.
+			return applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
+		}
+		var failed bool
+		next, failed, err = w.persistDirect(persistCtx, job, transition, runErr, advance, route.willAdvance)
+		terminalFailure = failed
+		return err
+	}
+	if park := scheduler.Wait(ctx, scheduler.PhaseDatabase); park != nil {
+		err = park(commit)
+	} else {
+		err = commit()
+	}
+	persisted = err == nil
+	route.ticket.finish(time.Now(), persisted, ctx.Err() != nil)
+	return next, persisted, terminalFailure, err
+}
+
+func (w *Worker) persistDirect(ctx context.Context, job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, willAdvance bool) (*queue.Job, bool, error) {
+	var next *queue.Job
+	terminalFailure := false
+	err := w.cfg.Resources.Database(ctx, func() error {
+		if w.cfg.ObservePersistence != nil && runErr == nil {
+			started := time.Now()
+			defer func() {
+				w.cfg.ObservePersistence(PersistenceBatch{Advance: willAdvance, Direct: true, Size: 1, Capacity: 1, Duration: time.Since(started)})
+			}()
+		}
+		if runErr != nil {
+			decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
+			if decision.Fail {
+				err := w.cfg.Store.Fail(ctx, job, runErr)
+				terminalFailure = err == nil
+				return err
+			}
+			return w.cfg.Store.Retry(ctx, job, decision.RetryAt, runErr)
+		}
+		if willAdvance {
+			leased, err := advance.Advance(ctx, job, transition, w.cfg.Lease)
+			if err == nil {
+				next = &leased
+			}
+			return err
+		}
+		return w.cfg.Store.Apply(ctx, job, transition)
+	})
+	return next, terminalFailure, err
 }
 
 func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job queue.Job, stop <-chan struct{}, done chan<- error) {
@@ -615,17 +804,6 @@ func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job qu
 func (w *Worker) report(err error) {
 	if w.cfg.OnError != nil {
 		w.cfg.OnError(err)
-	}
-}
-
-func pause(ctx context.Context, delay time.Duration) bool {
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
 	}
 }
 

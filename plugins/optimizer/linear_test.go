@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -13,7 +14,7 @@ func TestLinear(t *testing.T) {
 			return workflow.Continue(n), nil
 		}}
 	}
-	p, err := workflow.Build(workflow.Spec[int, int]{Name: "linear", Version: "1", Start: "a",
+	p, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "linear", Version: "1", Start: "a",
 		Result: func(n int) int { return n }, InlinePolicy: Linear(3),
 		Steps: map[string]workflow.Step[int]{
 			"a": step("b", "c"), "b": step("d"), "c": step("d"), "d": step("e"), "e": step(),

@@ -29,9 +29,9 @@ func TestTestingPlatformScenario(t *testing.T) {
 			defer server.Close()
 			client, err := executor.NewHTTP(server.URL, "", 5*time.Second, 1<<20)
 			exampletest.Must(t, err)
-			child, err := MatrixChild(client, blobs)
+			child, err := matrixChild(client, blobs)
 			exampletest.Must(t, err)
-			p, err := search.Build("test-pipeline", "1", search.Limits{MaxRounds: 4, MaxPerRound: 8, MaxCandidates: 16, RoundTimeout: 15 * time.Second}, MatrixStrategy(), child, f.Join)
+			p, err := search.Build("test-pipeline", "1", search.Limits{MaxRounds: 4, MaxPerRound: 8, MaxCandidates: 16, RoundTimeout: 15 * time.Second}, matrixStrategy(), child, f.Join)
 			exampletest.Must(t, err)
 			makeSuite := func(want int) Pipeline {
 				return Pipeline{Revision: "demo-revision", Deadline: time.Now().UTC().Add(45 * time.Second), Stages: []Stage{
@@ -61,7 +61,7 @@ func TestTestingPlatformScenario(t *testing.T) {
 			exampletest.Must(t, err)
 			first, err := ch(ctx, jobs[0])
 			exampletest.Must(t, err)
-			child, err = MatrixChild(client, blobs)
+			child, err = matrixChild(client, blobs)
 			exampletest.Must(t, err)
 			ch, err = child.Handler(f.Base)
 			exampletest.Must(t, err)
@@ -71,7 +71,7 @@ func TestTestingPlatformScenario(t *testing.T) {
 				t.Fatal("replay changed result")
 			}
 			exampletest.Must(t, f.Child.Apply(ctx, jobs[0], again))
-			p, err = search.Build("test-pipeline", "1", search.Limits{MaxRounds: 4, MaxPerRound: 8, MaxCandidates: 16, RoundTimeout: 15 * time.Second}, MatrixStrategy(), child, f.Join)
+			p, err = search.Build("test-pipeline", "1", search.Limits{MaxRounds: 4, MaxPerRound: 8, MaxCandidates: 16, RoundTimeout: 15 * time.Second}, matrixStrategy(), child, f.Join)
 			exampletest.Must(t, err)
 			pw, err := p.NewWorker(f.Base, f.Base, exampletest.Config(t, 2))
 			exampletest.Must(t, err)
@@ -80,7 +80,7 @@ func TestTestingPlatformScenario(t *testing.T) {
 			stop := exampletest.Start(t, ctx, pw, cw)
 			defer stop()
 			green := exampletest.Await(t, ctx, f.Base, p, "green-matrix")
-			if !ReleaseGate(green) || green.Round != 3 || green.Issued != 7 || len(green.Data.History) != 7 {
+			if !releaseGate(green) || green.Round != 3 || green.Issued != 7 || len(green.Data.History) != 7 {
 				t.Fatal(green)
 			}
 			remote.mu.Lock()
@@ -99,7 +99,7 @@ func TestTestingPlatformScenario(t *testing.T) {
 			}
 			exampletest.Submit(t, ctx, f.Base, p, "red-matrix", search.State[Pipeline, MatrixCase]{Data: makeSuite(9)})
 			red := exampletest.Await(t, ctx, f.Base, p, "red-matrix")
-			if ReleaseGate(red) || !red.Data.Done || red.Issued != 4 || red.Round != 1 {
+			if releaseGate(red) || !red.Data.Done || red.Issued != 4 || red.Round != 1 {
 				t.Fatal(red)
 			}
 			for _, r := range red.Data.History {
@@ -120,7 +120,7 @@ func TestTestingPlatformScenario(t *testing.T) {
 			outage.Stages[0].Environments = []string{"linux"}
 			exampletest.Submit(t, ctx, f.Base, p, "outage-matrix", search.State[Pipeline, MatrixCase]{Data: outage})
 			failed := exampletest.Await(t, ctx, f.Base, p, "outage-matrix")
-			if ReleaseGate(failed) || !failed.Data.Done || failed.Round != 2 || failed.Issued != 2 || len(failed.Data.History) != 2 {
+			if releaseGate(failed) || !failed.Data.Done || failed.Round != 2 || failed.Issued != 2 || len(failed.Data.History) != 2 {
 				t.Fatal(failed)
 			}
 			for i, r := range failed.Data.History {
@@ -164,7 +164,7 @@ func TestMatrixCallbackAndTimeout(t *testing.T) {
 	blobs, err := artifact.NewFilesystem(t.TempDir(), 1<<20)
 	exampletest.Must(t, err)
 	runner := &queuedRunner{}
-	p, err := MatrixChild(runner, blobs)
+	p, err := matrixChild(runner, blobs)
 	exampletest.Must(t, err)
 	m := MatrixCase{Stage: "unit", Environment: "linux", Revision: "rev", Case: TestCase{ID: "ok", Input: "1", Want: 1}, Attempt: 1, Deadline: time.Now().Add(time.Minute)}
 	info := workflow.StepContext{JobID: "matrix-child"}
@@ -192,7 +192,7 @@ func TestMatrixCallbackAndTimeout(t *testing.T) {
 	if !timeout.Complete || timeout.State.Result.Outcome != Unresolved {
 		t.Fatal(timeout)
 	}
-	if ReleaseGate(search.State[Pipeline, MatrixCase]{Status: search.TimedOut, Data: Pipeline{Done: true, ReleaseAllowed: true}}) {
+	if releaseGate(search.State[Pipeline, MatrixCase]{Status: search.TimedOut, Data: Pipeline{Done: true, ReleaseAllowed: true}}) {
 		t.Fatal("timeout authorized release")
 	}
 }

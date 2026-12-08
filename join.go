@@ -10,7 +10,7 @@ import (
 // BindTree builds a root and recursive child plan against the application's
 // own join backend. The root coordinates work; the child may spawn itself.
 // Both plans must have distinct names. Register before Start.
-func BindTree[S, R, C, V any](a *App, build func(orchestration.JoinReader) (*workflow.Plan[S, R], *workflow.Plan[C, V], error)) (*Handle[S, R], error) {
+func BindTree[S, R, C, V any](a *App, build func(orchestration.SpawnBackend) (*workflow.Plan[S, R], *workflow.Plan[C, V], error)) (*Handle[S, R], error) {
 	if a == nil || build == nil {
 		return nil, errors.New("stepharbor: application and tree builder are required")
 	}

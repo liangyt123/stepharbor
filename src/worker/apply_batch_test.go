@@ -137,3 +137,55 @@ func TestAutoDispatcherUsesBoundedAdaptiveCapacity(t *testing.T) {
 		t.Fatalf("dispatched %d want %d", sum, total)
 	}
 }
+
+func TestPersistenceAcknowledgmentWinsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 64; i++ {
+		apply := make(chan error, 1)
+		apply <- queue.ErrLeaseLost
+		result, err := awaitPersistence(ctx, apply)
+		if err != nil || !errors.Is(result, queue.ErrLeaseLost) {
+			t.Fatalf("apply acknowledgment lost: result=%v err=%v", result, err)
+		}
+		advance := make(chan queue.AdvanceResult, 1)
+		advance <- queue.AdvanceResult{Job: queue.Job{ID: "successor"}}
+		next, err := awaitPersistence(ctx, advance)
+		if err != nil || next.Job.ID != "successor" {
+			t.Fatalf("advance acknowledgment lost: result=%v err=%v", next, err)
+		}
+	}
+	if _, err := awaitPersistence(ctx, make(chan error, 1)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("unacknowledged cancellation: %v", err)
+	}
+}
+
+func TestPersistenceResultsValidateCountAndOrder(t *testing.T) {
+	calls := []applyCall{
+		{advanced: make(chan queue.AdvanceResult, 1)},
+		{advanced: make(chan queue.AdvanceResult, 1)},
+	}
+	convert := func(result queue.AdvanceResult) queue.AdvanceResult { return result }
+	if !finishPersistenceResults(calls, []queue.AdvanceResult{{Job: queue.Job{ID: "untrusted"}}}, "invalid count", convert) {
+		t.Fatal("invalid result count was accepted")
+	}
+	for _, call := range calls {
+		result := <-call.advanced
+		if result.Err == nil || result.Err.Error() != "invalid count" || result.Job.ID != "" {
+			t.Fatalf("partial acknowledgment escaped: %+v", result)
+		}
+	}
+	results := []queue.AdvanceResult{
+		{Job: queue.Job{ID: "first"}},
+		{Err: queue.ErrLeaseLost},
+	}
+	if !finishPersistenceResults(calls, results, "invalid count", convert) {
+		t.Fatal("partial failure was not recorded")
+	}
+	if result := <-calls[0].advanced; result.Job.ID != "first" || result.Err != nil {
+		t.Fatalf("first result: %+v", result)
+	}
+	if result := <-calls[1].advanced; !errors.Is(result.Err, queue.ErrLeaseLost) {
+		t.Fatalf("second result: %+v", result)
+	}
+}

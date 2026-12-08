@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -82,7 +83,7 @@ func (h *GraphHandle[Q, R]) specs(ctx context.Context, id string, nodes []dag.No
 	out := make([]dag.NodeSpec, 0, len(nodes))
 	now := time.Now()
 	for _, n := range nodes {
-		job, err := h.plan.NewJob(ctx, dag.JobID(run, n.ID), run, dag.Task[Q, R]{ID: n.ID, GraphID: id, Input: n.Input}, now)
+		job, err := h.plan.NewJob(ctx, model.JobID(run, n.ID), run, dag.Task[Q, R]{ID: n.ID, GraphID: id, Input: n.Input}, now)
 		if err != nil {
 			return nil, err
 		}
@@ -98,7 +99,14 @@ func (h *GraphHandle[Q, R]) begin(ctx context.Context, id string) (context.Conte
 	return h.app.begin(ctx)
 }
 
-func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.Node[Q], sealed bool) error {
+func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.Node[Q], sealed bool, options ...TransactionWrite) error {
+	effect, err := submissionEffect(options)
+	if err != nil {
+		return err
+	}
+	if effect != nil && !sealed {
+		return errors.New("stepharbor: transaction write requires sealed graph admission")
+	}
 	ctx, end, err := h.begin(ctx, id)
 	if err != nil {
 		return err
@@ -108,11 +116,15 @@ func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.N
 	if err != nil {
 		return err
 	}
-	return h.store.Create(ctx, dag.GraphSpec{ID: h.RunID(id), MaxNodes: h.limits.MaxNodes, MaxParallel: h.limits.MaxParallel, Sealed: sealed}, specs)
+	spec := dag.GraphSpec{ID: h.RunID(id), MaxNodes: h.limits.MaxNodes, MaxParallel: h.limits.MaxParallel, Sealed: sealed}
+	if effect != nil {
+		return h.createWithEffect(ctx, spec, specs, effect)
+	}
+	return h.store.Create(ctx, spec, specs)
 }
 
-func (h *GraphHandle[Q, R]) Submit(ctx context.Context, id string, nodes []dag.Node[Q]) error {
-	return h.create(ctx, id, nodes, true)
+func (h *GraphHandle[Q, R]) Submit(ctx context.Context, id string, nodes []dag.Node[Q], options ...TransactionWrite) error {
+	return h.create(ctx, id, nodes, true, options...)
 }
 
 func (h *GraphHandle[Q, R]) Create(ctx context.Context, id string, nodes []dag.Node[Q]) error {

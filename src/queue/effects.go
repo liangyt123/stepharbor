@@ -1,5 +1,7 @@
 package queue
 
+import "errors"
+
 // A GroupedEffect is one immutable value for an independent database-only
 // operation. The group identity is private and shared by one constructor.
 // The application must not mutate values after submitting a transition.
@@ -75,4 +77,29 @@ func RunBatchEffects(tx Transaction, changes []Transition) error {
 		values = append(values, e.value)
 	}
 	return flush()
+}
+
+// WithTerminalEffect composes adapter-owned accounting with a complete
+// transition. Validate the original before attaching an effect; an
+// invalid caller transition must not become valid through wrapping.
+// The composed effect is isolated: batching the original grouped
+// callback must never bypass adapter accounting.
+func (t Transition) WithTerminalEffect(effect func(Transaction) error) (Transition, error) {
+	if err := t.Validate(); err != nil {
+		return Transition{}, err
+	}
+	if !t.Complete || effect == nil {
+		return Transition{}, errors.New("queue: completion and terminal effect required")
+	}
+	prior := t.Effect
+	t.BatchEffect, t.GroupedEffect = false, nil
+	t.Effect = func(tx Transaction) error {
+		if prior != nil {
+			if err := prior(tx); err != nil {
+				return err
+			}
+		}
+		return effect(tx)
+	}
+	return t, nil
 }

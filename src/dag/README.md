@@ -50,8 +50,8 @@ scheduling; a timed-out caller can reattach to the same logical graph ID.
 
 ## Storage contract
 
-`dag.Store` is implemented by `src/dag/sql` and
-`src/queue/redis.NewGraphStore`. Both share one transaction domain with
+`dag.Store` is implemented by `plugins/storage/dagsql` and
+`plugins/storage/redis.NewGraphStore`. Both share one transaction domain with
 the base queue. CustomStorage can supply an optional Graph implementation.
 
 SQL uses three tables: `<prefix>_dag_runs`, `<prefix>_dag_nodes`,
@@ -88,4 +88,4 @@ not exactly-once external effects. No wave barrier exists.
 The same storage contract test and typed binding test run on SQLite,
 PostgreSQL, MySQL and Redis with the configured CI service addresses.
 
-SQL applications can use GraphHandle.SubmitSQL to atomically commit a sealed graph with domain records, using only the supplied GORM transaction. Redis explicitly rejects this SQL-specific operation. See the automated-testing and deep-research HTTP examples. Scientific-discovery combines the existing adaptive Search with a separately submitted DAG for immutable evidence validation.
+SQL applications can use GraphHandle.Submit with gormqueue.Write to atomically commit a sealed graph with domain records, using only the supplied GORM transaction. Redis explicitly rejects this SQL-specific operation. See the automated-testing and deep-research HTTP examples. Scientific-discovery combines the existing adaptive Search with a separately submitted DAG for immutable evidence validation.

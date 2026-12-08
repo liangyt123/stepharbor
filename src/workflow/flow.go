@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"fmt"
+
+	"github.com/liangyt123/stepharbor/src/codec"
 )
 
 // Stage names one durable graph step. Edges are inferred from the order in
@@ -59,7 +61,7 @@ func Await[S any](name string, async Async[S]) Stage[S] {
 // Flow builds an ordered durable graph. Each stage keeps its existing
 // checkpoint boundary unless explicitly declared with Compute. Branching to
 // other targets requires an explicit Spec.
-func Flow[S, R any](name, version string, result func(S) R, stages ...Stage[S]) (*Plan[S, R], error) {
+func Flow[S, R any](recordCodec codec.RecordCodec, name, version string, result func(S) R, stages ...Stage[S]) (*Plan[S, R], error) {
 	if len(stages) == 0 {
 		return nil, fmt.Errorf("workflow: flow requires stages")
 	}
@@ -74,5 +76,5 @@ func Flow[S, R any](name, version string, result func(S) R, stages ...Stage[S]) 
 		}
 		steps[stage.name] = step
 	}
-	return Build(Spec[S, R]{Name: name, Version: version, Start: stages[0].name, Steps: steps, Result: result})
+	return Build(Spec[S, R]{Codec: recordCodec, Name: name, Version: version, Start: stages[0].name, Steps: steps, Result: result})
 }

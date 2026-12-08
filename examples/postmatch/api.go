@@ -13,10 +13,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+	ginadapter "github.com/liangyt123/stepharbor/plugins/http/gin"
+	metrics "github.com/liangyt123/stepharbor/plugins/observability/prometheus"
+	recoveryhttp "github.com/liangyt123/stepharbor/plugins/recovery/http"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/engine"
 	"github.com/liangyt123/stepharbor/src/httpkit"
-	"github.com/liangyt123/stepharbor/src/metrics"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -49,32 +52,32 @@ func reviewStarter(client *httpkit.JSONClient, callbackURL, callbackToken string
 }
 
 func newRouter(db *gorm.DB, store gormqueue.Store, plan *workflow.Plan[state, result], app *engine.Engine, stage map[string]*metrics.Duration) *gin.Engine {
-	r := httpkit.NewGinRouter()
+	r := ginadapter.NewGinRouter()
 	adminToken := env("ADMIN_TOKEN", "demo-admin")
 	callbackToken := env("CALLBACK_TOKEN", "demo-callback-token")
 	r.POST("/internal/moderation/callback", gin.WrapH(httpkit.EventHandler(store, store, func(r *http.Request) bool { return r.Header.Get("X-Callback-Token") == callbackToken })))
 	r.POST("/v1/posts", func(c *gin.Context) {
-		owner, ok := httpkit.BearerOwner(c, 64)
+		owner, ok := ginadapter.BearerOwner(c, 64)
 		if !ok {
-			httpkit.WriteError(c, 401, "bearer token required")
+			ginadapter.WriteError(c, 401, "bearer token required")
 			return
 		}
 		key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
 		if key == "" || len(key) > 128 {
-			httpkit.WriteError(c, 400, "bearer owner and Idempotency-Key are required")
+			ginadapter.WriteError(c, 400, "bearer owner and Idempotency-Key are required")
 			return
 		}
 		var req postRequest
 		if status, err := httpkit.DecodeJSON(c.Writer, c.Request, 1<<20, &req); err != nil {
-			httpkit.WriteError(c, status, err.Error())
+			ginadapter.WriteError(c, status, err.Error())
 			return
 		}
 		if strings.TrimSpace(req.Text) == "" && len(req.Media) == 0 {
-			httpkit.WriteError(c, 400, "post requires text or media")
+			ginadapter.WriteError(c, 400, "post requires text or media")
 			return
 		}
 		if len(req.Media) > 16 || len(req.Text) > 20000 {
-			httpkit.WriteError(c, 413, "post exceeds limits")
+			ginadapter.WriteError(c, 413, "post exceeds limits")
 			return
 		}
 		id := fmt.Sprintf("%x", sha256.Sum256([]byte(owner+"\x00"+key)))[:32]
@@ -87,7 +90,7 @@ func newRouter(db *gorm.DB, store gormqueue.Store, plan *workflow.Plan[state, re
 			return
 		}
 		if !errors.Is(lookup, gorm.ErrRecordNotFound) {
-			httpkit.WriteError(c, 500, "post could not be accepted")
+			ginadapter.WriteError(c, 500, "post could not be accepted")
 			return
 		}
 		p := post{ID: id, OwnerID: owner, IdempotencyKey: key, Status: "queued", CreatedAt: time.Now().UTC()}
@@ -104,33 +107,33 @@ func newRouter(db *gorm.DB, store gormqueue.Store, plan *workflow.Plan[state, re
 				c.JSON(202, gin.H{"id": existing.ID, "status": existing.Status})
 				return
 			}
-			httpkit.WriteError(c, 500, "post could not be accepted")
+			ginadapter.WriteError(c, 500, "post could not be accepted")
 			return
 		}
 		c.JSON(202, gin.H{"id": id, "status": "queued"})
 	})
 	r.GET("/v1/posts/:id", func(c *gin.Context) {
-		owner, ok := httpkit.BearerOwner(c, 64)
+		owner, ok := ginadapter.BearerOwner(c, 64)
 		if !ok {
-			httpkit.WriteError(c, 401, "bearer token required")
+			ginadapter.WriteError(c, 401, "bearer token required")
 			return
 		}
 		var p post
 		if err := db.WithContext(c.Request.Context()).Where("owner_id = ?", owner).First(&p, "id = ?", c.Param("id")).Error; err != nil {
-			httpkit.WriteError(c, 404, "post not found")
+			ginadapter.WriteError(c, 404, "post not found")
 			return
 		}
 		reply := gin.H{"id": p.ID, "status": p.Status, "created_at": p.CreatedAt}
 		if p.Status == "completed" || p.Status == "rejected" {
 			var out result
-			if err := store.LoadResult(c.Request.Context(), p.ID, &out); err == nil {
+			if err := store.LoadResult(c.Request.Context(), p.ID, &out, recordcodec.UnmarshalRecord); err == nil {
 				reply["result"] = out
 			}
 		}
 		c.JSON(200, reply)
 	})
 	manager := recovery.Manager{Store: store, Kind: "postmatch.*", Version: "v1"}
-	r.Any("/admin/*path", gin.WrapH(recovery.HTTPHandler(manager, func(r *http.Request) bool { return r.Header.Get("X-Admin-Token") == adminToken })))
+	r.Any("/admin/*path", gin.WrapH(recoveryhttp.HTTPHandler(manager, func(r *http.Request) bool { return r.Header.Get("X-Admin-Token") == adminToken })))
 	r.GET("/workflow", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", plan.MermaidHTML()) })
 	r.GET("/metrics", func(c *gin.Context) {
 		c.Header("Content-Type", "text/plain; version=0.0.4")

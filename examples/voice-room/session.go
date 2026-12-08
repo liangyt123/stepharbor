@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/matching"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/rank"
@@ -107,32 +108,31 @@ func (a *application) setup(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	plan, err := workflow.Build(workflow.Spec[joinState, string]{
-		Name: "voice-room", Version: "1", Start: "wait-for-join",
+	plan, err := workflow.Build(workflow.Spec[joinState, string]{Codec: recordcodec.RecordOptions{}, Name: "voice-room", Version: "1", Start: "wait-for-join",
 		Steps: map[string]workflow.Step[joinState]{
 			"wait-for-join": {Run: func(_ context.Context, step workflow.StepContext, s joinState) (workflow.Outcome[joinState], error) {
 				switch {
 				case step.HasEvent && string(step.Event) == canceled:
 					s.Status = canceled
-					return workflow.CompleteWithEffect(s, func(transaction queue.Transaction) error {
+					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
 						return finishSession(transaction.(*gorm.DB), s.SessionID, reserved, canceled)
-					}), nil
+					})), nil
 				case step.HasEvent && string(step.Event) == "joined":
 					s.Status = active
-					return workflow.CompleteWithEffect(s, func(transaction queue.Transaction) error {
+					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
 						tx := transaction.(*gorm.DB)
 						update := tx.Model(&session{}).
 							Where("id = ? AND status = ? AND joined_first = ? AND joined_peer = ?", s.SessionID, reserved, true, true).
 							Update("status", active)
 						return requireUpdate(update)
-					}), nil
+					})), nil
 				case step.HasEvent:
 					return workflow.Outcome[joinState]{}, errors.New("unexpected room event")
 				case step.TimedOut:
 					s.Status = expired
-					return workflow.CompleteWithEffect(s, func(transaction queue.Transaction) error {
+					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
 						return finishSession(transaction.(*gorm.DB), s.SessionID, reserved, expired)
-					}), nil
+					})), nil
 				default:
 					return workflow.Wait(s, joinKey, s.Deadline), nil
 				}

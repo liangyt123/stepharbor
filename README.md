@@ -4,7 +4,7 @@
 
 [简体中文](README.zh-CN.md)
 
-**Typed, durable workflow and computation orchestration for Go.**
+**Typed workflow and computation orchestration for Go, with optional durability.**
 
 Run static graphs, asynchronous callbacks, dynamic dependency graphs (DAGs), fan-out, iterative search, and parallel joins on one runtime. Define typed state and domain policies; StepHarbor handles scheduling, persistence, leases, recovery, and resource admission.
 
@@ -36,6 +36,8 @@ flowchart TD
   DAG --> E
   H --> E["queue.Store"]
   D --> E
+  C --> DIRECT["Plan.Run · Direct"]
+  E --> MEM["Memory · SQLite"]
   E --> F["SQLite · PostgreSQL · MySQL"]
   E --> G["Standalone Redis"]
   D --> I["operation · batch · scheduler · resource"]
@@ -74,6 +76,31 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 ```
 
 See the [application API guide](docs/APPLICATION.md). The application facade reuses Engine, Workflow and Search; use lower-level APIs for custom integrations.
+
+## Execution modes
+
+Choose how to execute the same typed plan, rather than defining a second workflow.
+
+| Mode | Entry | Semantics |
+|---|---|---|
+| Direct | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | Synchronous typed steps and declared branches, no queue, serialization or store. |
+| Memory | `stepharbor.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
+| Durable | `stepharbor.SQLite(path)`, `SQL(...)`, `Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
+
+```go
+// Direct: no application or storage setup.
+result, err := plan.Run(ctx, input)
+
+// Memory: keep the same Bind / Start / Submit / Await / Close lifecycle.
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.Memory(),
+    Workers: 4,
+})
+```
+
+Direct execution runs in the caller's goroutine, with a default limit of 1024 handler invocations. It reuses declared edge validation. Async steps are rejected before any handler runs; waits, spawn and transactional effects returned by a handler fail explicitly. The caller owns concurrency, retry policy, cancellation and external effects; existing Operation and scheduler policies can be composed explicitly. No automatic Worker middleware or recovery is provided in Direct mode.
+
+Memory uses an owned, private in-memory SQLite database per Open, with a single execution connection and a lifetime anchor. It requires CGO and a C compiler, and still incurs SQL, queue and codec overhead. No external database service or persistent application-state file is needed. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent business transactions. External effects are not rolled back by closing a Memory application.
 
 ## Choose a business API
 
@@ -146,6 +173,8 @@ Unstarted acknowledged leases may be returned through the optional `queue.LeaseR
 ## Contributor formatting hook
 
 After cloning, run `bash scripts/install-hooks.sh`. The versioned pre-commit hook checks staged Go contents with the Go toolchain's `gofmt`, including partial staging, and rejects invalid/unformatted files without changing your working tree or index. Format and restage intended changes before committing. Existing custom hooks are preserved; integrate manually if installation refuses. `bash scripts/test-hooks.sh` tests the hook in a disposable repository. Remote API commits bypass local Git hooks; contributors must run the actual formatter before publishing changes, and CI must pass before merge.
+
+For staged `.github/workflows/*.yml` and `*.yaml` changes, the same hook runs actionlint against the index, not the working tree. Install it once with `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7` and add the Go binary directory to PATH. Missing actionlint rejects workflow commits only. Before remote API publication, validate the exact proposed workflow with actionlint; local hooks cannot intercept API writes.
 
 ### Agent instruction loading
 

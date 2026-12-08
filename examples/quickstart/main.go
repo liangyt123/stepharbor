@@ -1,6 +1,8 @@
 // Run a typed branching workflow through the durable application API.
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -20,8 +23,7 @@ type state struct {
 
 func buildPlan() (*workflow.Plan[state, string], error) {
 	// Declare the state, legal transitions, and final result before execution.
-	return workflow.Build(workflow.Spec[state, string]{
-		Name: "greeting", Version: "1", Start: "normalize",
+	return workflow.Build(workflow.Spec[state, string]{Codec: recordcodec.RecordOptions{}, Name: "greeting", Version: "1", Start: "normalize",
 		Steps: map[string]workflow.Step[state]{
 			"normalize": {Next: []string{"greet", "default"}, Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
 				// Normalize the input, then choose the next step based on business rules.
@@ -62,7 +64,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))}, plan, "greeting-001", state{Text: " StepHarbor "})
+	result, err := stepharbor.RunFlow(ctx, preset.SQLite(filepath.Join(dir, "app.db")), plan, "greeting-001", state{Text: " StepHarbor "})
 	if err != nil {
 		return err
 	}

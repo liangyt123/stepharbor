@@ -8,6 +8,7 @@ import (
 
 	"github.com/liangyt123/stepharbor/src/batch"
 	"github.com/liangyt123/stepharbor/src/resource"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 func TestExecuteReleasesMemoryAfterTimeout(t *testing.T) {
@@ -104,5 +105,38 @@ func TestAdmissionFailureObserved(t *testing.T) {
 				t.Fatalf("leaked budget: %d", used)
 			}
 		})
+	}
+}
+
+func TestDatabasePolicySharesPoolAndScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	pool := scheduler.NewResources(scheduler.ResourceConfig{CPUSlots: 1, DatabaseSlots: 1})
+	other := scheduler.NewResources(scheduler.ResourceConfig{CPUSlots: 1, DatabaseSlots: 1})
+	sentinel := errors.New("handler failed")
+	check := func(ctx context.Context) error {
+		stats := pool.Stats()
+		if stats.DatabaseUsed != 1 || stats.CPUUsed != 0 || other.Stats().DatabaseUsed != 0 {
+			t.Fatalf("incorrect resource ownership: %+v", stats)
+		}
+		return sentinel
+	}
+	if err := DatabasePolicy(pool)(ctx, check); !errors.Is(err, sentinel) {
+		t.Fatal(err)
+	}
+	scope, ok := pool.Enter(ctx)
+	if !ok {
+		t.Fatal("enter scope")
+	}
+	defer scope.Leave()
+	if err := DatabasePolicy(other)(scheduler.WithScope(ctx, scope), check); !errors.Is(err, sentinel) {
+		t.Fatal(err)
+	}
+	stats := pool.Stats()
+	if stats.DatabaseCalls != 2 || stats.DatabaseUsed != 0 || stats.CPUUsed != 1 || other.Stats().DatabaseCalls != 0 {
+		t.Fatalf("permit leak or bypass: %+v", stats)
+	}
+	if err := DatabasePolicy(nil)(ctx, func(context.Context) error { return sentinel }); !errors.Is(err, sentinel) {
+		t.Fatal(err)
 	}
 }

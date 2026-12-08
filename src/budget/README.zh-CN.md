@@ -21,3 +21,5 @@ ledger.Settle(ctx, "research_42", "experiment_7", budget.Units{Tokens:1300, Expe
 SQL 通过独立账本及回执表支持三后端，先 EnsureTables。Redis 独立实例用原子 Lua、独立前缀、持久化及 noeviction。不修改普通队列键或表。
 
 **边界：** 显式记账，不是自动供应商计费、执行租约或跨服务事务。先预留再派发，尽可能设置供应商硬限制。超额结算会拒绝，但实际外部费用不可撤销。未知执行不可释放预留，须通过供应商回执对账或保守全额结算。尚无自动过期、层级转移、删除或 Scope 取消集成；应用负责保留策略与跨重启稳定身份。
+
+Adapters: github.com/liangyt123/stepharbor/plugins/budget/sql and github.com/liangyt123/stepharbor/plugins/budget/redis.

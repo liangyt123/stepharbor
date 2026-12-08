@@ -37,7 +37,7 @@ coverage and referenced paths without generating another copy.
 | Resource admission and budgets | src/scheduler, src/resource, src/operation, src/middleware, src/budget |
 | HTTP infrastructure | src/httpkit |
 | Registered capability protocol and operator client | src/service, src/service/wire, cmd/stepharbor |
-| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, src/diagnostics, src/metrics, src/tracing |
+| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, plugins/observability/pprof, plugins/observability/prometheus, src/tracing |
 
 ## Plugin discovery and maintenance
 
@@ -99,7 +99,7 @@ For math-discovery, read [mathematical research reference](math-research.md). A 
 
 ## DAG and search
 
-A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. BindDAG(app,name,version,limits,child) returns GraphHandle. Submit/Run seal the graph; Create/Append/Seal support bounded expansion. Snapshot observes metadata; Await observes terminal results without driving scheduling. Cancel fences admitted nodes. SQL-only SubmitSQL enlists domain writes in the graph admission transaction. Redis rejects SQL callbacks. SQL outbox, arbitrary edge changes and graph retention are not supported.
+A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. BindDAG(app,name,version,limits,child) returns GraphHandle. Submit/Run seal the graph; Create/Append/Seal support bounded expansion. Snapshot observes metadata; Await observes terminal results without driving scheduling. Cancel fences admitted nodes. A graph Submit with gormqueue.Write enlists domain writes in the graph admission transaction. Redis rejects SQL callbacks. SQL outbox, arbitrary edge changes and graph retention are not supported.
 
 For candidate subgraphs inspect plugins/search.IterationPlan before creating a new orchestration abstraction. It owns the generic iteration using src/search.Strategy. Candidate data belongs in the planning result; branch nodes read their inputs from authoritative parents. Domain-specific validation and final composition remain explicit. Use native DAG directly when a template is unsuitable. Deterministic expansion reconciliation assumes stable node identities and payloads. Automatic terminal sealing is only valid for node-owned expansion, not external producers. Runtime failure is different from a valid negative result. A display fingerprint is not proof of semantic equivalence.
 

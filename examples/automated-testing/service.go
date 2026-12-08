@@ -1,5 +1,7 @@
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"encoding/json"
@@ -15,8 +17,8 @@ import (
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
 	"github.com/liangyt123/stepharbor/plugins/artifact"
 	"github.com/liangyt123/stepharbor/plugins/executor"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/dag"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 type suiteRow struct {
@@ -95,11 +97,11 @@ func openTesting(ctx context.Context, dir string) (*testingService, error) {
 	if err != nil {
 		return failRunner(err)
 	}
-	child, err := MatrixChild(client, blobs)
+	child, err := matrixChild(client, blobs)
 	if err != nil {
 		return failRunner(err)
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "autotest"), Workers: 4})
+	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "autotest", preset.WithWorkers(4)))
 	if err != nil {
 		return failRunner(err)
 	}
@@ -108,12 +110,10 @@ func openTesting(ctx context.Context, dir string) (*testingService, error) {
 		_ = app.Close()
 		return failRunner(err)
 	}
-	handle, err := stepharbor.BindDAG(app, "test-graph", "1", dag.Limits{MaxNodes: 1000, MaxParallel: 64}, graph)
-	if err == nil {
-		err = app.Start(ctx)
-	}
+	handle, err := demoruntime.BindAndStart(ctx, app, func(app *stepharbor.App) (*stepharbor.GraphHandle[matrixNode, matrixNodeResult], error) {
+		return stepharbor.BindDAG(app, "test-graph", "1", dag.Limits{MaxNodes: 1000, MaxParallel: 64}, graph)
+	})
 	if err != nil {
-		_ = app.Close()
 		return failRunner(err)
 	}
 	return &testingService{db: db, app: app, handle: handle, closeDB: closeDB, closeRunner: closeRunner}, nil
@@ -149,7 +149,7 @@ func (s *testingService) submit(ctx context.Context, req runRequest) error {
 		return err
 	}
 	req.GraphInput = string(raw)
-	err = s.handle.SubmitSQL(ctx, req.ID, nodes, func(tx *gorm.DB) error {
+	err = s.handle.Submit(ctx, req.ID, nodes, gormqueue.Write(func(tx *gorm.DB) error {
 		var old runRequest
 		err := tx.First(&old, "id = ?", req.ID).Error
 		if err == nil {
@@ -162,7 +162,7 @@ func (s *testingService) submit(ctx context.Context, req runRequest) error {
 			return err
 		}
 		return tx.Create(&req).Error
-	})
+	}))
 	if errors.Is(err, errRunExists) {
 		_, err = s.handle.Snapshot(ctx, req.ID)
 	}

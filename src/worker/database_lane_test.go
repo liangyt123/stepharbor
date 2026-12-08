@@ -57,10 +57,11 @@ func TestWorkerDatabaseLaneDoesNotBlockBatchCollection(t *testing.T) {
 		store := &laneStore{}
 		res := scheduler.NewResources(scheduler.ResourceConfig{CPUSlots: 2, LiveSlots: 8, DatabaseSlots: 1})
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		w, err := New(Config{Store: store, Resources: res, Kind: "lane", Version: "1", Concurrency: 4, ApplyBatch: batch, AdaptiveApply: true,
+		w, err := New(Config{Store: store, Resources: res, Kind: "lane", Version: "1", Concurrency: 4,
 			Handler: func(context.Context, queue.Job) (queue.Transition, error) {
 				return queue.Transition{Complete: true}, nil
-			}})
+			}, Persistence: PersistencePolicy{ApplyBatch: batch, AdaptiveApply: true},
+		})
 		if err != nil {
 			cancel()
 			t.Fatal(err)

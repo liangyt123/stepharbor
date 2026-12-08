@@ -197,13 +197,16 @@ func ComputePolicy(resources *scheduler.Resources) ResourcePolicy {
 	}
 }
 
-// DatabasePolicy uses the database permit attached to an active scheduler scope.
-func DatabasePolicy() ResourcePolicy {
+// DatabasePolicy parks an active worker scope before acquiring its
+// database permit. Outside a scope it uses the supplied shared pool.
+// A nil pool permits direct execution only when no scope is attached.
+func DatabasePolicy(resources *scheduler.Resources) ResourcePolicy {
 	return func(ctx context.Context, run func(context.Context) error) error {
+		call := func() error { return run(ctx) }
 		if scope := scheduler.ScopeFrom(ctx); scope != nil {
-			return scope.Database(ctx, func() error { return run(ctx) })
+			return scope.Database(ctx, call)
 		}
-		return run(ctx)
+		return resources.Database(ctx, call)
 	}
 }
 
@@ -255,4 +258,10 @@ func (o *Operation[Q, R]) Close() {
 	if p != nil {
 		batch.CloseAndWait(p)
 	}
+}
+
+// Policy captures the optional timeout and observation callback once.
+// Other operation settings can use the same typed configuration callback.
+func Policy[Q, R any](timeout time.Duration, observe func(Observation)) func(*Config[Q, R]) {
+	return func(cfg *Config[Q, R]) { cfg.Timeout = timeout; cfg.Observe = observe }
 }

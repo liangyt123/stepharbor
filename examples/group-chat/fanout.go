@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -48,7 +49,7 @@ type fanout struct {
 // The parent generates at most twenty range-based tasks for a 10,000-member
 // fixture. The body is stored once; checkpoints contain only small metadata.
 func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout, stepharbor.FanOutResult[fanout]], error) {
-	child, err := workflow.Flow("chat-shard", "1", func(s shard) receipt { return s.Result },
+	child, err := workflow.Flow(recordcodec.RecordOptions{}, "chat-shard", "1", func(s shard) receipt { return s.Result },
 		workflow.Do("deliver", func(ctx context.Context, s shard) (workflow.Outcome[shard], error) {
 			var users []member
 			if err := store.db.WithContext(ctx).Where("`group` = ? AND user BETWEEN ? AND ?", s.Message.Group, s.First, s.Last).Order("user").Find(&users).Error; err != nil {
@@ -70,7 +71,7 @@ func bindChat(app *stepharbor.App, store *chatStore) (*stepharbor.Handle[fanout,
 				return workflow.Complete(s), nil
 			}
 			// Commit the entire shard as one grouped effect.
-			return workflow.CompleteWithGroupedEffect(s, commitDeliveries(rows)), nil
+			return workflow.Complete(s, workflow.GroupedEffectOption(commitDeliveries(rows))), nil
 		}),
 	)
 	if err != nil {

@@ -16,7 +16,7 @@ type terminalReader struct {
 	availableAt        int
 }
 
-func (r *terminalReader) LoadResult(_ context.Context, _ string, target any) error {
+func (r *terminalReader) LoadResult(_ context.Context, _ string, target any, _ func([]byte, any) error) error {
 	r.loads++
 	if r.availableAt > 0 && r.loads >= r.availableAt {
 		*target.(*int) = 42

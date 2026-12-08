@@ -24,7 +24,10 @@
         "handle.go",
         "dag.go",
         "fanout.go",
-        "scope.go"
+        "scope.go",
+        "submission_effect.go",
+        "dag_submission_effect.go",
+        "storage.go"
       ],
       "documentation": [
         "docs/APPLICATION.md",
@@ -37,7 +40,9 @@
         "BindSearch",
         "BindDAG",
         "Handle",
-        "GraphHandle"
+        "GraphHandle",
+        "CustomStorage",
+        "TransactionWrite"
       ]
     },
     {
@@ -53,15 +58,25 @@
       ],
       "sources": [
         "src/batch/batch.go",
+        "src/batch/processor.go",
         "src/batch/keyed.go",
         "src/batch/sink.go"
       ],
       "documentation": [],
-      "apis": []
+      "apis": [
+        "OpenProcessor",
+        "ProcessorConfig",
+        "DefaultProcessorConfig",
+        "Processor",
+        "Outcome",
+        "Run",
+        "RunGrouped",
+        "NewSink"
+      ]
     },
     {
       "package": "src/budget",
-      "description": "Durable cumulative resource and spending accounting",
+      "description": "Backend-neutral budget ledger contract and reference state machine",
       "not_for": "Instantaneous concurrency or memory capacity",
       "keywords": [
         "budget",
@@ -72,16 +87,14 @@
         "额度"
       ],
       "sources": [
-        "src/budget/budget.go",
-        "src/budget/sql.go",
-        "src/budget/redis.go"
+        "src/budget/budget.go"
       ],
       "documentation": [],
       "apis": []
     },
     {
       "package": "src/codec",
-      "description": "Reusable value and record encoding",
+      "description": "Typed and heterogeneous record codec contracts",
       "not_for": "HTTP admission policy or authoritative storage",
       "keywords": [
         "codec",
@@ -92,8 +105,7 @@
         "序列化"
       ],
       "sources": [
-        "src/codec/codec.go",
-        "src/codec/record.go"
+        "src/codec/codec.go"
       ],
       "documentation": [],
       "apis": []
@@ -115,8 +127,7 @@
       "sources": [
         "src/dag/dag.go",
         "src/dag/store.go",
-        "src/dag/model/model.go",
-        "src/dag/sql/store.go"
+        "src/dag/model/model.go"
       ],
       "documentation": [
         "src/dag/README.md",
@@ -130,22 +141,6 @@
         "Result",
         "Store"
       ]
-    },
-    {
-      "package": "src/diagnostics",
-      "description": "HTTP diagnostics and health/inspection entry points",
-      "not_for": "Metrics collection or business endpoints",
-      "keywords": [
-        "diagnostics",
-        "health",
-        "debug",
-        "诊断"
-      ],
-      "sources": [
-        "src/diagnostics/http.go"
-      ],
-      "documentation": [],
-      "apis": []
     },
     {
       "package": "src/engine",
@@ -187,7 +182,6 @@
         "src/httpkit/json.go",
         "src/httpkit/auth.go",
         "src/httpkit/events.go",
-        "src/httpkit/gin.go",
         "src/httpkit/image.go"
       ],
       "documentation": [
@@ -203,7 +197,6 @@
         "WriteJSON",
         "Authenticator",
         "EventHandler",
-        "NewGinRouter",
         "ImageAllowlist"
       ]
     },
@@ -222,23 +215,6 @@
       ],
       "sources": [
         "src/lifecycle/group.go"
-      ],
-      "documentation": [],
-      "apis": []
-    },
-    {
-      "package": "src/metrics",
-      "description": "Prometheus metrics integration",
-      "not_for": "Tracing or execution policy",
-      "keywords": [
-        "metrics",
-        "prometheus",
-        "monitoring",
-        "指标",
-        "监控"
-      ],
-      "sources": [
-        "src/metrics/prometheus.go"
       ],
       "documentation": [],
       "apis": []
@@ -303,7 +279,7 @@
     },
     {
       "package": "src/queue",
-      "description": "Authoritative durable queue contracts, checkpoint/result/event state, fencing and SQL/Redis stores",
+      "description": "Queue contracts, checkpoint/result/event state, fencing and SQL/Redis or process-local memory stores",
       "not_for": "Business decisions or agent policy",
       "keywords": [
         "queue",
@@ -317,19 +293,26 @@
         "fence",
         "持久化",
         "队列",
-        "检查点"
+        "检查点",
+        "memory",
+        "内存"
       ],
       "sources": [
         "src/queue/queue.go",
         "src/queue/effects.go",
-        "src/queue/gorm/store.go",
-        "src/queue/redis/store.go"
+        "src/queue/wakeup.go"
       ],
       "documentation": [
         "docs/PERSISTENCE.md",
         "docs/PERSISTENCE.zh-CN.md"
       ],
-      "apis": []
+      "apis": [
+        "Store",
+        "Transition",
+        "Wakeup",
+        "BatchApplier",
+        "BatchAdvancer"
+      ]
     },
     {
       "package": "src/rank",
@@ -351,7 +334,7 @@
     },
     {
       "package": "src/recovery",
-      "description": "Shared retry/recovery and HTTP failure policy",
+      "description": "Durable retry decisions, permanent error classification and failed-job replay contract",
       "not_for": "Application-owned retry loop or authoritative store",
       "keywords": [
         "retry",
@@ -362,8 +345,7 @@
         "恢复"
       ],
       "sources": [
-        "src/recovery/policy.go",
-        "src/recovery/http.go"
+        "src/recovery/policy.go"
       ],
       "documentation": [],
       "apis": []
@@ -487,7 +469,8 @@
         "src/service/wire/wire.go"
       ],
       "documentation": [
-        "docs/AI-INTEGRATION.md"
+        "docs/AI-INTEGRATION.md",
+        "docs/AI-INTEGRATION.zh-CN.md"
       ],
       "apis": [
         "Request",
@@ -516,7 +499,13 @@
         "src/similarity/overlap.go"
       ],
       "documentation": [],
-      "apis": []
+      "apis": [
+        "SquaredNorm",
+        "PrepareUnitCosine",
+        "UnitCosine",
+        "OverlapCount",
+        "MeanTopCosine"
+      ]
     },
     {
       "package": "src/tracing",
@@ -559,7 +548,7 @@
     },
     {
       "package": "src/workflow",
-      "description": "Typed workflow plans, transformations, waits and replay-safe execution stages",
+      "description": "Typed workflow plans, direct synchronous execution, transformations, waits and replay-safe stages",
       "not_for": "Agent decision policy or independent durable store",
       "keywords": [
         "workflow",
@@ -571,7 +560,10 @@
         "compute",
         "replay",
         "工作流",
-        "阶段"
+        "阶段",
+        "direct",
+        "non-persistent",
+        "直接执行"
       ],
       "sources": [
         "src/workflow/flow.go",
@@ -589,7 +581,9 @@
         "Compute",
         "Await",
         "Stage",
-        "Plan"
+        "Plan",
+        "Plan.Run",
+        "WithMaxSteps"
       ]
     }
   ]

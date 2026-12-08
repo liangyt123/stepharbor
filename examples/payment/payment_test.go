@@ -1,5 +1,8 @@
 package main
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"path/filepath"
@@ -7,7 +10,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/worker"
 )
 
@@ -102,12 +105,12 @@ func TestPaymentRestartAndDuplicateReconciliation(t *testing.T) {
 	}
 	p := &provider{db: remote}
 	order := payment{ID: "restart", Amount: 100, Currency: "USD"}
-	cfg := stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "restart"), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
+	cfg := stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "restart"), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
 		// Keep crash-recovery leases within the test lifetime.
 		cfg.Lease = 2 * time.Second
 		cfg.Timeout = time.Second
 		return nil
-	}}
+	}, RecordCodec: recordcodec.RecordOptions{}}
 	plan, err := paymentPlan(p, 10*time.Second)
 	if err != nil {
 		t.Fatal(err)

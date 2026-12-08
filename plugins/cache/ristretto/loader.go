@@ -6,16 +6,14 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/liangyt123/stepharbor/plugins/cache"
 	"github.com/liangyt123/stepharbor/src/operation"
 )
 
-// ScopedKey is kept as an alias for the Ristretto loader's public API.
-type ScopedKey[S, K comparable] = cache.ScopedKey[S, K]
-
-type loaderConfig struct {
+type loaderConfig[S, K comparable, V any] struct {
 	buffer         int
 	timeout        time.Duration
 	workers        int
@@ -25,53 +23,63 @@ type loaderConfig struct {
 	refreshRateSet bool
 	missingZero    bool
 	resource       operation.ResourcePolicy
+	tiers          []cache.BatchTier[cache.ScopedKey[S, K], V]
+	onCacheError   func(error)
 }
 
-type LoaderOption func(*loaderConfig)
+type LoaderOption[S, K comparable, V any] func(*loaderConfig[S, K, V])
 
-func WithRefresh(buffer int, timeout time.Duration) LoaderOption {
-	return func(c *loaderConfig) { c.buffer, c.timeout = buffer, timeout }
+func WithRefresh[S, K comparable, V any](buffer int, timeout time.Duration) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) { c.buffer, c.timeout = buffer, timeout }
 }
 
 // WithRefreshScheduling controls background refresh sampling, concurrency,
 // and cross-request batching. A rate of 1 refreshes every stale hit.
-func WithRefreshScheduling(workers, batchSize int, batchWait time.Duration, rate float64) LoaderOption {
-	return func(c *loaderConfig) {
+func WithRefreshScheduling[S, K comparable, V any](workers, batchSize int, batchWait time.Duration, rate float64) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) {
 		c.workers, c.batchSize, c.batchWait, c.refreshRate = workers, batchSize, batchWait, rate
 		c.refreshRateSet = true
 	}
 }
 
 // WithLoadResource shares resource admission for cache misses and refreshes.
-func WithLoadResource(policy operation.ResourcePolicy) LoaderOption {
-	return func(c *loaderConfig) { c.resource = policy }
+func WithLoadResource[S, K comparable, V any](policy operation.ResourcePolicy) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) { c.resource = policy }
 }
 
-// WithMissingZero treats omitted keys from a successful load as negative
-// entries. Without this explicit policy omitted keys remain load errors.
-func WithMissingZero() LoaderOption {
-	return WithMissingZeroEnabled(true)
+// WithMissingZero selects whether missing results become negative cache entries.
+// False preserves strict missing-key errors and overrides preset defaults.
+func WithMissingZero[S, K comparable, V any](enabled bool) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) { c.missingZero = enabled }
 }
 
-// WithMissingZeroEnabled allows a preset's negative caching policy to be overridden.
-func WithMissingZeroEnabled(enabled bool) LoaderOption {
-	return func(c *loaderConfig) { c.missingZero = enabled }
+// WithTiers configures lower cache levels in lookup order. Passing no tiers
+// removes preset tiers. Each tier owns its TTL and lifecycle.
+func WithTiers[S, K comparable, V any](tiers ...cache.BatchTier[cache.ScopedKey[S, K], V]) LoaderOption[S, K, V] {
+	tiers = slices.Clone(tiers)
+	return func(c *loaderConfig[S, K, V]) { c.tiers = tiers }
+}
+
+// WithCacheError observes recoverable lower-tier failures.
+func WithCacheError[S, K comparable, V any](observe func(error)) LoaderOption[S, K, V] {
+	return func(c *loaderConfig[S, K, V]) { c.onCacheError = observe }
 }
 
 // ScopedLoader owns the cost-bounded backing store, SWR, in-flight loads,
 // refresh lifecycle and statistics. A caller supplies only its scope and keys.
 type ScopedLoader[S, K comparable, V any] struct {
-	backend *Store[ScopedKey[S, K], V]
-	swr     *cache.SWR[ScopedKey[S, K], V]
+	backend *Store[cache.ScopedKey[S, K], V]
+	swr     *cache.SWR[cache.ScopedKey[S, K], V]
 }
 
 func NewScopedLoader[S, K comparable, V any](
 	softTTL time.Duration,
 	load func(context.Context, S, []K) (map[K]V, error),
-	cfg Config[ScopedKey[S, K], V],
-	options ...LoaderOption,
+	cfg Config[cache.ScopedKey[S, K], V],
+	options ...LoaderOption[S, K, V],
 ) (*ScopedLoader[S, K, V], error) {
-	opt := loaderConfig{buffer: 64, timeout: 2 * time.Second}
+	cfg.HardTTL = hardTTL(cfg.HardTTL)
+	opt := loaderConfig[S, K, V]{buffer: 64, timeout: 2 * time.Second}
 	for _, option := range options {
 		if option == nil {
 			return nil, errors.New("cache: nil loader option")
@@ -81,11 +89,16 @@ func NewScopedLoader[S, K comparable, V any](
 	if load == nil || softTTL <= 0 || softTTL > cfg.HardTTL || opt.buffer < 1 || opt.timeout <= 0 || opt.workers < 0 || opt.batchSize < 0 || opt.batchWait < 0 || math.IsNaN(opt.refreshRate) || opt.refreshRate < 0 || opt.refreshRate > 1 {
 		return nil, errors.New("cache: invalid scoped loader options")
 	}
+	for _, tier := range opt.tiers {
+		if tier.Lookup == nil && tier.Fill == nil {
+			return nil, errors.New("cache: empty cache tier")
+		}
+	}
 	backend, err := New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	swr := cache.NewSWR(cache.Options[ScopedKey[S, K], V]{
+	swr := cache.NewSWR(cache.Options[cache.ScopedKey[S, K], V]{
 		Policy:           cache.Policy{SoftTTL: softTTL, HardTTL: cfg.HardTTL},
 		RefreshBuffer:    opt.buffer,
 		RefreshTimeout:   opt.timeout,
@@ -95,9 +108,11 @@ func NewScopedLoader[S, K comparable, V any](
 		RefreshRate:      opt.refreshRate,
 		RefreshRateSet:   opt.refreshRateSet,
 		LoadResource:     opt.resource,
+		Tiers:            opt.tiers,
+		OnCacheError:     opt.onCacheError,
 		Lookup:           backend.Lookup,
 		Store:            backend.Store,
-		Load: func(ctx context.Context, keys []ScopedKey[S, K]) (map[ScopedKey[S, K]]V, error) {
+		Load: func(ctx context.Context, keys []cache.ScopedKey[S, K]) (map[cache.ScopedKey[S, K]]V, error) {
 			// Refresh batching can combine requests from different scopes. Keep
 			// each backing load scoped while still letting the worker pool batch
 			// and schedule those refreshes together.
@@ -105,7 +120,7 @@ func NewScopedLoader[S, K comparable, V any](
 			for _, key := range keys {
 				byScope[key.Scope] = append(byScope[key.Scope], key.Key)
 			}
-			result := make(map[ScopedKey[S, K]]V, len(keys))
+			result := make(map[cache.ScopedKey[S, K]]V, len(keys))
 			for scope, ids := range byScope {
 				values, err := load(ctx, scope, ids)
 				if err != nil {
@@ -113,7 +128,7 @@ func NewScopedLoader[S, K comparable, V any](
 				}
 				for _, id := range ids {
 					if value, ok := values[id]; ok || opt.missingZero {
-						result[ScopedKey[S, K]{Scope: scope, Key: id}] = value
+						result[cache.ScopedKey[S, K]{Scope: scope, Key: id}] = value
 					}
 				}
 			}
@@ -124,13 +139,13 @@ func NewScopedLoader[S, K comparable, V any](
 }
 
 func (c *ScopedLoader[S, K, V]) GetMany(ctx context.Context, scope S, ids []K) (map[K]V, error) {
-	var buffer [32]ScopedKey[S, K]
+	var buffer [32]cache.ScopedKey[S, K]
 	keys := buffer[:0]
 	for _, id := range ids {
-		keys = append(keys, ScopedKey[S, K]{Scope: scope, Key: id})
+		keys = append(keys, cache.ScopedKey[S, K]{Scope: scope, Key: id})
 	}
 	result := make(map[K]V, len(ids))
-	if err := c.swr.Fetch(ctx, keys, func(key ScopedKey[S, K], value V) {
+	if err := c.swr.Fetch(ctx, keys, func(key cache.ScopedKey[S, K], value V) {
 		result[key.Key] = value
 	}); err != nil {
 		return nil, err
@@ -139,7 +154,7 @@ func (c *ScopedLoader[S, K, V]) GetMany(ctx context.Context, scope S, ids []K) (
 }
 
 func (c *ScopedLoader[S, K, V]) Get(ctx context.Context, scope S, id K) (V, error) {
-	return c.swr.Get(ctx, ScopedKey[S, K]{Scope: scope, Key: id})
+	return c.swr.Get(ctx, cache.ScopedKey[S, K]{Scope: scope, Key: id})
 }
 
 func (c *ScopedLoader[S, K, V]) MaxCost() int64 { return c.backend.MaxCost() }

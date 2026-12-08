@@ -1,5 +1,7 @@
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"errors"
@@ -9,7 +11,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 )
 
 var errExistingMessage = errors.New("message already accepted")
@@ -50,16 +52,14 @@ func openChat(ctx context.Context, path string, count int) (*chatService, error)
 		return fail(err)
 	}
 	store := &chatStore{db: db}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "chat"), Workers: 4})
+	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "chat", preset.WithWorkers(4)))
 	if err != nil {
 		return fail(err)
 	}
-	handle, err := bindChat(app, store)
-	if err == nil {
-		err = app.Start(ctx)
-	}
+	handle, err := demoruntime.BindAndStart(ctx, app, func(app *stepharbor.App) (*stepharbor.Handle[fanout, stepharbor.FanOutResult[fanout]], error) {
+		return bindChat(app, store)
+	})
 	if err != nil {
-		_ = app.Close()
 		return fail(err)
 	}
 	return &chatService{store: store, app: app, handle: handle, closeDB: closeDB, members: count}, nil
@@ -75,7 +75,7 @@ func (s *chatService) Close() {
 func (s *chatService) send(ctx context.Context, m message) error {
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
-	err := s.handle.SubmitSQL(ctx, m.ID, fanout{Message: metadata(m), Members: s.members}, func(tx *gorm.DB) error {
+	err := s.handle.Submit(ctx, m.ID, fanout{Message: metadata(m), Members: s.members}, gormqueue.Write(func(tx *gorm.DB) error {
 		created, err := acceptMessage(tx, m)
 		if err != nil {
 			return err
@@ -84,7 +84,7 @@ func (s *chatService) send(ctx context.Context, m message) error {
 			return errExistingMessage
 		}
 		return nil
-	})
+	}))
 	if errors.Is(err, errExistingMessage) {
 		_, err = s.handle.Status(ctx, m.ID)
 	}

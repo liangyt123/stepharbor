@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -77,7 +76,7 @@ func (s *paymentService) routes() http.Handler {
 		// The channel decision persists independently. An expired callback is
 		// not rolled back; the operator may submit a reconciliation request.
 		err = s.payments.Signal(r.Context(), id, p.Key, []byte("changed"))
-		jsonReply(w, 200, map[string]any{"status": req.Status, "callbackAccepted": err == nil})
+		httpkit.WriteJSON(w, 200, map[string]any{"status": req.Status, "callbackAccepted": err == nil})
 	})
 	return mux
 }
@@ -93,7 +92,7 @@ func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 func admissionReply(w http.ResponseWriter, id string, err error) {
 	switch {
 	case err == nil:
-		jsonReply(w, 202, map[string]string{"id": id})
+		httpkit.WriteJSON(w, 202, map[string]string{"id": id})
 	case errors.Is(err, errInvalidRequest):
 		http.Error(w, err.Error(), 400)
 	case errors.Is(err, errConflict):
@@ -124,17 +123,11 @@ func resultHandler[Q, R any](h *stepharbor.Handle[Q, R]) http.HandlerFunc {
 				http.Error(w, "result unavailable", 500)
 				return
 			}
-			jsonReply(w, 200, map[string]any{"state": status.State, "result": result})
+			httpkit.WriteJSON(w, 200, map[string]any{"state": status.State, "result": result})
 		case queue.JobFailed, queue.JobCancelled:
-			jsonReply(w, 200, map[string]any{"state": status.State})
+			httpkit.WriteJSON(w, 200, map[string]any{"state": status.State})
 		default:
-			jsonReply(w, 202, map[string]any{"state": status.State})
+			httpkit.WriteJSON(w, 202, map[string]any{"state": status.State})
 		}
 	}
-}
-
-func jsonReply(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
 }

@@ -1,5 +1,9 @@
 package stepharbor_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -14,23 +18,26 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
-	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
 func TestDAGBindingAllBackends(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres", "mysql", "redis"} {
+	for _, backend := range []string{"memory", "sqlite", "postgres", "mysql", "redis"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			var storage stepharbor.Storage
 			switch backend {
+			case "memory":
+				storage = appstorage.Memory()
 			case "sqlite":
-				storage = stepharbor.SQLite(filepath.Join(t.TempDir(), "dag.db"))
+				storage = appstorage.SQLite(filepath.Join(t.TempDir(), "dag.db"))
 			case "redis":
 				addr := os.Getenv("STEPHARBOR_REDIS_TEST_ADDR")
 				if addr == "" {
@@ -38,15 +45,15 @@ func TestDAGBindingAllBackends(t *testing.T) {
 				}
 				client := redis.NewClient(&redis.Options{Addr: addr})
 				defer client.Close()
-				storage = stepharbor.Redis(redisqueue.Store{Client: client, Prefix: fmt.Sprintf("dag-binding-%d", time.Now().UnixNano())})
+				storage = appstorage.Redis(redisqueue.Store{Client: client, Prefix: fmt.Sprintf("dag-binding-%d", time.Now().UnixNano())})
 			default:
 				db := scenariotest.Open(t, backend, "graph_bind_jobs", "graph_bind_events", "graph_bind_results", "graph_bind_groups", "graph_bind_children", "graph_bind_cancellations", "graph_bind_dag_runs", "graph_bind_dag_nodes", "graph_bind_dag_edges")
-				storage = stepharbor.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_bind_jobs", Events: "graph_bind_events", Results: "graph_bind_results"}}, "graph_bind")
+				storage = appstorage.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_bind_jobs", Events: "graph_bind_events", Results: "graph_bind_results"}}, "graph_bind")
 			}
 			type task = dag.Task[int, int]
 			slow := make(chan struct{})
 			fast := make(chan struct{}, 1)
-			child, err := workflow.Flow("original-node", "1", func(s task) int { return s.Input },
+			child, err := workflow.Flow(recordcodec.RecordOptions{}, "original-node", "1", func(s task) int { return s.Input },
 				workflow.Transform("sum", func(ctx context.Context, s task) (task, error) {
 					if s.ID == "b" && s.GraphID == "graph" {
 						select {
@@ -75,7 +82,7 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			open := func() (*stepharbor.App, *stepharbor.GraphHandle[int, int]) {
 				t.Helper()
-				app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2})
+				app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
 				must(t, err)
 				h, err := bind(app)
 				if err != nil {
@@ -89,10 +96,10 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			defer app.Close()
 			if backend == "redis" {
 				called := false
-				err := h.SubmitSQL(ctx, "unsupported", []dag.Node[int]{{ID: "a"}}, func(*gorm.DB) error {
+				err := h.Submit(ctx, "unsupported", []dag.Node[int]{{ID: "a"}}, gormqueue.Write(func(*gorm.DB) error {
 					called = true
 					return nil
-				})
+				}))
 				if err == nil || called {
 					t.Fatal("Redis invoked unsupported SQL callback")
 				}
@@ -121,10 +128,16 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			must(t, app.Close())
 			app, h = open()
 			defer app.Close()
-			got, err = h.Await(ctx, "graph")
-			must(t, err)
-			if !got.Done() || got.Values["d"] != 10 {
-				t.Fatalf("restored=%+v", got)
+			if backend == "memory" {
+				if _, err := h.Snapshot(ctx, "graph"); !errors.Is(err, dag.ErrGraphAbsent) {
+					t.Fatalf("memory graph survived reopen: %v", err)
+				}
+			} else {
+				got, err = h.Await(ctx, "graph")
+				must(t, err)
+				if !got.Done() || got.Values["d"] != 10 {
+					t.Fatalf("restored=%+v", got)
+				}
 			}
 
 			got, err = h.Run(ctx, "failure", []dag.Node[int]{
@@ -153,11 +166,11 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 			defer cancel()
 			db := scenariotest.Open(t, backend, "graph_admissions", "graph_submit_jobs", "graph_submit_events", "graph_submit_results", "graph_submit_groups", "graph_submit_children", "graph_submit_cancellations", "graph_submit_dag_runs", "graph_submit_dag_nodes", "graph_submit_dag_edges")
 			must(t, db.AutoMigrate(&graphAdmission{}))
-			app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_submit_jobs", Events: "graph_submit_events", Results: "graph_submit_results"}}, "graph_submit"), Workers: 1})
+			app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_submit_jobs", Events: "graph_submit_events", Results: "graph_submit_results"}}, "graph_submit", preset.WithWorkers(1)))
 			must(t, err)
 			defer app.Close()
 			type task = dag.Task[int, int]
-			child, err := workflow.Flow("admission-child", "1", func(s task) int { return s.Input }, workflow.Transform("run", func(_ context.Context, s task) (task, error) { return s, nil }))
+			child, err := workflow.Flow(recordcodec.RecordOptions{}, "admission-child", "1", func(s task) int { return s.Input }, workflow.Transform("run", func(_ context.Context, s task) (task, error) { return s, nil }))
 			must(t, err)
 			h, err := stepharbor.BindDAG(app, "admission-graph", "1", dag.Limits{MaxNodes: 4, MaxParallel: 1}, child)
 			must(t, err)
@@ -167,16 +180,16 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 			}
 			nodes := []dag.Node[int]{{ID: "a", Input: 5}}
 			sentinel := errors.New("abort admission")
-			err = h.SubmitSQL(ctx, "callback-error", nodes, func(tx *gorm.DB) error {
+			err = h.Submit(ctx, "callback-error", nodes, gormqueue.Write(func(tx *gorm.DB) error {
 				if err := write("callback-error")(tx); err != nil {
 					return err
 				}
 				return sentinel
-			})
+			}))
 			if !errors.Is(err, sentinel) {
 				t.Fatal(err)
 			}
-			err = h.SubmitSQL(ctx, "missing-parent", []dag.Node[int]{{ID: "a", DependsOn: []string{"missing"}}}, write("missing-parent"))
+			err = h.Submit(ctx, "missing-parent", []dag.Node[int]{{ID: "a", DependsOn: []string{"missing"}}}, gormqueue.Write(write("missing-parent")))
 			if err == nil {
 				t.Fatal("invalid graph admitted")
 			}
@@ -190,8 +203,8 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 					t.Fatal("domain write survived rollback")
 				}
 			}
-			must(t, h.SubmitSQL(ctx, "accepted", nodes, write("accepted")))
-			if err := h.SubmitSQL(ctx, "accepted", nodes, write("duplicate")); !errors.Is(err, dag.ErrGraphExists) {
+			must(t, h.Submit(ctx, "accepted", nodes, gormqueue.Write(write("accepted"))))
+			if err := h.Submit(ctx, "accepted", nodes, gormqueue.Write(write("duplicate"))); !errors.Is(err, dag.ErrGraphExists) {
 				t.Fatalf("duplicate graph: %v", err)
 			}
 			var count int64

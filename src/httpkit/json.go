@@ -6,6 +6,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+
+	"github.com/liangyt123/stepharbor/internal/jsoncheck"
 )
 
 // WriteJSON writes a JSON response with its status and content type.
@@ -24,21 +26,23 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, limit int64, target any)
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return http.StatusRequestEntityTooLarge, err
-		}
-		return http.StatusBadRequest, err
+	first, trailing := jsoncheck.DecodeOne(decoder, target)
+	if first != nil {
+		return jsonDecodeStatus(first)
 	}
-	if err := decoder.Decode(new(any)); err == nil {
+	if trailing == jsoncheck.ErrTrailingValue {
 		return http.StatusBadRequest, errors.New("expected a single JSON value")
-	} else if !errors.Is(err, io.EOF) {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return http.StatusRequestEntityTooLarge, err
-		}
-		return http.StatusBadRequest, err
+	}
+	if !errors.Is(trailing, io.EOF) {
+		return jsonDecodeStatus(trailing)
 	}
 	return 0, nil
+}
+
+func jsonDecodeStatus(err error) (int, error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return http.StatusRequestEntityTooLarge, err
+	}
+	return http.StatusBadRequest, err
 }

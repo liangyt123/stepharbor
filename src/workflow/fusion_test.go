@@ -6,13 +6,13 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/liangyt123/stepharbor/src/codec"
+	codec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestComputeFlowFusion(t *testing.T) {
 	add := func(_ context.Context, n int) (int, error) { return n + 1, nil }
-	p, err := Flow("compute", "1", func(n int) int { return n },
+	p, err := Flow(codec.RecordOptions{}, "compute", "1", func(n int) int { return n },
 		Transform("load", add),
 		Compute("a", add),
 		Compute("b", add),
@@ -56,7 +56,7 @@ func TestFusionGraphBoundaries(t *testing.T) {
 			return Continue(n + 1), nil
 		}}
 	}
-	p, err := Build(Spec[int, int]{Name: "graph", Version: "1", Start: "start",
+	p, err := Build(Spec[int, int]{Codec: codec.RecordOptions{}, Name: "graph", Version: "1", Start: "start",
 		Result: func(n int) int { return n }, MaxInlineSteps: 2,
 		Steps: map[string]Step[int]{
 			"start": step("branch"), "branch": step("left", "right"),
@@ -83,7 +83,7 @@ func TestComputeRetryAndDisable(t *testing.T) {
 	fail := true
 	transient := errors.New("transient")
 	calls := 0
-	p, err := Flow("retry", "1", func(n int) int { return n },
+	p, err := Flow(codec.RecordOptions{}, "retry", "1", func(n int) int { return n },
 		Compute("a", func(_ context.Context, n int) (int, error) {
 			calls++
 			return n + 1, nil

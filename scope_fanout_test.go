@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"errors"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -15,7 +18,7 @@ import (
 func TestScopedTask(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "task.db"))}
+	cfg := preset.SQLite(filepath.Join(t.TempDir(), "task.db"))
 	got, err := stepharbor.RunTask(ctx, cfg, "double", "1", "job", 21, double)
 	must(t, err)
 	if got != 42 {
@@ -49,9 +52,9 @@ func TestFanOut(t *testing.T) {
 		Items []int
 		Total int
 	}
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "fanout.db")), Workers: 2}
+	cfg := preset.SQLite(filepath.Join(t.TempDir(), "fanout.db"), preset.WithWorkers(2))
 	must(t, stepharbor.WithApp(ctx, cfg, func(app *stepharbor.App) error {
-		child, err := workflow.Flow("square", "1", func(n int) int { return n },
+		child, err := workflow.Flow(recordcodec.RecordOptions{}, "square", "1", func(n int) int { return n },
 			workflow.Transform("square", func(_ context.Context, n int) (int, error) {
 				if n < 0 {
 					return 0, recovery.Permanent(errors.New("negative item"))

@@ -4,6 +4,7 @@ package rediscache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
@@ -20,6 +21,7 @@ type config[V any] struct {
 	ttl, timeout         time.Duration
 	keyLimit, valueLimit int
 	readValid            func(V) bool
+	load                 func(context.Context, string) (V, error)
 }
 
 type Option[V any] func(*config[V])
@@ -52,9 +54,14 @@ func WithInvalidation[V any](stream, nodeID string) Option[V] {
 	return func(c *config[V]) { c.stream, c.node = stream, nodeID }
 }
 
-// Loader owns the Redis transport, cache eligibility, limits, serialization,
-// fallback, and monitoring. A nil client disables caching, not loading.
-type Loader[V any] struct {
+// WithLoad enables single-key read-through. A tier-only cache needs no loader.
+func WithLoad[V any](load func(context.Context, string) (V, error)) Option[V] {
+	return func(c *config[V]) { c.load = load }
+}
+
+// Cache owns Redis storage policy and monitoring. The optional loader is
+// independent of the tier used by the authoritative batch reader.
+type Cache[V any] struct {
 	client               *redis.Client
 	cfg                  config[V]
 	cacheable            func(V) bool
@@ -62,33 +69,39 @@ type Loader[V any] struct {
 	hits, misses, errors atomic.Int64
 }
 
-func NewLoader[V any](client *redis.Client, load func(context.Context, string) (V, error), cacheable func(V) bool, options ...Option[V]) *Loader[V] {
+func New[V any](client *redis.Client, cacheable func(V) bool, options ...Option[V]) *Cache[V] {
 	cfg := config[V]{ttl: time.Minute, timeout: 25 * time.Millisecond, keyLimit: 128, valueLimit: 16 << 10, readValid: cacheable}
 	for _, option := range options {
 		option(&cfg)
 	}
-	if load == nil || cacheable == nil || cfg.readValid == nil || cfg.ttl <= 0 || cfg.timeout <= 0 || cfg.keyLimit <= 0 || cfg.valueLimit <= 0 || (client != nil && cfg.prefix == "") || (cfg.stream == "") != (cfg.node == "") {
+	if cacheable == nil || cfg.readValid == nil || cfg.ttl <= 0 || cfg.timeout <= 0 || cfg.keyLimit <= 0 || cfg.valueLimit <= 0 || (client != nil && cfg.prefix == "") || (cfg.stream == "") != (cfg.node == "") {
 		panic("redis cache: invalid loader configuration")
 	}
-	c := &Loader[V]{client: client, cfg: cfg, cacheable: cacheable}
-	c.reader = cache.BindReader(cache.ReadPolicy[string, V]{Lookup: c.lookup, Load: load, Fill: c.fill})
+	c := &Cache[V]{client: client, cfg: cfg, cacheable: cacheable}
+	if cfg.load != nil {
+		c.reader = cache.BindReader(cache.ReadPolicy[string, V]{Lookup: c.lookup, Load: cfg.load, Fill: c.fill})
+	}
 	return c
 }
 
-func (c *Loader[V]) Get(ctx context.Context, key string) (V, error) {
+func (c *Cache[V]) Get(ctx context.Context, key string) (V, error) {
+	if c.reader == nil {
+		var zero V
+		return zero, errors.New("redis cache: Get requires WithLoad")
+	}
 	return c.reader.Get(ctx, key)
 }
 
 // Tier adapts Redis to a composable cache level. MGET and pipelined SET keep
 // batch behavior; a surrounding BatchReader can place an in-process tier ahead
 // of Redis and the authoritative loader after it.
-func (c *Loader[V]) Tier() cache.BatchTier[string, V] {
-	return TierWithKey(c, func(key string) string { return key })
+func (c *Cache[V]) Tier() cache.BatchTier[string, V] {
+	return cache.BatchTier[string, V]{Lookup: c.lookupMany, Fill: c.fillMany}
 }
 
 // TierWithKey adapts Redis to another key type such as cache.ScopedKey. The
 // encoder must produce unique Redis keys for all keys in the namespace.
-func TierWithKey[K comparable, V any](c *Loader[V], encode func(K) string) cache.BatchTier[K, V] {
+func TierWithKey[K comparable, V any](c *Cache[V], encode func(K) string) cache.BatchTier[K, V] {
 	if encode == nil {
 		panic("redis cache: tier key encoder is required")
 	}
@@ -122,7 +135,7 @@ func TierWithKey[K comparable, V any](c *Loader[V], encode func(K) string) cache
 	}
 }
 
-func (c *Loader[V]) lookupMany(ctx context.Context, keys []string) (map[string]V, error) {
+func (c *Cache[V]) lookupMany(ctx context.Context, keys []string) (map[string]V, error) {
 	values := make(map[string]V, len(keys))
 	if c.client == nil || len(keys) == 0 {
 		return values, nil
@@ -175,7 +188,7 @@ func (c *Loader[V]) lookupMany(ctx context.Context, keys []string) (map[string]V
 	return values, nil
 }
 
-func (c *Loader[V]) fillMany(ctx context.Context, values map[string]V) error {
+func (c *Cache[V]) fillMany(ctx context.Context, values map[string]V) error {
 	if c.client == nil || len(values) == 0 {
 		return nil
 	}
@@ -209,7 +222,7 @@ func (c *Loader[V]) fillMany(ctx context.Context, values map[string]V) error {
 	return err
 }
 
-func (c *Loader[V]) lookup(ctx context.Context, key string) (V, bool) {
+func (c *Cache[V]) lookup(ctx context.Context, key string) (V, bool) {
 	var value V
 	if c.client == nil || len(key) > c.cfg.keyLimit {
 		return value, false
@@ -231,7 +244,7 @@ func (c *Loader[V]) lookup(ctx context.Context, key string) (V, bool) {
 	return zero, false
 }
 
-func (c *Loader[V]) fill(ctx context.Context, key string, value V) {
+func (c *Cache[V]) fill(ctx context.Context, key string, value V) {
 	_ = c.fillMany(ctx, map[string]V{key: value})
 }
 
@@ -239,11 +252,11 @@ type Stats struct {
 	Hits, Misses, Errors int64
 }
 
-func (c *Loader[V]) Stats() Stats {
+func (c *Cache[V]) Stats() Stats {
 	return Stats{c.hits.Load(), c.misses.Load(), c.errors.Load()}
 }
 
-func (c *Loader[V]) WriteMetrics(out io.Writer, name string) {
+func (c *Cache[V]) WriteMetrics(out io.Writer, name string) {
 	s := c.Stats()
 	fmt.Fprintf(out, "%s_hits_total %d\n%s_misses_total %d\n%s_errors_total %d\n", name, s.Hits, name, s.Misses, name, s.Errors)
 }

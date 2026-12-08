@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/worker"
 )
 

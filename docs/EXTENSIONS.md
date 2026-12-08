@@ -47,10 +47,10 @@ Roles are StandaloneWorker, CoordinatorWorker and ChildWorker. Do not replace St
 
 ## 3. Component lifecycle
 
-Register components implementing Start(context.Context) error and Close() through App.Manage:
+Register components implementing Start(context.Context) error and Close() through App.Use with WithComponent(lifecycle.Manage(...)):
 
 ```go
-if err := app.Manage("transform", op); err != nil {
+if err := app.Use("transform", stepharbor.WithComponent(lifecycle.Manage(op))); err != nil {
     return err
 }
 // Bind all plans, then call app.Start(ctx).
@@ -60,7 +60,7 @@ Use App.Use for a lifecycle.Component returning a Runner, cleanup function and e
 
 ## 4. Custom storage
 
-CustomStorage accepts func(context.Context) (stepharbor.StorageAdapter, error). The adapter supplies Base (DurableStore), Child (queue.Store), Join (orchestration.JoinReader), Tree (orchestration.TreeLifecycle) and optional Close.
+CustomStorage accepts func(context.Context) (stepharbor.StorageAdapter, error). The adapter supplies Base (DurableStore), Child (queue.Store), Join (orchestration.SpawnBackend), Tree (orchestration.TreeLifecycle) and optional Close.
 
 | Interface | Required semantics |
 |---|---|
@@ -111,3 +111,7 @@ Choose a cache by business intent (ordinary values, query loading, batch tiers, 
 `plugins/search.AppendOnce` and `AwaitTerminal` consolidate node-owned DAG expansion reconciliation and terminal observation, using the existing graph handle. Stable checkpointed IDs are required; external producers must not use automatic sealing.
 
 `plugins/search.RunGraph` and `RunExpandingGraph` consolidate single-run DAG application assembly and resume for sealed and node-owned expanding graphs, reusing `stepharbor.Open`, `BindDAG` and the existing graph handle.
+
+### Low-level batching and protocol boundaries
+
+Use `batch.OpenProcessor` for a managed typed request/reply queue; pass `batch.DefaultProcessorConfig()` for default limits or an explicit `ProcessorConfig` to retain zero capacity (unbuffered) or zero wait (immediate drain). Close the processor and wait for `Done()` when the owner shuts down. `Submit`, `TrySubmit` and `SubmitWhile` distinguish blocking admission, immediate overload rejection and resource-aware waiting. `Run`/`RunGrouped` are for caller-owned channels; `Sink` is for replayable, non-acknowledged effects. Durable writes remain in the queue/worker contract. For direct protocol clients use `src/service/wire.NewClient`; generic similarity functions live in `src/similarity`, and graph identity/validation helpers in `src/dag/model`.

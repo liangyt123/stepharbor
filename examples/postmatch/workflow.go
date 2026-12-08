@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/liangyt123/stepharbor/plugins/cache"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/matching"
 	"github.com/liangyt123/stepharbor/plugins/retrieval"
 	"github.com/liangyt123/stepharbor/src/operation"
@@ -130,7 +131,7 @@ func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLo
 		return best, nil
 	}
 	matcher := matching.NewRanker(retrieveCandidates, rerankCandidates)
-	return workflow.Build(workflow.Spec[state, result]{Name: "postmatch", Version: "v1", Start: "normalize", Result: func(s state) result {
+	return workflow.Build(workflow.Spec[state, result]{Codec: recordcodec.RecordOptions{}, Name: "postmatch", Version: "v1", Start: "normalize", Result: func(s state) result {
 		status := "completed"
 		if s.Rejected {
 			status = "rejected"
@@ -142,7 +143,7 @@ func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLo
 			if s.Text == "" && len(s.Media) == 0 {
 				return workflow.Outcome[state]{}, errors.New("post requires text or media")
 			}
-			return workflow.GoToWithEffect(s, "moderate", statusEffect(s.PostID, "moderating")), nil
+			return workflow.GoTo(s, "moderate", workflow.EffectOption(statusEffect(s.PostID, "moderating"))), nil
 		}},
 		"moderate": {Next: []string{"understand", "finish"}, Async: &workflow.Async[state]{
 			Start: startReview,
@@ -153,19 +154,19 @@ func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLo
 				}
 				if !review.Allowed {
 					s.Rejected = true
-					return workflow.CompleteWithEffect(s, statusEffect(s.PostID, "rejected")), nil
+					return workflow.Complete(s, workflow.EffectOption(statusEffect(s.PostID, "rejected"))), nil
 				}
-				return workflow.GoToWithEffect(s, "understand", statusEffect(s.PostID, "understanding")), nil
+				return workflow.GoTo(s, "understand", workflow.EffectOption(statusEffect(s.PostID, "understanding"))), nil
 			},
 			OnTimeout: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
 				s.Rejected = true
-				return workflow.CompleteWithEffect(s, statusEffect(s.PostID, "rejected")), nil
+				return workflow.Complete(s, workflow.EffectOption(statusEffect(s.PostID, "rejected"))), nil
 			},
 			Timeout: 30 * time.Second,
 		}},
 		"understand": workflow.OperationStep([]string{"match"}, understandOp, func(s state) state { return s }, func(s state, u understanding) (workflow.Outcome[state], error) {
 			s.Summary, s.Tags, s.Vector = u.Summary, u.Tags, u.Vector
-			return workflow.GoToWithEffect(s, "match", statusEffect(s.PostID, "matching")), nil
+			return workflow.GoTo(s, "match", workflow.EffectOption(statusEffect(s.PostID, "matching"))), nil
 		}),
 		"match": matching.WorkflowStep([]string{"decide"}, matcher, func(s state) matchQuery {
 			topic := ""
@@ -179,7 +180,7 @@ func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLo
 		}),
 		"decide": workflow.OperationStep([]string{"act"}, decideOp, func(s state) state { return s }, func(s state, d []decision) (workflow.Outcome[state], error) {
 			s.Decisions = d
-			return workflow.GoToWithEffect(s, "act", statusEffect(s.PostID, "interacting")), nil
+			return workflow.GoTo(s, "act", workflow.EffectOption(statusEffect(s.PostID, "interacting"))), nil
 		}),
 		"act": {Next: []string{"finish"}, Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
 			out := workflow.GoTo(s, "finish")
@@ -202,7 +203,7 @@ func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLo
 			return out, nil
 		}},
 		"finish": {Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
-			return workflow.CompleteWithEffect(s, statusEffect(s.PostID, "completed")), nil
+			return workflow.Complete(s, workflow.EffectOption(statusEffect(s.PostID, "completed"))), nil
 		}},
 	}})
 }

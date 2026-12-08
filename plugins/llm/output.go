@@ -8,6 +8,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/liangyt123/stepharbor/internal/jsoncheck"
 )
 
 type OutputConfig struct {
@@ -56,10 +58,11 @@ func GenerateJSON[T any](ctx context.Context, c OutputConfig, prompt string, gen
 		if !c.AllowUnknownFields {
 			dec.DisallowUnknownFields()
 		}
-		err = dec.Decode(&out)
+		first, trailing := jsoncheck.DecodeOne(dec, &out)
+		err = first
 		if err != nil || strings.TrimSpace(raw) == "null" {
 			err = fmt.Errorf("llm: invalid structured response")
-		} else if dec.Decode(new(any)) != io.EOF {
+		} else if trailing != io.EOF {
 			err = fmt.Errorf("llm: trailing structured response")
 		} else {
 			for _, validate := range validators {

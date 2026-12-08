@@ -43,3 +43,5 @@ reconcile it using provider receipts or conservatively settle the full hold.
 No automatic expiry, hierarchical transfer, deletion or scope cancellation
 integration yet. Ledger and receipt storage grows until an application
 defines safe retention. Persist stable identities across process restarts.
+
+Adapters: github.com/liangyt123/stepharbor/plugins/budget/sql and github.com/liangyt123/stepharbor/plugins/budget/redis.

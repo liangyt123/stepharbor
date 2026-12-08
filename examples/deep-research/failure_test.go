@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/liangyt123/stepharbor/src/orchestration"
+	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -16,6 +18,12 @@ type failedResearchJoin struct {
 
 func (j failedResearchJoin) Results(context.Context, orchestration.Group) ([]orchestration.ChildResult, error) {
 	return j.rows, j.err
+}
+
+func (failedResearchJoin) SpawnTransition(orchestration.Group, []queue.Job) orchestration.SpawnPlan {
+	return orchestration.SpawnPlan{Effect: func(queue.Transaction) error {
+		return errors.New("unexpected spawn")
+	}}
 }
 
 func TestResearchRejectsIncompleteEvidence(t *testing.T) {

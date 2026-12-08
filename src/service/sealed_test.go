@@ -1,5 +1,7 @@
 package service_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"encoding/json"
@@ -10,8 +12,10 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -24,11 +28,11 @@ func TestRunSealedGraph(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "graph.db")), Workers: 2})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "graph.db"), preset.WithWorkers(2)))
 	must(err)
 	defer app.Close()
 	type task = dag.Task[int, int]
-	plan, err := workflow.Flow("double-node", "1", func(t task) int { return t.Input }, workflow.Transform("double", func(_ context.Context, t task) (task, error) { t.Input *= 2; return t, nil }))
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "double-node", "1", func(t task) int { return t.Input }, workflow.Transform("double", func(_ context.Context, t task) (task, error) { t.Input *= 2; return t, nil }))
 	must(err)
 	h, err := stepharbor.BindDAG(app, "double-graph", "1", dag.Limits{MaxNodes: 3, MaxParallel: 2}, plan)
 	must(err)
@@ -40,7 +44,7 @@ func TestRunSealedGraph(t *testing.T) {
 	must(err)
 	server := httptest.NewServer(handler)
 	defer server.Close()
-	c, err := service.NewClient(server.URL, token)
+	c, err := wire.NewClient(server.URL, token)
 	must(err)
 	response, err := c.Call(ctx, service.Request{Operation: "describe", Capability: "double"})
 	must(err)

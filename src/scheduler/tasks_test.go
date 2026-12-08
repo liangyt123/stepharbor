@@ -108,3 +108,21 @@ func TestParallelEachBoundsConcurrencyAndVisitsEveryItem(t *testing.T) {
 		}
 	}
 }
+
+func TestPeriodicStopsAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	calls := 0
+	task := Periodic(time.Millisecond, func() {
+		calls++
+		cancel()
+	})
+	task.Run(ctx)
+	if calls != 1 {
+		t.Fatalf("periodic calls: %d, want 1", calls)
+	}
+	task.Run(ctx)
+	if calls != 1 {
+		t.Fatal("periodic invoked callback after cancellation")
+	}
+}

@@ -8,8 +8,8 @@
 |---|---|---|
 | 本地普通数据，自己读写 | `ristretto.New` | 正数成本预算；字符串键、单位成本和 TTL 有默认值 |
 | 本地查询结果，自动加载、可选后台刷新 | `ristretto.NewScopedLoader` | 加载函数、作用域及键编码、TTL、容量预算 |
-| Redis 共享读穿缓存 | `redis.NewLoader` | Redis 客户端、加载函数、缓存资格、前缀 |
-| 多级批量加载 | `cache.NewBatchReader` / `NewScopedReader` | 权威批量加载函数、各级缓存 |
+| Redis 共享读穿缓存 | `redis.New` + `WithLoad` | Redis 客户端、加载函数、缓存资格、前缀 |
+| 多级批量加载 | `cache.NewBatchReader` with `cache.ScopedKey` | 权威批量加载函数、各级缓存 |
 | 已有值存储，需要自定义读穿 | `cache.BindReader` | Load 和存储 Lookup/Fill 策略 |
 | 复用单个解释器、模型会话等活跃资源 | `cache.BindReader` + Release | 加载与释放函数 |
 | 带版本的 float32 向量列表 | `vectors.VersionedVectors` | 带版本的加载函数、容量预算 |
@@ -39,9 +39,9 @@ c.Delete("answer")
 
 默认硬 TTL 一分钟、每个值成本 1、接纳计数器 20000、缓冲参数 64。MaxCost 限制主存储的成本，默认按条目单位计费，不是总内存或实时条数的严格上限；现有短时影子缓存也保留有限条目。变长数据应指定 Cost，其他键类型（含自定义 string 类型）须指定 Key；按需覆盖 TTL 和高级调优参数。Put 是尽力写入，异步接纳与淘汰可能造成未命中。所有请求复用同一 Store，停止使用者后关闭。参见[默认配置契约测试](ristretto/defaults_test.go)。只有多个类型命名空间需要共享预算时才使用 NewPool + BindRegion，参见 [Region 测试](ristretto/region_test.go)。不增加新的后端或包装层。
 
-查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、正数软/硬 TTL 和 MaxCost；Cost 默认每条为 1，NumCounters 和 BufferItems 省略时使用统一默认值。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Manage 注册；仅构造不会启动刷新。停止使用者后 Close。默认缺失结果是错误，只有显式配置才缓存缺失值。不要用于可关闭的活跃资源。
+查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、正数软 TTL 和 MaxCost；HardTTL 为零时默认一分钟，实际硬 TTL 必须大于软 TTL；Cost 默认每条为 1，NumCounters 和 BufferItems 省略时使用统一默认值。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Use 配合 WithComponent(lifecycle.Manage(...)) 注册；仅构造不会启动刷新。停止使用者后 Close。统一使用 `cache.ScopedKey`；默认缺失结果是错误，`WithMissingZero[S, K, V](true)` 启用负缓存，`WithMissingZero[S, K, V](false)` 可覆盖预设并恢复严格错误语义。不要用于可关闭的活跃资源。
 
-Redis 共享缓存使用 [NewLoader](redis/loader.go)，提供已有客户端、权威加载函数和缓存资格谓词；非空客户端须配置 WithPrefix。默认 TTL 一分钟，缓存操作超时 25ms，键限制 128 字节、值限制 16KiB。nil 客户端只禁用缓存，不禁用加载。参见 [Redis 测试](redis/loader_test.go)。需要多级批量缓存时通过已有 Tier 和 [BatchReader](batch.go) 组合，不自行实现调度或包装层。
+Redis 共享缓存使用 [New](redis/loader.go)，提供已有客户端和缓存资格谓词；非空客户端须配置 WithPrefix。单键读穿使用 `WithLoad(load)`；批量缓存层直接使用 `Tier()`，不配置单键加载函数，由 BatchReader 负责权威加载。默认 TTL 一分钟，缓存操作超时 25ms，键限制 128 字节、值限制 16KiB。nil 客户端只禁用缓存，不禁用加载。参见 [Redis 测试](redis/loader_test.go)。需要多级批量缓存时通过已有 Tier 和 [BatchReader](batch.go) 组合，不自行实现调度或包装层。
 
 ## 自定义策略及活跃资源
 
@@ -72,8 +72,12 @@ loader, err := cacheplugin.VersionedVectors(
 )
 ```
 
-导入 `github.com/liangyt123/stepharbor/plugins/cache/vectors`。加载函数签名为 `func(context.Context, int, []string) (map[string][][]float32, error)`，整数为版本，字符串为列表 ID。结果不可变，缺失列表作为空值缓存。更新数据时发布新版本。默认软 TTL 一分钟、硬 TTL 五分钟，预算估算向量负载而非进程总内存。通过 App.Manage 或 engine.WithManaged 注册；停止使用者后 Close。新鲜命中不获取数据库许可，前后台加载共享指定的资源协调器。nil 协调器仅禁用额外通道。参见 Postmatch 示例。需要时用 WithTTL、WithStoreConfig、WithLoaderOptions 调整预设；显式刷新率 0 禁用陈旧命中的刷新采样。
+导入 `github.com/liangyt123/stepharbor/plugins/cache/vectors`。加载函数签名为 `func(context.Context, int, []string) (map[string][][]float32, error)`，整数为版本，字符串为列表 ID。结果不可变，缺失列表作为空值缓存。更新数据时发布新版本。默认软 TTL 一分钟、硬 TTL 五分钟，预算估算向量负载而非进程总内存。通过 App.Use 配合 WithComponent(lifecycle.Manage(...)) 或 engine.WithManaged 注册；停止使用者后 Close。新鲜命中不获取数据库许可，前后台加载共享指定的资源协调器。nil 协调器仅禁用额外通道。参见 Postmatch 示例。需要时用 WithTTL、WithStoreConfig、WithLoaderOptions 调整预设；显式刷新率 0 禁用陈旧命中的刷新采样。
 
 ## 高级扩展
 
 仅在现有入口不能表达实际需求时使用 [SWR](swr.go)、[BatchReader](batch.go)、[Group](flight.go) 和底层存储。只配置业务真正需要的差异；学习层次不是运行时包装层。TTL、成本预算不保证进程总内存上限。自动刷新普通值与释放活跃资源是不同语义，不能混用。
+
+### 可选多级缓存
+
+业务 `GetMany(ctx, scope, keys)` 不变。使用 `ristrettostore.WithTiers(tier)` 配置 ScopedLoader，向量预设通过 `cacheplugin.WithLoaderOptions(ristrettostore.WithTiers(tier))` 透传。Tier 使用 `cache.ScopedKey[S,K]`，类型参数由编译器推断；无法从参数推断的其他策略须显式指定类型参数。`WithCacheError[S,K,V](observe)` 观察可恢复的缓存故障。空 Tier 列表清除预设层级。各层独立负责 TTL 和生命周期，仅适用于版本化不可变值或接受独立过期的业务。刷新绕过下级读取，命中下级缓存不占用数据库许可。

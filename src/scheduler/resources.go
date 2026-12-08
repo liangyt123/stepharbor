@@ -204,20 +204,23 @@ func ClaimReserved[T any](ctx context.Context, r *Resources, limit int, claim fu
 
 // RunReserved consumes one previously reserved live permit, even if CPU
 // acquisition is canceled. The callback receives the execution scope.
-func (r *Resources) RunReserved(ctx context.Context, run func(context.Context)) {
+// The result reports whether the callback was entered.
+func (r *Resources) RunReserved(ctx context.Context, run func(context.Context)) bool {
 	defer r.Release()
 	if r.computeOnly {
-		if ctx.Err() == nil {
-			run(ctx)
+		if ctx.Err() != nil {
+			return false
 		}
-		return
+		run(ctx)
+		return true
 	}
 	scope, ok := r.Enter(ctx)
 	if !ok {
-		return
+		return false
 	}
 	defer scope.Leave()
 	run(WithScope(ctx, scope))
+	return true
 }
 
 // Compute limits only explicit CPU work in compute-only mode. Legacy

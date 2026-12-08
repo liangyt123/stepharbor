@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -33,9 +34,9 @@ func settle(ctx context.Context, p *provider, s payment) (workflow.Outcome[payme
 	switch r.Status {
 	case "paid":
 		// Capture receipt and terminal workflow state commit in one transaction.
-		return workflow.CompleteWithGroupedEffect(s, postReceipt(ledgerEntry{
+		return workflow.Complete(s, workflow.GroupedEffectOption(postReceipt(ledgerEntry{
 			ID: "capture:" + s.ID, OrderID: s.ID, Amount: s.Amount, Currency: s.Currency, Kind: "capture",
-		})), nil
+		}))), nil
 	case "pending":
 		s.Status = "unknown"
 	}
@@ -44,7 +45,7 @@ func settle(ctx context.Context, p *provider, s payment) (workflow.Outcome[payme
 
 // Declare the durable sequence; the engine infers the next stage.
 func paymentPlan(p *provider, timeout time.Duration) (*workflow.Plan[payment, payment], error) {
-	return workflow.Flow("payment", "1", func(s payment) payment { return s },
+	return workflow.Flow(recordcodec.RecordOptions{}, "payment", "1", func(s payment) payment { return s },
 		workflow.Do("validate", func(_ context.Context, s payment) (workflow.Outcome[payment], error) {
 			if !validPayment(s) {
 				s.Status = "invalid"
@@ -70,7 +71,7 @@ func paymentPlan(p *provider, timeout time.Duration) (*workflow.Plan[payment, pa
 
 // Reconcile an earlier unknown result without calling the charge endpoint again.
 func reconcilePlan(p *provider) (*workflow.Plan[payment, payment], error) {
-	return workflow.Flow("payment-reconcile", "1", func(s payment) payment { return s },
+	return workflow.Flow(recordcodec.RecordOptions{}, "payment-reconcile", "1", func(s payment) payment { return s },
 		workflow.Do("inspect", func(ctx context.Context, s payment) (workflow.Outcome[payment], error) {
 			return settle(ctx, p, s)
 		}),

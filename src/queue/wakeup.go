@@ -30,6 +30,10 @@ func (w *Wakeup) Notify() {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.notifyReadyLocked()
+}
+
+func (w *Wakeup) notifyReadyLocked() {
 	if w.signal != nil {
 		close(w.signal)
 		w.signal = nil
@@ -91,8 +95,36 @@ func (w *Wakeup) NotifyResult(id string) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.notifyResultLocked(id)
+}
+
+func (w *Wakeup) notifyResultLocked(id string) {
 	if entry := w.results[id]; entry != nil {
 		close(entry.signal)
 		delete(w.results, id)
+	}
+}
+
+// NotifyApplied broadcasts acknowledged transitions after their commits.
+// A failed item never wakes its result waiters. One batch needs only one
+// ready broadcast and one lock acquisition. These remain local hints.
+func (w *Wakeup) NotifyApplied(items []ApplyItem, errs []error) {
+	if w == nil || len(items) != len(errs) || len(items) == 0 {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ready := false
+	for i, err := range errs {
+		if err != nil {
+			continue
+		}
+		ready = true
+		if items[i].Transition.Complete {
+			w.notifyResultLocked(items[i].Job.ID)
+		}
+	}
+	if ready {
+		w.notifyReadyLocked()
 	}
 }

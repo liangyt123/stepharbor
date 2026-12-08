@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 
 	"github.com/liangyt123/stepharbor/plugins/knowledge"
+	knowledgesqlite "github.com/liangyt123/stepharbor/plugins/knowledge/sqlite"
 )
 
 // Hints are advisory; every selected recipe is checked again.
@@ -18,13 +18,13 @@ type Hint struct {
 const catalog = "math-temp-recipes-v2"
 
 func loadHints(ctx context.Context, path, identity string, g *goal) ([]Hint, error) {
-	store, err := knowledge.OpenSQLite(ctx, path)
+	store, err := knowledgesqlite.Open(ctx, path)
 	if err != nil {
 		return nil, err
 	}
 	defer store.Close()
 	var out []Hint
-	err = store.View(ctx, func(tx *sql.Tx) error {
+	err = store.View(ctx, func(tx knowledge.Tx) error {
 		for _, leaf := range g.leaves() {
 			rows, err := knowledge.List[Hint](ctx, tx, catalog, identity, []string{leaf.Statement}, 8)
 			if err != nil {
@@ -64,12 +64,12 @@ func loadHints(ctx context.Context, path, identity string, g *goal) ([]Hint, err
 	return out, err
 }
 func saveHints(ctx context.Context, path, identity string, s State) error {
-	store, err := knowledge.OpenSQLite(ctx, path)
+	store, err := knowledgesqlite.Open(ctx, path)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	return store.Update(ctx, func(tx *sql.Tx) error {
+	return store.Update(ctx, func(tx knowledge.Tx) error {
 		for _, f := range s.Findings {
 			c, r := f.Candidate, f.Receipt
 			if c.Auxiliary != nil && r.Auxiliary != nil {

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -15,6 +16,8 @@ import (
 const MaxChildren = 1000
 
 var ErrPending = errors.New("orchestration: join pending")
+
+var groupIDPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
 // Group identifies a logical visit of the parent workflow. The deadline is
 // chosen once when spawning, then persisted with the parent's Wait.
@@ -33,6 +36,11 @@ func NewGroup(parentID string, generation uint64, replay int, deadline time.Time
 func (g Group) Key() string              { return "join:" + g.ID }
 func (g Group) ChildID(index int) string { return fmt.Sprintf("child:%s:%d", g.ID, index) }
 func (g Group) Wait() *queue.Wait        { return &queue.Wait{Key: g.Key(), Deadline: g.Deadline} }
+
+// Spawn constructs the structured transition for an atomic fan-out.
+func (g Group) Spawn(children []queue.Job) *queue.Spawn {
+	return &queue.Spawn{GroupID: g.ID, Children: children, Policy: g.Policy, Quorum: g.Quorum}
+}
 
 // ChildResult and the queue transport receipt are the same immutable value.
 type ChildResult = queue.ChildReceipt
@@ -96,10 +104,10 @@ func (g Group) ProgressWait(cursor int) (*queue.Wait, error) {
 	if g.Policy != WaitProgress || !groupIDPattern.MatchString(g.ID) || g.ParentID == "" || g.Deadline.IsZero() || cursor < 0 || cursor >= MaxChildren {
 		return nil, errors.New("orchestration: invalid progress wait")
 	}
-	return &queue.Wait{Key: progressKey(g.ID, cursor), Deadline: g.Deadline}, nil
+	return &queue.Wait{Key: ProgressKey(g.ID, cursor), Deadline: g.Deadline}, nil
 }
 
-func progressKey(groupID string, cursor int) string {
+func ProgressKey(groupID string, cursor int) string {
 	if cursor == 0 {
 		return "join:" + groupID
 	}
@@ -123,9 +131,9 @@ type ReceiptReader interface {
 	ReceiptsAfter(context.Context, Group, int) (ReceiptPage, error)
 }
 
-// decide returns ready and satisfied. WaitAll/WaitAny accept any terminal
+// EvaluateJoin returns ready and satisfied. WaitAll/WaitAny accept any terminal
 // state, while the success-based policies require successful receipts.
-func decide(policy JoinPolicy, quorum, expected, finished, successes int) (bool, bool) {
+func EvaluateJoin(policy JoinPolicy, quorum, expected, finished, successes int) (bool, bool) {
 	switch policy {
 	case WaitAll:
 		return finished == expected, finished == expected
@@ -152,3 +160,10 @@ type RetentionStore interface {
 }
 
 var ErrGroupBusy = errors.New("orchestration: group or parent not terminal")
+
+// ValidGroupID validates the canonical group identifier.
+func ValidGroupID(id string) bool {
+	return groupIDPattern.MatchString(id)
+}
+
+var ErrChildReplay = errors.New("orchestration: terminal child replay requires a new group")

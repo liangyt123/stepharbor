@@ -1,5 +1,7 @@
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"errors"
@@ -10,7 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/liangyt123/stepharbor"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 )
 
 type paymentRequest struct {
@@ -84,7 +86,7 @@ func openPayment(ctx context.Context, dir string, timeout time.Duration) (*payme
 	if err != nil {
 		return fail(err)
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "payment_demo"), Workers: 2})
+	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "payment_demo", preset.WithWorkers(2)))
 	if err != nil {
 		return fail(err)
 	}
@@ -117,7 +119,7 @@ func submitRequest[T comparable, Q, R any](ctx context.Context, h *stepharbor.Ha
 	if id == "" || len(id) > 128 {
 		return errInvalidRequest
 	}
-	err := h.SubmitSQL(ctx, id, input, func(tx *gorm.DB) error {
+	err := h.Submit(ctx, id, input, gormqueue.Write(func(tx *gorm.DB) error {
 		var old T
 		err := tx.First(&old, "id = ?", id).Error
 		if err == nil {
@@ -130,7 +132,7 @@ func submitRequest[T comparable, Q, R any](ctx context.Context, h *stepharbor.Ha
 			return err
 		}
 		return tx.Create(&row).Error
-	})
+	}))
 	if errors.Is(err, errExisting) {
 		_, err = h.Status(ctx, id)
 	}

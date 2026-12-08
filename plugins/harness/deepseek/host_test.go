@@ -1,5 +1,7 @@
 package deepseek_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"encoding/json"
@@ -87,7 +89,7 @@ func TestNativeWorkspaceTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "agent.db"))}, plan, "profile-test", harness.AgentState{Task: "Discover workspace dependencies and workflows", MaxTurns: 3})
+	result, err := stepharbor.RunFlow(ctx, preset.SQLite(filepath.Join(t.TempDir(), "agent.db")), plan, "profile-test", harness.AgentState{Task: "Discover workspace dependencies and workflows", MaxTurns: 3})
 	if err != nil {
 		t.Fatal(err)
 	}

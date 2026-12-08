@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/liangyt123/stepharbor/src/codec"
+	codec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -30,8 +30,7 @@ func (e deadlineEvents) EventWithDeadline(context.Context, string, string, time.
 }
 
 func TestHandlerUsesStoreClockForCallbackExpiry(t *testing.T) {
-	plan, err := Build(Spec[string, string]{
-		Name: "demo", Version: "1", Start: "review",
+	plan, err := Build(Spec[string, string]{Codec: codec.RecordOptions{}, Name: "demo", Version: "1", Start: "review",
 		Steps: map[string]Step[string]{
 			"review": {Async: &Async[string]{
 				Start: func(context.Context, StepContext, string, string) error { return nil },
@@ -92,8 +91,8 @@ func TestCompletionSkipsCheckpointEncoding(t *testing.T) {
 				return Complete(state{Unsupported: make(chan int)}), nil
 			}},
 		},
-		Encoding: codec.RecordOptions{Encoding: codec.JSON, Compression: codec.None},
-		Result:   func(state) string { return "done" },
+		Codec:  codec.RecordOptions{Encoding: codec.JSON, Compression: codec.None},
+		Result: func(state) string { return "done" },
 	})
 	if err != nil {
 		t.Fatal(err)

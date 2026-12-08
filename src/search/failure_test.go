@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/search"
@@ -24,14 +25,15 @@ func (j *failureJoin) Results(context.Context, orchestration.Group) ([]orchestra
 	return j.rows, j.err
 }
 
-func (j *failureJoin) Spawn(queue.Transaction, orchestration.Group, []queue.Job) error {
-	return errors.New("unexpected spawn")
+func (j *failureJoin) SpawnTransition(orchestration.Group, []queue.Job) orchestration.SpawnPlan {
+	return orchestration.SpawnPlan{Effect: func(queue.Transaction) error {
+		return errors.New("unexpected spawn")
+	}}
 }
 
 func TestSearchRejectsInvalidCheckpointsAndReceipts(t *testing.T) {
 	ctx := context.Background()
-	child, err := workflow.Build(workflow.Spec[int, int]{
-		Name: "evaluate", Version: "1", Start: "run", Result: func(n int) int { return n },
+	child, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "evaluate", Version: "1", Start: "run", Result: func(n int) int { return n },
 		Steps: map[string]workflow.Step[int]{"run": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {
 			return workflow.Complete(n), nil
 		}}},

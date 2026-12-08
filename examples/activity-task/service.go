@@ -1,5 +1,7 @@
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"errors"
@@ -9,7 +11,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 )
 
 type participant struct {
@@ -64,16 +66,14 @@ func openActivity(ctx context.Context, path string) (*activityService, error) {
 	if err != nil {
 		return fail(err)
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "activity")})
+	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "activity"))
 	if err != nil {
 		return fail(err)
 	}
-	handle, err := stepharbor.Bind(app, plan)
-	if err == nil {
-		err = app.Start(ctx)
-	}
+	handle, err := demoruntime.BindAndStart(ctx, app, func(app *stepharbor.App) (*stepharbor.Handle[task, string], error) {
+		return stepharbor.Bind(app, plan)
+	})
 	if err != nil {
-		_ = app.Close()
 		return fail(err)
 	}
 	return &activityService{db: db, app: app, handle: handle, closeDB: closeDB}, nil
@@ -89,7 +89,7 @@ func (s *activityService) submit(ctx context.Context, p progress) error {
 		return errInvalidProgress
 	}
 	input := task{Activity: p.Activity, Participant: p.Participant, CompletedActions: p.CompletedActions}
-	err := s.handle.SubmitSQL(ctx, p.ID, input, func(tx *gorm.DB) error {
+	err := s.handle.Submit(ctx, p.ID, input, gormqueue.Write(func(tx *gorm.DB) error {
 		var old progress
 		err := tx.First(&old, "id = ?", p.ID).Error
 		if err == nil {
@@ -110,7 +110,7 @@ func (s *activityService) submit(ctx context.Context, p progress) error {
 			return err
 		}
 		return tx.Create(&p).Error
-	})
+	}))
 	if errors.Is(err, errExistingProgress) {
 		_, err = s.handle.Status(ctx, p.ID)
 	}

@@ -16,7 +16,7 @@ func TestWorkerDrainPreservesPersistence(t *testing.T) {
 	release := make(chan struct{})
 	drain := make(chan struct{})
 	w, err := New(Config{
-		Store: store, Kind: "demo.*", Version: "1", Concurrency: 2, ClaimBatch: 2, ApplyBatch: 2,
+		Store: store, Kind: "demo.*", Version: "1", Concurrency: 2,
 		Handler: func(ctx context.Context, job queue.Job) (queue.Transition, error) {
 			entered <- struct{}{}
 			select {
@@ -25,7 +25,7 @@ func TestWorkerDrainPreservesPersistence(t *testing.T) {
 			case <-ctx.Done():
 				return queue.Transition{}, ctx.Err()
 			}
-		},
+		}, Persistence: PersistencePolicy{ApplyBatch: 2}, Scheduling: SchedulingPolicy{ClaimBatch: 2},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestWorkerDrainPreservesPersistence(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		w.RunDraining(ctx, drain)
+		w.Run(ctx, WithDrain(drain))
 	}()
 	defer func() { cancel(); <-done }()
 	for range 2 {

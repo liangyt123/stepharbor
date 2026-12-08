@@ -3,13 +3,15 @@ package search_test
 import (
 	"context"
 	"errors"
+	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"testing"
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/rank"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -31,7 +33,7 @@ func TestParameterSearch(t *testing.T) {
 	defer cancel()
 	db := scenariotest.Open(t, "sqlite", "tuning_jobs", "tuning_events", "tuning_results", "tuning_groups", "tuning_children")
 	base := gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "tuning_jobs", Events: "tuning_events", Results: "tuning_results"}}
-	join, err := orchestration.NewSQL(base, "tuning")
+	join, err := storagejoin.NewSQL(base, "tuning")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +44,7 @@ func TestParameterSearch(t *testing.T) {
 		}
 	}
 	must(join.EnsureTables(ctx))
-	child, err := workflow.Build(workflow.Spec[parameter, objective]{Name: "parameter", Version: "1", Start: "evaluate",
+	child, err := workflow.Build(workflow.Spec[parameter, objective]{Codec: recordcodec.RecordOptions{}, Name: "parameter", Version: "1", Start: "evaluate",
 		Result: func(p parameter) objective { return objective{(p.Threads-4)*(p.Threads-4) + (p.Batch-8)*(p.Batch-8)} },
 		Steps: map[string]workflow.Step[parameter]{"evaluate": {Run: func(_ context.Context, _ workflow.StepContext, p parameter) (workflow.Outcome[parameter], error) {
 			return workflow.Complete(p), nil
@@ -126,11 +128,11 @@ func TestSearchLimitsAndTimeout(t *testing.T) {
 	// These paths need no database I/O. Use a valid SQL adapter type so
 	// Build can choose its spawn contract, but never commit an effect.
 	db := scenariotest.Open(t, "sqlite", "limits_jobs", "limits_events", "limits_results", "limits_groups", "limits_children")
-	join, err := orchestration.NewSQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "limits_jobs", Events: "limits_events", Results: "limits_results"}}, "limits")
+	join, err := storagejoin.NewSQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "limits_jobs", Events: "limits_events", Results: "limits_results"}}, "limits")
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := workflow.Build(workflow.Spec[int, int]{Name: "evaluate", Version: "1", Start: "run", Result: func(n int) int { return n }, Steps: map[string]workflow.Step[int]{"run": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {
+	child, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "evaluate", Version: "1", Start: "run", Result: func(n int) int { return n }, Steps: map[string]workflow.Step[int]{"run": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {
 		return workflow.Complete(n), nil
 	}}}})
 	if err != nil {

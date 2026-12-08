@@ -19,20 +19,20 @@ type Units struct {
 	ComputeMillis int64
 }
 
-func (u Units) vector() [4]int64 {
+func (u Units) Vector() [4]int64 {
 	return [4]int64{u.Tokens, u.CostMicros, u.Experiments, u.ComputeMillis}
 }
-func units(v [4]int64) Units { return Units{v[0], v[1], v[2], v[3]} }
-func (u Units) valid() bool {
-	for _, n := range u.vector() {
+func UnitsFromVector(v [4]int64) Units { return Units{v[0], v[1], v[2], v[3]} }
+func (u Units) Valid() bool {
+	for _, n := range u.Vector() {
 		if n < 0 || n > MaxUnits {
 			return false
 		}
 	}
 	return true
 }
-func (u Units) fits(limit Units) bool {
-	v, l := u.vector(), limit.vector()
+func (u Units) Fits(limit Units) bool {
+	v, l := u.Vector(), limit.Vector()
 	for i := range v {
 		if v[i] > l[i] {
 			return false
@@ -40,26 +40,26 @@ func (u Units) fits(limit Units) bool {
 	}
 	return true
 }
-func (u Units) add(other Units) Units {
-	v, o := u.vector(), other.vector()
+func (u Units) Add(other Units) Units {
+	v, o := u.Vector(), other.Vector()
 	for i := range v {
 		v[i] += o[i]
 	}
-	return units(v)
+	return UnitsFromVector(v)
 }
-func (u Units) sub(other Units) Units {
-	v, o := u.vector(), other.vector()
+func (u Units) Sub(other Units) Units {
+	v, o := u.Vector(), other.Vector()
 	for i := range v {
 		v[i] -= o[i]
 	}
-	return units(v)
+	return UnitsFromVector(v)
 }
 
 var (
 	ErrInvalid   = errors.New("budget: invalid request")
 	ErrMissing   = errors.New("budget: ledger or reservation missing")
 	ErrConflict  = errors.New("budget: idempotency conflict")
-	ErrExhausted = errors.New("budget: insufficient available units")
+	ErrExhausted = errors.New("budget: insufficient available UnitsFromVector")
 	ErrOverrun   = errors.New("budget: actual usage exceeds reservation")
 	ErrClosed    = errors.New("budget: reservation already closed")
 )
@@ -70,7 +70,7 @@ type Snapshot struct {
 	Spent Units
 }
 
-func (s Snapshot) Available() Units { return s.Limit.sub(s.Held).sub(s.Spent) }
+func (s Snapshot) Available() Units { return s.Limit.Sub(s.Held).Sub(s.Spent) }
 
 type State string
 
@@ -101,44 +101,47 @@ type Store interface {
 }
 
 var identity = regexp.MustCompile("^[a-z0-9_-]{1,128}$")
-var prefixPattern = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,39}$")
 
-type operation string
+type Operation string
 
 const (
-	opReserve operation = "reserve"
-	opSettle  operation = "settle"
-	opRelease operation = "release"
+	OpReserve Operation = "reserve"
+	OpSettle  Operation = "settle"
+	OpRelease Operation = "release"
 )
 
-func check(ledger, key string, amount Units) error {
-	if !identity.MatchString(ledger) || !identity.MatchString(key) || !amount.valid() {
+func ValidateRequest(ledger, key string, amount Units) error {
+	if !identity.MatchString(ledger) || !identity.MatchString(key) || !amount.Valid() {
 		return ErrInvalid
 	}
 	return nil
 }
 
-// mutate is the SQL reference state machine. The Redis script implements
+// Mutate is the reference ledger state machine. The Redis script implements
 // the same contract and is exercised by shared backend contract tests.
-func mutate(s Snapshot, prior *Reservation, op operation, amount Units) (Snapshot, Reservation, error) {
-	if op == opReserve {
+func Mutate(s Snapshot, prior *Reservation, op Operation, amount Units) (Snapshot, Reservation, error) {
+	if !amount.Valid() || (op != OpReserve && op != OpSettle && op != OpRelease) {
+		return s, Reservation{}, ErrInvalid
+	}
+
+	if op == OpReserve {
 		if prior != nil {
 			if prior.Held != amount {
 				return s, Reservation{}, ErrConflict
 			}
 			return s, *prior, nil
 		}
-		if !amount.fits(s.Available()) {
+		if !amount.Fits(s.Available()) {
 			return s, Reservation{}, ErrExhausted
 		}
-		s.Held = s.Held.add(amount)
+		s.Held = s.Held.Add(amount)
 		return s, Reservation{State: Reserved, Held: amount}, nil
 	}
 	if prior == nil {
 		return s, Reservation{}, ErrMissing
 	}
 	r := *prior
-	if op == opSettle {
+	if op == OpSettle {
 		if r.State == Settled {
 			if r.Actual != amount {
 				return s, Reservation{}, ErrConflict
@@ -148,11 +151,11 @@ func mutate(s Snapshot, prior *Reservation, op operation, amount Units) (Snapsho
 		if r.State != Reserved {
 			return s, Reservation{}, ErrClosed
 		}
-		if !amount.fits(r.Held) {
+		if !amount.Fits(r.Held) {
 			return s, Reservation{}, ErrOverrun
 		}
-		s.Held = s.Held.sub(r.Held)
-		s.Spent = s.Spent.add(amount)
+		s.Held = s.Held.Sub(r.Held)
+		s.Spent = s.Spent.Add(amount)
 		r.State, r.Actual = Settled, amount
 		return s, r, nil
 	}
@@ -162,7 +165,10 @@ func mutate(s Snapshot, prior *Reservation, op operation, amount Units) (Snapsho
 	if r.State != Reserved {
 		return s, Reservation{}, ErrClosed
 	}
-	s.Held = s.Held.sub(r.Held)
+	s.Held = s.Held.Sub(r.Held)
 	r.State = Released
 	return s, r, nil
 }
+
+// ValidIdentity reports whether id meets the ledger identity contract.
+func ValidIdentity(id string) bool { return identity.MatchString(id) }

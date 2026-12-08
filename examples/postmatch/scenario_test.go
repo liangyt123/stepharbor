@@ -1,5 +1,7 @@
 package main
 
+import operation "github.com/liangyt123/stepharbor/src/operation"
+
 import (
 	"context"
 	"encoding/json"
@@ -12,11 +14,11 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	metrics "github.com/liangyt123/stepharbor/plugins/observability/prometheus"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/engine"
 	"github.com/liangyt123/stepharbor/src/httpkit"
-	"github.com/liangyt123/stepharbor/src/metrics"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 	"github.com/liangyt123/stepharbor/src/scheduler"
 	"github.com/liangyt123/stepharbor/src/worker"
 )
@@ -65,11 +67,11 @@ func TestPostmatchSQLScenario(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			understand, err := httpkit.JSONOperation[state, understanding](client, "understand", "/understand", 5*time.Second, nil)
+			understand, err := httpkit.JSONOperation[state, understanding](client, "understand", "/understand", operation.Policy[state, understanding](5*time.Second, nil))
 			if err != nil {
 				t.Fatal(err)
 			}
-			decide, err := httpkit.JSONOperation[state, []decision](client, "decide", "/decide", 5*time.Second, nil)
+			decide, err := httpkit.JSONOperation[state, []decision](client, "decide", "/decide", operation.Policy[state, []decision](5*time.Second, nil))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +90,7 @@ func TestPostmatchSQLScenario(t *testing.T) {
 			server.Config.Handler = newRouter(db, store, plan, app, map[string]*metrics.Duration{})
 			server.Start()
 			defer server.Close()
-			w, err := plan.NewWorker(store, store, scenariotest.PersistenceVariant(t, worker.Config{Concurrency: 8, ObservePersistence: persistence, ClaimBatch: 8, Poll: 5 * time.Millisecond, Resources: app.Resources(), OnError: func(err error) { t.Error(err) }}))
+			w, err := plan.NewWorker(store, store, scenariotest.PersistenceVariant(t, worker.Config{Concurrency: 8, ObservePersistence: persistence, Poll: 5 * time.Millisecond, Resources: app.Resources(), OnError: func(err error) { t.Error(err) }, Scheduling: worker.SchedulingPolicy{ClaimBatch: 8}}))
 			if err != nil {
 				t.Fatal(err)
 			}

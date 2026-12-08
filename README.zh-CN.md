@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-**面向 Go 的类型化持久工作流与通用计算编排框架。**
+**面向 Go 的类型化通用工作流与计算编排框架，支持可选持久化。**
 
 使用同一运行时执行静态流程、异步回调、动态依赖图（DAG）、任务派生、多轮搜索与并行汇聚。业务只提供类型化状态和领域策略；框架负责调度、持久化、租约、恢复与资源准入。
 
@@ -36,6 +36,8 @@ flowchart TD
   DAG --> E
   H --> E["queue.Store"]
   D --> E
+  C --> DIRECT["Plan.Run · Direct"]
+  E --> MEM["Memory · SQLite"]
   E --> F["SQLite · PostgreSQL · MySQL"]
   E --> G["单实例 Redis"]
   D --> I["operation · batch · scheduler · resource"]
@@ -74,6 +76,31 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 ```
 
 参见[应用 API 指南](docs/APPLICATION.zh-CN.md)。Application 复用 Engine、Workflow 与 Search；普通业务优先使用应用 API，底层接口用于自定义集成。
+
+## 执行模式
+
+同一份类型化计划按业务需要选择执行机制，不需要重新定义工作流。
+
+| 模式 | 入口 | 语义 |
+|---|---|---|
+| Direct（直接执行） | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | 同步类型化阶段与声明分支，不使用 Queue、序列化或 Store。 |
+| Memory（内存编排） | `stepharbor.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
+| Durable（持久编排） | `stepharbor.SQLite(path)`、`SQL(...)`、`Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
+
+```go
+// Direct：无需应用或存储初始化。
+result, err := plan.Run(ctx, input)
+
+// Memory：沿用 Bind / Start / Submit / Await / Close。
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.Memory(),
+    Workers: 4,
+})
+```
+
+Direct 在调用者 goroutine 中运行，默认最多执行 1024 次阶段处理函数，复用声明边校验。包含 Async 阶段的计划在执行任何处理函数前拒绝；运行中返回 Wait、Spawn 或事务 Effect 也会明确报错。并发、重试、取消与外部副作用由调用方负责，可显式组合现有 Operation 与 scheduler 策略；Direct 不自动运行 Worker 中间件或恢复机制。
+
+Memory 每次 Open 创建独立的进程内 SQLite 数据库，拥有一个执行连接与保活连接。需要 CGO 和 C 编译器，仍有 SQL、队列及序列化开销，但无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
 
 ## 选择业务 API
 
@@ -146,6 +173,8 @@ go test -race ./...
 ## 贡献者格式化 Hook
 
 克隆后执行 `bash scripts/install-hooks.sh`。版本化 pre-commit Hook 使用 Go 工具链的 `gofmt` 检查实际暂存区内容（包括部分暂存），不自动修改工作区或暂存区。未格式化或语法错误时拒绝提交。已有自定义 Hook 时安装脚本会拒绝覆盖，请手动整合。可执行 `bash scripts/test-hooks.sh` 在临时仓库验证 Hook。GitHub API 提交不触发本地 Hook，远程发布前仍须执行真实格式化，合并前 CI 必须通过。
+
+同一 Hook 仅在暂存的 `.github/workflows/*.yml` 或 `*.yaml` 发生改动时使用 actionlint 检查实际暂存内容。执行 `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7` 安装，并将 Go 二进制目录加入 PATH。缺少 actionlint 时仅拒绝工作流提交。GitHub API 远程发布前需对拟提交的工作流内容运行 actionlint，本地 Hook 无法拦截 API 写入。
 
 ### Agent 指令加载
 

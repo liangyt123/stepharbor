@@ -1,5 +1,8 @@
 package stepharbor_test
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -12,14 +15,14 @@ import (
 )
 
 func TestApplicationCancel(t *testing.T) {
-	testApplicationCancel(t, stepharbor.SQLite(filepath.Join(t.TempDir(), "cancel.db")))
+	testApplicationCancel(t, appstorage.SQLite(filepath.Join(t.TempDir(), "cancel.db")))
 }
 
 func testApplicationCancel(t *testing.T, storage stepharbor.Storage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 1})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 1, RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Close()
 	entered := make(chan struct{}, 1)

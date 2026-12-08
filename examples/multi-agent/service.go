@@ -1,5 +1,7 @@
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"errors"
@@ -11,8 +13,8 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/httpkit"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 type submission struct {
@@ -32,7 +34,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 		closeDB()
 		return nil, nil, err
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "demo"), Workers: 2})
+	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "demo", preset.WithWorkers(2)))
 	if err != nil {
 		closeDB()
 		return nil, nil, err
@@ -74,7 +76,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 			return
 		}
 		input := discussion{Draft: req.Draft}
-		err := h.SubmitSQL(r.Context(), req.ID, input, func(tx *gorm.DB) error {
+		err := h.Submit(r.Context(), req.ID, input, gormqueue.Write(func(tx *gorm.DB) error {
 			var old submission
 			err := tx.First(&old, "id = ?", req.ID).Error
 			if err == nil {
@@ -87,7 +89,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 				return err
 			}
 			return tx.Create(&req).Error
-		})
+		}))
 		switch {
 		case err == nil:
 			demoruntime.JSON(w, 202, map[string]string{"id": req.ID})

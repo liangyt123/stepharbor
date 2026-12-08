@@ -1,5 +1,7 @@
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"errors"
@@ -16,7 +18,7 @@ import (
 	"github.com/liangyt123/stepharbor/plugins/artifact"
 	"github.com/liangyt123/stepharbor/plugins/executor"
 	"github.com/liangyt123/stepharbor/plugins/executor/sqlledger"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/resource"
 )
 
@@ -84,7 +86,7 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 	if err != nil {
 		return fail(err)
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "training"), Workers: 2})
+	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "training", preset.WithWorkers(2)))
 	if err != nil {
 		return fail(err)
 	}
@@ -103,7 +105,7 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 		}
 		return handle.Signal(ctx, run.ID, req.Key, []byte("ready"))
 	}
-	if err := app.UseDependency("executor", ledger.Component(simulatorConfig(blobs, capacity, deliver, func(err error) { log.Print(err) }))); err != nil {
+	if err := app.Use("executor", stepharbor.WithDrain(stepharbor.DrainDependency, ledger.Component(simulatorConfig(blobs, capacity, deliver, func(err error) { log.Print(err) })))); err != nil {
 		_ = app.Abort()
 		return fail(err)
 	}
@@ -132,7 +134,7 @@ func (s *trainingService) submit(ctx context.Context, id, model string) error {
 	}
 	row := trainingRun{ID: id, ModelID: model, JobID: s.handle.JobID(id)}
 	input := trainingState{Config: config(cfg), Deadline: time.Now().UTC().Add(time.Minute)}
-	err := s.handle.SubmitSQL(ctx, id, input, func(tx *gorm.DB) error {
+	err := s.handle.Submit(ctx, id, input, gormqueue.Write(func(tx *gorm.DB) error {
 		var old trainingRun
 		err := tx.First(&old, "id = ?", id).Error
 		if err == nil {
@@ -145,7 +147,7 @@ func (s *trainingService) submit(ctx context.Context, id, model string) error {
 			return err
 		}
 		return tx.Create(&row).Error
-	})
+	}))
 	if errors.Is(err, errRunExists) {
 		_, err = s.handle.Status(ctx, id)
 	}

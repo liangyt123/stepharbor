@@ -1,5 +1,9 @@
 package stepharbor_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -9,6 +13,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/lifecycle"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -17,7 +22,7 @@ import (
 func TestShutdownDrainsClaimedTask(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "drain.db")), Workers: 1}
+	cfg := preset.SQLite(filepath.Join(t.TempDir(), "drain.db"), preset.WithWorkers(1))
 	app, err := stepharbor.Open(ctx, cfg)
 	must(t, err)
 	defer app.Close()
@@ -103,7 +108,7 @@ func TestShutdownDrainsClaimedTask(t *testing.T) {
 func TestShutdownDeadlineCancelsHandler(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "deadline.db")), Workers: 1})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "deadline.db"), preset.WithWorkers(1)))
 	must(t, err)
 	defer app.Close()
 	entered := make(chan struct{})
@@ -140,7 +145,7 @@ func TestShutdownDeadlineCancelsHandler(t *testing.T) {
 func TestShutdownResumesFanOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "tree.db")), Workers: 1}
+	cfg := preset.SQLite(filepath.Join(t.TempDir(), "tree.db"), preset.WithWorkers(1))
 	type state struct {
 		Total int
 	}
@@ -148,7 +153,7 @@ func TestShutdownResumesFanOut(t *testing.T) {
 	release := make(chan struct{})
 	var firstCalls atomic.Int32
 	var collected atomic.Int32
-	child, err := workflow.Flow("drain-child", "1", func(n int) int { return n },
+	child, err := workflow.Flow(recordcodec.RecordOptions{}, "drain-child", "1", func(n int) int { return n },
 		workflow.Transform("square", func(ctx context.Context, n int) (int, error) {
 			if n == 1 {
 				if firstCalls.Add(1) == 1 {
@@ -235,7 +240,7 @@ func TestDefaultCloseAndContextCancellationDrain(t *testing.T) {
 			defer cancel()
 			lifetime, stop := context.WithCancel(ctx)
 			defer stop()
-			cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "default.db")), Workers: 1, ShutdownTimeout: 2 * time.Second}
+			cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "default.db")), Workers: 1, ShutdownTimeout: 2 * time.Second, RecordCodec: recordcodec.RecordOptions{}}
 			app, err := stepharbor.Open(ctx, cfg)
 			must(t, err)
 			defer app.Abort()
@@ -309,7 +314,7 @@ func TestDefaultCloseAndContextCancellationDrain(t *testing.T) {
 func TestShutdownComponentOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "phases.db")), Workers: 1})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "phases.db"), preset.WithWorkers(1)))
 	must(t, err)
 	defer app.Abort()
 	ingress, releaseIngress := make(chan struct{}), make(chan struct{})
@@ -325,7 +330,7 @@ func TestShutdownComponentOrder(t *testing.T) {
 		}
 	})
 	must(t, err)
-	must(t, app.UseIngress("ingress", func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
+	must(t, app.Use("ingress", stepharbor.WithDrain(stepharbor.DrainIngress, func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
 		return func(ctx context.Context) error {
 			select {
 			case <-drain:
@@ -340,8 +345,8 @@ func TestShutdownComponentOrder(t *testing.T) {
 				return ctx.Err()
 			}
 		}, nil, nil
-	}))
-	must(t, app.UseDependency("dependency", func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
+	})))
+	must(t, app.Use("dependency", stepharbor.WithDrain(stepharbor.DrainDependency, func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
 		return func(ctx context.Context) error {
 			select {
 			case <-drain:
@@ -351,7 +356,7 @@ func TestShutdownComponentOrder(t *testing.T) {
 				return ctx.Err()
 			}
 		}, nil, nil
-	}))
+	})))
 	must(t, app.Start(ctx))
 	done := make(chan error, 1)
 	go func() { done <- app.Close() }()

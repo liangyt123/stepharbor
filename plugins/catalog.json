@@ -51,6 +51,33 @@
       ]
     },
     {
+      "name": "budget",
+      "description": "Transactional SQL and atomic Redis durable budget ledger adapters",
+      "status": "active",
+      "capabilities": [
+        "budget-ledger",
+        "sql-budget",
+        "redis-budget"
+      ],
+      "keywords": [
+        "budget",
+        "quota",
+        "reservation",
+        "sql",
+        "redis",
+        "预算"
+      ],
+      "manifest": "plugins/budget/capability.json",
+      "packages": [
+        "plugins/budget/redis",
+        "plugins/budget/sql"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/budget/README.md"
+      ]
+    },
+    {
       "name": "cache",
       "description": "Reusable read-through, batch, SWR, versioned value and resource lifecycle caches",
       "status": "active",
@@ -85,6 +112,42 @@
       "modules": [],
       "documentation": [
         "plugins/cache/README.md"
+      ]
+    },
+    {
+      "name": "codec",
+      "description": "Versioned durable records and float32 vector serialization",
+      "status": "active",
+      "capabilities": [
+        "vector-encoding",
+        "float32-encoding",
+        "sparse-vector-encoding",
+        "record-encoding",
+        "json",
+        "messagepack",
+        "zstd",
+        "gzip"
+      ],
+      "keywords": [
+        "codec",
+        "float32",
+        "vector",
+        "base64",
+        "encoding",
+        "编码",
+        "向量",
+        "record",
+        "messagepack",
+        "compression"
+      ],
+      "manifest": "plugins/codec/capability.json",
+      "packages": [
+        "plugins/codec/record",
+        "plugins/codec/vector"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/codec/README.md"
       ]
     },
     {
@@ -147,8 +210,32 @@
       ]
     },
     {
+      "name": "http",
+      "description": "Optional Gin router and standard HTTP handler bridge",
+      "status": "active",
+      "capabilities": [
+        "gin-router",
+        "http-handler-bridge"
+      ],
+      "keywords": [
+        "gin",
+        "http",
+        "router",
+        "transport",
+        "路由"
+      ],
+      "manifest": "plugins/http/capability.json",
+      "packages": [
+        "plugins/http/gin"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/http/README.md"
+      ]
+    },
+    {
       "name": "knowledge",
-      "description": "Scoped typed SQLite knowledge records",
+      "description": "Backend-neutral scoped knowledge catalog with optional SQLite adapter",
       "status": "active",
       "capabilities": [
         "knowledge-storage",
@@ -163,7 +250,8 @@
       ],
       "manifest": "plugins/knowledge/capability.json",
       "packages": [
-        "plugins/knowledge"
+        "plugins/knowledge",
+        "plugins/knowledge/sqlite"
       ],
       "modules": [],
       "documentation": [
@@ -292,6 +380,31 @@
       ]
     },
     {
+      "name": "observability",
+      "description": "Optional Prometheus metrics and Go runtime profiling adapters",
+      "status": "active",
+      "capabilities": [
+        "prometheus-metrics",
+        "runtime-profiling"
+      ],
+      "keywords": [
+        "metrics",
+        "prometheus",
+        "pprof",
+        "diagnostics",
+        "监控"
+      ],
+      "manifest": "plugins/observability/capability.json",
+      "packages": [
+        "plugins/observability/pprof",
+        "plugins/observability/prometheus"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/observability/README.md"
+      ]
+    },
+    {
       "name": "optimizer",
       "description": "Conservative build-time workflow inline and checkpoint policy",
       "status": "active",
@@ -313,6 +426,30 @@
       "modules": [],
       "documentation": [
         "plugins/optimizer/README.md"
+      ]
+    },
+    {
+      "name": "recovery",
+      "description": "Optional HTTP transport for failed-job listing and replay",
+      "status": "active",
+      "capabilities": [
+        "recovery-http",
+        "failed-job-admin"
+      ],
+      "keywords": [
+        "recovery",
+        "retry",
+        "replay",
+        "http",
+        "恢复"
+      ],
+      "manifest": "plugins/recovery/capability.json",
+      "packages": [
+        "plugins/recovery/http"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/recovery/README.md"
       ]
     },
     {
@@ -394,6 +531,43 @@
       "modules": [],
       "documentation": [
         "plugins/search/README.md"
+      ]
+    },
+    {
+      "name": "storage",
+      "description": "Native transactional storage adapters for queues, dependency graphs and task trees",
+      "status": "active",
+      "capabilities": [
+        "memory-storage",
+        "transactional-queue",
+        "dag-storage",
+        "spawn-join",
+        "tree-cancellation"
+      ],
+      "keywords": [
+        "memdb",
+        "memory",
+        "storage",
+        "queue",
+        "transaction",
+        "存储",
+        "事务"
+      ],
+      "manifest": "plugins/storage/capability.json",
+      "packages": [
+        "plugins/storage/application",
+        "plugins/storage/dagsql",
+        "plugins/storage/gorm",
+        "plugins/storage/memory",
+        "plugins/storage/orchestration",
+        "plugins/storage/preset",
+        "plugins/storage/redis"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/storage/README.md",
+        "plugins/storage/application/README.md",
+        "plugins/storage/preset/README.md"
       ]
     },
     {

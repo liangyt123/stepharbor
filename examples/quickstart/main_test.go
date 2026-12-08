@@ -1,5 +1,7 @@
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"path/filepath"
@@ -23,7 +25,7 @@ func TestGreetingBranches(t *testing.T) {
 		{"default", " ", "Hello, world!"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "app.db"))}, plan, tc.name, state{Text: tc.input})
+			got, err := stepharbor.RunFlow(ctx, preset.SQLite(filepath.Join(t.TempDir(), "app.db")), plan, tc.name, state{Text: tc.input})
 			if err != nil || got != tc.want {
 				t.Fatalf("got=%q want=%q err=%v", got, tc.want, err)
 			}

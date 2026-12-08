@@ -1,0 +1,15 @@
+{
+  "description": "Optional HTTP transport for failed-job listing and replay",
+  "status": "active",
+  "capabilities": [
+    "recovery-http",
+    "failed-job-admin"
+  ],
+  "keywords": [
+    "recovery",
+    "retry",
+    "replay",
+    "http",
+    "恢复"
+  ]
+}

@@ -1,5 +1,7 @@
 package deepseek_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"encoding/json"
@@ -58,7 +60,7 @@ func TestSandboxWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "agent.db"))}, plan, "sandbox-test", harness.AgentState{Task: "Inspect immutable runtime", MaxTurns: 2})
+	result, err := stepharbor.RunFlow(ctx, preset.SQLite(filepath.Join(t.TempDir(), "agent.db")), plan, "sandbox-test", harness.AgentState{Task: "Inspect immutable runtime", MaxTurns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

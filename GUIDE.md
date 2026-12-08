@@ -6,6 +6,31 @@
 
 StepHarbor validates typed workflow graphs and owns persistence, concurrency, retries, leases and asynchronous waits. Applications provide their data sources and domain policies. See [persistence internals](docs/PERSISTENCE.md) for low-level scheduling and storage contracts.
 
+## Execution modes
+
+Choose how to execute the same typed plan, rather than defining a second workflow.
+
+| Mode | Entry | Semantics |
+|---|---|---|
+| Direct | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | Synchronous typed steps and declared branches, no queue, serialization or store. |
+| Memory | `stepharbor.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
+| Durable | `stepharbor.SQLite(path)`, `SQL(...)`, `Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
+
+```go
+// Direct: no application or storage setup.
+result, err := plan.Run(ctx, input)
+
+// Memory: keep the same Bind / Start / Submit / Await / Close lifecycle.
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.Memory(),
+    Workers: 4,
+})
+```
+
+Direct execution runs in the caller's goroutine, with a default limit of 1024 handler invocations. It reuses declared edge validation. Async steps are rejected before any handler runs; waits, spawn and transactional effects returned by a handler fail explicitly. The caller owns concurrency, retry policy, cancellation and external effects; existing Operation and scheduler policies can be composed explicitly. No automatic Worker middleware or recovery is provided in Direct mode.
+
+Memory uses an owned, private in-memory SQLite database per Open, with a single execution connection and a lifetime anchor. It requires CGO and a C compiler, and still incurs SQL, queue and codec overhead. No external database service or persistent application-state file is needed. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent business transactions. External effects are not rolled back by closing a Memory application.
+
 ## 0. Choose the business expression first
 
 Run `go run ./examples/quickstart/task` from the module root. Go 1.25+ is required; SQLite examples require CGO and a C compiler.
@@ -168,7 +193,7 @@ Pass redisqueue.Store{Client: client, Prefix: "people"} as both queue and events
 
 ## 4. Cache
 
-Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `github.com/liangyt123/stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Manage` or `engine.WithManaged`.
+Cache is an optional plugin at [`plugins/cache`](plugins/cache/README.md). Use `github.com/liangyt123/stepharbor/plugins/cache/vectors` for versioned vectors and register its loader with `App.Use with WithComponent(lifecycle.Manage(...))` or `engine.WithManaged`.
 
 cache provides typed stale-while-revalidate, request coalescing, batch loading and read-through. The authoritative loader remains explicit. Inject cache.BatchLoader.GetMany; use Ristretto or Redis adapters, or an in-memory fixture.
 
@@ -324,14 +349,14 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 For the paced Redis load test, set STEPHARBOR_LOAD_TEST=1 and STEPHARBOR_REDIS_TEST_ADDR, then run:
 
 ```sh
-go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis
+go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./plugins/storage/redis
 ```
 
 It exercises 100/500/1000/2000/5000 jobs/s in separate three-second phases; ordinary CI uses the endpoints, full profiling is manual. GOMEMLIMIT=1GiB is a GC target, not a hard RSS limit. Results describe synthetic workflows, not external API throughput. See [validation](examples/SCENARIOS.md) and [performance](examples/PERFORMANCE.md).
 
 ## Extensions and operational boundaries
 
-Prefer Config.Middleware, ConfigureWorker, App.Manage and CustomStorage for application-level extension. See the [extension guide](docs/EXTENSIONS.md) for observation, admission, retry, component registration and storage contracts.
+Prefer Config.Middleware, ConfigureWorker, App.Use with WithComponent(lifecycle.Manage(...)) and CustomStorage for application-level extension. See the [extension guide](docs/EXTENSIONS.md) for observation, admission, retry, component registration and storage contracts.
 
 Reuse one App in a service: bind all plans before Start, then use Handle.Submit, Await, Status, Signal and Cancel. Cancelling a caller's wait does not cancel the durable job; complex tree cancellation resumes through durable recovery. Handle.Retry is limited to failed BindTask jobs. External effects require independent idempotency. See [tree lifecycle](docs/TREE-LIFECYCLE.md).
 

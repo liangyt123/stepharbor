@@ -1,6 +1,8 @@
 // Run a normal Go function as a durable task; doubling 21 produces 42.
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"fmt"
@@ -30,7 +32,7 @@ func run() error {
 	defer os.RemoveAll(dir)
 	// Run a durable function with an explicit database and stable job identity.
 	result, err := stepharbor.RunTask(ctx,
-		stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))},
+		preset.SQLite(filepath.Join(dir, "app.db")),
 		"double", "1", "job-001", 21,
 		func(_ context.Context, n int) (int, error) { return n * 2, nil },
 	)

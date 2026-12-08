@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -16,14 +19,14 @@ import (
 func TestCallbackSurvivesApplicationRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "restart.db")), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
+	cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "restart.db")), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
 		cfg.Lease = 2 * time.Second
 		cfg.Timeout = time.Second
 		return nil
-	}}
+	}, RecordCodec: recordcodec.RecordOptions{}}
 	keys := make(chan string, 8)
 	var completed atomic.Int32
-	plan, err := workflow.Flow("approval", "1", func(n int) int { return n },
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "approval", "1", func(n int) int { return n },
 		workflow.Await("approval", workflow.Async[int]{
 			Timeout: time.Minute,
 			Start: func(ctx context.Context, _ workflow.StepContext, _ int, key string) error {

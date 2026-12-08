@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -12,19 +13,21 @@ import (
 	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	"github.com/liangyt123/stepharbor/plugins/artifact"
+	redisbudget "github.com/liangyt123/stepharbor/plugins/budget/redis"
+	sqlbudget "github.com/liangyt123/stepharbor/plugins/budget/sql"
 	"github.com/liangyt123/stepharbor/plugins/executor"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/budget"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
-	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
 
 	"github.com/redis/go-redis/v9"
 )
 
-func runResearch(t *testing.T, ctx context.Context, backend string, base exampletest.Store, join orchestration.JoinReader, childStore queue.Store, ledger budget.Store, exec executor.Executor, blobs artifact.Store, execCount func() int64) {
+func runResearch(t *testing.T, ctx context.Context, backend string, base exampletest.Store, join orchestration.SpawnBackend, childStore queue.Store, ledger budget.Store, exec executor.Executor, blobs artifact.Store, execCount func() int64) {
 	t.Helper()
 	must := func(e error) {
 		t.Helper()
@@ -145,8 +148,8 @@ func TestScientificMultiroundScenario(t *testing.T) {
 				defer client.Close()
 				prefix := fmt.Sprintf("multiround_%d", time.Now().UnixNano())
 				base := redisqueue.Store{Client: client, Prefix: prefix}
-				join := orchestration.Redis{Base: base}
-				ledger, err := budget.NewRedis(client, prefix)
+				join := storagejoin.Redis{Base: base}
+				ledger, err := redisbudget.NewRedis(client, prefix)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -155,14 +158,14 @@ func TestScientificMultiroundScenario(t *testing.T) {
 			}
 			db := scenariotest.Open(t, backend, "multiround_jobs", "multiround_events", "multiround_results", "multiround_groups", "multiround_children", "multiround_budget_ledgers", "multiround_budget_reservations")
 			base := gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "multiround_jobs", Events: "multiround_events", Results: "multiround_results"}, Wakeup: &queue.Wakeup{}}
-			join, err := orchestration.NewSQL(base, "multiround")
+			join, err := storagejoin.NewSQL(base, "multiround")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if err := join.EnsureTables(ctx); err != nil {
 				t.Fatal(err)
 			}
-			ledger, err := budget.NewSQL(db, "multiround")
+			ledger, err := sqlbudget.NewSQL(db, "multiround")
 			if err != nil {
 				t.Fatal(err)
 			}

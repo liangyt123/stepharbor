@@ -1,0 +1,613 @@
+// Package memory adapts transactional in-process storage to queue contracts.
+package memory
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/go-memdb"
+	"github.com/liangyt123/stepharbor/src/queue"
+)
+
+type record struct {
+	queue.Job
+	State      queue.JobState
+	LastError  string
+	Result     []byte
+	ActiveKind string
+}
+type receipt struct {
+	ID       string
+	Payload  []byte
+	Received time.Time
+}
+
+// Store uses memdb for atomic transactions and indexes, not a second worker.
+// Records are immutable after insertion. Payloads are copied at ownership
+// boundaries so retries cannot observe mutations from an earlier attempt.
+type Store struct {
+	db     *memdb.MemDB
+	writer chan struct{}
+	wake   queue.Wakeup
+}
+
+func New() (*Store, error) {
+	db, err := memdb.NewMemDB(&memdb.DBSchema{Tables: map[string]*memdb.TableSchema{
+		"jobs": {Name: "jobs", Indexes: map[string]*memdb.IndexSchema{
+			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"active": {Name: "active", AllowMissing: true, Indexer: &memdb.StringFieldIndex{Field: "ActiveKind"}},
+		}},
+		"join_groups": {Name: "join_groups", Indexes: map[string]*memdb.IndexSchema{
+			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"parent": {Name: "parent", Indexer: &memdb.StringFieldIndex{Field: "ParentID"}},
+		}},
+		"join_children": {Name: "join_children", Indexes: map[string]*memdb.IndexSchema{
+			"id":    {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"group": {Name: "group", Indexer: &memdb.StringFieldIndex{Field: "GroupID"}},
+		}},
+		"dag_runs": {Name: "dag_runs", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+		}},
+		"dag_nodes": {Name: "dag_nodes", Indexes: map[string]*memdb.IndexSchema{
+			"id":  {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"run": {Name: "run", Indexer: &memdb.StringFieldIndex{Field: "RunID"}},
+		}},
+		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
+			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"parent": {Name: "parent", Indexer: &memdb.StringFieldIndex{Field: "ParentID"}},
+			"child":  {Name: "child", Indexer: &memdb.StringFieldIndex{Field: "ChildID"}},
+		}},
+		"events": {Name: "events", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+		}},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return &Store{db: db, writer: make(chan struct{}, 1)}, nil
+}
+
+var (
+	_ queue.Store             = (*Store)(nil)
+	_ queue.Events            = (*Store)(nil)
+	_ queue.ResultReader      = (*Store)(nil)
+	_ queue.JobInspector      = (*Store)(nil)
+	_ queue.RecoveryStore     = (*Store)(nil)
+	_ queue.TaskCanceller     = (*Store)(nil)
+	_ queue.LeaseReleaser     = (*Store)(nil)
+	_ queue.ContinuationStore = (*Store)(nil)
+	_ queue.BatchEnqueuer     = (*Store)(nil)
+)
+
+type transaction struct {
+	inner   *memdb.Txn
+	owner   *Store
+	live    bool
+	notify  bool
+	results []string
+}
+
+func (s *Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
+	if ctx == nil || fn == nil {
+		return errors.New("queue memory: context and transaction callback required")
+	}
+	select {
+	case s.writer <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.writer }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tx := &transaction{inner: s.db.Txn(true), owner: s, live: true}
+	defer func() { tx.live = false; tx.inner.Abort() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tx.inner.Commit()
+	for _, id := range tx.results {
+		s.wake.NotifyResult(id)
+	}
+	if tx.notify {
+		s.wake.Notify()
+	}
+	return nil
+}
+
+func (s *Store) transaction(raw queue.Transaction) (*transaction, error) {
+	tx, ok := raw.(*transaction)
+	if !ok || tx == nil || !tx.live || tx.owner != s {
+		return nil, errors.New("queue memory: foreign or closed transaction")
+	}
+	return tx, nil
+}
+func get(tx *memdb.Txn, id string) (record, error) {
+	v, err := tx.First("jobs", "id", id)
+	if err != nil {
+		return record{}, err
+	}
+	if v == nil {
+		return record{}, queue.ErrJobNotFound
+	}
+	return *v.(*record), nil
+}
+func put(tx *transaction, r record) error {
+	r.ActiveKind = ""
+	if r.State == queue.JobReady || r.State == queue.JobRunning {
+		r.ActiveKind = r.Kind
+	}
+	return tx.inner.Insert("jobs", &r)
+}
+func cloneJob(j queue.Job) queue.Job  { j.Payload = slices.Clone(j.Payload); return j }
+func leaseValid(d time.Duration) bool { return d >= time.Millisecond && d <= 24*time.Hour }
+func match(kind, actual string) bool {
+	if p, ok := strings.CutSuffix(kind, ".*"); ok {
+		return strings.HasPrefix(actual, p+".")
+	}
+	return kind == actual
+}
+func validText(s string, n int) bool { return s != "" && len(s) <= n && !strings.ContainsRune(s, 0) }
+func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tx, err := s.transaction(raw)
+	if err != nil {
+		return err
+	}
+	if !validText(j.ID, 128) || !validText(j.Kind, 255) || !validText(j.Version, 128) || !validText(j.Subject, 255) || len(j.TraceParent) > 128 || len(j.TraceState) > 512 || j.ReadyAt.IsZero() {
+		return errors.New("queue memory: invalid job")
+	}
+	if _, err = get(tx.inner, j.ID); err == nil {
+		return errors.New("queue memory: duplicate job")
+	} else if !errors.Is(err, queue.ErrJobNotFound) {
+		return err
+	}
+	j = cloneJob(j)
+	j.ReadyAt = j.ReadyAt.UTC()
+	j.Attempt, j.Fence, j.LeaseUntil, j.WaitKey, j.WaitUntil = 0, 0, time.Time{}, "", time.Time{}
+	tx.notify = true
+	return put(tx, record{Job: j, State: queue.JobReady})
+}
+func (s *Store) EnqueueBatch(ctx context.Context, raw queue.Transaction, jobs []queue.Job) error {
+	for _, j := range jobs {
+		if err := s.Enqueue(ctx, raw, j); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (s *Store) ReadySignal() <-chan struct{} { return s.wake.ReadySignal() }
+func (s *Store) SubscribeResult(id string) (<-chan struct{}, func()) {
+	return s.wake.SubscribeResult(id)
+}
+
+func (s *Store) Claim(ctx context.Context, kind, version string, limit int, lease time.Duration) ([]queue.Job, error) {
+	if kind == "" || version == "" || limit < 1 || limit > 1000 || !leaseValid(lease) {
+		return nil, errors.New("queue memory: invalid claim")
+	}
+	var jobs []queue.Job
+	err := s.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		now := time.Now().UTC()
+		index, arg := "active", kind
+		if strings.HasSuffix(kind, ".*") {
+			index, arg = "active_prefix", strings.TrimSuffix(kind, "*")
+		}
+		it, err := tx.inner.Get("jobs", index, arg)
+		if err != nil {
+			return err
+		}
+		var ready []record
+		for v := it.Next(); v != nil; v = it.Next() {
+			r := v.(*record)
+			if r.Version == version && ((r.State == queue.JobReady && !r.ReadyAt.After(now)) || (r.State == queue.JobRunning && !r.LeaseUntil.After(now))) {
+				ready = append(ready, *r)
+			}
+		}
+		sort.Slice(ready, func(i, j int) bool {
+			if ready[i].ReadyAt.Equal(ready[j].ReadyAt) {
+				return ready[i].ID < ready[j].ID
+			}
+			return ready[i].ReadyAt.Before(ready[j].ReadyAt)
+		})
+		for _, r := range ready[:min(limit, len(ready))] {
+			r.State = queue.JobRunning
+			r.Fence++
+			r.Attempt++
+			r.LeaseUntil = now.Add(lease)
+			if err := put(tx, r); err != nil {
+				return err
+			}
+			jobs = append(jobs, cloneJob(r.Job))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return jobs, nil
+}
+func fenced(tx *transaction, j queue.Job, now time.Time) (record, error) {
+	r, err := get(tx.inner, j.ID)
+	if err != nil && !errors.Is(err, queue.ErrJobNotFound) {
+		return record{}, err
+	}
+	if err != nil || j.Fence == 0 || r.State != queue.JobRunning || r.Fence != j.Fence || !r.LeaseUntil.After(now) {
+		return record{}, queue.ErrLeaseLost
+	}
+	return r, nil
+}
+func (s *Store) change(ctx context.Context, j queue.Job, fn func(*transaction, record, time.Time) error) error {
+	return s.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		now := time.Now().UTC()
+		r, err := fenced(tx, j, now)
+		if err != nil {
+			return err
+		}
+		return fn(tx, r, now)
+	})
+}
+func (s *Store) Renew(ctx context.Context, j queue.Job, lease time.Duration) error {
+	if !leaseValid(lease) {
+		return errors.New("queue memory: invalid renewal")
+	}
+	return s.change(ctx, j, func(tx *transaction, r record, now time.Time) error { r.LeaseUntil = now.Add(lease); return put(tx, r) })
+}
+func (s *Store) ReleaseUnstarted(ctx context.Context, j queue.Job) error {
+	return s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
+		if r.Attempt < 1 {
+			return queue.ErrLeaseLost
+		}
+		r.State = queue.JobReady
+		r.ReadyAt = now
+		r.LeaseUntil = time.Time{}
+		r.Fence++
+		r.Attempt--
+		tx.notify = true
+		return put(tx, r)
+	})
+}
+func (s *Store) Apply(ctx context.Context, j queue.Job, t queue.Transition) error {
+	_, err := s.apply(ctx, j, t, 0)
+	return err
+}
+func (s *Store) SupportsContinuation() bool { return true }
+func (s *Store) Advance(ctx context.Context, j queue.Job, t queue.Transition, lease time.Duration) (queue.Job, error) {
+	if !leaseValid(lease) || t.Next == "" {
+		return queue.Job{}, errors.New("queue memory: invalid continuation")
+	}
+	return s.apply(ctx, j, t, lease)
+}
+func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, lease time.Duration) (queue.Job, error) {
+	if err := t.Validate(); err != nil {
+		return queue.Job{}, err
+	}
+	if t.Spawn != nil {
+		return queue.Job{}, errors.New("queue memory: spawn requires orchestration adapter")
+	}
+	var next queue.Job
+	err := s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
+		r.State = queue.JobReady
+		r.LeaseUntil = time.Time{}
+		r.Attempt = 0
+		r.LastError = ""
+		r.WaitKey = ""
+		r.WaitUntil = time.Time{}
+		if !t.KeepPayload && !t.Complete {
+			r.Payload = slices.Clone(t.Payload)
+		}
+		switch {
+		case t.Next != "":
+			r.Kind = t.Next
+			r.Generation++
+			r.Fence++
+			r.ReadyAt = now
+			if lease != 0 {
+				r.State = queue.JobRunning
+				r.Attempt = 1
+				r.Fence++
+				r.LeaseUntil = now.Add(lease)
+			} else {
+				tx.notify = true
+			}
+		case t.Wait != nil:
+			r.WaitKey = t.Wait.Key
+			r.WaitUntil = t.Wait.Deadline.UTC()
+			r.ReadyAt = r.WaitUntil
+			r.Fence++
+			tx.notify = true
+			event, err := tx.inner.First("events", "id", eventID(j.ID, r.WaitKey))
+			if err != nil {
+				return err
+			}
+			if event != nil && !event.(*receipt).Received.After(r.WaitUntil) {
+				r.ReadyAt = now
+			}
+		case t.Complete:
+			r.State = queue.JobDone
+			r.Payload = nil
+			r.Result = slices.Clone(t.Result)
+			tx.results = append(tx.results, j.ID)
+		}
+		if err := put(tx, r); err != nil {
+			return err
+		}
+		if t.Effect != nil {
+			if err := t.Effect(tx); err != nil {
+				return err
+			}
+		}
+		if lease != 0 {
+			next = cloneJob(r.Job)
+		}
+		return nil
+	})
+	if err != nil {
+		return queue.Job{}, err
+	}
+	return next, nil
+}
+func (s *Store) Retry(ctx context.Context, j queue.Job, at time.Time, cause error) error {
+	if at.IsZero() || cause == nil {
+		return errors.New("queue memory: invalid retry")
+	}
+	return s.change(ctx, j, func(tx *transaction, r record, _ time.Time) error {
+		r.State = queue.JobReady
+		r.ReadyAt = at.UTC()
+		r.LeaseUntil = time.Time{}
+		r.LastError = cause.Error()
+		tx.notify = true
+		return put(tx, r)
+	})
+}
+func (s *Store) Fail(ctx context.Context, j queue.Job, cause error) error {
+	return s.FailWithEffect(ctx, j, cause, nil)
+}
+
+// FailWithEffect commits terminal accounting in the same fenced transaction.
+func (s *Store) FailWithEffect(ctx context.Context, j queue.Job, cause error, effect func(queue.Transaction) error) error {
+	if cause == nil {
+		return errors.New("queue memory: failure cause required")
+	}
+	return s.change(ctx, j, func(tx *transaction, r record, _ time.Time) error {
+		r.State = queue.JobFailed
+		r.LeaseUntil = time.Time{}
+		r.LastError = cause.Error()
+		tx.results = append(tx.results, j.ID)
+		if err := put(tx, r); err != nil {
+			return err
+		}
+		if effect != nil {
+			return effect(tx)
+		}
+		return nil
+	})
+}
+
+func eventID(id, key string) string { return fmt.Sprintf("%d:%s%s", len(id), id, key) }
+
+var (
+	errEventClosed = errors.New("queue memory: workflow is terminal")
+	errEventLate   = errors.New("queue memory: event late")
+)
+
+func (s *Store) EmitEvent(ctx context.Context, raw queue.Transaction, id, key string, payload []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validText(id, 128) || !validText(key, 255) {
+		return errors.New("queue memory: invalid event")
+	}
+	tx, err := s.transaction(raw)
+	if err != nil {
+		return err
+	}
+	r, err := get(tx.inner, id)
+	if err != nil {
+		return err
+	}
+	eid := eventID(id, key)
+	v, err := tx.inner.First("events", "id", eid)
+	if err != nil {
+		return err
+	}
+	if v != nil {
+		if !bytes.Equal(v.(*receipt).Payload, payload) {
+			return errors.New("queue memory: event payload conflict")
+		}
+		return nil
+	}
+	if r.State != queue.JobReady && r.State != queue.JobRunning {
+		return errEventClosed
+	}
+	now := time.Now().UTC()
+	if r.WaitKey == key && !now.Before(r.WaitUntil) {
+		return errEventLate
+	}
+	if err := tx.inner.Insert("events", &receipt{ID: eid, Payload: slices.Clone(payload), Received: now}); err != nil {
+		return err
+	}
+	if r.State == queue.JobReady && r.WaitKey == key {
+		r.ReadyAt = now
+		tx.notify = true
+		return put(tx, r)
+	}
+	return nil
+}
+func (s *Store) Event(ctx context.Context, id, key string, deadline time.Time) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if id == "" || key == "" || deadline.IsZero() {
+		return nil, errors.New("queue memory: invalid event lookup")
+	}
+	tx := s.db.Txn(false)
+	defer tx.Abort()
+	v, err := tx.First("events", "id", eventID(id, key))
+	if err != nil {
+		return nil, err
+	}
+	if v == nil || v.(*receipt).Received.After(deadline) {
+		return nil, queue.ErrEventPending
+	}
+	return slices.Clone(v.(*receipt).Payload), nil
+}
+func (s *Store) read(ctx context.Context, id string) (record, error) {
+	if err := ctx.Err(); err != nil {
+		return record{}, err
+	}
+	tx := s.db.Txn(false)
+	defer tx.Abort()
+	return get(tx, id)
+}
+func (s *Store) LoadResult(ctx context.Context, id string, target any, decode func([]byte, any) error) error {
+	if target == nil || decode == nil {
+		return errors.New("queue memory: invalid result lookup")
+	}
+	r, err := s.read(ctx, id)
+	if errors.Is(err, queue.ErrJobNotFound) {
+		return queue.ErrResultPending
+	}
+	if err != nil {
+		return err
+	}
+	if r.State != queue.JobDone || len(r.Result) == 0 {
+		return queue.ErrResultPending
+	}
+	return decode(r.Result, target)
+}
+func (s *Store) InspectJob(ctx context.Context, id string) (queue.JobStatus, error) {
+	r, err := s.read(ctx, id)
+	if err != nil {
+		return queue.JobStatus{}, err
+	}
+	return queue.JobStatus{ID: r.ID, Kind: r.Kind, Version: r.Version, State: r.State, Attempt: r.Attempt, ReplayCount: r.ReplayCount, Generation: r.Generation, LastError: r.LastError, WaitKey: r.WaitKey, ReadyAt: r.ReadyAt, LeaseUntil: r.LeaseUntil, WaitUntil: r.WaitUntil}, nil
+}
+func (s *Store) Failed(ctx context.Context, kind, version, after string, limit int) ([]queue.Job, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if kind == "" || version == "" || limit < 1 || limit > 100 {
+		return nil, errors.New("queue memory: invalid failed query")
+	}
+	tx := s.db.Txn(false)
+	defer tx.Abort()
+	it, err := tx.Get("jobs", "id")
+	if err != nil {
+		return nil, err
+	}
+	var jobs []queue.Job
+	for v := it.Next(); v != nil && len(jobs) < limit; v = it.Next() {
+		r := v.(*record)
+		if r.ID > after && r.State == queue.JobFailed && r.Version == version && match(kind, r.Kind) {
+			jobs = append(jobs, cloneJob(r.Job))
+		}
+	}
+	return jobs, nil
+}
+func (s *Store) ReplayFailed(ctx context.Context, kind, version, id string, at time.Time) error {
+	if at.IsZero() || strings.HasPrefix(id, "dag:") {
+		return queue.ErrJobNotFailed
+	}
+	return s.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		r, err := get(tx.inner, id)
+		if err != nil && !errors.Is(err, queue.ErrJobNotFound) {
+			return err
+		}
+		if err != nil || r.State != queue.JobFailed || r.Version != version || !match(kind, r.Kind) {
+			return queue.ErrJobNotFailed
+		}
+		r.State = queue.JobReady
+		r.ReadyAt = at.UTC()
+		r.Attempt = 0
+		r.ReplayCount++
+		r.Fence++
+		r.LeaseUntil = time.Time{}
+		r.LastError = ""
+		r.WaitKey = ""
+		r.WaitUntil = time.Time{}
+		tx.notify = true
+		return put(tx, r)
+	})
+}
+func (s *Store) CancelTask(ctx context.Context, kind, version, id, reason string) error {
+	if !validText(id, 128) || strings.HasPrefix(id, "child:") || strings.HasPrefix(id, "dag:") || kind == "" || strings.HasSuffix(kind, ".*") || version == "" || reason == "" || len(reason) > 2048 {
+		return errors.New("queue memory: invalid standalone cancellation")
+	}
+	return s.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		r, err := get(tx.inner, id)
+		if err != nil {
+			return err
+		}
+		if r.Kind != kind || r.Version != version {
+			return queue.ErrJobNotFound
+		}
+		if r.State == queue.JobCancelled {
+			return nil
+		}
+		if r.WaitKey != "" || (r.State != queue.JobReady && r.State != queue.JobRunning) {
+			return queue.ErrJobNotActive
+		}
+		r.State = queue.JobCancelled
+		r.Fence++
+		r.LeaseUntil = time.Time{}
+		r.LastError = reason
+		r.Payload = nil
+		r.WaitKey = ""
+		r.WaitUntil = time.Time{}
+		tx.results = append(tx.results, id)
+		return put(tx, r)
+	})
+}
+
+// CancelJobsInTransaction fences active jobs without committing separately.
+// The caller must update orchestration accounting in the same transaction.
+func (s *Store) CancelJobsInTransaction(raw queue.Transaction, ids []string, reason string) ([]string, error) {
+	tx, err := s.transaction(raw)
+	if err != nil {
+		return nil, err
+	}
+	if reason == "" || len(reason) > 2048 {
+		return nil, errors.New("queue memory: invalid cancellation reason")
+	}
+	cancelled := make([]string, 0, len(ids))
+	for _, id := range ids {
+		r, err := get(tx.inner, id)
+		if errors.Is(err, queue.ErrJobNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if r.State != queue.JobReady && r.State != queue.JobRunning {
+			continue
+		}
+		r.State = queue.JobCancelled
+		r.Fence++
+		r.LeaseUntil = time.Time{}
+		r.LastError = reason
+		r.Payload = nil
+		r.WaitKey = ""
+		r.WaitUntil = time.Time{}
+		if err := put(tx, r); err != nil {
+			return nil, err
+		}
+		tx.results = append(tx.results, id)
+		cancelled = append(cancelled, id)
+	}
+	return cancelled, nil
+}

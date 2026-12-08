@@ -18,12 +18,13 @@ import (
 	gormdb "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/engine"
 	"github.com/liangyt123/stepharbor/src/httpkit"
 	"github.com/liangyt123/stepharbor/src/lifecycle"
 	"github.com/liangyt123/stepharbor/src/queue"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
-	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -50,7 +51,7 @@ func run() error {
 	defer closeStore()
 
 	// Describe an asynchronous step with start, event and timeout handlers.
-	plan, err := workflow.Flow("review", "1", func(s string) string { return s },
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "review", "1", func(s string) string { return s },
 		workflow.Await("review", workflow.Async[string]{
 			Timeout: 2 * time.Minute,
 			Start: func(_ context.Context, step workflow.StepContext, _ string, key string) error {
@@ -102,8 +103,8 @@ func run() error {
 		app := engine.New(engine.Config{})
 		if err := app.Use(
 			engine.WithWorkflow("review-worker", plan, store, store, worker.Config{
-				Concurrency: 1, ClaimBatch: 1, Poll: 100 * time.Millisecond,
-				OnError: func(err error) { log.Print(err) },
+				Concurrency: 1, Poll: 100 * time.Millisecond,
+				OnError: func(err error) { log.Print(err) }, Scheduling: worker.SchedulingPolicy{ClaimBatch: 1},
 			}),
 			engine.WithComponent("callback-api", func(context.Context) (lifecycle.Runner, func(), error) {
 				return func(ctx context.Context) error {

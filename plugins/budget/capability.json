@@ -1,0 +1,17 @@
+{
+  "description": "Transactional SQL and atomic Redis durable budget ledger adapters",
+  "status": "active",
+  "capabilities": [
+    "budget-ledger",
+    "sql-budget",
+    "redis-budget"
+  ],
+  "keywords": [
+    "budget",
+    "quota",
+    "reservation",
+    "sql",
+    "redis",
+    "预算"
+  ]
+}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 func TestServiceEvidence(t *testing.T) {
@@ -33,13 +34,13 @@ func TestServiceEvidence(t *testing.T) {
 			t.Errorf("unexpected request %+v", req)
 		}
 		if req.RunID != runID {
-			_ = json.NewEncoder(w).Encode(service.Failure("not_found", "missing"))
+			_ = json.NewEncoder(w).Encode(wire.Failure("not_found", "missing"))
 			return
 		}
 		_ = json.NewEncoder(w).Encode(service.Response{Data: graph})
 	}))
 	defer server.Close()
-	client, err := service.NewClient(server.URL, strings.Repeat("x", 32))
+	client, err := wire.NewClient(server.URL, strings.Repeat("x", 32))
 	if err != nil {
 		t.Fatal(err)
 	}

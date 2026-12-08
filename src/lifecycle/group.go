@@ -44,15 +44,15 @@ func (g *Group) Add(name string, open Component) error {
 	return nil
 }
 
-// AddService adapts an already constructed context-driven service. close runs
-// after the service has stopped and joined.
-func (g *Group) AddService(name string, run func(context.Context), close func()) error {
+// Service adapts a context-driven service to the canonical Component.
+// Cleanup runs only after its runner has joined.
+func Service(run func(context.Context), close func()) Component {
 	if run == nil {
-		return errors.New("lifecycle: service runner is required")
+		return nil
 	}
-	return g.Add(name, func(context.Context) (Runner, func(), error) {
+	return func(context.Context) (Runner, func(), error) {
 		return func(ctx context.Context) error { run(ctx); return nil }, close, nil
-	})
+	}
 }
 
 // Run opens components in declaration order, starts their services together,
@@ -74,35 +74,29 @@ func (g *Group) Run(ctx context.Context) error {
 	g.mu.Unlock()
 
 	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	runners := make([]Runner, 0, len(items))
-	var closers []func()
-	closeAll := func() {
+	closers := make([]func(), 0, len(items))
+	// One cleanup path owns successful starts and partially opened
+	// components alike. Cancel before releasing resources on every exit.
+	defer func() {
+		cancel()
 		for i := len(closers) - 1; i >= 0; i-- {
 			closers[i]()
 		}
-	}
+	}()
 	for _, item := range items {
 		run, close, err := item.open(runCtx)
-		if err != nil {
-			cancel()
-			if close != nil {
-				close()
-			}
-			closeAll()
-			return fmt.Errorf("lifecycle: start %s: %w", item.name, err)
-		}
 		if close != nil {
 			closers = append(closers, close)
 		}
+		if err != nil {
+			return fmt.Errorf("lifecycle: start %s: %w", item.name, err)
+		}
 		if run == nil {
-			cancel()
-			closeAll()
 			return fmt.Errorf("lifecycle: component %s returned no runner", item.name)
 		}
 		runners = append(runners, run)
 	}
-	defer closeAll()
 	if len(runners) == 0 {
 		return nil
 	}
@@ -111,18 +105,14 @@ func (g *Group) Run(ctx context.Context) error {
 		go func(run Runner) { errs <- run(runCtx) }(run)
 	}
 	remaining := len(runners)
+	parentDone := ctx.Done()
 	var first error
 	for remaining > 0 {
 		select {
-		case <-ctx.Done():
+		case <-parentDone:
 			cancel()
-			for remaining > 0 {
-				if err := <-errs; err != nil && !errors.Is(err, context.Canceled) && first == nil {
-					first = err
-				}
-				remaining--
-			}
-			return first
+			// Keep joining without spinning on an already closed channel.
+			parentDone = nil
 		case err := <-errs:
 			remaining--
 			if err != nil && !errors.Is(err, context.Canceled) && first == nil {

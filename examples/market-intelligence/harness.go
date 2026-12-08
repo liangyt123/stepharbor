@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/matching"
 	"github.com/liangyt123/stepharbor/plugins/retrieval"
 	"github.com/liangyt123/stepharbor/src/rank"
@@ -204,8 +205,7 @@ func (c Catalog) evaluate(ctx context.Context, h Hypothesis) (Finding, error) {
 }
 
 func (c Catalog) Child() (*workflow.Plan[Hypothesis, Finding], error) {
-	return workflow.Build(workflow.Spec[Hypothesis, Finding]{
-		Name: "market-evaluation", Version: "1", Start: "evaluate",
+	return workflow.Build(workflow.Spec[Hypothesis, Finding]{Codec: recordcodec.RecordOptions{}, Name: "market-evaluation", Version: "1", Start: "evaluate",
 		Result: func(h Hypothesis) Finding { return h.Result },
 		Steps: map[string]workflow.Step[Hypothesis]{"evaluate": {Run: func(ctx context.Context, _ workflow.StepContext, h Hypothesis) (workflow.Outcome[Hypothesis], error) {
 			result, err := c.evaluate(ctx, h)

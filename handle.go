@@ -69,10 +69,13 @@ type taskState[Q, R any] struct {
 // BindTask registers a durable one-step task. The function may execute more
 // than once after a lease failure; external effects must be idempotent.
 func BindTask[Q, R any](a *App, name, version string, fn func(context.Context, Q) (R, error)) (*Handle[Q, R], error) {
+	if a == nil || a.cfg.RecordCodec == nil {
+		return nil, errors.New("stepharbor: BindTask requires Config.RecordCodec")
+	}
 	if fn == nil {
 		return nil, errors.New("stepharbor: task function is required")
 	}
-	p, err := workflow.Flow(name, version, func(s taskState[Q, R]) R { return s.Output },
+	p, err := workflow.Flow(a.cfg.RecordCodec, name, version, func(s taskState[Q, R]) R { return s.Output },
 		workflow.Do("run", func(ctx context.Context, s taskState[Q, R]) (workflow.Outcome[taskState[Q, R]], error) {
 			result, err := fn(ctx, s.Input)
 			if err != nil {
@@ -103,8 +106,8 @@ func validID(id string) bool { return id != "" && len(id) <= 128 && utf8.ValidSt
 
 // Submit commits an initial checkpoint. Duplicate IDs are rejected by the
 // store, not silently re-executed. Use Await for a previously submitted ID.
-func (h *Handle[Q, R]) Submit(ctx context.Context, id string, input Q) error {
-	return h.SubmitBatch(ctx, []Submission[Q]{{ID: id, Input: input}})
+func (h *Handle[Q, R]) Submit(ctx context.Context, id string, input Q, options ...TransactionWrite) error {
+	return h.SubmitBatch(ctx, []Submission[Q]{{ID: id, Input: input}}, options...)
 }
 
 // Await reads the persisted result or returns a terminal job error.

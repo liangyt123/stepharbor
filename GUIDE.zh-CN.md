@@ -6,6 +6,31 @@
 
 可运行的示例见[示例索引](examples/README.zh-CN.md)，完整架构见[架构设计](ARCHITECTURE.zh-CN.md)。持久化实现细节见[持久化设计](docs/PERSISTENCE.zh-CN.md)。
 
+## 执行模式
+
+同一份类型化计划按业务需要选择执行机制，不需要重新定义工作流。
+
+| 模式 | 入口 | 语义 |
+|---|---|---|
+| Direct（直接执行） | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | 同步类型化阶段与声明分支，不使用 Queue、序列化或 Store。 |
+| Memory（内存编排） | `stepharbor.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
+| Durable（持久编排） | `stepharbor.SQLite(path)`、`SQL(...)`、`Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
+
+```go
+// Direct：无需应用或存储初始化。
+result, err := plan.Run(ctx, input)
+
+// Memory：沿用 Bind / Start / Submit / Await / Close。
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.Memory(),
+    Workers: 4,
+})
+```
+
+Direct 在调用者 goroutine 中运行，默认最多执行 1024 次阶段处理函数，复用声明边校验。包含 Async 阶段的计划在执行任何处理函数前拒绝；运行中返回 Wait、Spawn 或事务 Effect 也会明确报错。并发、重试、取消与外部副作用由调用方负责，可显式组合现有 Operation 与 scheduler 策略；Direct 不自动运行 Worker 中间件或恢复机制。
+
+Memory 每次 Open 创建独立的进程内 SQLite 数据库，拥有一个执行连接与保活连接。需要 CGO 和 C 编译器，仍有 SQL、队列及序列化开销，但无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
+
 ## 0. 先选择业务表达方式
 
 从仓库根目录运行 `go run ./examples/quickstart/task`。需要 Go 1.25+，SQLite 示例需要 CGO 和 C 编译器。
@@ -183,7 +208,7 @@ Auto 以同 Runner A/B 实验选择的策略启动，并对无 Effect、非 Wait
 
 ### Redis 持久化后端
 
-使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `github.com/liangyt123/stepharbor/src/queue/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
+使用独立 Redis 实例时，可以把 `redisqueue.Store{Client: client, Prefix: "people"}` 同时传给 `plan.NewWorker` 的 store 和 events 参数。这里的 `redisqueue` 指 `github.com/liangyt123/stepharbor/plugins/storage/redis`。这个 Store 负责保存步骤状态、调度时间、租约、回调和结果，也支持查询与重放失败任务。Worker 直接轮询 Store。需要 Redis Streams 唤醒 SQL worker 时，使用同包的 `Notifier`。
 
 Redis Store 的 `Transact` 暂存 `Enqueue` 和 `EmitEvent` 写入，由 Redis 一次校验和提交。包含 `Transition.Effect` 的流程使用 SQL Store 保留同事务业务写入语义。Redis Store 针对单实例，支持结构化 Outcome.Spawn，但不支持任意应用事务 Effect。任务和回调默认长期保留，可显式清理已完成任务。用独立实例配置 AOF、持久卷与 `noeviction` 时，应为任务积累留出内存容量。
 
@@ -191,7 +216,7 @@ SQLite 和 Redis 的运行步骤见 [持久化审批](examples/durable-review/RE
 
 ## 4. 缓存
 
-缓存已整体迁入 [`plugins/cache`](plugins/cache/README.md)。向量缓存可直接使用 `github.com/liangyt123/stepharbor/plugins/cache/vectors`，通过 `App.Manage` 或 `engine.WithManaged` 管理生命周期。
+缓存已整体迁入 [`plugins/cache`](plugins/cache/README.md)。向量缓存可直接使用 `github.com/liangyt123/stepharbor/plugins/cache/vectors`，通过 `App.Use 配合 WithComponent(lifecycle.Manage(...))` 或 `engine.WithManaged` 管理生命周期。
 
 `cache` 提供 typed SWR、请求合并、批量回源和 read-through 策略；存储由注入的回调或 `plugins/cache/ristretto` 提供。Redis read-through 在 `plugins/cache/redis`，可以关闭缓存而保留权威数据源读取。SWR 后台刷新需要随服务生命周期调用 `Run(ctx)`。
 
@@ -389,7 +414,7 @@ Worker 默认从 2ms（或更短的 Poll）开始空闲轮询，连续空领取�
 
 ## 阶梯负载测试
 
-设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./src/queue/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。常规 CI 自动运行 100/5000 jobs/s 端点；完整阶梯与业务 profiles 使用手动 Performance workflow。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。
+设置 STEPHARBOR_LOAD_TEST=1 与 STEPHARBOR_REDIS_TEST_ADDR，运行 `go test -v -count=1 -run '^TestRedisWorkflowLoad$' ./plugins/storage/redis`。测试通过真实 Worker、Redis、MessagePack/Zstd 和三个 ReplaySafe 步骤执行 100/500/1000/2000/5000 jobs/s 的 3 秒独立负载。生产端每 10ms 批量提交，最多 4096 未确认任务，显式统计背压拒绝与错过的计划提交；按成功 Apply 应答计算完成数与延迟。常规 CI 自动运行 100/5000 jobs/s 端点；完整阶梯与业务 profiles 使用手动 Performance workflow。GOMEMLIMIT=1GiB 是 Go GC 软目标，并非进程 RSS 硬限制；结果为合成任务吞吐，不代表 HTTP 或外部模型性能。
 
 ## 动态编排与多轮搜索
 
@@ -399,7 +424,7 @@ Search 将 Generate、Update、Stop 与现有子流程组合；轮次间以持�
 
 ## 扩展开发与运行边界
 
-应用级扩展优先使用 Config.Middleware、ConfigureWorker、App.Manage 与 CustomStorage。详见 [扩展开发指南](docs/EXTENSIONS.zh-CN.md)，包含观察、准入、重试、组件注册和第三方存储契约。
+应用级扩展优先使用 Config.Middleware、ConfigureWorker、App.Use 配合 WithComponent(lifecycle.Manage(...)) 与 CustomStorage。详见 [扩展开发指南](docs/EXTENSIONS.zh-CN.md)，包含观察、准入、重试、组件注册和第三方存储契约。
 
 在服务端复用一个 App：先绑定全部计划，再 Start，使用 Handle.Submit、Await、Status、Signal、Cancel。取消调用方等待不取消持久任务；复杂任务树取消通过持久化恢复继续执行。只有 BindTask 的失败任务支持 Handle.Retry。外部副作用须有独立幂等保障。参见 [任务树生命周期](docs/TREE-LIFECYCLE.zh-CN.md)。
 

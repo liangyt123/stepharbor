@@ -92,3 +92,26 @@ func TestStartupRollbackCancelsBeforeClosing(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNormalExitCancelsBeforeCleanup(t *testing.T) {
+	var group Group
+	var order []string
+	for _, name := range []string{"first", "second"} {
+		if err := group.Add(name, func(ctx context.Context) (Runner, func(), error) {
+			return func(context.Context) error { return nil }, func() {
+				if ctx.Err() == nil {
+					t.Error("cleanup observed a live component context")
+				}
+				order = append(order, name)
+			}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := group.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []string{"second", "first"}) {
+		t.Fatalf("cleanup order: %v", order)
+	}
+}

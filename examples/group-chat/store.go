@@ -1,6 +1,8 @@
 // Package main demonstrates bounded fan-out for durable group messaging.
 package main
 
+import gormeffects "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+
 import (
 	"context"
 	"errors"
@@ -9,8 +11,6 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-
-	"github.com/liangyt123/stepharbor"
 )
 
 // Store one message body per group sequence, not one copy per recipient.
@@ -93,7 +93,7 @@ func acceptMessage(tx *gorm.DB, m message) (bool, error) {
 
 // Batch writes share the fenced terminal transaction of a child task.
 // Duplicate fan-out attempts cannot create duplicate notification intents.
-var commitDeliveries = stepharbor.SQLEffect(func(db *gorm.DB, batches [][]delivery) error {
+var commitDeliveries = gormeffects.Effect(func(db *gorm.DB, batches [][]delivery) error {
 	for _, rows := range batches {
 		if len(rows) == 0 {
 			continue

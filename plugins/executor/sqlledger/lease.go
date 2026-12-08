@@ -74,12 +74,18 @@ func (l *Ledger) claim(ctx context.Context, limit int, lease time.Duration, repe
 	return claimed, nil
 }
 
+// liveFence selects only a running record owned by the unexpired execution
+// fence. Renewal and terminal writes must use the same ownership predicate.
+func (l *Ledger) liveFence(ctx context.Context, id string, fence uint64, now time.Time) *gorm.DB {
+	return l.db.WithContext(ctx).Model(&row{}).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", id, string(executor.Running), fence, now)
+}
+
 func (l *Ledger) Renew(ctx context.Context, claim Record, lease time.Duration) error {
 	if !executor.ValidID(claim.Spec.ID) || claim.Fence == 0 || !validLease(lease) {
 		return executor.ErrInvalid
 	}
 	now := time.Now().UTC()
-	res := l.db.WithContext(ctx).Model(&row{}).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", claim.Spec.ID, string(executor.Running), claim.Fence, now).
+	res := l.liveFence(ctx, claim.Spec.ID, claim.Fence, now).
 		Update("lease_until", now.Add(lease))
 	if res.Error != nil {
 		return res.Error
@@ -100,7 +106,7 @@ func (l *Ledger) Finish(ctx context.Context, claim Record, status executor.Statu
 	if err != nil {
 		return err
 	}
-	res := l.db.WithContext(ctx).Model(&row{}).Where("id = ? AND state = ? AND fence = ? AND lease_until > ?", status.ID, string(executor.Running), claim.Fence, time.Now().UTC()).
+	res := l.liveFence(ctx, status.ID, claim.Fence, time.Now().UTC()).
 		Updates(map[string]any{"status": string(raw), "state": string(status.State), "lease_until": nil, "notified": false})
 	if res.Error != nil {
 		return res.Error

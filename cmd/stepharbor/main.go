@@ -2,6 +2,8 @@
 // bounded demonstration graph and task; applications register their own plans.
 package main
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"bytes"
 	"context"
@@ -19,8 +21,10 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -46,7 +50,7 @@ func run(ctx context.Context, args []string) error {
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		if flags.NArg() != 0 || !service.LoopbackAddress(*addr) || !service.ValidToken(token) {
+		if flags.NArg() != 0 || !wire.LoopbackAddress(*addr) || !wire.ValidToken(token) {
 			return errors.New("serve: loopback listen and STEPHARBOR_TOKEN (32-512 bytes) required")
 		}
 		return serve(ctx, *addr, *db, token)
@@ -68,14 +72,14 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("call: request too large")
 		}
 		var req service.Request
-		if err := service.Decode(bytes.NewReader(raw), &req); err != nil {
+		if err := wire.Decode(bytes.NewReader(raw), &req); err != nil {
 			return err
 		}
 		endpoint := os.Getenv("STEPHARBOR_URL")
 		if endpoint == "" {
 			endpoint = "http://127.0.0.1:8787"
 		}
-		client, err := service.NewClient(endpoint, token)
+		client, err := wire.NewClient(endpoint, token)
 		if err != nil {
 			return err
 		}
@@ -96,13 +100,13 @@ func run(ctx context.Context, args []string) error {
 }
 
 func serve(ctx context.Context, addr, db, token string) error {
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 4})
+	app, err := stepharbor.Open(ctx, preset.SQLite(db, preset.WithWorkers(4)))
 	if err != nil {
 		return err
 	}
 	defer app.Close()
 	type task = dag.Task[int64, int64]
-	plan, err := workflow.Flow("sum-node", "1", func(t task) int64 { return t.Input }, workflow.Transform("sum", func(_ context.Context, t task) (task, error) {
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "sum-node", "1", func(t task) int64 { return t.Input }, workflow.Transform("sum", func(_ context.Context, t task) (task, error) {
 		const limit int64 = 1000000000000
 		for _, p := range t.Parents {
 			if p.Value > limit || p.Value < -limit {

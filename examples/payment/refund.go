@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -15,7 +16,7 @@ type refund struct {
 }
 
 func refundPlan(p *provider) (*workflow.Plan[refund, refund], error) {
-	return workflow.Flow("payment-refund", "1", func(s refund) refund { return s },
+	return workflow.Flow(recordcodec.RecordOptions{}, "payment-refund", "1", func(s refund) refund { return s },
 		workflow.Do("refund", func(ctx context.Context, s refund) (workflow.Outcome[refund], error) {
 			if s.ID == "" || s.OrderID == "" || s.Amount <= 0 {
 				s.Status = "invalid"
@@ -34,9 +35,9 @@ func refundPlan(p *provider) (*workflow.Plan[refund, refund], error) {
 				return workflow.Outcome[refund]{}, err
 			}
 			s.Status = "refunded"
-			return workflow.CompleteWithGroupedEffect(s, postReceipt(ledgerEntry{
+			return workflow.Complete(s, workflow.GroupedEffectOption(postReceipt(ledgerEntry{
 				ID: "refund:" + s.ID, OrderID: s.OrderID, Amount: -s.Amount, Currency: paid.Currency, Kind: "refund",
-			})), nil
+			}))), nil
 		}),
 	)
 }

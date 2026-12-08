@@ -9,51 +9,82 @@ import (
 	"github.com/liangyt123/stepharbor/src/lifecycle"
 )
 
-// UseIngress registers a service that stops admission and joins its
-// accepted requests when drain closes. Its execution context remains live
-// until the subsequent workflow and dependency phases complete.
-func (a *App) UseIngress(name string, component lifecycle.DrainingComponent) error {
-	return a.useDraining(name, component, true)
+// DrainPhase selects when a component stops accepting work.
+type DrainPhase uint8
+
+const (
+	DrainIngress DrainPhase = iota + 1
+	DrainDependency
+)
+
+// ComponentOption selects a single component and its lifecycle policy.
+type ComponentOption struct {
+	open     lifecycle.Component
+	draining lifecycle.DrainingComponent
+	phase    DrainPhase
 }
 
-// UseDependency registers an execution service that drains after workflow
-// workers stop and before ordinary managed dependencies are released.
-func (a *App) UseDependency(name string, component lifecycle.DrainingComponent) error {
-	return a.useDraining(name, component, false)
+// WithComponent registers an ordinary component. Managed services use
+// lifecycle.Manage to adapt their Start and Close methods.
+func WithComponent(open lifecycle.Component) ComponentOption {
+	return ComponentOption{open: open}
 }
 
-func (a *App) useDraining(name string, component lifecycle.DrainingComponent, ingress bool) error {
+// WithDrain registers a component that drains before or after workers.
+func WithDrain(phase DrainPhase, open lifecycle.DrainingComponent) ComponentOption {
+	return ComponentOption{phase: phase, draining: open}
+}
+
+// Use registers a component before Start, with an explicit drain policy
+// when necessary. All extension registrations share one identity check.
+func (a *App) Use(name string, option ComponentOption) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.started || a.closed || name == "" || component == nil {
-		return errors.New("stepharbor: valid draining component required before Start")
+	if a.started || a.closed || name == "" {
+		return errors.New("stepharbor: valid component required before Start")
 	}
 	key := "extension:" + name
 	if a.registered[key] {
 		return fmt.Errorf("stepharbor: duplicate component %q", name)
 	}
-	drain := a.dependencyDrain
-	if ingress {
-		drain = a.ingressDrain
-	}
-	stopped := make(chan struct{})
-	err := a.engine.Use(engine.WithComponent(key, func(ctx context.Context) (lifecycle.Runner, func(), error) {
-		run, cleanup, err := component(ctx, drain)
-		if err != nil || run == nil {
-			return run, cleanup, err
+	open := option.open
+	var stopped chan struct{}
+	if option.phase != 0 {
+		var drain <-chan struct{}
+		switch option.phase {
+		case DrainIngress:
+			drain = a.ingressDrain
+		case DrainDependency:
+			drain = a.dependencyDrain
+		default:
+			return errors.New("stepharbor: invalid drain phase")
 		}
-		return func(ctx context.Context) error {
-			defer close(stopped)
-			return run(ctx)
-		}, cleanup, nil
-	}))
-	if err != nil {
+		if option.draining == nil {
+			return errors.New("stepharbor: draining component is required")
+		}
+		stopped = make(chan struct{})
+		open = func(ctx context.Context) (lifecycle.Runner, func(), error) {
+			run, cleanup, err := option.draining(ctx, drain)
+			if err != nil || run == nil {
+				return run, cleanup, err
+			}
+			return func(ctx context.Context) error {
+				defer close(stopped)
+				return run(ctx)
+			}, cleanup, nil
+		}
+	}
+	if open == nil {
+		return errors.New("stepharbor: component is required")
+	}
+	if err := a.engine.Use(engine.WithComponent(key, open)); err != nil {
 		return err
 	}
 	a.registered[key] = true
-	if ingress {
+	switch option.phase {
+	case DrainIngress:
 		a.ingressDone = append(a.ingressDone, stopped)
-	} else {
+	case DrainDependency:
 		a.dependencyDone = append(a.dependencyDone, stopped)
 	}
 	return nil

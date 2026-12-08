@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -14,7 +15,7 @@ func TestInlinePolicyValidation(t *testing.T) {
 			return Continue(n + 1), nil
 		}}
 	}
-	spec := Spec[int, int]{Name: "policy", Version: "1", Start: "a", MaxInlineSteps: 4,
+	spec := Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "policy", Version: "1", Start: "a", MaxInlineSteps: 4,
 		Result: func(n int) int { return n }, Steps: map[string]Step[int]{"a": step("b"), "b": step("c"), "c": step()}}
 	for _, proposal := range []InlineProposal{
 		{MaxInlineSteps: 5}, {MaxInlineSteps: -1}, {Checkpoints: []CheckpointEdge{{From: "a", To: "c"}}},

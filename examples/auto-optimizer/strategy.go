@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/rank"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/worker"
@@ -36,7 +37,7 @@ func tuningLimits() search.Limits {
 }
 
 func tuningSetup() (search.Strategy[tuning, trial, measurement], *workflow.Plan[trial, measurement], error) {
-	child, err := workflow.Build(workflow.Spec[trial, measurement]{Name: "measure", Version: "1", Start: "run", Result: func(s trial) measurement { return s.Result }, Steps: map[string]workflow.Step[trial]{
+	child, err := workflow.Build(workflow.Spec[trial, measurement]{Codec: recordcodec.RecordOptions{}, Name: "measure", Version: "1", Start: "run", Result: func(s trial) measurement { return s.Result }, Steps: map[string]workflow.Step[trial]{
 		"run": {Run: func(ctx context.Context, _ workflow.StepContext, s trial) (workflow.Outcome[trial], error) {
 			result, err := measure(ctx, s.Config)
 			if err != nil {

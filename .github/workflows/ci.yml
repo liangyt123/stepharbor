@@ -53,7 +53,7 @@ jobs:
         run: bash scripts/test-hooks.sh
       - name: Plugin dependency boundary
         run: |
-          if git grep -n 'github.com/liangyt123/stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**'; then
+          if git grep -n 'github.com/liangyt123/stepharbor/plugins/' -- 'src/**/*.go' 'internal/**/*.go' ':(top,glob)*.go' ':(exclude,glob)**/*_test.go'; then
             echo "Core must not import plugins"
             exit 1
           fi
@@ -68,12 +68,12 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Fast unit tests (no external services)
-        run: go test -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
+        run: go test -vet=off -short -count=1 -timeout=3m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./...
 
       - name: SQLite lease and readiness checks outside UTC
         env:
           TZ: Asia/Shanghai
-        run: go test -short -count=1 -timeout=2m ./src/queue/gorm ./plugins/executor/sqlledger
+        run: go test -short -count=1 -timeout=2m ./plugins/storage/gorm ./plugins/executor/sqlledger
 
       - name: Agent harness local demo (approval and denial)
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
@@ -88,6 +88,7 @@ jobs:
           python3 -m unittest discover -s examples/math-discovery/scripts -p 'test_*.py'
           d=$(mktemp -d)
           printf '%s\n' '∀ x : ℤ, x + 0 = x' > "$d/theorem.txt"
+          go build -o "$d/math-discovery" ./examples/math-discovery
           for mode in coverage fixed explore discover proof; do
             case "$mode" in
               coverage|fixed) args=( -benchmark "$mode" -rounds 3 -budget 9 );;
@@ -95,9 +96,9 @@ jobs:
               discover) args=( -topic 'integer identities' -rounds 2 );;
               proof) args=( -theorem-file "$d/theorem.txt" -rounds 2 -budget 4 );;
             esac
-            sh examples/math-discovery/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" > "$d/$mode.json"
+            "$d/math-discovery" -offline -db "$d/test.db" -id "$mode" "${args[@]}" > "$d/$mode.json"
             python3 examples/math-discovery/tools/check_report.py "$d/$mode.json"
-            sh examples/math-discovery/scripts/run.sh -offline -db "$d/test.db" -id "$mode" "${args[@]}" -resume > "$d/$mode-resume.json"
+            "$d/math-discovery" -offline -db "$d/test.db" -id "$mode" "${args[@]}" -resume > "$d/$mode-resume.json"
             python3 examples/math-discovery/tools/check_report.py "$d/$mode-resume.json"
             cmp "$d/$mode.json" "$d/$mode-resume.json"
           done
@@ -112,6 +113,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Cache and shared execution race checks
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
         run: go test -race -count=1 -timeout=2m ./src/batch ./src/operation ./src/rank ./src/similarity ./plugins/...
       - name: Cache benchmark
         shell: bash
@@ -122,13 +124,25 @@ jobs:
 
   demos:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
-    name: demo (${{ matrix.demo }})
+    name: demo (${{ matrix.group.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        demo: [quickstarts, room-recommendation, voice-matching, activity-task, agent-harness, durable-review, postmatch, voice-room, automated-testing, deep-research, multi-agent, market-intelligence, scientific-discovery, auto-optimizer, streaming-etl, model-training, payment, group-chat]
+        group:
+          - name: quickstart-harness
+            demos: quickstarts agent-harness
+          - name: matching
+            demos: room-recommendation voice-matching voice-room
+          - name: durable-services
+            demos: durable-review postmatch activity-task
+          - name: research
+            demos: deep-research multi-agent market-intelligence scientific-discovery
+          - name: automation
+            demos: automated-testing auto-optimizer streaming-etl model-training
+          - name: transactions
+            demos: payment group-chat
     env:
       CGO_ENABLED: 1
     steps:
@@ -140,10 +154,12 @@ jobs:
       - name: Run business demo
         shell: bash
         env:
-          DEMO: ${{ matrix.demo }}
+          DEMOS: ${{ matrix.group.demos }}
         run: |
           set -euo pipefail
-          case "$DEMO" in
+          for DEMO in $DEMOS; do
+            echo "::group::Demo $DEMO"
+            case "$DEMO" in
             quickstarts)
               go run ./examples/quickstart > branches.txt
               grep -Fx 'Hello, StepHarbor!' branches.txt
@@ -196,7 +212,9 @@ jobs:
             model-training)
               go test -count=1 -run '^TestTrainingHTTP$' ./examples/model-training
               ;;
-          esac
+            esac
+            echo "::endgroup::"
+          done
 
   example-race:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
@@ -208,8 +226,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Example failure and concurrency checks
-        run: go test -race -count=1 -timeout=5m ./examples/...
+      - name: Example failure and concurrency checks (no external services)
+        run: go test -race -count=1 -timeout=5m -skip '^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$' ./examples/...
 
   test:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
@@ -284,7 +302,7 @@ jobs:
           STEPHARBOR_SCENARIO_LOAD: "1"
         run: |
           set -o pipefail
-          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./src/orchestration ./src/budget | tee orchestration-load.txt
+          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./plugins/storage/orchestration ./plugins/budget/contract | tee orchestration-load.txt
           grep 'SCENARIO_REPORT ' orchestration-load.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -463,7 +481,7 @@ jobs:
           GOMEMLIMIT: 1GiB
         run: |
           set -o pipefail
-          go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./src/queue/redis | tee load.txt
+          go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./plugins/storage/redis | tee load.txt
           grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
           cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

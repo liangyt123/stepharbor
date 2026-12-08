@@ -1,5 +1,7 @@
 package service_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import (
 	"context"
 	"encoding/json"
@@ -12,8 +14,10 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -26,11 +30,11 @@ func TestRegisteredGraphService(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "agent.db")), Workers: 2})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "agent.db"), preset.WithWorkers(2)))
 	must(err)
 	defer app.Close()
 	type task = dag.Task[int, int]
-	plan, err := workflow.Flow("node", "1", func(t task) int { return t.Input }, workflow.Transform("sum", func(_ context.Context, t task) (task, error) {
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "node", "1", func(t task) int { return t.Input }, workflow.Transform("sum", func(_ context.Context, t task) (task, error) {
 		for _, p := range t.Parents {
 			t.Input += p.Value
 		}
@@ -52,7 +56,7 @@ func TestRegisteredGraphService(t *testing.T) {
 	must(err)
 	server := httptest.NewServer(handler)
 	defer server.Close()
-	client, err := service.NewClient(server.URL, token)
+	client, err := wire.NewClient(server.URL, token)
 	must(err)
 	call := func(req service.Request) service.Response {
 		t.Helper()

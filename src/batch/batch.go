@@ -5,6 +5,8 @@ import (
 	"context"
 	"sync/atomic"
 	"time"
+
+	"github.com/liangyt123/stepharbor/internal/batchcollect"
 )
 
 // Options bounds the number of requests and the time spent collecting them.
@@ -98,47 +100,20 @@ func run[T any](ctx context.Context, queue <-chan T, options Options, handle fun
 				timer.Reset(options.MaxWait)
 			}
 		}
-		closed := false
-		fired := false
-	collect:
-		for len(items) < options.MaxSize {
-			if options.MaxWait == 0 {
-				select {
-				case <-ctx.Done():
-					return
-				case next, ok := <-queue:
-					if !ok {
-						closed = true
-						break collect
-					}
-					if sameGroup != nil && !sameGroup(first, next) {
-						pending, hasPending = next, true
-						break collect
-					}
-					items = append(items, next)
-				default:
-					break collect
-				}
-				continue
-			}
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-				fired = true
-				break collect
-			case next, ok := <-queue:
-				if !ok {
-					closed = true
-					break collect
-				}
-				if sameGroup != nil && !sameGroup(first, next) {
-					pending, hasPending = next, true
-					break collect
-				}
-				items = append(items, next)
-			}
+		var deadline <-chan time.Time
+		if options.MaxSize > 1 && options.MaxWait > 0 {
+			deadline = timer.C
+		}
+		var accept func(T) bool
+		if sameGroup != nil {
+			accept = func(next T) bool { return sameGroup(first, next) }
+		}
+		result := batchcollect.Collect(ctx, queue, items, options.MaxSize, deadline, accept)
+		items = result.Items
+		pending, hasPending = result.Pending, result.HasPending
+		closed, fired := result.Closed, result.TimedOut
+		if result.Canceled {
+			return
 		}
 		if timer != nil && !fired && !timer.Stop() {
 			// This goroutine is the sole receiver. A failed Stop means

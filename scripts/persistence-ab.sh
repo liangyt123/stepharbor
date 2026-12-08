@@ -23,7 +23,7 @@ if [[ "$scope" == full && "$backend" != redis ]]; then
 git worktree add --detach "$tmp/gorm" "$head"
 # A one-variable diagnostic only: use the previous GORM Exec path for
 # precisely the same SQL. Do not modify production code or the checkout.
-python3 - "$tmp/gorm/src/queue/gorm/fenced_sql.go" <<'PY'
+python3 - "$tmp/gorm/plugins/storage/gorm/fenced_sql.go" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
@@ -57,7 +57,7 @@ for version in base current gorm; do
     (cd "$dir" && go test -c -o "$tmp/bin/$version/$scenario" "./examples/$scenario")
   done
   if [[ "$backend" == redis ]]; then
-    (cd "$dir" && go test -c -o "$tmp/bin/$version/redis-load" ./src/queue/redis)
+    (cd "$dir" && go test -c -o "$tmp/bin/$version/redis-load" ./plugins/storage/redis)
   fi
 done
 export STEPHARBOR_SCENARIO_LOAD=1

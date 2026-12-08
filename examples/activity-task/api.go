@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -33,7 +32,7 @@ func (s *activityService) routes() http.Handler {
 			}
 			return
 		}
-		writeJSON(w, 202, map[string]string{"id": p.ID})
+		httpkit.WriteJSON(w, 202, map[string]string{"id": p.ID})
 	})
 	mux.HandleFunc("GET /progress/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -53,11 +52,11 @@ func (s *activityService) routes() http.Handler {
 				http.Error(w, "result unavailable", 500)
 				return
 			}
-			writeJSON(w, 200, map[string]string{"state": string(status.State), "result": result})
+			httpkit.WriteJSON(w, 200, map[string]string{"state": string(status.State), "result": result})
 		case queue.JobFailed, queue.JobCancelled:
-			writeJSON(w, 200, map[string]string{"state": string(status.State)})
+			httpkit.WriteJSON(w, 200, map[string]string{"state": string(status.State)})
 		default:
-			writeJSON(w, 202, map[string]string{"state": string(status.State)})
+			httpkit.WriteJSON(w, 202, map[string]string{"state": string(status.State)})
 		}
 	})
 	mux.HandleFunc("GET /activities/{id}/participants/{participant}/points", func(w http.ResponseWriter, r *http.Request) {
@@ -67,13 +66,7 @@ func (s *activityService) routes() http.Handler {
 			http.Error(w, "points unavailable", 500)
 			return
 		}
-		writeJSON(w, 200, map[string]int{"points": a.Points})
+		httpkit.WriteJSON(w, 200, map[string]int{"points": a.Points})
 	})
 	return mux
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
 }

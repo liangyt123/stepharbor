@@ -1,5 +1,8 @@
 package main
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"path/filepath"
@@ -42,10 +45,10 @@ func TestAutoOptimizerApplicationScenario(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	app, err := stepharbor.Open(ctx, stepharbor.Config{
-		Storage:   stepharbor.SQLite(filepath.Join(t.TempDir(), "optimizer.db")),
+		Storage:   appstorage.SQLite(filepath.Join(t.TempDir(), "optimizer.db")),
 		Workers:   1,
 		Resources: scheduler.ResourceConfig{CPUSlots: 1, LiveSlots: 2},
-		OnError:   func(err error) { t.Error(err) },
+		OnError:   func(err error) { t.Error(err) }, RecordCodec: recordcodec.RecordOptions{},
 	})
 	exampletest.Must(t, err)
 	defer func() { exampletest.Must(t, app.Close()) }()

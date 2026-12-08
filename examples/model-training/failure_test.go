@@ -19,7 +19,7 @@ func TestTrainingProviderIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := executor.Spec{ID: executionID("job"), Kind: "training", Parameter: string(raw), Deadline: time.Now().Add(time.Minute)}
+	spec := executor.Spec{ID: executor.ExecutionID("job"), Kind: "training", Parameter: string(raw), Deadline: time.Now().Add(time.Minute)}
 	var wg sync.WaitGroup
 	for range 16 {
 		wg.Add(1)

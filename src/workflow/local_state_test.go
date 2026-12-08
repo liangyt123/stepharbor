@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/liangyt123/stepharbor/src/codec"
+	codec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -34,8 +34,8 @@ func TestLocalStateReuseBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			decodeCount.Store(0)
 			p, err := Build(Spec[countedState, int]{Name: "state", Version: "1", Start: "a", ReuseLocalState: true,
-				Encoding: codec.RecordOptions{Encoding: codec.JSON, Compression: codec.None},
-				Result:   func(s countedState) int { return s.Value }, Steps: map[string]Step[countedState]{
+				Codec:  codec.RecordOptions{Encoding: codec.JSON, Compression: codec.None},
+				Result: func(s countedState) int { return s.Value }, Steps: map[string]Step[countedState]{
 					"a": {Next: []string{"b"}, Run: func(_ context.Context, _ StepContext, s countedState) (Outcome[countedState], error) {
 						s.Value++
 						out := Continue(s)

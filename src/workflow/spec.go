@@ -43,63 +43,57 @@ type Outcome[S any] struct {
 	GroupedEffect *queue.GroupedEffect
 }
 
-func Continue[S any](state S) Outcome[S] { return Outcome[S]{State: state} }
-
-// ContinueUnchanged preserves the input checkpoint if no preceding fused
-// step changed it. Pass the original, unmodified state.
-func ContinueUnchanged[S any](state S) Outcome[S] {
-	return Outcome[S]{State: state, KeepState: true}
-}
-func GoToUnchanged[S any](state S, next string) Outcome[S] {
-	return Outcome[S]{State: state, Next: next, KeepState: true}
-}
-func WaitUnchanged[S any](state S, key string, deadline time.Time) Outcome[S] {
-	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}, KeepState: true}
-}
-func GoTo[S any](state S, next string) Outcome[S] {
-	return Outcome[S]{State: state, Next: next}
-}
-func Complete[S any](state S) Outcome[S] {
-	return Outcome[S]{State: state, Complete: true}
-}
-func GoToWithEffect[S any](state S, next string, effect func(queue.Transaction) error) Outcome[S] {
-	out := GoTo(state, next)
-	out.Effect = effect
-	return out
-}
-func CompleteWithEffect[S any](state S, effect func(queue.Transaction) error) Outcome[S] {
-	out := Complete(state)
-	out.Effect = effect
-	return out
+// OutcomeOption carries execution policy independently of the state type.
+// Options are applied in declaration order; the last effect wins.
+type OutcomeOption struct {
+	unchanged bool
+	effectSet bool
+	effect    func(queue.Transaction) error
+	batch     bool
+	grouped   *queue.GroupedEffect
 }
 
-// GoToWithBatchEffect and CompleteWithBatchEffect opt into shared rollback.
-// Effects must be database-only and independent of other jobs in a batch.
-func GoToWithBatchEffect[S any](state S, next string, effect func(queue.Transaction) error) Outcome[S] {
-	out := GoToWithEffect(state, next, effect)
-	out.BatchEffect = true
-	return out
+// WithUnchanged reuses the input checkpoint. Never use after mutation.
+func WithUnchanged() OutcomeOption { return OutcomeOption{unchanged: true} }
+
+// EffectOption commits a transaction effect with the transition.
+func EffectOption(effect func(queue.Transaction) error) OutcomeOption {
+	return OutcomeOption{effectSet: true, effect: effect}
 }
-func CompleteWithBatchEffect[S any](state S, effect func(queue.Transaction) error) Outcome[S] {
-	out := CompleteWithEffect(state, effect)
-	out.BatchEffect = true
+
+// BatchEffectOption opts into shared rollback for independent database effects.
+func BatchEffectOption(effect func(queue.Transaction) error) OutcomeOption {
+	return OutcomeOption{effectSet: true, effect: effect, batch: true}
+}
+
+// GroupedEffectOption permits bulk execution with a one-item fallback.
+func GroupedEffectOption(effect *queue.GroupedEffect) OutcomeOption {
+	return OutcomeOption{effectSet: true, effect: effect.Apply, batch: true, grouped: effect}
+}
+
+func withOutcome[S any](out Outcome[S], options []OutcomeOption) Outcome[S] {
+	for _, option := range options {
+		if option.unchanged {
+			out.KeepState = true
+		}
+		if option.effectSet {
+			out.Effect, out.BatchEffect, out.GroupedEffect = option.effect, option.batch, option.grouped
+		}
+	}
 	return out
 }
 
-// Grouped effects can execute a true bulk database operation when combined.
-// Stores without grouping retain the same one-item transactional callback.
-func GoToWithGroupedEffect[S any](state S, next string, effect *queue.GroupedEffect) Outcome[S] {
-	out := GoToWithBatchEffect(state, next, effect.Apply)
-	out.GroupedEffect = effect
-	return out
+func Continue[S any](state S, options ...OutcomeOption) Outcome[S] {
+	return withOutcome(Outcome[S]{State: state}, options)
 }
-func CompleteWithGroupedEffect[S any](state S, effect *queue.GroupedEffect) Outcome[S] {
-	out := CompleteWithBatchEffect(state, effect.Apply)
-	out.GroupedEffect = effect
-	return out
+func GoTo[S any](state S, next string, options ...OutcomeOption) Outcome[S] {
+	return withOutcome(Outcome[S]{State: state, Next: next}, options)
 }
-func Wait[S any](state S, key string, deadline time.Time) Outcome[S] {
-	return Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}
+func Complete[S any](state S, options ...OutcomeOption) Outcome[S] {
+	return withOutcome(Outcome[S]{State: state, Complete: true}, options)
+}
+func Wait[S any](state S, key string, deadline time.Time, options ...OutcomeOption) Outcome[S] {
+	return withOutcome(Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}, options)
 }
 
 type Async[S any] struct {
@@ -157,7 +151,7 @@ type Spec[S, R any] struct {
 	Steps          map[string]Step[S]
 	Result         func(S) R
 	Propagator     tracing.Propagator
-	Encoding       codec.RecordOptions
+	Codec          codec.RecordCodec
 	MaxInlineSteps int // zero defaults to 8; one disables chaining
 	// InlinePolicy optionally narrows the compiled ReplaySafe permissions.
 	// Changing checkpoint policy for deployed work requires a new version.
@@ -173,7 +167,7 @@ type Plan[S, R any] struct {
 	steps                map[string]Step[S]
 	result               func(S) R
 	propagator           tracing.Propagator
-	encoding             codec.RecordOptions
+	encoding             codec.RecordCodec
 	reuseLocalState      bool
 	execution            compiledExecution
 }
@@ -193,21 +187,53 @@ func (p *Plan[S, R]) MermaidHTML() []byte {
 }
 
 func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
-	if !validName(spec.Name) || len(spec.Name) > 64 || spec.Version == "" || len(spec.Version) > 128 || !validName(spec.Start) || spec.Result == nil || len(spec.Steps) == 0 {
-		return nil, errors.New("workflow: name, version, start, steps, and result are required")
+	if err := validateSpecHeader(&spec); err != nil {
+		return nil, err
+	}
+	steps, err := cloneAndValidateSteps(spec.Steps)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateWorkflowGraph(spec.Start, steps); err != nil {
+		return nil, err
+	}
+	if err := validateRecordCodec(spec.Codec); err != nil {
+		return nil, err
+	}
+	execution := analyzeExecution(steps, spec.MaxInlineSteps)
+	if err := execution.applyPolicy(spec.InlinePolicy); err != nil {
+		return nil, err
+	}
+	return &Plan[S, R]{
+		name: spec.Name, version: spec.Version, start: spec.Start,
+		steps: steps, result: spec.Result, propagator: spec.Propagator,
+		encoding: spec.Codec, reuseLocalState: spec.ReuseLocalState,
+		execution: execution,
+	}, nil
+}
+
+func validateSpecHeader[S, R any](spec *Spec[S, R]) error {
+	if !validName(spec.Name) || len(spec.Name) > 64 || spec.Version == "" ||
+		len(spec.Version) > 128 || !validName(spec.Start) || spec.Result == nil || len(spec.Steps) == 0 {
+		return errors.New("workflow: name, version, start, steps, and result are required")
 	}
 	if spec.MaxInlineSteps < 0 || spec.MaxInlineSteps > 64 {
-		return nil, errors.New("workflow: max inline steps must be between 0 and 64")
+		return errors.New("workflow: max inline steps must be between 0 and 64")
 	}
 	if spec.MaxInlineSteps == 0 {
 		spec.MaxInlineSteps = 8
 	}
-	steps := make(map[string]Step[S], len(spec.Steps))
-	for name, step := range spec.Steps {
+	return nil
+}
+
+func cloneAndValidateSteps[S any](declared map[string]Step[S]) (map[string]Step[S], error) {
+	steps := make(map[string]Step[S], len(declared))
+	for name, step := range declared {
 		if !validName(name) || (step.Run == nil) == (step.Async == nil) {
 			return nil, fmt.Errorf("workflow: step %q must have one handler", name)
 		}
-		if step.Async != nil && (step.Async.Start == nil || step.Async.OnEvent == nil || step.Async.OnTimeout == nil || step.Async.Timeout <= 0) {
+		if step.Async != nil && (step.Async.Start == nil || step.Async.OnEvent == nil ||
+			step.Async.OnTimeout == nil || step.Async.Timeout <= 0) {
 			return nil, fmt.Errorf("workflow: async step %q requires start, event, timeout handlers and a positive timeout", name)
 		}
 		if step.ReplaySafe && step.Async != nil {
@@ -220,32 +246,39 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 		}
 		steps[name] = step
 	}
-	if _, ok := steps[spec.Start]; !ok {
-		return nil, fmt.Errorf("workflow: start step %q is not declared", spec.Start)
+	return steps, nil
+}
+
+func validateWorkflowGraph[S any](start string, steps map[string]Step[S]) error {
+	if _, ok := steps[start]; !ok {
+		return fmt.Errorf("workflow: start step %q is not declared", start)
 	}
 	for name, step := range steps {
 		seen := make(map[string]bool, len(step.Next))
 		for _, next := range step.Next {
 			if _, ok := steps[next]; !ok {
-				return nil, fmt.Errorf("workflow: step %q points to unknown step %q", name, next)
+				return fmt.Errorf("workflow: step %q points to unknown step %q", name, next)
 			}
 			if seen[next] {
-				return nil, fmt.Errorf("workflow: duplicate edge %q -> %q", name, next)
+				return fmt.Errorf("workflow: duplicate edge %q -> %q", name, next)
 			}
 			seen[next] = true
 		}
 	}
-	if !reachable(spec.Start, steps) {
-		return nil, errors.New("workflow: every declared step must be reachable from start")
+	if !reachable(start, steps) {
+		return errors.New("workflow: every declared step must be reachable from start")
 	}
-	if err := spec.Encoding.Validate(); err != nil {
-		return nil, err
+	return nil
+}
+
+func validateRecordCodec(recordCodec codec.RecordCodec) error {
+	if recordCodec == nil {
+		return errors.New("workflow: record codec is required")
 	}
-	execution := analyzeExecution(steps, spec.MaxInlineSteps)
-	if err := execution.applyPolicy(spec.InlinePolicy); err != nil {
-		return nil, err
+	if validator, ok := recordCodec.(interface{ Validate() error }); ok {
+		return validator.Validate()
 	}
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
+	return nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }
@@ -258,22 +291,35 @@ func (p *Plan[S, R]) Execute(ctx context.Context, name string, info StepContext,
 	if !ok {
 		return Outcome[S]{}, fmt.Errorf("workflow: unknown step %q", name)
 	}
-	var outcome Outcome[S]
-	var err error
-	if step.Async == nil {
-		outcome, err = step.Run(ctx, info, state)
-	} else {
-		outcome, err = executeAsync(ctx, name, step, info, state)
-	}
+	outcome, err := runStepHandler(ctx, name, step, info, state)
 	if err != nil {
 		return Outcome[S]{}, err
 	}
-	if outcome.Complete && (outcome.Next != "" || outcome.Wait != nil) || outcome.Wait != nil && outcome.Next != "" {
-		return Outcome[S]{}, errors.New("workflow: outcome selects conflicting transitions")
+	if err := validateOutcome(outcome); err != nil {
+		return Outcome[S]{}, err
+	}
+	return resolveOutcome(name, step, outcome)
+}
+
+func runStepHandler[S any](ctx context.Context, name string, step Step[S], info StepContext, state S) (Outcome[S], error) {
+	if step.Async != nil {
+		return executeAsync(ctx, name, step, info, state)
+	}
+	return step.Run(ctx, info, state)
+}
+
+func validateOutcome[S any](outcome Outcome[S]) error {
+	if outcome.Complete && (outcome.Next != "" || outcome.Wait != nil) ||
+		outcome.Wait != nil && outcome.Next != "" {
+		return errors.New("workflow: outcome selects conflicting transitions")
 	}
 	if outcome.Wait != nil && (outcome.Wait.Key == "" || outcome.Wait.Deadline.IsZero()) {
-		return Outcome[S]{}, errors.New("workflow: wait requires key and deadline")
+		return errors.New("workflow: wait requires key and deadline")
 	}
+	return nil
+}
+
+func resolveOutcome[S any](name string, step Step[S], outcome Outcome[S]) (Outcome[S], error) {
 	if outcome.Complete || outcome.Wait != nil {
 		return outcome, nil
 	}
@@ -418,3 +464,6 @@ func (p *Plan[S, R]) WithEntry(name, version, entry string, run func(context.Con
 	copy.execution.plan.Edges = append(p.ExecutionPlan().Edges, ExecutionEdge{From: entry, To: p.start})
 	return &copy, nil
 }
+
+// RecordCodec returns the immutable codec selected for this plan.
+func (p *Plan[S, R]) RecordCodec() codec.RecordCodec { return p.encoding }

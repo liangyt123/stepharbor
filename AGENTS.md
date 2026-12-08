@@ -42,4 +42,6 @@ Run appropriate tests and review actual diffs. For convergence report applicatio
 
 **Local checkout setup:** run `bash scripts/install-hooks.sh` once and confirm `git config --get core.hooksPath` returns `.githooks`. The hook checks exact staged Go bytes and rejects invalid or unformatted files without restaging unrelated changes. Never bypass it with `--no-verify`. A local hook cannot intercept GitHub API commits; the mandatory actual-formatter gate above still applies there. CI is a second defense, not a substitute for pre-commit formatting.
 
+**Workflow edits:** the existing pre-commit hook checks changed staged GitHub Actions YAML with actionlint; install the pinned version documented in README. For API commits, run actionlint on the exact proposed workflow before publishing, or disclose the blocker. Do not rely on an invalid workflow to validate itself.
+
 **Before merge:** inspect CI for the exact PR head and require passing mandatory checks; never treat a stale successful run as verification of new code. Report formatter/test results, capability harvest, remaining blockers and the actual commit/PR. Do not claim that a hook or an agent instruction was executed without evidence.

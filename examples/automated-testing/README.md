@@ -12,9 +12,9 @@ curl -fsS http://127.0.0.1:8095/runs/release-1
 go test -v ./examples/automated-testing
 ```
 
-Submit a new run ID for another revision. Identical retries return 202; conflicting identity returns 409. GET returns 202 for pending, 200 for terminal, with the release gate and evidence report when completed. Standard runs 14 checks; transient runs 15 including one infrastructure retry; regression and outage block downstream stages. Suite definitions and revision are persisted at admission via SubmitSQL.
+Submit a new run ID for another revision. Identical retries return 202; conflicting identity returns 409. GET returns 202 for pending, 200 for terminal, with the release gate and evidence report when completed. Standard runs 14 checks; transient runs 15 including one infrastructure retry; regression and outage block downstream stages. Suite definitions and revision are persisted at admission via Submit + gormqueue.Write.
 
-The HTTP service uses DAG dependencies for stage progression and release gates; the earlier Search path remains in scenario tests. The runner checks integer parsing over loopback HTTP, not actual CI commands. Its execution ledger remains in memory; workflow and artifacts persist, but remote exactly-once recovery across process crashes is not guaranteed. No real deployment, authentication or arbitrary command execution. Existing backend tests remain.
+The HTTP service uses DAG dependencies for stage progression and release gates; the earlier Search path remains in `strategy_test.go` and scenario tests. The runner checks integer parsing over loopback HTTP, not actual CI commands. Its execution ledger remains in memory; workflow and artifacts persist, but remote exactly-once recovery across process crashes is not guaranteed. No real deployment, authentication or arbitrary command execution. Existing backend tests remain.
 
 ### DAG execution
 

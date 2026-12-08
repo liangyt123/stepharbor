@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/liangyt123/stepharbor/src/codec"
+	codec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -31,7 +31,7 @@ func runEquivalence(t *testing.T, seed, limit int, options codec.RecordOptions) 
 		steps[name] = step
 	}
 	p, err := Build(Spec[equivalenceState, equivalenceState]{Name: "equivalence", Version: "1", Start: "s0", Steps: steps,
-		Result: func(s equivalenceState) equivalenceState { return s }, MaxInlineSteps: limit, Encoding: options})
+		Result: func(s equivalenceState) equivalenceState { return s }, MaxInlineSteps: limit, Codec: options})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestFusionEquivalence(t *testing.T) {
 }
 
 func TestLegacyBranchAndLoopChaining(t *testing.T) {
-	p, err := Build(Spec[int, int]{Name: "legacy", Version: "1", Start: "a", MaxInlineSteps: 4,
+	p, err := Build(Spec[int, int]{Codec: codec.RecordOptions{}, Name: "legacy", Version: "1", Start: "a", MaxInlineSteps: 4,
 		Result: func(n int) int { return n },
 		Steps: map[string]Step[int]{
 			"a": {ReplaySafe: true, Next: []string{"a", "b"}, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {

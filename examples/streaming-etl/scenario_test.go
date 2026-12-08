@@ -1,23 +1,24 @@
 package main
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
 	"testing"
 	"time"
 
-	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/batch"
-	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
 )
 
 func TestStreamingETLScenario(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	f := exampletest.Open(t, ctx, "sqlite", "stream_etl")
-	result, err := runETL(ctx, stepharbor.SQL(f.Base.(gormqueue.Store), "stream_etl"), []int{16, scenariotest.Size(96, 512), 16}, func(n int, elapsed time.Duration) {
+	result, err := runETL(ctx, appstorage.SQL(f.Base.(gormqueue.Store), "stream_etl"), []int{16, scenariotest.Size(96, 512), 16}, func(n int, elapsed time.Duration) {
 		t.Logf("ETL_PHASE records=%d elapsed=%s", n, elapsed)
 	})
 	exampletest.Must(t, err)
@@ -38,14 +39,17 @@ func TestETLBackpressure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	entered, release := make(chan struct{}), make(chan struct{})
-	p := batch.New(ctx, 0, batch.Options{MaxSize: 1}, func(ctx context.Context, items []int) []batch.Result[int] {
+	p, err := batch.OpenProcessor(ctx, batch.ProcessorConfig{Options: batch.Options{MaxSize: 1}}, func(ctx context.Context, items []int) batch.Outcome[int] {
 		close(entered)
 		select {
 		case <-release:
 		case <-ctx.Done():
 		}
-		return []batch.Result[int]{{Value: items[0]}}
+		return batch.Outcome[int]{Results: []batch.Result[int]{{Value: items[0]}}}
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer func() { p.Close(); <-p.Done() }()
 	done := make(chan error, 1)
 	go func() { _, err := p.Submit(ctx, 1); done <- err }()

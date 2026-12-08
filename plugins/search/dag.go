@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/dag/model"
 )
 
 // Expansion is the existing graph handle's topology contract. No new
@@ -26,7 +27,7 @@ func AppendOnce[Q any](ctx context.Context, graph Expansion[Q], id string, nodes
 	}
 	ids := make(map[string]bool, len(nodes))
 	for _, node := range nodes {
-		if !dag.ValidID(node.ID) || ids[node.ID] {
+		if !model.ValidID(node.ID) || ids[node.ID] {
 			return fmt.Errorf("search: invalid expansion node ID")
 		}
 		ids[node.ID] = true

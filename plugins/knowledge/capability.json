@@ -1,5 +1,5 @@
 {
-  "description": "Scoped typed SQLite knowledge records",
+  "description": "Backend-neutral scoped knowledge catalog with optional SQLite adapter",
   "status": "active",
   "capabilities": [
     "knowledge-storage",

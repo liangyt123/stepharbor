@@ -7,6 +7,20 @@ git diff --cached --name-only --diff-filter=ACMR -z > "$tmp/paths"
 formatter=''
 failed=0
 while IFS= read -r -d '' file; do
+  case "$file" in
+    .github/workflows/*.yml|.github/workflows/*.yaml)
+      if ! command -v actionlint >/dev/null 2>&1; then
+        echo 'actionlint required for workflow changes. Install: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 (ensure Go bin is on PATH).' >&2
+        exit 1
+      fi
+      printf 'Checking staged workflow: %s\n' "$file"
+      if ! git show ":$file" | actionlint -shellcheck= -pyflakes= -; then
+        printf 'Invalid staged workflow: %s\n' "$file" >&2
+        failed=1
+      fi
+      continue
+      ;;
+  esac
   [[ "$file" == *.go ]] || continue
   if [[ -z "$formatter" ]]; then
     root=$(go env GOROOT)
@@ -24,7 +38,7 @@ while IFS= read -r -d '' file; do
   fi
 done < "$tmp/paths"
 if (( failed )); then
-  echo 'Commit rejected. Run gofmt -w on affected files, then stage the intended changes again.' >&2
+  echo 'Commit rejected. Fix staged workflow errors or run gofmt -w on affected Go files, then stage the intended changes again.' >&2
   exit 1
 fi
 

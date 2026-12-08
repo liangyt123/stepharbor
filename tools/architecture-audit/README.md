@@ -1,0 +1,129 @@
+# Architecture audit
+
+Independent Go source audit tool. Run from a module:
+
+    go run ./tools/architecture-audit -root . -output architecture-report
+
+The Go toolchain selects one build using GOOS, GOARCH, CGO_ENABLED and GOFLAGS
+(including -tags). The report records those values. Run separate audits for
+other supported build profiles; never merge their package edges into one graph.
+Baseline comparison uses the same environment for both checkouts. GOWORK is
+disabled to prevent accidental workspace dependencies.
+
+Package edges include active generated source imports for boundary checks;
+generated function declarations and tests are excluded from function metrics.
+The graph reports fan-in/fan-out, SCCs, representative cycle paths, and depth
+on the condensed DAG. Package loading errors stop the audit rather than
+publishing a misleading successful report.
+
+The function graph uses go/packages and go/types. Direct calls, concrete
+methods, generic instantiations and immediately invoked closures are resolved
+using compiler type information. Interface dispatch records a contract edge
+when the declaration is in scope, not a claimed concrete implementation.
+Function values, indexed function collections, returned functions and other
+dynamic dispatch remain unresolved; no name-based guesses are emitted.
+Builtins, conversions and external calls are counted separately. Original
+cgo source without matching typed syntax is explicitly listed as untyped;
+its call-like sites are unresolved. Generated declarations outside the graph
+scope are also unresolved when referenced. Every resolved edge and contract
+reference is checked, and call-site totals must balance.
+
+Closures use declaration-relative IDs and independent complexity/nesting
+findings. Multiple init functions and package initializers have separate IDs.
+Source positions are physical file/line/column evidence. Function-line counts
+include nested source text. Forwarders and complexity thresholds are review
+evidence, not proof of redundant design.
+
+Use -base /path/to/baseline-checkout for regression comparison, and
+-core-plugin-boundary -gate to reject new hard core-to-plugin imports.
+Findings are compared as a multiset by rule, symbol, file and hardness, not
+line number. File moves and inserted/reordered closures may require review.
+Only hard violations fail the gate. Self-CI publishes JSON and Markdown.
+Thresholds: -complexity 15, -lines 100, -nesting 4.
+
+The tool uses the repository's existing golang.org/x/tools dependency; it is
+not imported by runtime packages.
+
+The test suite includes a labeled typed-call oracle (TP/FP/FN), mutually
+exclusive platform and custom-tag fixtures, corrupt graph rejection, and
+repeat-report determinism. Run the graph-construction benchmark with
+`go test ./tools/architecture-audit -run '^$' -bench BenchmarkAuditGraph -benchmem`.
+The benchmark excludes Go package loading; it measures graph construction
+and validation, not end-to-end audit latency.
+
+SSA local-flow evidence is attached to unresolved sites separately from interface
+contracts and resolved edges. It follows local SSA copies, phi joins, concrete
+interface boxes and closure/function values with a bounded worklist. It does
+not claim exhaustive targets, interprocedural flow, heap alias analysis, or
+reflection support. Coverage reports active/generated/typed/untyped files,
+static classification, dynamic sites, matched SSA instructions, enriched sites
+and unresolved reasons. Coverage is not accuracy or runtime reachability.
+
+`BenchmarkAuditEndToEnd` includes package loading, analysis, validation and
+JSON/Markdown serialization on a fixture. The Self-CI workflow also measures
+whole-repository audit wall time and maximum RSS (including the baseline
+scan) separately from compilation and uploads the timing log. Benchmark
+measurements are diagnostic, not hard performance thresholds.
+
+Interprocedural SSA evidence also follows parameters of observed direct calls,
+single and tuple returns, and stores directly addressing an SSA allocation.
+The analysis is bounded and context-insensitive. These are possible values,
+not a complete alias solution, precise call-context proof, or runtime trace.
+Whole-repository CI repeats the audit with the same baseline and compares both
+report files byte-for-byte; timing stays outside deterministic reports.
+
+The per-site SSA worklist has a fixed traversal budget. Truncated sites are
+explicitly flagged and counted; missing targets must not be interpreted as
+proof that a call cannot occur. Traversal uses physical source ordering to
+reduce nondeterminism when a budget is exhausted.
+
+Alias evidence indexes observed stores by allocation/global identity and
+constant field/index paths. Direct pointer parameters and captured closure
+variables propagate observed addresses across functions. Unknown indices,
+indirect callees, arbitrary heap aliasing and unsafe pointer operations are
+not equated. This remains a context-insensitive, partial analysis.
+
+Self-CI also audits separate linux/amd64 purego, windows/amd64 and darwin/arm64
+profiles with CGO disabled. These are target source/type audits, not runtime
+platform tests. The host-built tool runs with each target's Go environment;
+each profile has its own baseline, report, and gate. Unsupported build profiles
+fail explicitly instead of being silently merged or reported as successful.
+
+Architecture review candidates are separate from baseline regression findings
+and never fail the gate. Source-reference reachability roots include exported
+functions, methods, init/main, compiler-directed declarations, package-level
+references, generated source references and all observed SSA targets. Private
+functions not reached from those roots are candidates, not dead-code proof.
+Public top-level functions without typed cross-package references are review
+candidates; external consumers and tests are not included. Exact forwarding
+candidates require identical signatures and unchanged positional arguments.
+Identical nonempty ordinary interface method sets use compiler type identity;
+semantic contracts may still differ. Runtime imports of examples/tools/tests
+are flagged for review. These are current-build observations only.
+
+The mechanism inventory uses an explicit typed callee catalog for queue state
+transitions, persistence, scheduling, synchronization and serialization.
+Channel/go/select syntax and exact queue-field equality/inequality predicates
+are also recorded. Groups count distinct owners and packages sharing an
+operation; they do not prove redundant execution or equivalent state changes.
+Unknown APIs, indirect dispatch, different predicate forms and transitive
+effects are outside this inventory. Review each site's physical source evidence.
+
+Structural review groups exact formatted multi-statement bodies with their
+compiler signature and typed reference evidence. Forwarding chains follow
+strict forwarding candidates and flag cycles. Component overlap compares
+exact typed operation sets, requiring at least two shared operations and
+one non-concurrency operation; unique operations remain visible. None of
+these review-only observations establishes semantic interchangeability.
+
+End-to-end execution review follows bounded SSA control-flow paths and
+source-verified internal call edges. Known possible dynamic targets branch
+separately from the unknown alternative. Only returned paths with multiple
+operation kinds and at least one internal hop are compared. Exact operation
+sequences are grouped across distinct physical site routes; entry wrappers
+sharing the same physical sites are deduplicated. Contiguous repeats inside
+one returned path are separately reported. Each event retains the original
+site and call chain. Async/defer/external/unknown effects are opaque; recursion,
+loop backedges and depth/work/path budgets limit exploration and are counted
+as incomplete entries. This is bounded static path evidence, not an actual
+runtime trace, proof of feasibility, or proof of safe removal.

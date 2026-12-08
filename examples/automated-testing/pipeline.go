@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/plugins/artifact"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/executor"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -108,110 +109,18 @@ func validatePipeline(p Pipeline) error {
 
 type matrixKey struct{ Stage, Environment, ID string }
 
-func keyFor(c MatrixCase) matrixKey      { return matrixKey{c.Stage, c.Environment, c.Case.ID} }
 func resultKey(r MatrixResult) matrixKey { return matrixKey{r.Stage, r.Environment, r.CaseID} }
 
-// MatrixStrategy shares the ordinary Search runtime. An exhausted candidate
-// budget or timed-out join is never a release authorization.
-func MatrixStrategy() search.Strategy[Pipeline, MatrixCase, MatrixResult] {
-	return search.Strategy[Pipeline, MatrixCase, MatrixResult]{
-		Generate: func(_ context.Context, p Pipeline, limit int) ([]MatrixCase, error) {
-			if err := validatePipeline(p); err != nil {
-				return nil, err
-			}
-			s := p.Stages[p.StageIndex]
-			latest := map[matrixKey]MatrixResult{}
-			for _, r := range p.History {
-				latest[resultKey(r)] = r
-			}
-			var cases []MatrixCase
-			for _, e := range s.Environments {
-				for _, c := range s.Cases {
-					m := MatrixCase{Stage: s.Name, Environment: e, Revision: p.Revision, Case: c, Attempt: 1, Deadline: p.Deadline}
-					if prev, ok := latest[keyFor(m)]; ok {
-						if !s.RetryInfrastructure || prev.Outcome != InfrastructureFailure || prev.Attempt != 1 {
-							continue
-						}
-						m.Attempt = 2
-					}
-					cases = append(cases, m)
-				}
-			}
-			if len(cases) > limit {
-				return nil, errors.New("autotest: incomplete stage would exceed budget")
-			}
-			return cases, nil
-		},
-		Update: func(_ context.Context, p Pipeline, rows []search.Evaluation[MatrixCase, MatrixResult]) (Pipeline, error) {
-			if err := validatePipeline(p); err != nil {
-				return p, err
-			}
-			s := p.Stages[p.StageIndex]
-			latest := map[matrixKey]MatrixResult{}
-			for _, r := range p.History {
-				latest[resultKey(r)] = r
-			}
-			for _, row := range rows {
-				m, r := row.Candidate, row.Value
-				if m.Stage != s.Name {
-					return p, errors.New("autotest: wrong stage")
-				}
-				if row.Failed || row.Cancelled {
-					// A lost workflow is not proof that a remote execution
-					// stopped. Do not start a new logical attempt.
-					r = MatrixResult{Stage: m.Stage, Environment: m.Environment, CaseID: m.Case.ID, Attempt: m.Attempt, Outcome: Unresolved, Detail: "execution requires reconciliation"}
-				}
-				if resultKey(r) != keyFor(m) || r.Attempt != m.Attempt {
-					return p, errors.New("autotest: mismatched receipt")
-				}
-				if prev, ok := latest[resultKey(r)]; ok && prev.Attempt >= r.Attempt {
-					return p, errors.New("autotest: repeated attempt")
-				}
-				p.History = append(p.History, r)
-				latest[resultKey(r)] = r
-			}
-			p.ReleaseAllowed = false
-			retry, blocked := false, false
-			for _, e := range s.Environments {
-				for _, c := range s.Cases {
-					r, ok := latest[matrixKey{s.Name, e, c.ID}]
-					switch {
-					case ok && r.Outcome == Pass:
-					case ok && r.Outcome == InfrastructureFailure && r.Attempt == 1 && s.RetryInfrastructure:
-						retry = true
-					default:
-						blocked = true
-					}
-				}
-			}
-			if blocked {
-				p.Done = true
-				return p, nil
-			}
-			if retry {
-				return p, nil
-			}
-			p.StageIndex++
-			if p.StageIndex == len(p.Stages) {
-				p.Done = true
-				p.ReleaseAllowed = true
-			}
-			return p, nil
-		},
-		Stop: func(p Pipeline) bool { return p.Done },
-	}
-}
-
-// ReleaseGate also checks the outer search outcome. A search can terminate
+// releaseGate also checks the outer search outcome. A search can terminate
 // without invoking Update (timeout, exhausted budget or no candidates).
-func ReleaseGate(r search.State[Pipeline, MatrixCase]) bool {
+func releaseGate(r search.State[Pipeline, MatrixCase]) bool {
 	return r.Status == search.Converged && r.Data.Done && r.Data.ReleaseAllowed && r.Data.StageIndex == len(r.Data.Stages) && len(r.Pending) == 0
 }
 
-// MatrixChild connects an allowlisted remote test runner to durable
+// matrixChild connects an allowlisted remote test runner to durable
 // waits. The caller supplies an immutable revision and absolute deadline
 // before enqueue; job IDs are unique across independent pipeline runs.
-func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan[MatrixCase, MatrixResult], error) {
+func matrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan[MatrixCase, MatrixResult], error) {
 	if runner == nil || blobs == nil {
 		return nil, errors.New("autotest: missing runner configuration")
 	}
@@ -278,5 +187,5 @@ func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan
 		result.Evidence = ref
 		return finish(evidence.Outcome, evidence.Detail)
 	}
-	return workflow.Build(workflow.Spec[MatrixCase, MatrixResult]{Name: "matrix-check", Version: "1", Start: "run", Result: func(m MatrixCase) MatrixResult { return m.Result }, Steps: map[string]workflow.Step[MatrixCase]{"run": {Run: run}}})
+	return workflow.Build(workflow.Spec[MatrixCase, MatrixResult]{Codec: recordcodec.RecordOptions{}, Name: "matrix-check", Version: "1", Start: "run", Result: func(m MatrixCase) MatrixResult { return m.Result }, Steps: map[string]workflow.Step[MatrixCase]{"run": {Run: run}}})
 }
