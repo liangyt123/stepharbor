@@ -87,6 +87,43 @@ if git commit -qm invalid; then
   exit 1
 fi
 git restore --staged --worktree -- 'a b.go'
+# Check the exact staged workflow bytes, including partially staged files.
+# Install the pinned linter only for this regression when absent.
+if ! command -v actionlint >/dev/null 2>&1; then
+  mkdir -p "$tmp/bin"
+  GOBIN="$tmp/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+  export PATH="$tmp/bin:$PATH"
+fi
+mkdir -p .github/workflows
+cat > .github/workflows/fixture.yml <<'YAML'
+name: Fixture
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+YAML
+git add .github/workflows/fixture.yml
+git commit -qm 'valid workflow'
+printf 'name: Broken\njobs: [\n' > .github/workflows/fixture.yml
+git add .github/workflows/fixture.yml
+git restore --worktree --source=HEAD -- .github/workflows/fixture.yml
+if output=$(git commit -qm 'invalid staged workflow' 2>&1); then
+  echo 'Invalid staged workflow was accepted' >&2
+  exit 1
+fi
+grep -F 'Invalid staged workflow:' <<<"$output"
+git restore --staged --worktree -- .github/workflows/fixture.yml
+# Also reject valid YAML with an invalid Actions schema.
+printf 'name: Broken\non: push\njobs: {}\n' > .github/workflows/fixture.yml
+git add .github/workflows/fixture.yml
+if output=$(git commit -qm 'invalid Actions schema' 2>&1); then
+  echo 'Invalid Actions schema was accepted' >&2
+  exit 1
+fi
+grep -F 'Invalid staged workflow:' <<<"$output"
+git restore --staged --worktree -- .github/workflows/fixture.yml
 cat > docs/maintenance-retirements.json <<'JSON'
 [{"id":"fixture","status":"temporary","scope":["**/*.go"],"symbols":["oldParser"],"reason":"temporary parser","exit_condition":"replacement validated","review_trigger":"next related change","evidence":""}]
 JSON

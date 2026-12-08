@@ -174,6 +174,8 @@ Unstarted acknowledged leases may be returned through the optional `queue.LeaseR
 
 After cloning, run `bash scripts/install-hooks.sh`. The versioned pre-commit hook checks staged Go contents with the Go toolchain's `gofmt`, including partial staging, and rejects invalid/unformatted files without changing your working tree or index. Format and restage intended changes before committing. Existing custom hooks are preserved; integrate manually if installation refuses. `bash scripts/test-hooks.sh` tests the hook in a disposable repository. Remote API commits bypass local Git hooks; contributors must run the actual formatter before publishing changes, and CI must pass before merge.
 
+For staged `.github/workflows/*.yml` and `*.yaml` changes, the same hook runs actionlint against the index, not the working tree. Install it once with `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7` and add the Go binary directory to PATH. Missing actionlint rejects workflow commits only. Before remote API publication, validate the exact proposed workflow with actionlint; local hooks cannot intercept API writes.
+
 ### Agent instruction loading
 
 Start with [AGENTS.md](AGENTS.md) and the [StepHarbor Skill](.agents/skills/stepharbor/SKILL.md). Use native agent instruction and Skill discovery where supported, or read the files explicitly at the target ref. Load relevant references and capability guides on demand. The repository does not install an AI context injection hook. Git pre-commit and required CI checks remain separate enforcement mechanisms.

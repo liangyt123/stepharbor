@@ -174,6 +174,8 @@ go test -race ./...
 
 克隆后执行 `bash scripts/install-hooks.sh`。版本化 pre-commit Hook 使用 Go 工具链的 `gofmt` 检查实际暂存区内容（包括部分暂存），不自动修改工作区或暂存区。未格式化或语法错误时拒绝提交。已有自定义 Hook 时安装脚本会拒绝覆盖，请手动整合。可执行 `bash scripts/test-hooks.sh` 在临时仓库验证 Hook。GitHub API 提交不触发本地 Hook，远程发布前仍须执行真实格式化，合并前 CI 必须通过。
 
+同一 Hook 仅在暂存的 `.github/workflows/*.yml` 或 `*.yaml` 发生改动时使用 actionlint 检查实际暂存内容。执行 `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7` 安装，并将 Go 二进制目录加入 PATH。缺少 actionlint 时仅拒绝工作流提交。GitHub API 远程发布前需对拟提交的工作流内容运行 actionlint，本地 Hook 无法拦截 API 写入。
+
 ### Agent 指令加载
 
 先阅读 [AGENTS.md](AGENTS.md) 和 [StepHarbor Skill](.agents/skills/stepharbor/SKILL.md)。优先使用编码代理原生指令及 Skill 发现机制；不支持时显式读取目标 ref 的文件。按需加载相关参考文档和能力指南。仓库不再安装 AI 上下文注入 Hook，Git pre-commit 和必需 CI 检查继续保留。
