@@ -299,6 +299,7 @@ func New(storage stepharbor.Storage, options ...Option) stepharbor.Config {
             continue
         original = read(rel)
         changed = original.replace("preset.Custom(", "preset.New(")
+        changed = changed.replace("orchestration.JoinReader", "orchestration.SpawnBackend")
         if changed != original:
             edits[rel] = changed
 
