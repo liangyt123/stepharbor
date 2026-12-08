@@ -2,7 +2,6 @@ package main
 
 import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 
-
 import (
 	"context"
 	"path/filepath"
