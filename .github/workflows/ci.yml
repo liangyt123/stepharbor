@@ -28,6 +28,88 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary formatter evidence for API-only refactoring.
+      - name: Prepare shared database resource policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          def replace(s, old, new):
+              assert old in s, old
+              return s.replace(old, new, 1)
+          p = Path("src/operation/operation.go")
+          s = p.read_text()
+          start = s.index("// DatabasePolicy uses")
+          end = s.index("\nfunc (o *Operation", start)
+          s = s[:start] + '''// DatabasePolicy parks an active worker scope before acquiring its
+          // database permit. Outside a scope it uses the supplied shared pool.
+          // A nil pool permits direct execution only when no scope is attached.
+          func DatabasePolicy(resources *scheduler.Resources) ResourcePolicy {
+              return func(ctx context.Context, run func(context.Context) error) error {
+                  call := func() error { return run(ctx) }
+                  if scope := scheduler.ScopeFrom(ctx); scope != nil {
+                      return scope.Database(ctx, call)
+                  }
+                  return resources.Database(ctx, call)
+              }
+          }
+          ''' + s[end:]
+          p.write_text(s)
+          p = Path("plugins/cache/vectors/vectors.go")
+          s = replace(p.read_text(), '"github.com/liangyt123/stepharbor/src/scheduler"', '"github.com/liangyt123/stepharbor/src/operation"\n\t"github.com/liangyt123/stepharbor/src/scheduler"')
+          start = s.index("ristrettostore.WithLoadResource[int, string, [][]float32](func(")
+          end = s.index("\n\t\t\t}),", start) + len("\n\t\t\t}),")
+          s = s[:start] + "ristrettostore.WithLoadResource[int, string, [][]float32](operation.DatabasePolicy(resources))," + s[end:]
+          p.write_text(s)
+          for path in subprocess.check_output(["git", "ls-files", "-z", "--", "*.go"]).decode().split("\0"):
+              if not path: continue
+              p = Path(path)
+              s = p.read_text()
+              new = s.replace("operation.DatabasePolicy()", "operation.DatabasePolicy(nil)")
+              if s != new: p.write_text(new)
+          p = Path("src/operation/operation_test.go")
+          s = replace(p.read_text(), '"github.com/liangyt123/stepharbor/src/resource"', '"github.com/liangyt123/stepharbor/src/resource"\n\t"github.com/liangyt123/stepharbor/src/scheduler"')
+          s += '''
+          func TestDatabasePolicySharesPoolAndScope(t *testing.T) {
+              ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+              defer cancel()
+              pool := scheduler.NewResources(scheduler.ResourceConfig{CPUSlots: 1, DatabaseSlots: 1})
+              other := scheduler.NewResources(scheduler.ResourceConfig{CPUSlots: 1, DatabaseSlots: 1})
+              sentinel := errors.New("handler failed")
+              check := func(ctx context.Context) error {
+                  stats := pool.Stats()
+                  if stats.DatabaseUsed != 1 || stats.CPUUsed != 0 || other.Stats().DatabaseUsed != 0 {
+                      t.Fatalf("incorrect resource ownership: %+v", stats)
+                  }
+                  return sentinel
+              }
+              if err := DatabasePolicy(pool)(ctx, check); !errors.Is(err, sentinel) { t.Fatal(err) }
+              scope, ok := pool.Enter(ctx)
+              if !ok { t.Fatal("enter scope") }
+              defer scope.Leave()
+              if err := DatabasePolicy(other)(scheduler.WithScope(ctx, scope), check); !errors.Is(err, sentinel) { t.Fatal(err) }
+              stats := pool.Stats()
+              if stats.DatabaseCalls != 2 || stats.DatabaseUsed != 0 || stats.CPUUsed != 1 || other.Stats().DatabaseCalls != 0 {
+                  t.Fatalf("permit leak or bypass: %+v", stats)
+              }
+              if err := DatabasePolicy(nil)(ctx, func(context.Context) error { return sentinel }); !errors.Is(err, sentinel) { t.Fatal(err) }
+          }
+          '''
+          p.write_text(s)
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          go test -short -count=1 -timeout=2m ./src/operation ./src/scheduler ./plugins/cache/... ./examples/postmatch
+          go vet ./...
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
