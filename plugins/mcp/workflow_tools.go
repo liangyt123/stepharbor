@@ -70,7 +70,7 @@ func addWorkflowTools(server *mcp.Server, client caller, store workflowplugin.St
 
 	add("get_workflow_definition", "Read one saved workflow definition version.",
 		objectSchema(map[string]any{
-			"id":                 workflowIDSchema(), "version": workflowVersionSchema(),
+			"id": workflowIDSchema(), "version": workflowVersionSchema(),
 		}, "id", "version"), true, false,
 		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var args struct {
