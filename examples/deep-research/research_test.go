@@ -17,6 +17,7 @@ type question struct {
 	Group    orchestration.Group
 	Evidence []string
 }
+
 func plans(backend orchestration.SpawnBackend) (*workflow.Plan[question, answer], *workflow.Plan[question, answer], error) {
 	var node *workflow.Plan[question, answer]
 	run := func(ctx context.Context, info workflow.StepContext, s question) (workflow.Outcome[question], error) {
