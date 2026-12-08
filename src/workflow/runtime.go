@@ -72,113 +72,170 @@ type localState[S any] struct {
 }
 
 func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker.Handler, error) {
-	needsEvents := false
-	for _, step := range p.steps {
-		needsEvents = needsEvents || step.Async != nil
-	}
-	if needsEvents && events == nil {
+	if p.needsEvents() && events == nil {
 		return nil, errors.New("workflow: async steps require an event store")
 	}
 	return func(ctx context.Context, job queue.Job) (queue.Transition, error) {
-		var state S
-		reused := false
-		if cached != nil {
-			if cached.valid && job.ID == cached.id && job.Kind == cached.kind &&
-				job.Version == cached.version && job.Generation == cached.generation &&
-				job.ReplayCount == cached.replay && job.WaitKey == "" &&
-				job.Attempt == 1 && bytes.Equal(job.Payload, cached.payload) {
-				state, reused = cached.state, true
-			}
-			// Consume exactly once; failures cannot reuse a mutated candidate.
-			*cached = localState[S]{}
+		state, reused := p.restoreState(job, cached)
+		step, err := p.stepName(job.Kind)
+		if err != nil {
+			return queue.Transition{}, err
 		}
-		step := strings.TrimPrefix(job.Kind, p.name+".")
-		if step == job.Kind {
-			return queue.Transition{}, fmt.Errorf("workflow: job kind %q is outside %q", job.Kind, p.name)
+		info, pending, err := resolveStepContext(ctx, job, events)
+		if err != nil {
+			return queue.Transition{}, err
 		}
-		info := StepContext{JobID: job.ID, Subject: job.Subject, Attempt: job.Attempt, Generation: job.Generation, ReplayCount: job.ReplayCount, WaitKey: job.WaitKey, WaitDeadline: job.WaitUntil}
-		if job.WaitKey != "" {
-			if events == nil {
-				return queue.Transition{}, errors.New("workflow: waiting job requires an event store")
-			}
-			readEvent := events.Event
-			deadlineEvents, usesStoreClock := events.(queue.DeadlineEvents)
-			if usesStoreClock {
-				readEvent = deadlineEvents.EventWithDeadline
-			}
-			event, err := readEvent(ctx, job.ID, job.WaitKey, job.WaitUntil)
-			switch {
-			case err == nil:
-				info.Event, info.HasEvent = event, true
-			case errors.Is(err, queue.ErrEventExpired), !usesStoreClock && errors.Is(err, queue.ErrEventPending) && !time.Now().Before(job.WaitUntil):
-				info.TimedOut = true
-			case errors.Is(err, queue.ErrEventPending):
-				return queue.Transition{Wait: &queue.Wait{Key: job.WaitKey, Deadline: job.WaitUntil}, Payload: job.Payload, KeepPayload: true}, nil
-			default:
-				return queue.Transition{}, err
-			}
+		if pending {
+			return queue.Transition{Wait: &queue.Wait{Key: job.WaitKey, Deadline: job.WaitUntil}, Payload: job.Payload, KeepPayload: true}, nil
 		}
 		if !reused {
 			if err := p.encoding.Unmarshal(job.Payload, &state); err != nil {
 				return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
 			}
 		}
-		// Build compiles the original ReplaySafe policy into edge permissions.
-		// The actual outcome selects the edge; dynamic boundaries and the
-		// per-claim limit still take precedence.
-		var outcome Outcome[S]
-		keepPayload := true
-		for n := 1; ; n++ {
-			if err := ctx.Err(); err != nil {
-				return queue.Transition{}, err
-			}
-			var err error
-			outcome, err = p.Execute(ctx, step, info, state)
-			if err != nil {
-				return queue.Transition{}, fmt.Errorf("workflow: step %s: %w", step, err)
-			}
-			if err := ctx.Err(); err != nil {
-				return queue.Transition{}, err
-			}
-			keepPayload = keepPayload && outcome.KeepState
-			if n >= p.execution.plan.MaxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
-				outcome.Effect != nil || outcome.BatchEffect || outcome.GroupedEffect != nil ||
-				outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete ||
-				!p.execution.canInline(step, outcome.Next) {
-				break
-			}
-			step, state = outcome.Next, outcome.State
+		finalStep, outcome, keepPayload, err := p.executeInline(ctx, step, info, state)
+		if err != nil {
+			return queue.Transition{}, err
 		}
-		transition := queue.Transition{Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect, BatchEffect: outcome.BatchEffect, GroupedEffect: outcome.GroupedEffect, Spawn: outcome.Spawn}
-		if outcome.Next != "" {
-			transition.Next = p.Kind(outcome.Next)
+		transition, err := p.buildTransition(job, outcome, keepPayload)
+		if err != nil {
+			return queue.Transition{}, err
 		}
-		if outcome.Complete {
-			result, err := p.encoding.Marshal(p.result(outcome.State))
-			if err != nil {
-				return queue.Transition{}, err
-			}
-			transition.Result = result
-		} else if keepPayload {
-			transition.KeepPayload = true
-			transition.Payload = job.Payload // compatible with legacy adapters
-		} else {
-			payload, err := p.encoding.Marshal(outcome.State)
-			if err != nil {
-				return queue.Transition{}, err
-			}
-			transition.Payload = payload
-		}
-		// The worker only invokes this private handler again after Advance
-		// succeeds. Do not carry state across effects or callback boundaries:
-		// effects may mutate captured references after serialization.
-		if cached != nil && transition.Next != "" && transition.Effect == nil &&
-			info.WaitKey == "" && p.steps[step].Async == nil && p.steps[outcome.Next].Async == nil {
-			*cached = localState[S]{valid: true, id: job.ID, kind: transition.Next, version: job.Version,
-				generation: job.Generation + 1, replay: job.ReplayCount, payload: transition.Payload, state: outcome.State}
-		}
+		p.cacheLocalState(cached, job, info, finalStep, outcome, transition)
 		return transition, nil
 	}, nil
+}
+
+func (p *Plan[S, R]) needsEvents() bool {
+	for _, step := range p.steps {
+		if step.Async != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Plan[S, R]) restoreState(job queue.Job, cached *localState[S]) (S, bool) {
+	var state S
+	if cached == nil {
+		return state, false
+	}
+	reused := cached.valid && job.ID == cached.id && job.Kind == cached.kind &&
+		job.Version == cached.version && job.Generation == cached.generation &&
+		job.ReplayCount == cached.replay && job.WaitKey == "" &&
+		job.Attempt == 1 && bytes.Equal(job.Payload, cached.payload)
+	if reused {
+		state = cached.state
+	}
+	// Consume exactly once; failures cannot reuse a mutated candidate.
+	*cached = localState[S]{}
+	return state, reused
+}
+
+func (p *Plan[S, R]) stepName(kind string) (string, error) {
+	step := strings.TrimPrefix(kind, p.name+".")
+	if step == kind {
+		return "", fmt.Errorf("workflow: job kind %q is outside %q", kind, p.name)
+	}
+	return step, nil
+}
+
+func resolveStepContext(ctx context.Context, job queue.Job, events queue.Events) (StepContext, bool, error) {
+	info := StepContext{
+		JobID: job.ID, Subject: job.Subject, Attempt: job.Attempt,
+		Generation: job.Generation, ReplayCount: job.ReplayCount,
+		WaitKey: job.WaitKey, WaitDeadline: job.WaitUntil,
+	}
+	if job.WaitKey == "" {
+		return info, false, nil
+	}
+	if events == nil {
+		return info, false, errors.New("workflow: waiting job requires an event store")
+	}
+	readEvent := events.Event
+	deadlineEvents, usesStoreClock := events.(queue.DeadlineEvents)
+	if usesStoreClock {
+		readEvent = deadlineEvents.EventWithDeadline
+	}
+	event, err := readEvent(ctx, job.ID, job.WaitKey, job.WaitUntil)
+	switch {
+	case err == nil:
+		info.Event, info.HasEvent = event, true
+	case errors.Is(err, queue.ErrEventExpired),
+		!usesStoreClock && errors.Is(err, queue.ErrEventPending) && !time.Now().Before(job.WaitUntil):
+		info.TimedOut = true
+	case errors.Is(err, queue.ErrEventPending):
+		return info, true, nil
+	default:
+		return info, false, err
+	}
+	return info, false, nil
+}
+
+func (p *Plan[S, R]) executeInline(ctx context.Context, step string, info StepContext, state S) (string, Outcome[S], bool, error) {
+	keepPayload := true
+	for n := 1; ; n++ {
+		if err := ctx.Err(); err != nil {
+			return step, Outcome[S]{}, false, err
+		}
+		outcome, err := p.Execute(ctx, step, info, state)
+		if err != nil {
+			return step, Outcome[S]{}, false, fmt.Errorf("workflow: step %s: %w", step, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return step, Outcome[S]{}, false, err
+		}
+		keepPayload = keepPayload && outcome.KeepState
+		if n >= p.execution.plan.MaxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
+			outcome.Effect != nil || outcome.BatchEffect || outcome.GroupedEffect != nil ||
+			outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete ||
+			!p.execution.canInline(step, outcome.Next) {
+			return step, outcome, keepPayload, nil
+		}
+		step, state = outcome.Next, outcome.State
+	}
+}
+
+func (p *Plan[S, R]) buildTransition(job queue.Job, outcome Outcome[S], keepPayload bool) (queue.Transition, error) {
+	transition := queue.Transition{
+		Complete: outcome.Complete, Wait: outcome.Wait, Effect: outcome.Effect,
+		BatchEffect: outcome.BatchEffect, GroupedEffect: outcome.GroupedEffect, Spawn: outcome.Spawn,
+	}
+	if outcome.Next != "" {
+		transition.Next = p.Kind(outcome.Next)
+	}
+	if outcome.Complete {
+		result, err := p.encoding.Marshal(p.result(outcome.State))
+		if err != nil {
+			return queue.Transition{}, err
+		}
+		transition.Result = result
+	} else if keepPayload {
+		transition.KeepPayload = true
+		transition.Payload = job.Payload // compatible with legacy adapters
+	} else {
+		payload, err := p.encoding.Marshal(outcome.State)
+		if err != nil {
+			return queue.Transition{}, err
+		}
+		transition.Payload = payload
+	}
+	return transition, nil
+}
+
+func (p *Plan[S, R]) cacheLocalState(cached *localState[S], job queue.Job, info StepContext, step string, outcome Outcome[S], transition queue.Transition) {
+	if cached == nil || transition.Next == "" || transition.Effect != nil ||
+		info.WaitKey != "" || p.steps[step].Async != nil || p.steps[outcome.Next].Async != nil {
+		return
+	}
+	// The worker only invokes this private handler again after Advance
+	// succeeds. Do not carry state across effects or callback boundaries:
+	// effects may mutate captured references after serialization.
+	*cached = localState[S]{
+		valid: true, id: job.ID, kind: transition.Next, version: job.Version,
+		generation: job.Generation + 1, replay: job.ReplayCount,
+		payload: transition.Payload, state: outcome.State,
+	}
 }
 
 // NewWorker connects one validated workflow graph to a durable store. All

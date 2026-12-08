@@ -87,6 +87,7 @@ type Worker struct {
 }
 
 // New creates a worker that claims and executes durable jobs.
+// New creates a worker that claims and executes durable jobs.
 func New(cfg Config) (*Worker, error) {
 	if cfg.Store == nil || cfg.Kind == "" || cfg.Version == "" || cfg.Handler == nil {
 		return nil, errors.New("worker: store, kind, version, and handler are required")
@@ -105,6 +106,18 @@ func New(cfg Config) (*Worker, error) {
 			return nil, errors.New("worker: store outbox is disabled")
 		}
 	}
+
+	autoPersistence, err := normalizeWorkerConfig(&cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := configureHandlerMiddleware(&cfg); err != nil {
+		return nil, err
+	}
+	return &Worker{cfg: cfg, autoPersistence: autoPersistence}, nil
+}
+
+func normalizeWorkerConfig(cfg *Config) (bool, error) {
 	if cfg.Concurrency == 0 {
 		cfg.Concurrency = 1
 	}
@@ -124,39 +137,51 @@ func New(cfg Config) (*Worker, error) {
 		cfg.Scheduling.PollMin = min(2*time.Millisecond, cfg.Poll)
 	}
 	if cfg.Scheduling.PollMin <= 0 || cfg.Scheduling.PollMin > cfg.Poll {
-		return nil, errors.New("worker: invalid polling limits")
+		return false, errors.New("worker: invalid polling limits")
 	}
-	autoPersistence := automaticPersistence(cfg)
-	if err := normalizePersistence(&cfg); err != nil {
-		return nil, err
+
+	autoPersistence := automaticPersistence(*cfg)
+	if err := normalizePersistence(cfg); err != nil {
+		return false, err
 	}
 	if cfg.Persistence.ApplyDelay == 0 {
 		cfg.Persistence.ApplyDelay = 500 * time.Microsecond
 	}
-	if cfg.Persistence.ApplyBatch < 1 || cfg.Persistence.ApplyBatch > cfg.Concurrency || cfg.Persistence.ApplyDelay < 0 || cfg.Persistence.ApplyDelay > cfg.Lease/10 {
-		return nil, errors.New("worker: invalid apply batch limits")
-	}
 	if cfg.Persistence.PersistenceShards == 0 {
 		cfg.Persistence.PersistenceShards = 1
-	}
-	if cfg.Persistence.PersistenceShards < 1 || cfg.Persistence.PersistenceShards > 16 || cfg.Persistence.PersistenceShards > cfg.Concurrency {
-		return nil, errors.New("worker: invalid persistence shards")
 	}
 	if cfg.Scheduling.MaxLocalSteps == 0 {
 		cfg.Scheduling.MaxLocalSteps = 4
 	}
-	if cfg.Scheduling.MaxLocalSteps < 1 || cfg.Scheduling.MaxLocalSteps > 64 {
-		return nil, errors.New("worker: invalid local continuation limit")
-	}
 	cfg.Recovery = cfg.Recovery.Normalized()
-	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 || cfg.Scheduling.ClaimBatch < 1 || cfg.Scheduling.ClaimBatch > cfg.Concurrency || cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour || cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
-		return nil, errors.New("worker: invalid worker limits")
+
+	if cfg.Persistence.ApplyBatch < 1 || cfg.Persistence.ApplyBatch > cfg.Concurrency ||
+		cfg.Persistence.ApplyDelay < 0 || cfg.Persistence.ApplyDelay > cfg.Lease/10 {
+		return false, errors.New("worker: invalid apply batch limits")
 	}
+	if cfg.Persistence.PersistenceShards < 1 || cfg.Persistence.PersistenceShards > 16 ||
+		cfg.Persistence.PersistenceShards > cfg.Concurrency {
+		return false, errors.New("worker: invalid persistence shards")
+	}
+	if cfg.Scheduling.MaxLocalSteps < 1 || cfg.Scheduling.MaxLocalSteps > 64 {
+		return false, errors.New("worker: invalid local continuation limit")
+	}
+	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 ||
+		cfg.Scheduling.ClaimBatch < 1 || cfg.Scheduling.ClaimBatch > cfg.Concurrency ||
+		cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour ||
+		cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
+		return false, errors.New("worker: invalid worker limits")
+	}
+	return autoPersistence, nil
+}
+
+func configureHandlerMiddleware(cfg *Config) error {
 	for _, middleware := range cfg.Middleware {
 		if middleware == nil {
-			return nil, errors.New("worker: nil middleware")
+			return errors.New("worker: nil middleware")
 		}
 	}
+	cfg.Middleware = append([]Middleware(nil), cfg.Middleware...)
 	wrap := func(handler Handler) Handler {
 		if handler == nil {
 			return nil
@@ -169,15 +194,14 @@ func New(cfg Config) (*Worker, error) {
 		}
 		return handler
 	}
-	cfg.Middleware = append([]Middleware(nil), cfg.Middleware...)
 	cfg.Handler = wrap(cfg.Handler)
 	if cfg.Handler == nil {
-		return nil, errors.New("worker: middleware returned nil handler")
+		return errors.New("worker: middleware returned nil handler")
 	}
 	if local := cfg.LocalHandler; local != nil && len(cfg.Middleware) != 0 {
 		cfg.LocalHandler = func() Handler { return wrap(local()) }
 	}
-	return &Worker{cfg: cfg, autoPersistence: autoPersistence}, nil
+	return nil
 }
 
 // RunOption configures the execution lifetime without changing worker policy.
@@ -483,22 +507,9 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 		jobCtx = w.cfg.Propagator.Extract(jobCtx, tracing.Carrier{TraceParent: job.TraceParent, TraceState: job.TraceState})
 	}
 	jobCtx, endSpan := tracing.Start(jobCtx, w.cfg.Tracer, "workflow/"+job.Kind)
-	var finishRenewal func() error
-	if leases != nil {
-		finishRenewal = leases.register(leaseCtx, cancelLease, job)
-	} else {
-		// Direct execution in tests retains the standalone renewal path.
-		renewStop := make(chan struct{})
-		renewDone := make(chan error, 1)
-		go w.renew(leaseCtx, cancelLease, job, renewStop, renewDone)
-		finishRenewal = func() error {
-			close(renewStop)
-			cancelLease()
-			return <-renewDone
-		}
-	}
+	finishRenewal := w.startRenewal(leaseCtx, cancelLease, job, leases)
+
 	persisted := false
-	terminalFailure := false
 	defer func() {
 		err := finishRenewal()
 		cancelLease()
@@ -523,82 +534,17 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	if w.cfg.Observe != nil {
 		w.cfg.Observe(Observation{Kind: job.Kind, Duration: time.Since(started), Err: runErr})
 	}
+
 	persistCtx, cancelPersist := context.WithTimeout(leaseCtx, w.cfg.Timeout)
 	defer cancelPersist()
-	// Park CPU while waiting for the store, but keep the live permit until
-	// persistence completes. An acknowledged commit is authoritative even
-	// if a concurrent renewal observes its now-stale fence.
-	willAdvance := runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)
-	canBatch := applier != nil && transition.Spawn == nil && (transition.Effect == nil || (transition.BatchEffect && !w.cfg.Persistence.DisableBatchEffects))
-	isolated := false
-	if applier != nil && runErr == nil && w.cfg.Persistence.AdaptiveAdvance {
-		isolated = applier.pending.Add(1) == 1
-		defer applier.pending.Add(-1)
-	}
-	_, supportsBatchAdvance := w.cfg.Store.(queue.BatchAdvancer)
-	useAdvanceBatch := willAdvance && canBatch && supportsBatchAdvance && !w.cfg.Persistence.DisableBatchAdvance && !(isolated && transition.Effect == nil)
-	useBatch := runErr == nil && !willAdvance && canBatch
-	var ticket persistenceTicket
-	if applier != nil && applier.controller != nil && runErr == nil {
-		// Auto explores only effect-free, non-Wait transitions. Explicit
-		// effects and waits retain isolated transaction semantics.
-		useBatch, useAdvanceBatch = false, false
-		if transition.Spawn == nil && transition.Effect == nil && transition.Wait == nil && (!willAdvance || supportsBatchAdvance) {
-			ticket = applier.controller.admit(willAdvance, time.Now())
-			useAdvanceBatch = willAdvance && ticket.batch()
-			useBatch = !willAdvance && ticket.batch()
-		}
-	}
-	commit := func() error {
-		var err error
-		if useAdvanceBatch {
-			var leased queue.Job
-			leased, err = applier.submitAdvance(persistCtx, queue.ApplyItem{Job: job, Transition: transition}, w.cfg.Lease)
-			if err == nil {
-				next = &leased
-			}
-		} else if useBatch {
-			// Only the batch dispatcher acquires a database permit.
-			err = applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
-		} else {
-			err = w.cfg.Resources.Database(persistCtx, func() error {
-				if w.cfg.ObservePersistence != nil && runErr == nil {
-					started := time.Now()
-					defer func() {
-						w.cfg.ObservePersistence(PersistenceBatch{Advance: willAdvance, Direct: true, Size: 1, Capacity: 1, Duration: time.Since(started)})
-					}()
-				}
-				var err error
-				if runErr != nil {
-					decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
-					if decision.Fail {
-						err = w.cfg.Store.Fail(persistCtx, job, runErr)
-						terminalFailure = err == nil
-					} else {
-						err = w.cfg.Store.Retry(persistCtx, job, decision.RetryAt, runErr)
-					}
-				} else if advance != nil && transition.Next != "" && w.acceptsKind(transition.Next) {
-					var leased queue.Job
-					leased, err = advance.Advance(persistCtx, job, transition, w.cfg.Lease)
-					if err == nil {
-						next = &leased
-					}
-				} else {
-					err = w.cfg.Store.Apply(persistCtx, job, transition)
-				}
-				return err
-			})
-		}
-		persisted = err == nil
-		return err
-	}
+	route, release := w.selectPersistenceRoute(job, transition, runErr, advance, applier)
+	defer release()
+
+	var terminalFailure bool
 	var err error
-	if park := scheduler.Wait(ctx, scheduler.PhaseDatabase); park != nil {
-		err = park(commit)
-	} else {
-		err = commit()
-	}
-	ticket.finish(time.Now(), persisted, ctx.Err() != nil)
+	next, persisted, terminalFailure, err = w.persistTransition(
+		ctx, persistCtx, job, transition, runErr, advance, applier, route,
+	)
 	if err != nil && !persisted && ctx.Err() == nil {
 		w.report(fmt.Errorf("worker: persist job %s: %w", job.ID, err))
 	}
@@ -607,6 +553,118 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	}
 	return next
 }
+
+func (w *Worker) startRenewal(leaseCtx context.Context, cancelLease context.CancelFunc, job queue.Job, leases *leaseManager) func() error {
+	if leases != nil {
+		return leases.register(leaseCtx, cancelLease, job)
+	}
+	// Direct execution in tests retains the standalone renewal path.
+	renewStop := make(chan struct{})
+	renewDone := make(chan error, 1)
+	go w.renew(leaseCtx, cancelLease, job, renewStop, renewDone)
+	return func() error {
+		close(renewStop)
+		cancelLease()
+		return <-renewDone
+	}
+}
+
+type persistenceRoute struct {
+	willAdvance     bool
+	useAdvanceBatch bool
+	useBatch        bool
+	ticket          persistenceTicket
+}
+
+func (w *Worker) selectPersistenceRoute(job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher) (persistenceRoute, func()) {
+	route := persistenceRoute{
+		willAdvance: runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next),
+	}
+	release := func() {}
+	canBatch := applier != nil && transition.Spawn == nil &&
+		(transition.Effect == nil || (transition.BatchEffect && !w.cfg.Persistence.DisableBatchEffects))
+	isolated := false
+	if applier != nil && runErr == nil && w.cfg.Persistence.AdaptiveAdvance {
+		isolated = applier.pending.Add(1) == 1
+		release = func() { applier.pending.Add(-1) }
+	}
+	_, supportsBatchAdvance := w.cfg.Store.(queue.BatchAdvancer)
+	route.useAdvanceBatch = route.willAdvance && canBatch && supportsBatchAdvance &&
+		!w.cfg.Persistence.DisableBatchAdvance && !(isolated && transition.Effect == nil)
+	route.useBatch = runErr == nil && !route.willAdvance && canBatch
+	if applier != nil && applier.controller != nil && runErr == nil {
+		// Auto explores only effect-free, non-Wait transitions. Explicit
+		// effects and waits retain isolated transaction semantics.
+		route.useBatch, route.useAdvanceBatch = false, false
+		if transition.Spawn == nil && transition.Effect == nil && transition.Wait == nil &&
+			(!route.willAdvance || supportsBatchAdvance) {
+			route.ticket = applier.controller.admit(route.willAdvance, time.Now())
+			route.useAdvanceBatch = route.willAdvance && route.ticket.batch()
+			route.useBatch = !route.willAdvance && route.ticket.batch()
+		}
+	}
+	return route, release
+}
+
+func (w *Worker) persistTransition(ctx, persistCtx context.Context, job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher, route persistenceRoute) (next *queue.Job, persisted, terminalFailure bool, err error) {
+	commit := func() error {
+		if route.useAdvanceBatch {
+			leased, commitErr := applier.submitAdvance(persistCtx, queue.ApplyItem{Job: job, Transition: transition}, w.cfg.Lease)
+			if commitErr == nil {
+				next = &leased
+			}
+			return commitErr
+		}
+		if route.useBatch {
+			// Only the batch dispatcher acquires a database permit.
+			return applier.submit(persistCtx, queue.ApplyItem{Job: job, Transition: transition})
+		}
+		var failed bool
+		next, failed, err = w.persistDirect(persistCtx, job, transition, runErr, advance, route.willAdvance)
+		terminalFailure = failed
+		return err
+	}
+	if park := scheduler.Wait(ctx, scheduler.PhaseDatabase); park != nil {
+		err = park(commit)
+	} else {
+		err = commit()
+	}
+	persisted = err == nil
+	route.ticket.finish(time.Now(), persisted, ctx.Err() != nil)
+	return next, persisted, terminalFailure, err
+}
+
+func (w *Worker) persistDirect(ctx context.Context, job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, willAdvance bool) (*queue.Job, bool, error) {
+	var next *queue.Job
+	terminalFailure := false
+	err := w.cfg.Resources.Database(ctx, func() error {
+		if w.cfg.ObservePersistence != nil && runErr == nil {
+			started := time.Now()
+			defer func() {
+				w.cfg.ObservePersistence(PersistenceBatch{Advance: willAdvance, Direct: true, Size: 1, Capacity: 1, Duration: time.Since(started)})
+			}()
+		}
+		if runErr != nil {
+			decision := w.cfg.Recovery.Decide(job.Attempt, runErr, time.Now())
+			if decision.Fail {
+				err := w.cfg.Store.Fail(ctx, job, runErr)
+				terminalFailure = err == nil
+				return err
+			}
+			return w.cfg.Store.Retry(ctx, job, decision.RetryAt, runErr)
+		}
+		if advance != nil && transition.Next != "" && w.acceptsKind(transition.Next) {
+			leased, err := advance.Advance(ctx, job, transition, w.cfg.Lease)
+			if err == nil {
+				next = &leased
+			}
+			return err
+		}
+		return w.cfg.Store.Apply(ctx, job, transition)
+	})
+	return next, terminalFailure, err
+}
+
 
 func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job queue.Job, stop <-chan struct{}, done chan<- error) {
 	interval := w.cfg.Lease / 3
