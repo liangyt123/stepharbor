@@ -30,7 +30,8 @@ const usage = `Usage: stepharbor <command>
   doctor     Check the selected development environment
   env        Inspect, check, export or prepare the project environment
   audit      Run the architecture audit at the project's pinned version
-  harvest    Initialize a reusable capability proposal
+  search     Search the pinned core and plugin capability indexes
+  harvest    Scan local audit evidence or initialize a capability proposal
   contribute Manage and explicitly submit a reviewed proposal
   version    Show CLI build version
   serve      Start the local SQLite demonstration service (CGO build)
@@ -45,6 +46,8 @@ func run(ctx context.Context, args []string) error {
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return nil
+	case "search":
+		return discovery(ctx, args)
 	case "harvest", "contribute":
 		return contribution(ctx, args)
 	case "env", "doctor":

@@ -18,6 +18,7 @@ import (
 const contributionRepo = "github.com/liangyt123/stepharbor"
 const contributionLimit = 32 << 10
 const contributionUsage = `Usage: stepharbor harvest FILE
+       stepharbor harvest scan REPORT.json
        stepharbor contribute init|check|preview FILE
        stepharbor contribute issue FILE --reviewed SHA256
 Fill the local JSON proposal, review the exact public issue preview, then explicitly submit using gh. No source, audit report or credentials are collected automatically.`
@@ -113,6 +114,9 @@ func contribution(ctx context.Context, args []string) error {
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "help") {
 		fmt.Println(contributionUsage)
 		return nil
+	}
+	if args[0] == "harvest" && len(args) > 2 && args[1] == "scan" {
+		return discovery(ctx, args[1:])
 	}
 	if args[0] == "harvest" {
 		args = append([]string{"contribute", "init"}, args[1:]...)

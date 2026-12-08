@@ -266,7 +266,9 @@ reuse existing capabilities first; keep domain-specific behavior local. For an
 actual upstream gap, initialize one proposal per capability or rule:
 
 ```sh
-stepharbor audit
+stepharbor search "batch scheduling"
+stepharbor audit -output architecture-report
+stepharbor harvest scan architecture-report.json > harvest-local.json
 stepharbor harvest proposal.json
 # Fill the JSON manually or with your coding agent, using synthetic examples.
 stepharbor contribute check proposal.json
@@ -275,7 +277,21 @@ stepharbor contribute preview proposal.json
 stepharbor contribute issue proposal.json --reviewed REVIEW_DIGEST
 ```
 
-`harvest` is an alias of `contribute init`; it creates a blank proposal, not an
+`search` and `harvest scan` read the actual downloaded capability indexes of the
+project's pinned module offline. Search returns ranked keyword matches, package
+names, and available API, source and documentation pointers in JSON. The scan
+selects six kinds of existing static audit evidence (identical bodies, execution
+overlap/repeats, component overlap, forwarding chains, and shared mechanisms).
+It attaches navigation hints where a qualified framework package is referenced;
+no match does not prove a capability is absent. The output includes the catalog
+version, total and omitted counts, at most 200 candidates, and accepts audit
+JSON up to 64 MiB. Audit and catalog revisions must be checked by the developer.
+**Keep the scan output local**: it retains raw evidence including private
+identifiers and paths. Candidates are not proof of redundancy, extraction
+suitability, or runtime behavior. Review source, contracts and actual tests
+before preparing a separate sanitized proposal.
+
+`harvest FILE` is an alias of `contribute init`; it creates a blank proposal, not an
 automated architecture judgment or source export. Record the tested framework
 version (for example, from doctor), closest existing contract, gap, independent
 reuse case, ownership, disposition, sanitized minimal reproduction and acceptance
