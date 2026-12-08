@@ -342,7 +342,6 @@ func resolveOutcome[S any](name string, step Step[S], outcome Outcome[S]) (Outco
 	return Outcome[S]{}, fmt.Errorf("workflow: undeclared transition %q -> %q", name, outcome.Next)
 }
 
-
 // CallbackKey identifies a durable visit, not a lease attempt. A retry of
 // the same visit reuses its idempotency key; a new visit or replay does not.
 func CallbackKey(jobID, step string, generation uint64, replayCount int) string {

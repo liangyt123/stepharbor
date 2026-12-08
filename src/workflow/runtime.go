@@ -334,4 +334,3 @@ func requiresQueuedExecution[S any](outcome Outcome[S]) bool {
 	return outcome.Wait != nil || outcome.Spawn != nil || outcome.Effect != nil ||
 		outcome.BatchEffect || outcome.GroupedEffect != nil
 }
-

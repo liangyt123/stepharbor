@@ -350,7 +350,6 @@ func (w *Worker) startLeaseManager(ctx context.Context, workers *sync.WaitGroup)
 	return leases
 }
 
-
 // loop maintains a rolling window of claimed jobs. Only the claim loop
 // mutates inFlight; completions return capacity after releasing resources.
 func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, applier *applyBatcher, leases *leaseManager) {
