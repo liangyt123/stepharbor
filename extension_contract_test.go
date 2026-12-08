@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
 
@@ -96,7 +98,7 @@ func TestExtensionStartupRollback(t *testing.T) {
 	defer cancel()
 	var order []string
 	sentinel := errors.New("startup failure")
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "lifecycle.db")), RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "lifecycle.db")))
 	must(t, err)
 	defer app.Close()
 	for _, name := range []string{"first", "second"} {
@@ -202,7 +204,7 @@ func TestExtensionStorageRoundTrip(t *testing.T) {
 
 func TestUnifiedRegistrationValidatesPoliciesAndIdentity(t *testing.T) {
 	ctx := context.Background()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "registration.db")), RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "registration.db")))
 	must(t, err)
 	defer app.Close()
 	ordinary := func(context.Context) (lifecycle.Runner, func(), error) {

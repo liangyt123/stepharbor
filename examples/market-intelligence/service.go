@@ -1,7 +1,6 @@
 package main
 
-import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
 
 import (
 	"context"
@@ -35,7 +34,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 		closeDB()
 		return nil, nil, err
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "demo"), Workers: 3, RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "demo", preset.WithWorkers(3)))
 	if err != nil {
 		closeDB()
 		return nil, nil, err

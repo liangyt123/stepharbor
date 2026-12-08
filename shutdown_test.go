@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
 
 import (
@@ -20,7 +22,7 @@ import (
 func TestShutdownDrainsClaimedTask(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "drain.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}}
+	cfg := preset.SQLite(filepath.Join(t.TempDir(), "drain.db"), preset.WithWorkers(1))
 	app, err := stepharbor.Open(ctx, cfg)
 	must(t, err)
 	defer app.Close()
@@ -106,7 +108,7 @@ func TestShutdownDrainsClaimedTask(t *testing.T) {
 func TestShutdownDeadlineCancelsHandler(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "deadline.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "deadline.db"), preset.WithWorkers(1)))
 	must(t, err)
 	defer app.Close()
 	entered := make(chan struct{})
@@ -143,7 +145,7 @@ func TestShutdownDeadlineCancelsHandler(t *testing.T) {
 func TestShutdownResumesFanOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "tree.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}}
+	cfg := preset.SQLite(filepath.Join(t.TempDir(), "tree.db"), preset.WithWorkers(1))
 	type state struct {
 		Total int
 	}
@@ -312,7 +314,7 @@ func TestDefaultCloseAndContextCancellationDrain(t *testing.T) {
 func TestShutdownComponentOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "phases.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "phases.db"), preset.WithWorkers(1)))
 	must(t, err)
 	defer app.Abort()
 	ingress, releaseIngress := make(chan struct{}), make(chan struct{})

@@ -1,6 +1,6 @@
 package service_test
 
-import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func TestRegisteredGraphService(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "agent.db")), Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(t.TempDir(), "agent.db"), preset.WithWorkers(2)))
 	must(err)
 	defer app.Close()
 	type task = dag.Task[int, int]

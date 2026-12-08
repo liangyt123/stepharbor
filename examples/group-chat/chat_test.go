@@ -1,7 +1,6 @@
 package main
 
-import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
 
 import (
 	"context"
@@ -58,7 +57,7 @@ func TestGroupChatReplayAndHistory(t *testing.T) {
 	// Reopen the app between fan-outs, then deliberately use a new execution
 	// ID for the same message. The unique receipt identity prevents duplicates.
 	for _, id := range []string{"first", "replay"} {
-		app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "chat_test"), Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
+		app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "chat_test", preset.WithWorkers(2)))
 		if err != nil {
 			t.Fatal(err)
 		}

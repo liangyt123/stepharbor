@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
 
 import (
@@ -29,7 +31,7 @@ func TestApplicationLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "app.db")
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(path), Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, preset.SQLite(path, preset.WithWorkers(2)))
 	must(t, err)
 	defer app.Close()
 	if err := app.Start(ctx); err == nil {
@@ -83,7 +85,7 @@ func TestApplicationLifecycle(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	// Persisted results survive an application restart with the same identity.
-	reopened, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(path), RecordCodec: recordcodec.RecordOptions{}})
+	reopened, err := stepharbor.Open(ctx, preset.SQLite(path))
 	must(t, err)
 	defer reopened.Close()
 	restored, err := stepharbor.BindTask(reopened, "double", "1", double)

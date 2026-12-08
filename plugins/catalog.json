@@ -560,12 +560,14 @@
         "plugins/storage/gorm",
         "plugins/storage/memory",
         "plugins/storage/orchestration",
+        "plugins/storage/preset",
         "plugins/storage/redis"
       ],
       "modules": [],
       "documentation": [
         "plugins/storage/README.md",
-        "plugins/storage/application/README.md"
+        "plugins/storage/application/README.md",
+        "plugins/storage/preset/README.md"
       ]
     },
     {

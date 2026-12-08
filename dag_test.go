@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+
 import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
 
 import (
@@ -164,7 +166,7 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 			defer cancel()
 			db := scenariotest.Open(t, backend, "graph_admissions", "graph_submit_jobs", "graph_submit_events", "graph_submit_results", "graph_submit_groups", "graph_submit_children", "graph_submit_cancellations", "graph_submit_dag_runs", "graph_submit_dag_nodes", "graph_submit_dag_edges")
 			must(t, db.AutoMigrate(&graphAdmission{}))
-			app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_submit_jobs", Events: "graph_submit_events", Results: "graph_submit_results"}}, "graph_submit"), Workers: 1, RecordCodec: recordcodec.RecordOptions{}})
+			app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_submit_jobs", Events: "graph_submit_events", Results: "graph_submit_results"}}, "graph_submit", preset.WithWorkers(1)))
 			must(t, err)
 			defer app.Close()
 			type task = dag.Task[int, int]

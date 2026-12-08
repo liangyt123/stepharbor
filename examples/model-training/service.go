@@ -1,7 +1,6 @@
 package main
 
-import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
 
 import (
 	"context"
@@ -87,7 +86,7 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 	if err != nil {
 		return fail(err)
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "training"), Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "training", preset.WithWorkers(2)))
 	if err != nil {
 		return fail(err)
 	}
