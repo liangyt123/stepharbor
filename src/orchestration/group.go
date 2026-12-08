@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -15,6 +16,8 @@ import (
 const MaxChildren = 1000
 
 var ErrPending = errors.New("orchestration: join pending")
+
+var groupIDPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
 // Group identifies a logical visit of the parent workflow. The deadline is
 // chosen once when spawning, then persisted with the parent's Wait.
@@ -33,6 +36,11 @@ func NewGroup(parentID string, generation uint64, replay int, deadline time.Time
 func (g Group) Key() string              { return "join:" + g.ID }
 func (g Group) ChildID(index int) string { return fmt.Sprintf("child:%s:%d", g.ID, index) }
 func (g Group) Wait() *queue.Wait        { return &queue.Wait{Key: g.Key(), Deadline: g.Deadline} }
+
+// Spawn constructs the structured transition for an atomic fan-out.
+func (g Group) Spawn(children []queue.Job) *queue.Spawn {
+	return &queue.Spawn{GroupID: g.ID, Children: children, Policy: g.Policy, Quorum: g.Quorum}
+}
 
 // ChildResult and the queue transport receipt are the same immutable value.
 type ChildResult = queue.ChildReceipt

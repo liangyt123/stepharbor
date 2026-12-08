@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -14,16 +15,24 @@ type JoinReader interface {
 	Results(context.Context, Group) ([]ChildResult, error)
 }
 
-// SupportsSpawn reports whether the reader also implements a supported
-// atomic spawn contract. SQL uses a transaction effect; standalone Redis
-// uses a structured transition.
+// TransitionSpawner provides atomic fan-out through a structured queue transition.
+// The backend must persist the spawn with the parent's fenced transition.
+type TransitionSpawner interface {
+	JoinReader
+	SpawnTransition(Group, []queue.Job) *queue.Spawn
+}
+
+// SupportsSpawn checks capabilities rather than concrete storage types.
 func SupportsSpawn(backend JoinReader) bool {
-	switch b := backend.(type) {
-	case *SQL:
-		return b != nil
-	case *Redis:
-		return b != nil
-	case Store, Redis:
+	if backend == nil {
+		return false
+	}
+	v := reflect.ValueOf(backend)
+	if v.Kind() == reflect.Pointer && v.IsNil() {
+		return false
+	}
+	switch backend.(type) {
+	case Store, TransitionSpawner:
 		return true
 	default:
 		return false
@@ -47,10 +56,10 @@ func SpawnWait[S, C, R any](ctx context.Context, backend JoinReader, group Group
 		jobs[i] = job
 	}
 	out := workflow.Wait(state, group.Key(), group.Deadline)
-	if sql, ok := backend.(Store); ok {
-		out.Effect = SpawnEffect(sql, group, jobs)
+	if store, ok := backend.(Store); ok {
+		out.Effect = SpawnEffect(store, group, jobs)
 	} else {
-		out.Spawn = group.Spawn(jobs)
+		out.Spawn = backend.(TransitionSpawner).SpawnTransition(group, jobs)
 	}
 	return out, nil
 }

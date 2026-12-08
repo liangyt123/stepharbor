@@ -49,7 +49,6 @@ type childRow struct {
 }
 
 var safePrefix = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,39}$")
-var groupIDPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 var _ Store = (*SQL)(nil)
 
 func NewSQL(base gormqueue.Store, prefix string) (*SQL, error) {

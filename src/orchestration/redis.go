@@ -13,8 +13,10 @@ import (
 // ChildStore, which exposes only join-aware terminal batch persistence.
 type Redis struct{ Base redisqueue.Store }
 
-func (g Group) Spawn(children []queue.Job) *queue.Spawn {
-	return &queue.Spawn{GroupID: g.ID, Children: children, Policy: g.Policy, Quorum: g.Quorum}
+var _ TransitionSpawner = Redis{}
+
+func (s Redis) SpawnTransition(g Group, children []queue.Job) *queue.Spawn {
+	return g.Spawn(children)
 }
 func (s Redis) Results(ctx context.Context, g Group) ([]ChildResult, error) {
 	rows, err := s.Base.JoinReceipts(ctx, g.ParentID, g.ID)
