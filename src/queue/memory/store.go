@@ -545,3 +545,41 @@ func (s *Store) CancelTask(ctx context.Context, kind, version, id, reason string
 		return put(tx, r)
 	})
 }
+
+// CancelJobsInTransaction fences active jobs without committing separately.
+// The caller must update orchestration accounting in the same transaction.
+func (s *Store) CancelJobsInTransaction(raw queue.Transaction, ids []string, reason string) ([]string, error) {
+	tx, err := s.transaction(raw)
+	if err != nil {
+		return nil, err
+	}
+	if reason == "" || len(reason) > 2048 {
+		return nil, errors.New("queue memory: invalid cancellation reason")
+	}
+	cancelled := make([]string, 0, len(ids))
+	for _, id := range ids {
+		r, err := get(tx.inner, id)
+		if errors.Is(err, queue.ErrJobNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if r.State != queue.JobReady && r.State != queue.JobRunning {
+			continue
+		}
+		r.State = queue.JobCancelled
+		r.Fence++
+		r.LeaseUntil = time.Time{}
+		r.LastError = reason
+		r.Payload = nil
+		r.WaitKey = ""
+		r.WaitUntil = time.Time{}
+		if err := put(tx, r); err != nil {
+			return nil, err
+		}
+		tx.results = append(tx.results, id)
+		cancelled = append(cancelled, id)
+	}
+	return cancelled, nil
+}
