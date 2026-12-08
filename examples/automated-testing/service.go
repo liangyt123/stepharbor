@@ -149,7 +149,7 @@ func (s *testingService) submit(ctx context.Context, req runRequest) error {
 		return err
 	}
 	req.GraphInput = string(raw)
-	err = s.handle.Submit(ctx, req.ID, nodes, stepharbor.WithSQLWrite(func(tx *gorm.DB) error {
+	err = s.handle.Submit(ctx, req.ID, nodes, stepharbor.WithWrite(gormqueue.Write(func(tx *gorm.DB) error {
 		var old runRequest
 		err := tx.First(&old, "id = ?", req.ID).Error
 		if err == nil {
@@ -162,7 +162,7 @@ func (s *testingService) submit(ctx context.Context, req runRequest) error {
 			return err
 		}
 		return tx.Create(&req).Error
-	}))
+	})))
 	if errors.Is(err, errRunExists) {
 		_, err = s.handle.Snapshot(ctx, req.ID)
 	}

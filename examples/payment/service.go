@@ -117,7 +117,7 @@ func submitRequest[T comparable, Q, R any](ctx context.Context, h *stepharbor.Ha
 	if id == "" || len(id) > 128 {
 		return errInvalidRequest
 	}
-	err := h.Submit(ctx, id, input, stepharbor.WithSQLWrite(func(tx *gorm.DB) error {
+	err := h.Submit(ctx, id, input, stepharbor.WithWrite(gormqueue.Write(func(tx *gorm.DB) error {
 		var old T
 		err := tx.First(&old, "id = ?", id).Error
 		if err == nil {
@@ -130,7 +130,7 @@ func submitRequest[T comparable, Q, R any](ctx context.Context, h *stepharbor.Ha
 			return err
 		}
 		return tx.Create(&row).Error
-	}))
+	})))
 	if errors.Is(err, errExisting) {
 		_, err = h.Status(ctx, id)
 	}

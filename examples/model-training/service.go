@@ -132,7 +132,7 @@ func (s *trainingService) submit(ctx context.Context, id, model string) error {
 	}
 	row := trainingRun{ID: id, ModelID: model, JobID: s.handle.JobID(id)}
 	input := trainingState{Config: config(cfg), Deadline: time.Now().UTC().Add(time.Minute)}
-	err := s.handle.Submit(ctx, id, input, stepharbor.WithSQLWrite(func(tx *gorm.DB) error {
+	err := s.handle.Submit(ctx, id, input, stepharbor.WithWrite(gormqueue.Write(func(tx *gorm.DB) error {
 		var old trainingRun
 		err := tx.First(&old, "id = ?", id).Error
 		if err == nil {
@@ -145,7 +145,7 @@ func (s *trainingService) submit(ctx context.Context, id, model string) error {
 			return err
 		}
 		return tx.Create(&row).Error
-	}))
+	})))
 	if errors.Is(err, errRunExists) {
 		_, err = s.handle.Status(ctx, id)
 	}

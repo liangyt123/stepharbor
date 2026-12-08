@@ -104,7 +104,7 @@ func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.N
 		return err
 	}
 	if effect != nil && !sealed {
-		return errors.New("stepharbor: SQL write requires sealed graph admission")
+		return errors.New("stepharbor: transaction write requires sealed graph admission")
 	}
 	ctx, end, err := h.begin(ctx, id)
 	if err != nil {

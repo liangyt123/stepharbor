@@ -24,7 +24,9 @@
         "handle.go",
         "dag.go",
         "fanout.go",
-        "scope.go"
+        "scope.go",
+        "submission_effect.go",
+        "dag_submission_effect.go"
       ],
       "documentation": [
         "docs/APPLICATION.md",
@@ -37,7 +39,8 @@
         "BindSearch",
         "BindDAG",
         "Handle",
-        "GraphHandle"
+        "GraphHandle",
+        "WithWrite"
       ]
     },
     {

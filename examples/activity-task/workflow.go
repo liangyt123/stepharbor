@@ -1,12 +1,13 @@
 package main
 
+import gormeffects "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+
 import (
 	"context"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/liangyt123/stepharbor"
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -27,7 +28,7 @@ func (award) TableName() string { return "activity_awards" }
 
 func buildPlan() (*workflow.Plan[task, string], error) {
 	// Group business writes in the same SQL transaction as the durable transition.
-	awards := stepharbor.SQLEffect(func(db *gorm.DB, rows []award) error {
+	awards := gormeffects.Effect(func(db *gorm.DB, rows []award) error {
 		// Use the activity/participant primary key to make duplicate awards harmless.
 		return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 	})

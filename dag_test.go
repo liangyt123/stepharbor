@@ -92,10 +92,10 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			defer app.Close()
 			if backend == "redis" {
 				called := false
-				err := h.Submit(ctx, "unsupported", []dag.Node[int]{{ID: "a"}}, stepharbor.WithSQLWrite(func(*gorm.DB) error {
+				err := h.Submit(ctx, "unsupported", []dag.Node[int]{{ID: "a"}}, stepharbor.WithWrite(gormqueue.Write(func(*gorm.DB) error {
 					called = true
 					return nil
-				}))
+				})))
 				if err == nil || called {
 					t.Fatal("Redis invoked unsupported SQL callback")
 				}
@@ -176,16 +176,16 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 			}
 			nodes := []dag.Node[int]{{ID: "a", Input: 5}}
 			sentinel := errors.New("abort admission")
-			err = h.Submit(ctx, "callback-error", nodes, stepharbor.WithSQLWrite(func(tx *gorm.DB) error {
+			err = h.Submit(ctx, "callback-error", nodes, stepharbor.WithWrite(gormqueue.Write(func(tx *gorm.DB) error {
 				if err := write("callback-error")(tx); err != nil {
 					return err
 				}
 				return sentinel
-			}))
+			})))
 			if !errors.Is(err, sentinel) {
 				t.Fatal(err)
 			}
-			err = h.Submit(ctx, "missing-parent", []dag.Node[int]{{ID: "a", DependsOn: []string{"missing"}}}, stepharbor.WithSQLWrite(write("missing-parent")))
+			err = h.Submit(ctx, "missing-parent", []dag.Node[int]{{ID: "a", DependsOn: []string{"missing"}}}, stepharbor.WithWrite(gormqueue.Write(write("missing-parent"))))
 			if err == nil {
 				t.Fatal("invalid graph admitted")
 			}
@@ -199,8 +199,8 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 					t.Fatal("domain write survived rollback")
 				}
 			}
-			must(t, h.Submit(ctx, "accepted", nodes, stepharbor.WithSQLWrite(write("accepted"))))
-			if err := h.Submit(ctx, "accepted", nodes, stepharbor.WithSQLWrite(write("duplicate"))); !errors.Is(err, dag.ErrGraphExists) {
+			must(t, h.Submit(ctx, "accepted", nodes, stepharbor.WithWrite(gormqueue.Write(write("accepted")))))
+			if err := h.Submit(ctx, "accepted", nodes, stepharbor.WithWrite(gormqueue.Write(write("duplicate")))); !errors.Is(err, dag.ErrGraphExists) {
 				t.Fatalf("duplicate graph: %v", err)
 			}
 			var count int64

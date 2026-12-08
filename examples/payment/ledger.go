@@ -1,11 +1,11 @@
 package main
 
+import gormeffects "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+
 import (
 	"errors"
 
 	"gorm.io/gorm"
-
-	"github.com/liangyt123/stepharbor"
 )
 
 // Amounts are integer minor units. This is a single-entry receipt journal,
@@ -18,7 +18,7 @@ type ledgerEntry struct {
 	Kind     string
 }
 
-var postReceipt = stepharbor.SQLEffect(func(db *gorm.DB, rows []ledgerEntry) error {
+var postReceipt = gormeffects.Effect(func(db *gorm.DB, rows []ledgerEntry) error {
 	for _, row := range rows {
 		var old ledgerEntry
 		err := db.First(&old, "id = ?", row.ID).Error

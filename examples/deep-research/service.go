@@ -73,7 +73,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 			http.Error(w, "depth must be between zero and two", 400)
 			return
 		}
-		err := h.Submit(r.Context(), req.ID, researchGraph(req.Depth), stepharbor.WithSQLWrite(func(tx *gorm.DB) error {
+		err := h.Submit(r.Context(), req.ID, researchGraph(req.Depth), stepharbor.WithWrite(gormqueue.Write(func(tx *gorm.DB) error {
 			var old submission
 			err := tx.First(&old, "id = ?", req.ID).Error
 			if err == nil {
@@ -86,7 +86,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 				return err
 			}
 			return tx.Create(&req).Error
-		}))
+		})))
 		switch {
 		case err == nil:
 			demoruntime.JSON(w, 202, map[string]string{"id": req.ID})
