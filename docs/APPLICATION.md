@@ -102,6 +102,8 @@ go run ./examples/quickstart/pipeline
 
 ## Storage and limits
 
+For dependency isolation, choose `memory.Storage()`, `sqlite.Storage(path)`, `sqljoin.Storage(gormqueue.Store, prefix)` (plugins/storage/orchestration), or `redisqueue.Storage(redisqueue.Store)` (plugins/storage/redis) directly in `stepharbor.Config`, with `record.RecordOptions{}`. The combined presets below import all backend factories. See [Storage adapters](../plugins/storage/README.md).
+
 - preset.Memory(): owned native process-local transactional store; state is not retained across Open or process exit.
 - preset.SQLite(path): owned local file connection; requires CGO and a C compiler.
 - preset.SQL(gormqueue.Store, prefix): borrowed GORM connection, with a stable dedicated join prefix. Supports SQLite, PostgreSQL and MySQL.

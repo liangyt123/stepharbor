@@ -186,6 +186,17 @@ func memoryConfig() stepharbor.Config {
 
 该配置可用于 Open、RunTask 或 RunFlow。Memory 后端不需要外部数据库和 C 编译器。[独立消费方示例](../testdata/downstream-memory/main.go) 在 CI 中检查 CGO=0 构建、实际包依赖闭包及运行结果。Go Module 下载依赖与实际编译依赖不同。关闭应用或退出进程后 Memory 状态丢失。
 
+需要隔离依赖时直接使用 stepharbor.Config，从下表选择唯一的 Storage 工厂（路径相对于 plugins/storage），不要导入综合 application 或 preset（包括 preset.New）。
+
+| 后端 | Storage 工厂 | 构建及运行要求 |
+| --- | --- | --- |
+| Memory | memory.Storage() | 进程内，无外部数据库 |
+| SQLite | sqlite.Storage(path) | CGO 和 C 编译器；应用拥有文件连接 |
+| SQL（PostgreSQL/MySQL） | sqljoin.Storage(gormqueue.Store{DB: db}, prefix) | 仅导入所选 GORM 方言；调用方管理连接 |
+| Redis | redisqueue.Storage(redisqueue.Store{Client: client, Prefix: prefix}) | 单实例 Redis；调用方管理客户端 |
+
+sqljoin 对应 plugins/storage/orchestration，redisqueue 对应 plugins/storage/redis。SQL 工厂不绑定具体方言。使用稳定、独立前缀，借入连接在应用 Close 前保持可用；Redis 配置持久化与 noeviction。独立 Redis、PostgreSQL 示例分别位于 testdata/downstream-redis、testdata/downstream-sql，SQLite 示例位于 testdata/downstream。CI 检查实际编译依赖闭包并在对应独立测试后端运行任务。
+
 ## 3. 配置与资源
 
 可选[配置插件](../plugins/config/README.zh-CN.md)依次加载默认值、一个 JSON/YAML 文件、env 标签覆盖，并执行领域校验。示例通过 APP_CONFIG 选择配置文件，APP_DATABASE 和 APP_WORKERS 覆盖对应值。空路径明确表示不加载文件。资源打开前必须校验成功，不打印密钥。团队自己维护部署凭证和业务约束。

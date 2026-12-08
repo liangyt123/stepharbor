@@ -294,6 +294,25 @@ checks the CGO-disabled build and actual package dependency closure in CI.
 Module download dependencies and active compile dependencies are different.
 Memory state does not survive application close or process exit.
 
+For dependency-isolated applications, use stepharbor.Config directly. Select
+one factory from the following table (paths relative to plugins/storage), not
+the combined application or preset package, including preset.New.
+
+| Backend | Storage factory | Build / runtime requirement |
+| --- | --- | --- |
+| Memory | memory.Storage() | Process-local; no external database |
+| SQLite | sqlite.Storage(path) | CGO and C compiler; owns file connection |
+| SQL (PostgreSQL/MySQL) | sqljoin.Storage(gormqueue.Store{DB: db}, prefix) | Only the selected GORM dialect; caller owns connection |
+| Redis | redisqueue.Storage(redisqueue.Store{Client: client, Prefix: prefix}) | Standalone Redis; caller owns client |
+
+Import sqljoin from plugins/storage/orchestration and redisqueue from
+plugins/storage/redis. The SQL factory does not choose a dialect. Use a
+dedicated stable prefix and keep the borrowed connection alive until Close.
+Configure Redis persistence and noeviction. Direct Redis and PostgreSQL
+examples are in testdata/downstream-redis and testdata/downstream-sql;
+the SQLite fixture is testdata/downstream. CI checks their actual compile
+dependency closure and runs tasks with the corresponding disposable backend.
+
 ## 3. Configuration and resources
 
 The optional [config plugin](../plugins/config/README.md) loads ordinary typed

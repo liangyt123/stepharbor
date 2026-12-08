@@ -52,6 +52,8 @@ def static():
         content = (root / name).read_text(encoding='utf-8')
         assert 'preset.Memory()' in content, name
         assert 'Storage: stepharbor.Memory()' not in content, name
+        for factory in ('memory.Storage()', 'sqlite.Storage(path)', 'sqljoin.Storage(adapter, prefix)', 'redisqueue.Storage(adapter)'):
+            assert factory in content, (name, factory)
         assert 'in-memory SQLite' not in content and '独立的内存 SQLite' not in content, name
     for name in ('docs.html', 'docs-zh.html'):
         content = (root / name).read_text(encoding='utf-8')

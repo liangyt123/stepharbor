@@ -62,6 +62,12 @@ func TestModuleUpdateAndRollback(t *testing.T) {
 	t.Setenv("GONOSUMDB", "*")
 	t.Setenv("GONOPROXY", "none")
 	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Cleanup(func() {
+		cmd := candidateGo(context.Background(), root, "clean", "-modcache")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("clean temporary module cache: %v: %s", err, out)
+		}
+	})
 	t.Setenv("GOTOOLCHAIN", "local")
 	write(filepath.Join(root, "go.mod"), []byte("module example.com/consumer\n\ngo 1.23.0\n\nrequire "+frameworkModule+" v0.1.0\n"))
 	write(filepath.Join(root, "main.go"), []byte("package main\nimport _ \""+frameworkModule+"\"\nfunc main() {}\n"))

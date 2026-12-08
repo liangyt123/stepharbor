@@ -37,7 +37,7 @@ func TestTreeCancellationIntegration(t *testing.T) {
 				client := redis.NewClient(&redis.Options{Addr: addr})
 				defer client.Close()
 				base := redisqueue.Store{Client: client, Prefix: prefix}
-				s := Redis{Base: base}
+				s := redisTreeTest{Redis{Base: base}}
 				runTreeCases(t, ctx, base, s.ChildStore(), s, func(g Group, jobs []queue.Job) queue.Transition {
 					return queue.Transition{Wait: g.Wait(), Payload: []byte("0"), Spawn: g.Spawn(jobs)}
 				})

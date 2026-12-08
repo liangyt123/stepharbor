@@ -102,6 +102,8 @@ go run ./examples/quickstart/pipeline
 
 ## 存储与边界
 
+需要隔离依赖时，在 `stepharbor.Config` 中直接选择 `memory.Storage()`、`sqlite.Storage(path)`、`sqljoin.Storage(gormqueue.Store, prefix)`（plugins/storage/orchestration）或 `redisqueue.Storage(redisqueue.Store)`（plugins/storage/redis），并配置 `record.RecordOptions{}`。下方综合 preset 会引入全部后端工厂。详见[存储插件](../plugins/storage/README.md)。
+
 - preset.Memory()：应用自有、进程内原生事务存储；不跨 Open 或进程保留状态。
 - preset.SQLite(path)：应用拥有本地文件连接；需要 CGO 和 C 编译器。
 - preset.SQL(gormqueue.Store, prefix)：借用 GORM 连接，使用稳定、独立的汇聚表前缀；支持 SQLite、PostgreSQL、MySQL。

@@ -15,7 +15,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-	preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
+	"github.com/liangyt123/stepharbor/plugins/storage/sqlite"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
 	"github.com/liangyt123/stepharbor/src/service/wire"
@@ -39,7 +39,7 @@ func serveCommand(ctx context.Context, args []string) error {
 }
 
 func serve(ctx context.Context, addr, db, token string) error {
-	app, err := stepharbor.Open(ctx, preset.SQLite(db, preset.WithWorkers(4)))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqlite.Storage(db), RecordCodec: recordcodec.RecordOptions{}, Workers: 4})
 	if err != nil {
 		return err
 	}

@@ -6,7 +6,8 @@
     "transactional-queue",
     "dag-storage",
     "spawn-join",
-    "tree-cancellation"
+    "tree-cancellation",
+    "backend-isolation"
   ],
   "keywords": [
     "memdb",
@@ -15,6 +16,12 @@
     "queue",
     "transaction",
     "存储",
-    "事务"
+    "事务",
+    "redis",
+    "sql",
+    "sqlite",
+    "postgresql",
+    "mysql",
+    "cgo"
   ]
 }
