@@ -290,40 +290,48 @@ func WithMaxSteps(n int) RunOption { return RunOption{maxSteps: n} }
 // transactional effects are rejected, never silently discarded.
 func (p *Plan[S, R]) Run(ctx context.Context, state S, options ...RunOption) (R, error) {
 	var zero R
+	limit, err := p.directRunLimit(ctx, options)
+	if err != nil {
+		return zero, err
+	}
+	step := p.start
+	for n := 0; n < limit; n++ {
+		outcome, err := p.executeStep(ctx, step, StepContext{Attempt: 1, Generation: uint64(n)}, state)
+		if err != nil {
+			return zero, err
+		}
+		if requiresQueuedExecution(outcome) {
+			return zero, fmt.Errorf("workflow: step %s requires queued execution", step)
+		}
+		if outcome.Complete {
+			return p.Result(outcome.State), nil
+		}
+		step, state = outcome.Next, outcome.State
+	}
+	return zero, errors.New("workflow: direct step limit exceeded")
+}
+
+func (p *Plan[S, R]) directRunLimit(ctx context.Context, options []RunOption) (int, error) {
 	if ctx == nil || p == nil || p.result == nil {
-		return zero, errors.New("workflow: context and plan required")
+		return 0, errors.New("workflow: context and plan required")
 	}
 	limit := 1024
 	for _, option := range options {
 		if option.maxSteps <= 0 {
-			return zero, errors.New("workflow: positive direct step limit required")
+			return 0, errors.New("workflow: positive direct step limit required")
 		}
 		limit = option.maxSteps
 	}
 	for _, step := range p.steps {
 		if step.Async != nil {
-			return zero, errors.New("workflow: direct execution does not support async steps")
+			return 0, errors.New("workflow: direct execution does not support async steps")
 		}
 	}
-	step := p.start
-	for n := 0; n < limit; n++ {
-		if err := ctx.Err(); err != nil {
-			return zero, err
-		}
-		out, err := p.Execute(ctx, step, StepContext{Attempt: 1, Generation: uint64(n)}, state)
-		if err != nil {
-			return zero, fmt.Errorf("workflow: step %s: %w", step, err)
-		}
-		if err := ctx.Err(); err != nil {
-			return zero, err
-		}
-		if out.Wait != nil || out.Spawn != nil || out.Effect != nil || out.BatchEffect || out.GroupedEffect != nil {
-			return zero, fmt.Errorf("workflow: step %s requires queued execution", step)
-		}
-		if out.Complete {
-			return p.Result(out.State), nil
-		}
-		step, state = out.Next, out.State
-	}
-	return zero, errors.New("workflow: direct step limit exceeded")
+	return limit, nil
 }
+
+func requiresQueuedExecution[S any](outcome Outcome[S]) bool {
+	return outcome.Wait != nil || outcome.Spawn != nil || outcome.Effect != nil ||
+		outcome.BatchEffect || outcome.GroupedEffect != nil
+}
+

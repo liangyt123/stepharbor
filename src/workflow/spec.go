@@ -291,22 +291,35 @@ func (p *Plan[S, R]) Execute(ctx context.Context, name string, info StepContext,
 	if !ok {
 		return Outcome[S]{}, fmt.Errorf("workflow: unknown step %q", name)
 	}
-	var outcome Outcome[S]
-	var err error
-	if step.Async == nil {
-		outcome, err = step.Run(ctx, info, state)
-	} else {
-		outcome, err = executeAsync(ctx, name, step, info, state)
-	}
+	outcome, err := runStepHandler(ctx, name, step, info, state)
 	if err != nil {
 		return Outcome[S]{}, err
 	}
-	if outcome.Complete && (outcome.Next != "" || outcome.Wait != nil) || outcome.Wait != nil && outcome.Next != "" {
-		return Outcome[S]{}, errors.New("workflow: outcome selects conflicting transitions")
+	if err := validateOutcome(outcome); err != nil {
+		return Outcome[S]{}, err
+	}
+	return resolveOutcome(name, step, outcome)
+}
+
+func runStepHandler[S any](ctx context.Context, name string, step Step[S], info StepContext, state S) (Outcome[S], error) {
+	if step.Async != nil {
+		return executeAsync(ctx, name, step, info, state)
+	}
+	return step.Run(ctx, info, state)
+}
+
+func validateOutcome[S any](outcome Outcome[S]) error {
+	if outcome.Complete && (outcome.Next != "" || outcome.Wait != nil) ||
+		outcome.Wait != nil && outcome.Next != "" {
+		return errors.New("workflow: outcome selects conflicting transitions")
 	}
 	if outcome.Wait != nil && (outcome.Wait.Key == "" || outcome.Wait.Deadline.IsZero()) {
-		return Outcome[S]{}, errors.New("workflow: wait requires key and deadline")
+		return errors.New("workflow: wait requires key and deadline")
 	}
+	return nil
+}
+
+func resolveOutcome[S any](name string, step Step[S], outcome Outcome[S]) (Outcome[S], error) {
 	if outcome.Complete || outcome.Wait != nil {
 		return outcome, nil
 	}
@@ -328,6 +341,7 @@ func (p *Plan[S, R]) Execute(ctx context.Context, name string, info StepContext,
 	}
 	return Outcome[S]{}, fmt.Errorf("workflow: undeclared transition %q -> %q", name, outcome.Next)
 }
+
 
 // CallbackKey identifies a durable visit, not a lease attempt. A retry of
 // the same visit reuses its idempotency key; a new visit or replay does not.

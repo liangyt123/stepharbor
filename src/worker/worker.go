@@ -248,6 +248,21 @@ func WithDrain(drain <-chan struct{}) RunOption {
 // Run starts the worker and joins all claimed work. Context cancellation
 // immediately stops execution; WithDrain instead stops admission first.
 func (w *Worker) Run(ctx context.Context, options ...RunOption) {
+	config := parseRunOptions(options)
+	executionCtx, claimCtx, stopExecution, stopClaim := workerContexts(ctx, config.drain)
+	defer stopExecution()
+	defer stopClaim()
+
+	var workers sync.WaitGroup
+	w.startOutbox(executionCtx, &workers)
+	applier := w.startApplyBatcher(executionCtx, &workers)
+	leases := w.startLeaseManager(executionCtx, &workers)
+	w.loop(claimCtx, executionCtx, config.drain, applier, leases)
+	stopExecution()
+	workers.Wait()
+}
+
+func parseRunOptions(options []RunOption) runConfig {
 	var config runConfig
 	for _, option := range options {
 		if option == nil {
@@ -255,14 +270,13 @@ func (w *Worker) Run(ctx context.Context, options ...RunOption) {
 		}
 		option(&config)
 	}
-	drain := config.drain
-	// A worker owns its execution scopes. Preserve the caller's cancellation
-	// and other values, but never inherit a goroutine-local CPU permit.
-	ctx = scheduler.WithScope(ctx, nil)
-	ctx, stopSupport := context.WithCancel(ctx)
-	defer stopSupport()
-	claimCtx, stopClaim := context.WithCancel(ctx)
-	defer stopClaim()
+	return config
+}
+
+func workerContexts(ctx context.Context, drain <-chan struct{}) (context.Context, context.Context, context.CancelFunc, context.CancelFunc) {
+	executionCtx := scheduler.WithScope(ctx, nil)
+	executionCtx, stopExecution := context.WithCancel(executionCtx)
+	claimCtx, stopClaim := context.WithCancel(executionCtx)
 	if drain != nil {
 		select {
 		case <-drain:
@@ -277,48 +291,65 @@ func (w *Worker) Run(ctx context.Context, options ...RunOption) {
 			}()
 		}
 	}
-	var workers sync.WaitGroup
-	if w.cfg.Outbox != nil {
+	return executionCtx, claimCtx, stopExecution, stopClaim
+}
+
+func (w *Worker) startOutbox(ctx context.Context, workers *sync.WaitGroup) {
+	if w.cfg.Outbox == nil {
+		return
+	}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		store := w.cfg.Store.(queue.OutboxStore)
+		if err := queue.RunOutbox(ctx, store, w.cfg.Notifier, *w.cfg.Outbox); err != nil && ctx.Err() == nil {
+			w.report(fmt.Errorf("worker: outbox: %w", err))
+		}
+	}()
+}
+
+func (w *Worker) startApplyBatcher(ctx context.Context, workers *sync.WaitGroup) *applyBatcher {
+	store, ok := w.cfg.Store.(queue.BatchApplier)
+	if !ok || (w.cfg.Persistence.ApplyBatch <= 1 && !w.autoPersistence) {
+		return nil
+	}
+	size := w.cfg.Persistence.ApplyBatch
+	if w.autoPersistence {
+		size = min(16, w.cfg.Concurrency)
+	}
+	applier := newApplyBatcher(store, size, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
+	if w.autoPersistence {
+		applier.controller = newPersistenceController(false)
+	}
+	applier.shards = make([]*applyBatcher, w.cfg.Persistence.PersistenceShards)
+	for i := range applier.shards {
+		lane := applier
+		if i > 0 {
+			lane = newApplyBatcher(store, w.cfg.Persistence.ApplyBatch, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
+		}
+		lane.resources = w.cfg.Resources
+		lane.adaptive = w.cfg.Persistence.AdaptiveApply || w.autoPersistence
+		lane.observe = w.cfg.ObservePersistence
+		applier.shards[i] = lane
 		workers.Add(1)
-		go func() {
+		go func(lane *applyBatcher) {
 			defer workers.Done()
-			store := w.cfg.Store.(queue.OutboxStore)
-			if err := queue.RunOutbox(ctx, store, w.cfg.Notifier, *w.cfg.Outbox); err != nil && ctx.Err() == nil {
-				w.report(fmt.Errorf("worker: outbox: %w", err))
-			}
-		}()
+			lane.run(ctx)
+		}(lane)
 	}
-	var applier *applyBatcher
-	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && (w.cfg.Persistence.ApplyBatch > 1 || w.autoPersistence) {
-		size := w.cfg.Persistence.ApplyBatch
-		if w.autoPersistence {
-			size = min(16, w.cfg.Concurrency)
-		}
-		applier = newApplyBatcher(store, size, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
-		if w.autoPersistence {
-			applier.controller = newPersistenceController(false)
-		}
-		applier.shards = make([]*applyBatcher, w.cfg.Persistence.PersistenceShards)
-		for i := range applier.shards {
-			lane := applier
-			if i > 0 {
-				lane = newApplyBatcher(store, w.cfg.Persistence.ApplyBatch, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
-			}
-			lane.resources = w.cfg.Resources
-			lane.adaptive = w.cfg.Persistence.AdaptiveApply || w.autoPersistence
-			lane.observe = w.cfg.ObservePersistence
-			applier.shards[i] = lane
-			workers.Add(1)
-			go func(lane *applyBatcher) { defer workers.Done(); lane.run(ctx) }(lane)
-		}
-	}
+	return applier
+}
+
+func (w *Worker) startLeaseManager(ctx context.Context, workers *sync.WaitGroup) *leaseManager {
 	leases := newLeaseManager(w.cfg.Store, w.cfg.Lease)
 	workers.Add(1)
-	go func() { defer workers.Done(); leases.run(ctx) }()
-	w.loop(claimCtx, ctx, drain, applier, leases)
-	stopSupport()
-	workers.Wait()
+	go func() {
+		defer workers.Done()
+		leases.run(ctx)
+	}()
+	return leases
 }
+
 
 // loop maintains a rolling window of claimed jobs. Only the claim loop
 // mutates inFlight; completions return capacity after releasing resources.
