@@ -271,7 +271,7 @@ func testFencedSpawn(t *testing.T, ctx context.Context, base treeTestQueue, stor
 	if len(rows) != 0 {
 		t.Fatal(rows)
 	}
-	treeMust(t, drainTree(ctx, store, intent))
+	treeMust(t, cancelTree(ctx, store, intent.ID, root.Kind, root.Version, intent.Reason))
 }
 
 func testTreeIdentity(t *testing.T, ctx context.Context, base treeTestQueue, store treeTestStore) {

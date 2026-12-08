@@ -48,7 +48,7 @@ func Open(t *testing.T, ctx context.Context, backend, prefix string) Fixture {
 		client := redis.NewClient(&redis.Options{Addr: addr})
 		t.Cleanup(func() { client.Close() })
 		base := redisqueue.Store{Client: client, Prefix: fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano()), Wakeup: &queue.Wakeup{}}
-		join := storagejoin.Redis{Base: base}
+		join := redisqueue.JoinStore{Base: base}
 		return Fixture{base, join.ChildStore(), join}
 	}
 	names := queue.TableNames{Jobs: prefix + "_jobs", Events: prefix + "_events", Results: prefix + "_results"}
