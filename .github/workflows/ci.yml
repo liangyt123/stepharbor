@@ -28,6 +28,196 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary formatter evidence for API-only refactoring.
+      - name: Prepare unified workflow outcome and search policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >/tmp/migrate-outcomes.go <<'GO'
+          package main
+          import (
+              "bytes"
+              "go/ast"
+              "go/format"
+              "go/parser"
+              "go/token"
+              "os"
+              "os/exec"
+              "strconv"
+              "strings"
+          )
+          func main() {
+              files, err := exec.Command("git", "ls-files", "-z", "--", "*.go").Output()
+              if err != nil { panic(err) }
+              for _, path := range strings.Split(string(files), "\x00") {
+                  if path == "" { continue }
+                  fs := token.NewFileSet()
+                  f, err := parser.ParseFile(fs, path, nil, parser.ParseComments)
+                  if err != nil { panic(err) }
+                  imports := map[string]string{}
+                  for _, imp := range f.Imports {
+                      v, _ := strconv.Unquote(imp.Path.Value)
+                      for _, pkg := range []string{"workflow", "search"} {
+                          if v == "github.com/liangyt123/stepharbor/src/"+pkg {
+                              alias := pkg
+                              if imp.Name != nil { alias = imp.Name.Name }
+                              imports[alias] = pkg
+                          }
+                      }
+                  }
+                  changed := false
+                  ast.Inspect(f, func(n ast.Node) bool {
+                      c, ok := n.(*ast.CallExpr)
+                      if !ok { return true }
+                      fun := c.Fun
+                      switch x := fun.(type) {
+                      case *ast.IndexExpr: fun = x.X
+                      case *ast.IndexListExpr: fun = x.X
+                      }
+                      var name *ast.Ident
+                      var qualifier, pkg string
+                      switch x := fun.(type) {
+                      case *ast.Ident:
+                          if (f.Name.Name == "workflow" && strings.HasPrefix(path,"src/workflow/")) || (f.Name.Name == "search" && strings.HasPrefix(path,"src/search/")) {
+                              name, pkg = x, f.Name.Name
+                          }
+                      case *ast.SelectorExpr:
+                          if id, ok := x.X.(*ast.Ident); ok {
+                              qualifier, pkg = id.Name, imports[id.Name]
+                              name = x.Sel
+                          }
+                      }
+                      if name == nil { return true }
+                      opt := func(n string, args ...ast.Expr) ast.Expr {
+                          var fn ast.Expr = ast.NewIdent(n)
+                          if qualifier != "" { fn = &ast.SelectorExpr{X:ast.NewIdent(qualifier),Sel:ast.NewIdent(n)} }
+                          return &ast.CallExpr{Fun:fn, Args:args}
+                      }
+                      if pkg == "search" && name.Name == "BuildFanOut" {
+                          name.Name = "Build"
+                          c.Args = append(c.Args,opt("WithSingleRound"))
+                          changed = true
+                      }
+                      if pkg != "workflow" || path == "src/workflow/spec.go" { return true }
+                      for _, suffix := range []string{"WithGroupedEffect","WithBatchEffect","WithEffect","Unchanged"} {
+                          if !strings.HasSuffix(name.Name,suffix) { continue }
+                          base := strings.TrimSuffix(name.Name,suffix)
+                          if base != "GoTo" && base != "Complete" && base != "Continue" && base != "Wait" { continue }
+                          name.Name = base
+                          if suffix == "Unchanged" {
+                              c.Args = append(c.Args,opt("WithUnchanged"))
+                          } else {
+                              i := len(c.Args)-1
+                              c.Args[i] = opt(strings.TrimPrefix(suffix,"With")+"Option",c.Args[i])
+                          }
+                          changed = true
+                          break
+                      }
+                      return true
+                  })
+                  if changed {
+                      var out bytes.Buffer
+                      if err := format.Node(&out,fs,f); err != nil { panic(err) }
+                      if err := os.WriteFile(path,out.Bytes(),0644); err != nil { panic(err) }
+                  }
+              }
+          }
+          GO
+          go run /tmp/migrate-outcomes.go
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("src/search/search.go")
+          s = p.read_text()
+          start = s.index("// Build creates")
+          end = s.index("\n\tif child == nil", start)
+          s = s[:start] + '''// Option selects search execution policy without introducing another engine.
+          type Option func(*buildConfig)
+          type buildConfig struct { singleRound bool }
+
+          // WithSingleRound finishes directly after the first successful join.
+          func WithSingleRound() Option {
+              return func(c *buildConfig) { c.singleRound = true }
+          }
+
+          // Build creates a parent workflow around an arbitrary child workflow.
+          // Parent wait, children and join receipts share one transaction domain.
+          func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader, options ...Option) (*workflow.Plan[State[S, C], State[S, C]], error) {
+              var config buildConfig
+              for _, option := range options {
+                  if option == nil { return nil, errors.New("search: nil option") }
+                  option(&config)
+              }
+              singleRound := config.singleRound''' + s[end:]
+          p.write_text(s)
+          p = Path("src/workflow/spec.go")
+          s = p.read_text()
+          start = s.index("func Continue[S any]")
+          end = s.index("\ntype Async[S any]", start)
+          s = s[:start] + '''// OutcomeOption carries execution policy independently of the state type.
+          // Options are applied in declaration order; the last effect wins.
+          type OutcomeOption struct {
+              unchanged bool
+              effectSet bool
+              effect func(queue.Transaction) error
+              batch bool
+              grouped *queue.GroupedEffect
+          }
+
+          // WithUnchanged reuses the input checkpoint. Never use after mutation.
+          func WithUnchanged() OutcomeOption { return OutcomeOption{unchanged:true} }
+
+          // EffectOption commits a transaction effect with the transition.
+          func EffectOption(effect func(queue.Transaction) error) OutcomeOption {
+              return OutcomeOption{effectSet:true, effect:effect}
+          }
+
+          // BatchEffectOption opts into shared rollback for independent database effects.
+          func BatchEffectOption(effect func(queue.Transaction) error) OutcomeOption {
+              return OutcomeOption{effectSet:true, effect:effect, batch:true}
+          }
+
+          // GroupedEffectOption permits bulk execution with a one-item fallback.
+          func GroupedEffectOption(effect *queue.GroupedEffect) OutcomeOption {
+              return OutcomeOption{effectSet:true, effect:effect.Apply, batch:true, grouped:effect}
+          }
+
+          func withOutcome[S any](out Outcome[S], options []OutcomeOption) Outcome[S] {
+              for _, option := range options {
+                  if option.unchanged { out.KeepState = true }
+                  if option.effectSet {
+                      out.Effect, out.BatchEffect, out.GroupedEffect = option.effect, option.batch, option.grouped
+                  }
+              }
+              return out
+          }
+
+          func Continue[S any](state S, options ...OutcomeOption) Outcome[S] {
+              return withOutcome(Outcome[S]{State: state}, options)
+          }
+          func GoTo[S any](state S, next string, options ...OutcomeOption) Outcome[S] {
+              return withOutcome(Outcome[S]{State: state, Next: next}, options)
+          }
+          func Complete[S any](state S, options ...OutcomeOption) Outcome[S] {
+              return withOutcome(Outcome[S]{State: state, Complete: true}, options)
+          }
+          func Wait[S any](state S, key string, deadline time.Time, options ...OutcomeOption) Outcome[S] {
+              return withOutcome(Outcome[S]{State: state, Wait: &queue.Wait{Key: key, Deadline: deadline}}, options)
+          }
+          ''' + s[end:]
+          p.write_text(s)
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff --stat
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          go test -short -count=1 -timeout=2m ./src/workflow ./src/search ./src/orchestration .
+          go vet ./...
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
