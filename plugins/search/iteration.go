@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	core "github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -63,7 +64,7 @@ func IterationPlan[S, C, R any](name, version string, spec Iteration[S, C, R], g
 		state := *t.Parents[0].Value.State
 		return &state, nil
 	}
-	return workflow.Flow(name, version, func(t task) output { return t.Input.Result },
+	return workflow.Flow(recordcodec.RecordOptions{}, name, version, func(t task) output { return t.Input.Result },
 		workflow.Transform("research", func(ctx context.Context, t task) (task, error) {
 			var out output
 			for _, p := range t.Parents {

@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	codec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
-	"github.com/liangyt123/stepharbor/src/codec"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/queue"

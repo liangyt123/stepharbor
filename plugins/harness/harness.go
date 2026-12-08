@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -71,8 +72,7 @@ func Build(cfg Config) (*workflow.Plan[AgentState, AgentResult], error) {
 		}
 		tools[name] = approval
 	}
-	return workflow.Build(workflow.Spec[AgentState, AgentResult]{
-		Name: cfg.Name, Version: cfg.Version, Start: "model",
+	return workflow.Build(workflow.Spec[AgentState, AgentResult]{Codec: recordcodec.RecordOptions{}, Name: cfg.Name, Version: cfg.Version, Start: "model",
 		Result: func(s AgentState) AgentResult { return AgentResult{s.Status, s.Answer, s.Turns, s.History} },
 		Steps: map[string]workflow.Step[AgentState]{
 			"model": {Next: []string{"tool", "approval"}, Run: func(ctx context.Context, _ workflow.StepContext, s AgentState) (workflow.Outcome[AgentState], error) {

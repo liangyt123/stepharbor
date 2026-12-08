@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -29,8 +30,7 @@ func TestInvalidBusinessOutcomes(t *testing.T) {
 			terminal := workflow.Step[int]{Run: func(_ context.Context, _ workflow.StepContext, state int) (workflow.Outcome[int], error) {
 				return workflow.Complete(state), nil
 			}}
-			p, err := workflow.Build(workflow.Spec[int, int]{
-				Name: "invalid-business", Version: "1", Start: "branch",
+			p, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "invalid-business", Version: "1", Start: "branch",
 				Result: func(n int) int { return n },
 				Steps: map[string]workflow.Step[int]{
 					"branch": {Next: []string{"left", "right"}, Run: func(context.Context, workflow.StepContext, int) (workflow.Outcome[int], error) {

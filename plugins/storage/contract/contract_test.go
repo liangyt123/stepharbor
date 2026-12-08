@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	memoryqueue "github.com/liangyt123/stepharbor/plugins/storage/memory"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
@@ -257,7 +258,7 @@ func testClaimConcurrency(t *testing.T, store contractStore) {
 		}
 		seen[id] = true
 		var result string
-		requireOK(t, store.LoadResult(ctx, id, &result))
+		requireOK(t, store.LoadResult(ctx, id, &result, recordcodec.UnmarshalRecord))
 		if result != "done" {
 			t.Errorf("%s result = %q", id, result)
 		}
@@ -303,8 +304,7 @@ func testWorkflow(t *testing.T, store contractStore) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	type state struct{ Status string }
-	plan, err := workflow.Build(workflow.Spec[state, string]{
-		Name: "review", Version: "1", Start: "validate",
+	plan, err := workflow.Build(workflow.Spec[state, string]{Codec: recordcodec.RecordOptions{}, Name: "review", Version: "1", Start: "validate",
 		Steps: map[string]workflow.Step[state]{
 			"validate": {Next: []string{"review"}, Run: func(_ context.Context, step workflow.StepContext, s state) (workflow.Outcome[state], error) {
 				if step.Attempt == 1 {
@@ -425,12 +425,12 @@ func testSQLTransactions(t *testing.T, store gormqueue.Store) {
 		t.Fatalf("rollback error = %v", err)
 	}
 	var result string
-	if err := store.LoadResult(ctx, id, &result); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := store.LoadResult(ctx, id, &result, recordcodec.UnmarshalRecord); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("result survived rollback: %q, %v", result, err)
 	}
 	change.Effect = func(tx queue.Transaction) error { return tx.(*gorm.DB).Table(table).Create(&award{ID: id}).Error }
 	requireOK(t, store.Apply(ctx, job, change))
-	requireOK(t, store.LoadResult(ctx, id, &result))
+	requireOK(t, store.LoadResult(ctx, id, &result, recordcodec.UnmarshalRecord))
 	if result != "awarded" {
 		t.Fatalf("unexpected committed effect result: %q", result)
 	}

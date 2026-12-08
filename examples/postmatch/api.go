@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/engine"
 	"github.com/liangyt123/stepharbor/src/httpkit"
@@ -123,7 +124,7 @@ func newRouter(db *gorm.DB, store gormqueue.Store, plan *workflow.Plan[state, re
 		reply := gin.H{"id": p.ID, "status": p.Status, "created_at": p.CreatedAt}
 		if p.Status == "completed" || p.Status == "rejected" {
 			var out result
-			if err := store.LoadResult(c.Request.Context(), p.ID, &out); err == nil {
+			if err := store.LoadResult(c.Request.Context(), p.ID, &out, recordcodec.UnmarshalRecord); err == nil {
 				reply["result"] = out
 			}
 		}

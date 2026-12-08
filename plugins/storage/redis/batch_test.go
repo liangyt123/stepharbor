@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/redis/go-redis/v9"
 )
@@ -69,7 +70,7 @@ func TestApplyBatchIndependentFences(t *testing.T) {
 		t.Fatalf("batch errors: %v", errs)
 	}
 	var result string
-	if err := store.LoadResult(ctx, jobs[0].ID, &result); err != nil || result != "ok" {
+	if err := store.LoadResult(ctx, jobs[0].ID, &result, recordcodec.UnmarshalRecord); err != nil || result != "ok" {
 		t.Fatalf("result=%q err=%v", result, err)
 	}
 	if err := store.Renew(ctx, jobs[1], time.Minute); err != nil {

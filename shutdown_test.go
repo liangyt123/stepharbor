@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/lifecycle"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -148,7 +149,7 @@ func TestShutdownResumesFanOut(t *testing.T) {
 	release := make(chan struct{})
 	var firstCalls atomic.Int32
 	var collected atomic.Int32
-	child, err := workflow.Flow("drain-child", "1", func(n int) int { return n },
+	child, err := workflow.Flow(recordcodec.RecordOptions{}, "drain-child", "1", func(n int) int { return n },
 		workflow.Transform("square", func(ctx context.Context, n int) (int, error) {
 			if n == 1 {
 				if firstCalls.Add(1) == 1 {

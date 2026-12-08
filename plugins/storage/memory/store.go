@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-memdb"
-	"github.com/liangyt123/stepharbor/src/codec"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -473,7 +472,10 @@ func (s *Store) read(ctx context.Context, id string) (record, error) {
 	defer tx.Abort()
 	return get(tx, id)
 }
-func (s *Store) LoadResult(ctx context.Context, id string, target any) error {
+func (s *Store) LoadResult(ctx context.Context, id string, target any, decode func([]byte, any) error) error {
+	if target == nil || decode == nil {
+		return errors.New("queue memory: invalid result lookup")
+	}
 	r, err := s.read(ctx, id)
 	if errors.Is(err, queue.ErrJobNotFound) {
 		return queue.ErrResultPending
@@ -484,7 +486,7 @@ func (s *Store) LoadResult(ctx context.Context, id string, target any) error {
 	if r.State != queue.JobDone || len(r.Result) == 0 {
 		return queue.ErrResultPending
 	}
-	return codec.UnmarshalRecord(r.Result, target)
+	return decode(r.Result, target)
 }
 func (s *Store) InspectJob(ctx context.Context, id string) (queue.JobStatus, error) {
 	r, err := s.read(ctx, id)

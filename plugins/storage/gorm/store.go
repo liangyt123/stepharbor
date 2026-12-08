@@ -13,7 +13,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/liangyt123/stepharbor/src/codec"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -642,8 +641,8 @@ func (s Store) EmitEvent(ctx context.Context, transaction queue.Transaction, job
 	return nil
 }
 
-func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
-	if s.DB == nil || jobID == "" || target == nil {
+func (s Store) LoadResult(ctx context.Context, jobID string, target any, decode func([]byte, any) error) error {
+	if s.DB == nil || jobID == "" || target == nil || decode == nil {
 		return errors.New("queue gorm: invalid result lookup")
 	}
 	t, err := s.names()
@@ -657,7 +656,7 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 		}
 		return err
 	}
-	return codec.UnmarshalRecord(row.Payload, target)
+	return decode(row.Payload, target)
 }
 
 // Failed returns a bounded, stable page of terminal jobs for inspection.

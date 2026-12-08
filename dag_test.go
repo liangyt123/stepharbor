@@ -14,6 +14,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
@@ -48,7 +49,7 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			type task = dag.Task[int, int]
 			slow := make(chan struct{})
 			fast := make(chan struct{}, 1)
-			child, err := workflow.Flow("original-node", "1", func(s task) int { return s.Input },
+			child, err := workflow.Flow(recordcodec.RecordOptions{}, "original-node", "1", func(s task) int { return s.Input },
 				workflow.Transform("sum", func(ctx context.Context, s task) (task, error) {
 					if s.ID == "b" && s.GraphID == "graph" {
 						select {
@@ -165,7 +166,7 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 			must(t, err)
 			defer app.Close()
 			type task = dag.Task[int, int]
-			child, err := workflow.Flow("admission-child", "1", func(s task) int { return s.Input }, workflow.Transform("run", func(_ context.Context, s task) (task, error) { return s, nil }))
+			child, err := workflow.Flow(recordcodec.RecordOptions{}, "admission-child", "1", func(s task) int { return s.Input }, workflow.Transform("run", func(_ context.Context, s task) (task, error) { return s, nil }))
 			must(t, err)
 			h, err := stepharbor.BindDAG(app, "admission-graph", "1", dag.Limits{MaxNodes: 4, MaxParallel: 1}, child)
 			must(t, err)

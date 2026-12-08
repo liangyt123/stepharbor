@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -30,8 +31,7 @@ func buildPlan() (*workflow.Plan[task, string], error) {
 		// Use the activity/participant primary key to make duplicate awards harmless.
 		return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 	})
-	return workflow.Build(workflow.Spec[task, string]{
-		Name: "activity-task", Version: "1", Start: "check-progress", ReuseLocalState: true,
+	return workflow.Build(workflow.Spec[task, string]{Codec: recordcodec.RecordOptions{}, Name: "activity-task", Version: "1", Start: "check-progress", ReuseLocalState: true,
 		Steps: map[string]workflow.Step[task]{
 			"check-progress": {Next: []string{"award-points"}, Run: func(_ context.Context, _ workflow.StepContext, state task) (workflow.Outcome[task], error) {
 				// Business rule: fewer than three actions completes without awarding points.

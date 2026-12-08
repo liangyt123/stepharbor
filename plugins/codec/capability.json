@@ -1,10 +1,15 @@
 {
-  "description": "Independent float32 vector serialization adapters",
+  "description": "Versioned durable records and float32 vector serialization",
   "status": "active",
   "capabilities": [
     "vector-encoding",
     "float32-encoding",
-    "sparse-vector-encoding"
+    "sparse-vector-encoding",
+    "record-encoding",
+    "json",
+    "messagepack",
+    "zstd",
+    "gzip"
   ],
   "keywords": [
     "codec",
@@ -13,6 +18,9 @@
     "base64",
     "encoding",
     "编码",
-    "向量"
+    "向量",
+    "record",
+    "messagepack",
+    "compression"
   ]
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -30,7 +31,7 @@ func TestRegisteredGraphService(t *testing.T) {
 	must(err)
 	defer app.Close()
 	type task = dag.Task[int, int]
-	plan, err := workflow.Flow("node", "1", func(t task) int { return t.Input }, workflow.Transform("sum", func(_ context.Context, t task) (task, error) {
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "node", "1", func(t task) int { return t.Input }, workflow.Transform("sum", func(_ context.Context, t task) (task, error) {
 		for _, p := range t.Parents {
 			t.Input += p.Value
 		}

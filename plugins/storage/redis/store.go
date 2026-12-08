@@ -14,7 +14,6 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/liangyt123/stepharbor/src/codec"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -403,8 +402,8 @@ func (s Store) readPayload(ctx context.Context, op string, req request) ([]byte,
 	return []byte(payload), nil
 }
 
-func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
-	if !validText(jobID, 128) || target == nil {
+func (s Store) LoadResult(ctx context.Context, jobID string, target any, decode func([]byte, any) error) error {
+	if !validText(jobID, 128) || target == nil || decode == nil {
 		return errors.New("queue redis: job ID and result target are required")
 	}
 	payload, err := s.readPayload(ctx, "result", request{ID: jobID})
@@ -414,7 +413,7 @@ func (s Store) LoadResult(ctx context.Context, jobID string, target any) error {
 		}
 		return err
 	}
-	return codec.UnmarshalRecord(payload, target)
+	return decode(payload, target)
 }
 
 func (s Store) Failed(ctx context.Context, kind, version, afterID string, limit int) ([]queue.Job, error) {

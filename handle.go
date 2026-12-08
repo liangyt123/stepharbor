@@ -72,7 +72,7 @@ func BindTask[Q, R any](a *App, name, version string, fn func(context.Context, Q
 	if fn == nil {
 		return nil, errors.New("stepharbor: task function is required")
 	}
-	p, err := workflow.Flow(name, version, func(s taskState[Q, R]) R { return s.Output },
+	p, err := workflow.Flow(defaultRecordCodec(), name, version, func(s taskState[Q, R]) R { return s.Output },
 		workflow.Do("run", func(ctx context.Context, s taskState[Q, R]) (workflow.Outcome[taskState[Q, R]], error) {
 			result, err := fn(ctx, s.Input)
 			if err != nil {

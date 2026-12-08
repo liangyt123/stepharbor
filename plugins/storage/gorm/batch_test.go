@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -52,10 +53,10 @@ func TestBatchClaimApply(t *testing.T) {
 				t.Fatalf("batch errors: %v", errs)
 			}
 			var result string
-			if err := s.LoadResult(ctx, jobs[0].ID, &result); err != nil || result != "done" {
+			if err := s.LoadResult(ctx, jobs[0].ID, &result, recordcodec.UnmarshalRecord); err != nil || result != "done" {
 				t.Fatalf("result=%s err=%v", result, err)
 			}
-			if err := s.LoadResult(ctx, jobs[3].ID, &result); err != nil || result != "other" {
+			if err := s.LoadResult(ctx, jobs[3].ID, &result, recordcodec.UnmarshalRecord); err != nil || result != "other" {
 				t.Fatalf("result=%s err=%v", result, err)
 			}
 			if err := s.Renew(ctx, jobs[1], time.Minute); err != nil {

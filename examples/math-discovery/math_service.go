@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/lean"
 	"github.com/liangyt123/stepharbor/plugins/sage"
 	"github.com/liangyt123/stepharbor/src/dag"
@@ -421,7 +422,7 @@ func registerMath(app *stepharbor.App, t mathTools, identity string) (*service.R
 			}
 		}
 	}
-	plan, err := workflow.Flow("math-tool-node", identity, func(task dag.Task[MathJob, MathResult]) MathResult {
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "math-tool-node", identity, func(task dag.Task[MathJob, MathResult]) MathResult {
 		return *task.Input.result
 	}, workflow.Do("execute", func(ctx context.Context, task dag.Task[MathJob, MathResult]) (workflow.Outcome[dag.Task[MathJob, MathResult]], error) {
 		r, err := t.execute(ctx, task.Input, task.Parents...)

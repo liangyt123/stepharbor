@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -51,7 +52,7 @@ func TestFanOut(t *testing.T) {
 	}
 	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "fanout.db")), Workers: 2}
 	must(t, stepharbor.WithApp(ctx, cfg, func(app *stepharbor.App) error {
-		child, err := workflow.Flow("square", "1", func(n int) int { return n },
+		child, err := workflow.Flow(recordcodec.RecordOptions{}, "square", "1", func(n int) int { return n },
 			workflow.Transform("square", func(_ context.Context, n int) (int, error) {
 				if n < 0 {
 					return 0, recovery.Permanent(errors.New("negative item"))

@@ -21,14 +21,13 @@ type awaitReader struct {
 func (r *awaitReader) SubscribeResult(id string) (<-chan struct{}, func()) {
 	return r.wake.SubscribeResult(id)
 }
-func (r *awaitReader) LoadResult(_ context.Context, _ string, target any) error {
+func (r *awaitReader) LoadResult(_ context.Context, _ string, target any, decode func([]byte, any) error) error {
 	r.calls.Add(1)
 	if r.failure != nil {
 		return r.failure
 	}
 	if r.ready.Load() {
-		*target.(*int) = 42
-		return nil
+		return decode([]byte("42"), target)
 	}
 	select {
 	case r.checked <- struct{}{}:

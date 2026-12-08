@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/liangyt123/stepharbor/src/codec"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/worker"
 )
@@ -51,7 +50,7 @@ func (p *Plan[S, R]) LoadResult(ctx context.Context, store queue.ResultReader, j
 	if store == nil {
 		return result, errors.New("workflow: result reader is required")
 	}
-	err := store.LoadResult(ctx, jobID, &result)
+	err := store.LoadResult(ctx, jobID, &result, p.encoding.Unmarshal)
 	return result, err
 }
 
@@ -120,7 +119,7 @@ func (p *Plan[S, R]) handler(events queue.Events, cached *localState[S]) (worker
 			}
 		}
 		if !reused {
-			if err := codec.UnmarshalRecord(job.Payload, &state); err != nil {
+			if err := p.encoding.Unmarshal(job.Payload, &state); err != nil {
 				return queue.Transition{}, fmt.Errorf("workflow: decode state: %w", err)
 			}
 		}

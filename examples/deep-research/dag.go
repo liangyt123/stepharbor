@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -34,7 +35,7 @@ func researchGraph(depth int) []dag.Node[researchNode] {
 
 func researchGraphPlan() (*workflow.Plan[dag.Task[researchNode, answer], answer], error) {
 	type task = dag.Task[researchNode, answer]
-	return workflow.Flow("research-graph-node", "1", func(t task) answer {
+	return workflow.Flow(recordcodec.RecordOptions{}, "research-graph-node", "1", func(t task) answer {
 		if t.ID == "context" {
 			return answer{}
 		}

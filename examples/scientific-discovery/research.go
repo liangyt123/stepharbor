@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/plugins/artifact"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/executor"
 	"github.com/liangyt123/stepharbor/src/budget"
 	"github.com/liangyt123/stepharbor/src/rank"
@@ -99,8 +100,7 @@ func researchStrategy() search.Strategy[investigation, hypothesis, evidence] {
 // ledger closes only after a confirmed terminal status. A replay of a
 // settled receipt uses Inspect, never launches work again.
 func researchChild(ledger budget.Store, exec executor.Executor, blobs artifact.Store) (*workflow.Plan[hypothesis, evidence], error) {
-	return workflow.Build(workflow.Spec[hypothesis, evidence]{
-		Name: "research-evaluation", Version: "1", Start: "execute", Result: func(s hypothesis) evidence { return s.Output },
+	return workflow.Build(workflow.Spec[hypothesis, evidence]{Codec: recordcodec.RecordOptions{}, Name: "research-evaluation", Version: "1", Start: "execute", Result: func(s hypothesis) evidence { return s.Output },
 		Steps: map[string]workflow.Step[hypothesis]{"execute": {Run: func(ctx context.Context, info workflow.StepContext, s hypothesis) (workflow.Outcome[hypothesis], error) {
 			var zero workflow.Outcome[hypothesis]
 			id := executor.ExecutionID(info.JobID)

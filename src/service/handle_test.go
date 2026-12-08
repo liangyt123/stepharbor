@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/service"
@@ -34,11 +35,11 @@ func TestRegisteredHandles(t *testing.T) {
 		return n * 2, nil
 	})
 	must(err)
-	plan, err := workflow.Flow("flow", "1", func(n int) int { return n }, workflow.Transform("add", func(_ context.Context, n int) (int, error) { return n + 1, nil }))
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "flow", "1", func(n int) int { return n }, workflow.Transform("add", func(_ context.Context, n int) (int, error) { return n + 1, nil }))
 	must(err)
 	flow, err := stepharbor.Bind(app, plan)
 	must(err)
-	child, err := workflow.Flow("evaluation", "1", func(n int) int { return n }, workflow.Transform("identity", func(_ context.Context, n int) (int, error) { return n, nil }))
+	child, err := workflow.Flow(recordcodec.RecordOptions{}, "evaluation", "1", func(n int) int { return n }, workflow.Transform("identity", func(_ context.Context, n int) (int, error) { return n, nil }))
 	must(err)
 	s, err := stepharbor.BindSearch(app, "search", "1", search.Limits{MaxRounds: 4, MaxPerRound: 1, MaxCandidates: 4, RoundTimeout: time.Second}, search.Strategy[int, int, int]{
 		Generate: func(_ context.Context, n, _ int) ([]int, error) { return []int{n + 1}, nil },

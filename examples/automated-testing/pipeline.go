@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/plugins/artifact"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/executor"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -278,5 +279,5 @@ func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan
 		result.Evidence = ref
 		return finish(evidence.Outcome, evidence.Detail)
 	}
-	return workflow.Build(workflow.Spec[MatrixCase, MatrixResult]{Name: "matrix-check", Version: "1", Start: "run", Result: func(m MatrixCase) MatrixResult { return m.Result }, Steps: map[string]workflow.Step[MatrixCase]{"run": {Run: run}}})
+	return workflow.Build(workflow.Spec[MatrixCase, MatrixResult]{Codec: recordcodec.RecordOptions{}, Name: "matrix-check", Version: "1", Start: "run", Result: func(m MatrixCase) MatrixResult { return m.Result }, Steps: map[string]workflow.Step[MatrixCase]{"run": {Run: run}}})
 }

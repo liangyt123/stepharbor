@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -26,7 +27,7 @@ func measure(ctx context.Context, c config) (measurement, error) {
 	}
 	defer closeDB()
 	const n = 48
-	plan, err := workflow.Build(workflow.Spec[int, int]{Name: "trial", Version: "1", Start: "first", Result: func(v int) int { return v }, Steps: map[string]workflow.Step[int]{
+	plan, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "trial", Version: "1", Start: "first", Result: func(v int) int { return v }, Steps: map[string]workflow.Step[int]{
 		"first": {Next: []string{"second"}, Run: func(_ context.Context, _ workflow.StepContext, v int) (workflow.Outcome[int], error) {
 			return workflow.Continue(v + 1), nil
 		}},

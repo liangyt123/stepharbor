@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/faulttest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -57,7 +58,7 @@ func TestBatchFaultRecovery(t *testing.T) {
 			}
 			for _, job := range jobs {
 				var got string
-				requireOK(t, base.LoadResult(ctx, job.ID, &got))
+				requireOK(t, base.LoadResult(ctx, job.ID, &got, recordcodec.UnmarshalRecord))
 				if got != "done" {
 					t.Fatal(got)
 				}

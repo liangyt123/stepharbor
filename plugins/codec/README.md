@@ -1,5 +1,9 @@
 # Codec adapters
 
-The vector adapter implements little-endian Float32, Base64, and compact dense/sparse records. Wire formats are unchanged.
+The record adapter implements the existing SHRv1 envelope with JSON or
+MessagePack and adaptive Zstd, Gzip or no compression. Bare JSON reads remain
+supported. Workflow builders explicitly receive a record codec; result readers
+receive the plan's decoder per call. No global codec registration is used.
 
-The default durable record codec remains in src/codec until workflow and result readers support explicit codec injection.
+The vector adapter provides little-endian Float32, Base64 and compact
+dense/sparse encoding. Both existing wire formats are unchanged.

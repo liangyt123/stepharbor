@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -19,7 +20,7 @@ func TestCompiledInlineMatchesLegacyPolicy(t *testing.T) {
 				steps[name] = Step[int]{ReplaySafe: mask&(1<<i) != 0, Next: graph[i],
 					Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) { return Continue(n), nil }}
 			}
-			p, err := Build(Spec[int, int]{Name: "policy", Version: "1", Start: "a", Steps: steps,
+			p, err := Build(Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "policy", Version: "1", Start: "a", Steps: steps,
 				Result: func(n int) int { return n }, MaxInlineSteps: limit})
 			if err != nil {
 				t.Fatal(err)

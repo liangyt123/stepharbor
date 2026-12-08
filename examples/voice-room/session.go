@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/matching"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/rank"
@@ -107,8 +108,7 @@ func (a *application) setup(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	plan, err := workflow.Build(workflow.Spec[joinState, string]{
-		Name: "voice-room", Version: "1", Start: "wait-for-join",
+	plan, err := workflow.Build(workflow.Spec[joinState, string]{Codec: recordcodec.RecordOptions{}, Name: "voice-room", Version: "1", Start: "wait-for-join",
 		Steps: map[string]workflow.Step[joinState]{
 			"wait-for-join": {Run: func(_ context.Context, step workflow.StepContext, s joinState) (workflow.Outcome[joinState], error) {
 				switch {

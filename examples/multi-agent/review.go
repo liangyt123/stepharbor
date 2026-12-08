@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -31,7 +32,7 @@ func reviewLimits() search.Limits {
 }
 
 func reviewSetup() (search.Strategy[discussion, proposal, verdict], *workflow.Plan[proposal, verdict], error) {
-	child, err := workflow.Build(workflow.Spec[proposal, verdict]{Name: "agent-role", Version: "1", Start: "review", Result: func(p proposal) verdict { return p.Result }, Steps: map[string]workflow.Step[proposal]{"review": {Run: func(_ context.Context, _ workflow.StepContext, p proposal) (workflow.Outcome[proposal], error) {
+	child, err := workflow.Build(workflow.Spec[proposal, verdict]{Codec: recordcodec.RecordOptions{}, Name: "agent-role", Version: "1", Start: "review", Result: func(p proposal) verdict { return p.Result }, Steps: map[string]workflow.Step[proposal]{"review": {Run: func(_ context.Context, _ workflow.StepContext, p proposal) (workflow.Outcome[proposal], error) {
 		required := map[string]string{"correctness": "tests", "risk": "rollback"}
 		term, ok := required[p.Role]
 		if !ok {

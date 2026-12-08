@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -54,7 +55,7 @@ func TestPortableBulkApply(t *testing.T) {
 			}
 			for i := 0; i < 2; i++ {
 				var result string
-				if err := s.LoadResult(ctx, claimed[i].ID, &result); err != nil || result != "ok" {
+				if err := s.LoadResult(ctx, claimed[i].ID, &result, recordcodec.UnmarshalRecord); err != nil || result != "ok" {
 					t.Fatalf("result=%s err=%v", result, err)
 				}
 			}
@@ -83,7 +84,7 @@ func TestPortableBulkApply(t *testing.T) {
 			}
 			for _, i := range []int{0, 2} {
 				var result string
-				if err := s.LoadResult(ctx, next[i].ID, &result); err != nil || result != "done" {
+				if err := s.LoadResult(ctx, next[i].ID, &result, recordcodec.UnmarshalRecord); err != nil || result != "done" {
 					t.Fatalf("fallback result=%s err=%v", result, err)
 				}
 			}

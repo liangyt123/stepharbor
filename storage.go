@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"strings"
 
@@ -195,3 +196,5 @@ func Redis(adapter redisqueue.Store) Storage {
 		return backend{base: base, child: join.ChildStore(), join: join, tree: join, graph: graph}, nil
 	}}
 }
+
+func defaultRecordCodec() recordcodec.RecordOptions { return recordcodec.RecordOptions{} }

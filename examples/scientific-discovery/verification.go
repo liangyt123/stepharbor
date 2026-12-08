@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/liangyt123/stepharbor/plugins/artifact"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/rank"
 	"github.com/liangyt123/stepharbor/src/recovery"
@@ -40,7 +41,7 @@ func verificationGraph(s investigation) ([]dag.Node[verificationNode], error) {
 
 func verificationPlan(blobs artifact.Store) (*workflow.Plan[dag.Task[verificationNode, verificationResult], verificationResult], error) {
 	type task = dag.Task[verificationNode, verificationResult]
-	return workflow.Flow("evidence-verification", "1", func(t task) verificationResult {
+	return workflow.Flow(recordcodec.RecordOptions{}, "evidence-verification", "1", func(t task) verificationResult {
 		if t.Input.Kind == "artifact" {
 			return verificationResult{Evidence: t.Input.Best, Checked: 1}
 		}

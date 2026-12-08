@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -70,8 +71,7 @@ func loadPlan() (*workflow.Plan[loadState, int], error) {
 		s.Count++
 		return workflow.Continue(s), nil
 	}
-	return workflow.Build(workflow.Spec[loadState, int]{
-		Name: "load", Version: "1", Start: "a",
+	return workflow.Build(workflow.Spec[loadState, int]{Codec: recordcodec.RecordOptions{}, Name: "load", Version: "1", Start: "a",
 		Steps: map[string]workflow.Step[loadState]{
 			"a": {ReplaySafe: true, Next: []string{"b"}, Run: step},
 			"b": {ReplaySafe: true, Next: []string{"c"}, Run: step},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/search"
@@ -62,8 +63,7 @@ func matrixGraphPlan(child *workflow.Plan[MatrixCase, MatrixResult]) (*workflow.
 	// Preserve the original runner protocol, including durable waits. Each
 	// possible infrastructure retry has a distinct ordinary queue job ID.
 	type state = matrixTask
-	return workflow.Build(workflow.Spec[state, matrixNodeResult]{
-		Name: "matrix-graph-node", Version: "1", Start: "run",
+	return workflow.Build(workflow.Spec[state, matrixNodeResult]{Codec: recordcodec.RecordOptions{}, Name: "matrix-graph-node", Version: "1", Start: "run",
 		Result: func(t state) matrixNodeResult {
 			if t.Input.Kind == "case" {
 				if t.Input.Case.Result.Attempt == 0 {

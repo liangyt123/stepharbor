@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -20,8 +21,7 @@ type state struct {
 
 func buildPlan() (*workflow.Plan[state, string], error) {
 	// Declare the state, legal transitions, and final result before execution.
-	return workflow.Build(workflow.Spec[state, string]{
-		Name: "greeting", Version: "1", Start: "normalize",
+	return workflow.Build(workflow.Spec[state, string]{Codec: recordcodec.RecordOptions{}, Name: "greeting", Version: "1", Start: "normalize",
 		Steps: map[string]workflow.Step[state]{
 			"normalize": {Next: []string{"greet", "default"}, Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
 				// Normalize the input, then choose the next step based on business rules.

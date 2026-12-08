@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/liangyt123/stepharbor/src/codec"
+	codec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -67,7 +67,7 @@ func plans(backend orchestration.JoinReader) (*workflow.Plan[question, answer], 
 		return orchestration.SpawnWait(ctx, backend, s.Group, info.Subject, now, s, node, candidates)
 	}
 	build := func(name string) (*workflow.Plan[question, answer], error) {
-		return workflow.Build(workflow.Spec[question, answer]{Name: name, Version: "1", Start: "investigate", Result: func(q question) answer { return answer{q.Evidence} }, Steps: map[string]workflow.Step[question]{"investigate": {Run: run}}})
+		return workflow.Build(workflow.Spec[question, answer]{Codec: codec.RecordOptions{}, Name: name, Version: "1", Start: "investigate", Result: func(q question) answer { return answer{q.Evidence} }, Steps: map[string]workflow.Step[question]{"investigate": {Run: run}}})
 	}
 	var err error
 	node, err = build("research-node")

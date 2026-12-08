@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -55,7 +56,7 @@ func TestDirectFencedSQLParameters(t *testing.T) {
 				t.Fatal(err)
 			}
 			var result string
-			if err := s.LoadResult(ctx, id, &result); err != nil || result != "ok" {
+			if err := s.LoadResult(ctx, id, &result, recordcodec.UnmarshalRecord); err != nil || result != "ok" {
 				t.Fatalf("result=%s err=%v", result, err)
 			}
 		})

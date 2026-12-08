@@ -5,13 +5,13 @@ import (
 	"testing"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 func TestCallbackKeyVisitAndRetry(t *testing.T) {
 	var keys []string
-	plan, err := Build(Spec[int, int]{
-		Name: "demo", Version: "1", Start: "review", Result: func(n int) int { return n },
+	plan, err := Build(Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "demo", Version: "1", Start: "review", Result: func(n int) int { return n },
 		Steps: map[string]Step[int]{"review": {Next: []string{"review"}, Async: &Async[int]{
 			Start: func(_ context.Context, _ StepContext, _ int, key string) error { keys = append(keys, key); return nil },
 			OnEvent: func(_ context.Context, _ StepContext, n int, _ []byte) (Outcome[int], error) {

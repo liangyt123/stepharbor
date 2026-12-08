@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/faulttest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -43,7 +44,7 @@ func TestInjectedPersistenceRecovery(t *testing.T) {
 				t.Fatalf("duplicate completion=%v", err)
 			}
 			var got string
-			requireOK(t, base.LoadResult(ctx, job.ID, &got))
+			requireOK(t, base.LoadResult(ctx, job.ID, &got, recordcodec.UnmarshalRecord))
 			if got != "done" || store.Stats(faulttest.Apply) != (faulttest.Stats{Calls: 3, Injected: 1}) {
 				t.Fatalf("result=%q stats=%+v", got, store.Stats(faulttest.Apply))
 			}

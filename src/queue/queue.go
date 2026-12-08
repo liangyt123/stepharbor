@@ -264,7 +264,7 @@ type TableInitializer interface {
 }
 
 type ResultReader interface {
-	LoadResult(context.Context, string, any) error
+	LoadResult(context.Context, string, any, func([]byte, any) error) error
 }
 
 // RecoveryStore exposes terminal jobs for controlled inspection and replay.

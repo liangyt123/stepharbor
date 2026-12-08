@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -79,7 +80,7 @@ func TestRollbackAndCheckpointOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	var result int
-	if err := s.LoadResult(ctx, "a", &result); err != nil || result != 42 {
+	if err := s.LoadResult(ctx, "a", &result, recordcodec.UnmarshalRecord); err != nil || result != 42 {
 		t.Fatal(result, err)
 	}
 }

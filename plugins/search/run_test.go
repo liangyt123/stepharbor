@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -17,7 +18,7 @@ func TestRunGraphResume(t *testing.T) {
 	defer cancel()
 	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "sealed.db")), Workers: 1}
 	type task = dag.Task[int, int]
-	plan, err := workflow.Flow("sum-node", "1", func(t task) int { return t.Input },
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "sum-node", "1", func(t task) int { return t.Input },
 		workflow.Transform("sum", func(_ context.Context, t task) (task, error) {
 			for _, parent := range t.Parents {
 				t.Input += parent.Value
@@ -47,7 +48,7 @@ func TestRunExpandingGraphResume(t *testing.T) {
 	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "expanding.db")), Workers: 1}
 	type task = dag.Task[int, int]
 	build := func(graph **stepharbor.GraphHandle[int, int]) (*workflow.Plan[task, int], error) {
-		return workflow.Flow("expand-node", "1", func(t task) int { return t.Input },
+		return workflow.Flow(recordcodec.RecordOptions{}, "expand-node", "1", func(t task) int { return t.Input },
 			workflow.Transform("calculate", func(_ context.Context, t task) (task, error) {
 				for _, parent := range t.Parents {
 					t.Input += parent.Value

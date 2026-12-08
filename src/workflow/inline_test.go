@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/liangyt123/stepharbor/src/codec"
+	codec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -22,7 +22,7 @@ func inlinePlan(limit int, safe bool) (*Plan[int, int], error) {
 		}
 		steps[fmt.Sprintf("s%d", i)] = step
 	}
-	return Build(Spec[int, int]{Name: "inline", Version: "1", Start: "s0", Steps: steps,
+	return Build(Spec[int, int]{Codec: codec.RecordOptions{}, Name: "inline", Version: "1", Start: "s0", Steps: steps,
 		Result: func(n int) int { return n }, MaxInlineSteps: limit})
 }
 
@@ -62,7 +62,7 @@ func TestInlineSteps(t *testing.T) {
 func TestInlineStopsAtEffectAndUnsafeStep(t *testing.T) {
 	for _, effect := range []bool{false, true} {
 		calls := 0
-		plan, err := Build(Spec[int, int]{Name: "inline", Version: "1", Start: "a", Result: func(n int) int { return n },
+		plan, err := Build(Spec[int, int]{Codec: codec.RecordOptions{}, Name: "inline", Version: "1", Start: "a", Result: func(n int) int { return n },
 			Steps: map[string]Step[int]{
 				"a": {ReplaySafe: true, Next: []string{"b"}, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
 					out := Continue(n + 1)
@@ -95,7 +95,7 @@ func TestInlineFailureReplaysFromCheckpoint(t *testing.T) {
 	transient := errors.New("transient")
 	fail := true
 	firstCalls := 0
-	plan, err := Build(Spec[int, int]{Name: "inline", Version: "1", Start: "a", Result: func(n int) int { return n },
+	plan, err := Build(Spec[int, int]{Codec: codec.RecordOptions{}, Name: "inline", Version: "1", Start: "a", Result: func(n int) int { return n },
 		Steps: map[string]Step[int]{
 			"a": {ReplaySafe: true, Next: []string{"b"}, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
 				firstCalls++
@@ -132,7 +132,7 @@ func TestInlineFailureReplaysFromCheckpoint(t *testing.T) {
 }
 
 func TestAsyncCannotBeInline(t *testing.T) {
-	_, err := Build(Spec[int, int]{Name: "inline", Version: "1", Start: "a", Result: func(n int) int { return n },
+	_, err := Build(Spec[int, int]{Codec: codec.RecordOptions{}, Name: "inline", Version: "1", Start: "a", Result: func(n int) int { return n },
 		Steps: map[string]Step[int]{"a": {ReplaySafe: true, Async: &Async[int]{
 			Start:     func(context.Context, StepContext, int, string) error { return nil },
 			OnEvent:   func(context.Context, StepContext, int, []byte) (Outcome[int], error) { return Complete(0), nil },

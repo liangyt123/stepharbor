@@ -151,7 +151,7 @@ type Spec[S, R any] struct {
 	Steps          map[string]Step[S]
 	Result         func(S) R
 	Propagator     tracing.Propagator
-	Encoding       codec.RecordOptions
+	Codec          codec.RecordCodec
 	MaxInlineSteps int // zero defaults to 8; one disables chaining
 	// InlinePolicy optionally narrows the compiled ReplaySafe permissions.
 	// Changing checkpoint policy for deployed work requires a new version.
@@ -167,7 +167,7 @@ type Plan[S, R any] struct {
 	steps                map[string]Step[S]
 	result               func(S) R
 	propagator           tracing.Propagator
-	encoding             codec.RecordOptions
+	encoding             codec.RecordCodec
 	reuseLocalState      bool
 	execution            compiledExecution
 }
@@ -232,14 +232,19 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 	if !reachable(spec.Start, steps) {
 		return nil, errors.New("workflow: every declared step must be reachable from start")
 	}
-	if err := spec.Encoding.Validate(); err != nil {
-		return nil, err
+	if spec.Codec == nil {
+		return nil, errors.New("workflow: record codec is required")
+	}
+	if validator, ok := spec.Codec.(interface{ Validate() error }); ok {
+		if err := validator.Validate(); err != nil {
+			return nil, err
+		}
 	}
 	execution := analyzeExecution(steps, spec.MaxInlineSteps)
 	if err := execution.applyPolicy(spec.InlinePolicy); err != nil {
 		return nil, err
 	}
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Encoding, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
+	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Codec, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
 }
 
 func (p *Plan[S, R]) Name() string     { return p.name }
@@ -412,3 +417,6 @@ func (p *Plan[S, R]) WithEntry(name, version, entry string, run func(context.Con
 	copy.execution.plan.Edges = append(p.ExecutionPlan().Edges, ExecutionEdge{From: entry, To: p.start})
 	return &copy, nil
 }
+
+// RecordCodec returns the immutable codec selected for this plan.
+func (p *Plan[S, R]) RecordCodec() codec.RecordCodec { return p.encoding }

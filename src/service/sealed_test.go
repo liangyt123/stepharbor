@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -28,7 +29,7 @@ func TestRunSealedGraph(t *testing.T) {
 	must(err)
 	defer app.Close()
 	type task = dag.Task[int, int]
-	plan, err := workflow.Flow("double-node", "1", func(t task) int { return t.Input }, workflow.Transform("double", func(_ context.Context, t task) (task, error) { t.Input *= 2; return t, nil }))
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "double-node", "1", func(t task) int { return t.Input }, workflow.Transform("double", func(_ context.Context, t task) (task, error) { t.Input *= 2; return t, nil }))
 	must(err)
 	h, err := stepharbor.BindDAG(app, "double-graph", "1", dag.Limits{MaxNodes: 3, MaxParallel: 2}, plan)
 	must(err)

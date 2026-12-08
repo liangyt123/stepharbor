@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	dagsql "github.com/liangyt123/stepharbor/plugins/storage/dagsql"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
@@ -119,7 +120,7 @@ func TestIndependentDAG(t *testing.T) {
 				t.Fatal(snap)
 			}
 			var result int
-			must(base.LoadResult(ctx, dag.JobID(run, "a"), &result))
+			must(base.LoadResult(ctx, dag.JobID(run, "a"), &result, recordcodec.UnmarshalRecord))
 			if result != 42 {
 				t.Fatal(result)
 			}

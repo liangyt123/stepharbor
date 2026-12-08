@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/redis/go-redis/v9"
 )
@@ -69,7 +70,7 @@ func TestCompletedRetention(t *testing.T) {
 	}
 	for _, id := range []string{"done1", "done2"} {
 		var result string
-		if err := store.LoadResult(ctx, id, &result); !errors.Is(err, ErrResultMissing) {
+		if err := store.LoadResult(ctx, id, &result, recordcodec.UnmarshalRecord); !errors.Is(err, ErrResultMissing) {
 			t.Fatal(err)
 		}
 		if client.HExists(ctx, store.root()+":jobs", id).Val() || client.Exists(ctx, store.root()+":events:"+id).Val() != 0 {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/faulttest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/worker"
@@ -72,7 +73,7 @@ func TestWorkerFaultRecovery(t *testing.T) {
 			<-done
 			for _, id := range []string{"before", "after", "retry"} {
 				var got string
-				requireOK(t, base.LoadResult(context.Background(), id, &got))
+				requireOK(t, base.LoadResult(context.Background(), id, &got, recordcodec.UnmarshalRecord))
 				if got != "ok" {
 					t.Fatalf("%s result=%q", id, got)
 				}
@@ -139,7 +140,7 @@ func TestSeededFaultModel(t *testing.T) {
 					t.Fatalf("terminal fence: %v", err)
 				}
 				var got string
-				requireOK(t, base.LoadResult(ctx, id, &got))
+				requireOK(t, base.LoadResult(ctx, id, &got, recordcodec.UnmarshalRecord))
 				if got != id {
 					t.Fatalf("result=%q expected=%q", got, id)
 				}

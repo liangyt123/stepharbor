@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/batch"
 	"github.com/liangyt123/stepharbor/src/lifecycle"
 	"github.com/liangyt123/stepharbor/src/operation"
@@ -123,7 +124,7 @@ func bindETL(app *stepharbor.App) (*stepharbor.Handle[record, record], *resource
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	p, err := workflow.Build(workflow.Spec[record, record]{Name: "etl", Version: "1", Start: "clean", Result: func(r record) record { return r },
+	p, err := workflow.Build(workflow.Spec[record, record]{Codec: recordcodec.RecordOptions{}, Name: "etl", Version: "1", Start: "clean", Result: func(r record) record { return r },
 		Steps: map[string]workflow.Step[record]{"clean": workflow.OperationStep(nil, op, func(r record) record { return r }, func(_ record, out record) (workflow.Outcome[record], error) { return workflow.Complete(out), nil })}})
 	if err != nil {
 		return nil, nil, nil, err

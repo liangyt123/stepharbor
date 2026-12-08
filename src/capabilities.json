@@ -81,7 +81,7 @@
     },
     {
       "package": "src/codec",
-      "description": "Typed codec contract and default durable record encoding",
+      "description": "Typed and heterogeneous record codec contracts",
       "not_for": "HTTP admission policy or authoritative storage",
       "keywords": [
         "codec",
@@ -92,8 +92,7 @@
         "序列化"
       ],
       "sources": [
-        "src/codec/codec.go",
-        "src/codec/record.go"
+        "src/codec/codec.go"
       ],
       "documentation": [],
       "apis": []

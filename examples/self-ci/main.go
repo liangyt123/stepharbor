@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -163,8 +164,7 @@ func approved(s search.State[report, input]) bool {
 
 func run(ctx context.Context, dir string, checks []check, runner func(context.Context, check, string) verdict) error {
 	// Build the reusable child workflow that executes one real check.
-	child, err := workflow.Build(workflow.Spec[input, verdict]{
-		Name: "self-ci-check", Version: "1", Start: "execute",
+	child, err := workflow.Build(workflow.Spec[input, verdict]{Codec: recordcodec.RecordOptions{}, Name: "self-ci-check", Version: "1", Start: "execute",
 		Result: func(s input) verdict { return s.Result },
 		Steps: map[string]workflow.Step[input]{"execute": {Run: func(ctx context.Context, _ workflow.StepContext, s input) (workflow.Outcome[input], error) {
 			s.Result = runner(ctx, s.Check, dir)

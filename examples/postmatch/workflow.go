@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/liangyt123/stepharbor/plugins/cache"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/matching"
 	"github.com/liangyt123/stepharbor/plugins/retrieval"
 	"github.com/liangyt123/stepharbor/src/operation"
@@ -130,7 +131,7 @@ func buildWorkflow(source retrieval.ShardedSource[matchQuery, persona], memoryLo
 		return best, nil
 	}
 	matcher := matching.NewRanker(retrieveCandidates, rerankCandidates)
-	return workflow.Build(workflow.Spec[state, result]{Name: "postmatch", Version: "v1", Start: "normalize", Result: func(s state) result {
+	return workflow.Build(workflow.Spec[state, result]{Codec: recordcodec.RecordOptions{}, Name: "postmatch", Version: "v1", Start: "normalize", Result: func(s state) result {
 		status := "completed"
 		if s.Rejected {
 			status = "rejected"

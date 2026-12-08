@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -43,7 +44,7 @@ func TestParameterSearch(t *testing.T) {
 		}
 	}
 	must(join.EnsureTables(ctx))
-	child, err := workflow.Build(workflow.Spec[parameter, objective]{Name: "parameter", Version: "1", Start: "evaluate",
+	child, err := workflow.Build(workflow.Spec[parameter, objective]{Codec: recordcodec.RecordOptions{}, Name: "parameter", Version: "1", Start: "evaluate",
 		Result: func(p parameter) objective { return objective{(p.Threads-4)*(p.Threads-4) + (p.Batch-8)*(p.Batch-8)} },
 		Steps: map[string]workflow.Step[parameter]{"evaluate": {Run: func(_ context.Context, _ workflow.StepContext, p parameter) (workflow.Outcome[parameter], error) {
 			return workflow.Complete(p), nil
@@ -131,7 +132,7 @@ func TestSearchLimitsAndTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := workflow.Build(workflow.Spec[int, int]{Name: "evaluate", Version: "1", Start: "run", Result: func(n int) int { return n }, Steps: map[string]workflow.Step[int]{"run": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {
+	child, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "evaluate", Version: "1", Start: "run", Result: func(n int) int { return n }, Steps: map[string]workflow.Step[int]{"run": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {
 		return workflow.Complete(n), nil
 	}}}})
 	if err != nil {

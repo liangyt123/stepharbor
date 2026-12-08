@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/plugins/artifact"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/executor"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -35,7 +36,7 @@ type request struct {
 func executionID(job string) string { return executor.ExecutionID(job) }
 
 func plan(remote executor.Executor, blobs artifact.Store) (*workflow.Plan[trainingState, trainingState], error) {
-	return workflow.Flow("training", "1", func(s trainingState) trainingState { return s },
+	return workflow.Flow(recordcodec.RecordOptions{}, "training", "1", func(s trainingState) trainingState { return s },
 		workflow.Await("train", workflow.Async[trainingState]{
 			Timeout: time.Minute,
 			Start: func(ctx context.Context, info workflow.StepContext, s trainingState, key string) error {

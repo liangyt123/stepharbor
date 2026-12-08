@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/liangyt123/stepharbor/src/codec"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -154,7 +153,7 @@ func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S
 				}
 				e := Evaluation[C, R]{Candidate: s.Pending[i], Index: i, Failed: row.Failed, Cancelled: row.Cancelled, Error: row.Error}
 				if !e.Failed && !e.Cancelled {
-					if err := codec.UnmarshalRecord(row.Payload, &e.Value); err != nil {
+					if err := child.RecordCodec().Unmarshal(row.Payload, &e.Value); err != nil {
 						return zero, fmt.Errorf("search: decode evaluation %d: %w", i, err)
 					}
 				}
@@ -195,7 +194,7 @@ func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S
 		s.Issued += len(candidates)
 		return orchestration.SpawnWait(ctx, backend, group, info.Subject, now, s, child, candidates)
 	}
-	return workflow.Build(workflow.Spec[checkpoint, checkpoint]{
+	return workflow.Build(workflow.Spec[checkpoint, checkpoint]{Codec: child.RecordCodec(),
 		Name: name, Version: version, Start: "round", Result: func(s checkpoint) checkpoint { return s },
 		Steps: map[string]workflow.Step[checkpoint]{"round": {Next: []string{"round"}, Run: round}},
 	})

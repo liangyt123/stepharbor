@@ -11,6 +11,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
@@ -157,7 +158,7 @@ func TestStoreIntegration(t *testing.T) {
 		t.Fatal("result is not native bytes")
 	}
 	var result string
-	must(store.LoadResult(ctx, resumed.ID, &result))
+	must(store.LoadResult(ctx, resumed.ID, &result, recordcodec.UnmarshalRecord))
 	if result != "approved" {
 		t.Fatalf("result = %q", result)
 	}

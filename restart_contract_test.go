@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -23,7 +24,7 @@ func TestCallbackSurvivesApplicationRestart(t *testing.T) {
 	}}
 	keys := make(chan string, 8)
 	var completed atomic.Int32
-	plan, err := workflow.Flow("approval", "1", func(n int) int { return n },
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "approval", "1", func(n int) int { return n },
 		workflow.Await("approval", workflow.Async[int]{
 			Timeout: time.Minute,
 			Start: func(ctx context.Context, _ workflow.StepContext, _ int, key string) error {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -18,8 +19,7 @@ func TestCallbackVisitIsolation(t *testing.T) {
 			store := openContractStore(t, backend)
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			p, err := workflow.Build(workflow.Spec[int, int]{
-				Name: "callback", Version: "1", Start: "review", Result: func(n int) int { return n },
+			p, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "callback", Version: "1", Start: "review", Result: func(n int) int { return n },
 				Steps: map[string]workflow.Step[int]{"review": {Next: []string{"review"}, Async: &workflow.Async[int]{
 					Start: func(context.Context, workflow.StepContext, int, string) error { return nil },
 					OnEvent: func(_ context.Context, _ workflow.StepContext, n int, payload []byte) (workflow.Outcome[int], error) {

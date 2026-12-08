@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -26,7 +27,7 @@ func testApplicationBatchAndSignal(t *testing.T, storage stepharbor.Storage) {
 	task, err := stepharbor.BindTask(app, "batch", "1", double)
 	must(t, err)
 	keys := make(chan string, 1)
-	plan, err := workflow.Build(workflow.Spec[int, int]{Name: "signal", Version: "1", Start: "wait", Result: func(n int) int { return n }, Steps: map[string]workflow.Step[int]{"wait": {Async: &workflow.Async[int]{Timeout: 5 * time.Second, Start: func(ctx context.Context, _ workflow.StepContext, _ int, key string) error {
+	plan, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "signal", Version: "1", Start: "wait", Result: func(n int) int { return n }, Steps: map[string]workflow.Step[int]{"wait": {Async: &workflow.Async[int]{Timeout: 5 * time.Second, Start: func(ctx context.Context, _ workflow.StepContext, _ int, key string) error {
 		select {
 		case keys <- key:
 			return nil

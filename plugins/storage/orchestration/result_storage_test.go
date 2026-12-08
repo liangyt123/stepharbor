@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
+	codec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
-	"github.com/liangyt123/stepharbor/src/codec"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/redis/go-redis/v9"
 )
@@ -67,7 +67,7 @@ func TestCanonicalChildResult(t *testing.T) {
 						t.Fatal(n)
 					}
 					var v []byte
-					if err := b.LoadResult(ctx, id, &v); !errors.Is(err, queue.ErrResultPending) {
+					if err := b.LoadResult(ctx, id, &v, codec.UnmarshalRecord); !errors.Is(err, queue.ErrResultPending) {
 						t.Fatal(err)
 					}
 					rows, err := s.Results(ctx, g)
@@ -151,7 +151,7 @@ func TestCanonicalChildResult(t *testing.T) {
 			inspect(g.ChildID(2), len(raw))
 			inspect(g.ChildID(0), 0)
 			var v []byte
-			must(reader.LoadResult(ctx, g.ChildID(2), &v))
+			must(reader.LoadResult(ctx, g.ChildID(2), &v, codec.UnmarshalRecord))
 			if !bytes.Equal(v, data) {
 				t.Fatal("load result changed")
 			}

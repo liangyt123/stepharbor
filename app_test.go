@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -104,7 +105,7 @@ func testApplicationSearch(t *testing.T, storage stepharbor.Storage) {
 	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2})
 	must(t, err)
 	defer app.Close()
-	child, err := workflow.Build(workflow.Spec[int, int]{Name: "evaluate", Version: "1", Start: "score", Result: func(n int) int { return n * n }, Steps: map[string]workflow.Step[int]{"score": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {
+	child, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "evaluate", Version: "1", Start: "score", Result: func(n int) int { return n * n }, Steps: map[string]workflow.Step[int]{"score": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {
 		return workflow.Complete(n), nil
 	}}}})
 	must(t, err)

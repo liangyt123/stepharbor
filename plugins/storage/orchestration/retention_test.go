@@ -1,6 +1,9 @@
 package orchestration
 
-import . "github.com/liangyt123/stepharbor/src/orchestration"
+import (
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+	. "github.com/liangyt123/stepharbor/src/orchestration"
+)
 
 import (
 	"context"
@@ -160,7 +163,7 @@ func TestReleaseTerminalGroup(t *testing.T) {
 						t.Fatal(ok, err)
 					}
 					var before int
-					must(reader.LoadResult(ctx, cs[0].ID, &before))
+					must(reader.LoadResult(ctx, cs[0].ID, &before, recordcodec.UnmarshalRecord))
 					if before != 7 {
 						t.Fatal(before)
 					}
@@ -181,7 +184,7 @@ func TestReleaseTerminalGroup(t *testing.T) {
 					}
 					inspect(g)
 					var after int
-					err = reader.LoadResult(ctx, cs[0].ID, &after)
+					err = reader.LoadResult(ctx, cs[0].ID, &after, recordcodec.UnmarshalRecord)
 					if mode == "purged" {
 						if !errors.Is(err, queue.ErrResultPending) {
 							t.Fatal(err)
