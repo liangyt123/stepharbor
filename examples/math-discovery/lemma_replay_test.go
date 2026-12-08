@@ -14,6 +14,7 @@ import (
 	"github.com/liangyt123/stepharbor/plugins/lean"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/service"
+	"github.com/liangyt123/stepharbor/src/service/wire"
 )
 
 const recursiveStatement = "(1 = 1) ∧ ((2 = 2) ∧ (3 = 3))"
@@ -72,7 +73,7 @@ func exerciseLemmaReplay(t *testing.T, check verifier) {
 	}
 	server := httptest.NewServer(handler)
 	defer server.Close()
-	client, err := service.NewClient(server.URL, token)
+	client, err := wire.NewClient(server.URL, token)
 	if err != nil {
 		t.Fatal(err)
 	}
