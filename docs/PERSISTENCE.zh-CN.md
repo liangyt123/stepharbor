@@ -26,7 +26,7 @@ Spec.ReuseLocalState 是显式选择。局部 handler 只缓存一个已确认 A
 
 每个 Worker.Run 共享续租 ticker 与活跃租约登记，覆盖 handler 和持久提交阶段；短步骤无需续租，单独续租最多八个并发 RPC。租约级登记确保旧续租错误不会取消新续接。BatchRenewer 可用时，SQL 共用最多 64 个独立 Fence UPDATE 的有界事务，Redis 走 64 命令 EVALSHA pipeline，仅明确 NOSCRIPT 回退。零影响行数可能源于时间精度，需核对同一活跃 Fence，不直接判租约丢失。
 
-单进程应用可让生产端和 Worker 共享 queue.Wakeup；提交成功后发送提示。Worker 在 Claim 前订阅，空闲时唤醒，仍通过轮询处理外部写入、丢失提示和未来时间。分布式 Notifier 优先；提示不是持久消息。外部事务需要提交后通知或依赖轮询。ReadyProbe 空 Claim 后仅查元数据，正提示仍须执行 Fence Claim。
+单进程应用可让生产端和 Worker 共享 queue.Wakeup；提交成功后发送提示。SQL 与 Redis 的 Apply 批次通过 `Wakeup.NotifyApplied` 统一处理确认结果：失败项不唤醒结果等待者，每批只广播一次就绪提示。Worker 在 Claim 前订阅，空闲时唤醒，仍通过轮询处理外部写入、丢失提示和未来时间。分布式 Notifier 优先；提示不是持久消息。外部事务需要提交后通知或依赖轮询。ReadyProbe 空 Claim 后仅查元数据，正提示仍须执行 Fence Claim。
 
 Plan.EnqueueBatch 在 Store.Transact 中批量提交，SQL 每次 INSERT 最多 32 项及对应 Outbox；其他适配器可回退 Enqueue，Redis 暂存事务。重复 ID 或后续分块失败回滚 SQL 事务。Plan.AwaitResult(ctx, store, jobID, 0) 先订阅再查询，使用定向提示或默认 500ms 轮询，仅重试 ErrResultPending，退出清理订阅。失败或不存在的任务没有结果时会等待到 context 取消，必须设置截止时间。
 

@@ -53,7 +53,7 @@ transaction reports errors for all unacknowledged items.
 For a single-process SQL application, configure `gormqueue.Store{DB: db,
 Wakeup: &queue.Wakeup{}}` and share that Store (or the same Wakeup pointer)
 with producers and workers. Successful Transact/Apply/ApplyBatch commits
-broadcast a local hint. Workers subscribe before Claim and wake on the hint
+broadcast a local hint. SQL and Redis Apply batches use `Wakeup.NotifyApplied` after acknowledged commits: failed items do not notify result waiters, and a batch broadcasts ready once. Workers subscribe before Claim and wake on the hint
 when idle, with adaptive polling retained for deadlines, external writers,
 missed hints and future-ready jobs. If an explicit distributed Notifier is
 configured it takes precedence. Local hints are not a durable message bus;

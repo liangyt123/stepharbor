@@ -39,7 +39,7 @@ c.Delete("answer")
 
 默认硬 TTL 一分钟、每个值成本 1、接纳计数器 20000、缓冲参数 64。MaxCost 限制主存储的成本，默认按条目单位计费，不是总内存或实时条数的严格上限；现有短时影子缓存也保留有限条目。变长数据应指定 Cost，其他键类型（含自定义 string 类型）须指定 Key；按需覆盖 TTL 和高级调优参数。Put 是尽力写入，异步接纳与淘汰可能造成未命中。所有请求复用同一 Store，停止使用者后关闭。参见[默认配置契约测试](ristretto/defaults_test.go)。只有多个类型命名空间需要共享预算时才使用 NewPool + BindRegion，参见 [Region 测试](ristretto/region_test.go)。不增加新的后端或包装层。
 
-查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、正数软/硬 TTL 和 MaxCost；Cost 默认每条为 1，NumCounters 和 BufferItems 省略时使用统一默认值。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Use 配合 WithComponent(lifecycle.Manage(...)) 注册；仅构造不会启动刷新。停止使用者后 Close。统一使用 `cache.ScopedKey`；默认缺失结果是错误，`WithMissingZero[S, K, V](true)` 启用负缓存，`WithMissingZero[S, K, V](false)` 可覆盖预设并恢复严格错误语义。不要用于可关闭的活跃资源。
+查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、正数软 TTL 和 MaxCost；HardTTL 为零时默认一分钟，实际硬 TTL 必须大于软 TTL；Cost 默认每条为 1，NumCounters 和 BufferItems 省略时使用统一默认值。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Use 配合 WithComponent(lifecycle.Manage(...)) 注册；仅构造不会启动刷新。停止使用者后 Close。统一使用 `cache.ScopedKey`；默认缺失结果是错误，`WithMissingZero[S, K, V](true)` 启用负缓存，`WithMissingZero[S, K, V](false)` 可覆盖预设并恢复严格错误语义。不要用于可关闭的活跃资源。
 
 Redis 共享缓存使用 [New](redis/loader.go)，提供已有客户端和缓存资格谓词；非空客户端须配置 WithPrefix。单键读穿使用 `WithLoad(load)`；批量缓存层直接使用 `Tier()`，不配置单键加载函数，由 BatchReader 负责权威加载。默认 TTL 一分钟，缓存操作超时 25ms，键限制 128 字节、值限制 16KiB。nil 客户端只禁用缓存，不禁用加载。参见 [Redis 测试](redis/loader_test.go)。需要多级批量缓存时通过已有 Tier 和 [BatchReader](batch.go) 组合，不自行实现调度或包装层。
 

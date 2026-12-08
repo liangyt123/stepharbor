@@ -12,7 +12,7 @@ From the repository root (Go 1.25+, CGO and a C compiler):
 go run ./examples/streaming-etl
 ```
 
-Processes 128 synthetic records in three bounded phases with window 16 and batch size up to 8; prints validation counts and aggregate. Start with `main.go`; the scenario tests exercise the same domain implementation.
+Starts an HTTP service on port 8102. Submit individual records using the HTTP commands below. The three-phase, 128-record synthetic scenario is exercised by `go test`, with its load driver in `pipeline_test.go`; both paths use the same bound operation.
 
 ## Overview
 

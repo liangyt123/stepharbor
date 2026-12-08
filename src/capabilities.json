@@ -58,11 +58,21 @@
       ],
       "sources": [
         "src/batch/batch.go",
+        "src/batch/processor.go",
         "src/batch/keyed.go",
         "src/batch/sink.go"
       ],
       "documentation": [],
-      "apis": []
+      "apis": [
+        "OpenProcessor",
+        "ProcessorConfig",
+        "DefaultProcessorConfig",
+        "Processor",
+        "Outcome",
+        "Run",
+        "RunGrouped",
+        "NewSink"
+      ]
     },
     {
       "package": "src/budget",
@@ -289,13 +299,20 @@
       ],
       "sources": [
         "src/queue/queue.go",
-        "src/queue/effects.go"
+        "src/queue/effects.go",
+        "src/queue/wakeup.go"
       ],
       "documentation": [
         "docs/PERSISTENCE.md",
         "docs/PERSISTENCE.zh-CN.md"
       ],
-      "apis": []
+      "apis": [
+        "Store",
+        "Transition",
+        "Wakeup",
+        "BatchApplier",
+        "BatchAdvancer"
+      ]
     },
     {
       "package": "src/rank",
@@ -452,7 +469,8 @@
         "src/service/wire/wire.go"
       ],
       "documentation": [
-        "docs/AI-INTEGRATION.md"
+        "docs/AI-INTEGRATION.md",
+        "docs/AI-INTEGRATION.zh-CN.md"
       ],
       "apis": [
         "Request",
@@ -481,7 +499,13 @@
         "src/similarity/overlap.go"
       ],
       "documentation": [],
-      "apis": []
+      "apis": [
+        "SquaredNorm",
+        "PrepareUnitCosine",
+        "UnitCosine",
+        "OverlapCount",
+        "MeanTopCosine"
+      ]
     },
     {
       "package": "src/tracing",

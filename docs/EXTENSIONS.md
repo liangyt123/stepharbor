@@ -111,3 +111,7 @@ Choose a cache by business intent (ordinary values, query loading, batch tiers, 
 `plugins/search.AppendOnce` and `AwaitTerminal` consolidate node-owned DAG expansion reconciliation and terminal observation, using the existing graph handle. Stable checkpointed IDs are required; external producers must not use automatic sealing.
 
 `plugins/search.RunGraph` and `RunExpandingGraph` consolidate single-run DAG application assembly and resume for sealed and node-owned expanding graphs, reusing `stepharbor.Open`, `BindDAG` and the existing graph handle.
+
+### Low-level batching and protocol boundaries
+
+Use `batch.OpenProcessor` for a managed typed request/reply queue; pass `batch.DefaultProcessorConfig()` for default limits or an explicit `ProcessorConfig` to retain zero capacity (unbuffered) or zero wait (immediate drain). Close the processor and wait for `Done()` when the owner shuts down. `Submit`, `TrySubmit` and `SubmitWhile` distinguish blocking admission, immediate overload rejection and resource-aware waiting. `Run`/`RunGrouped` are for caller-owned channels; `Sink` is for replayable, non-acknowledged effects. Durable writes remain in the queue/worker contract. For direct protocol clients use `src/service/wire.NewClient`; generic similarity functions live in `src/similarity`, and graph identity/validation helpers in `src/dag/model`.

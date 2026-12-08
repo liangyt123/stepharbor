@@ -111,3 +111,7 @@ go test -race ./...
 `plugins/search.AppendOnce` 与 `AwaitTerminal` 复用现有 DAG Handle，收敛节点自身负责的确定性扩展对账和终态观察。必须使用稳定的检查点 ID；存在外部生产者的图不得自动封闭。
 
 `plugins/search.RunGraph` 与 `RunExpandingGraph` 收敛封闭图和节点自扩展图的单次应用装配与恢复，复用 `stepharbor.Open`、`BindDAG` 和既有图句柄。
+
+### 底层批处理和协议边界
+
+类型化请求/应答队列统一使用 `batch.OpenProcessor`；传入 `batch.DefaultProcessorConfig()` 使用默认限制，或显式传入 `ProcessorConfig` 保留零容量（无缓冲）或零等待（立即收集）。所有者关闭时调用 Close 并等待 Done。`Submit`、`TrySubmit` 和 `SubmitWhile` 分别提供阻塞准入、立即拒绝过载和资源感知等待。`Run`/`RunGrouped` 用于调用方持有的通道，`Sink` 用于可重放而不要求确认的副作用；持久化写入仍由 Queue/Worker 契约负责。直接协议客户端使用 `src/service/wire.NewClient`，通用相似度计算位于 `src/similarity`，图身份与校验函数位于 `src/dag/model`。
