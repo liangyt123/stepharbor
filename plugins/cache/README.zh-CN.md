@@ -9,7 +9,7 @@
 | 本地普通数据，自己读写 | `ristretto.New` | 正数成本预算；字符串键、单位成本和 TTL 有默认值 |
 | 本地查询结果，自动加载、可选后台刷新 | `ristretto.NewScopedLoader` | 加载函数、作用域及键编码、TTL、容量预算 |
 | Redis 共享读穿缓存 | `redis.New` + `WithLoad` | Redis 客户端、加载函数、缓存资格、前缀 |
-| 多级批量加载 | `cache.NewBatchReader` / `NewScopedReader` | 权威批量加载函数、各级缓存 |
+| 多级批量加载 | `cache.NewBatchReader` with `cache.ScopedKey` | 权威批量加载函数、各级缓存 |
 | 已有值存储，需要自定义读穿 | `cache.BindReader` | Load 和存储 Lookup/Fill 策略 |
 | 复用单个解释器、模型会话等活跃资源 | `cache.BindReader` + Release | 加载与释放函数 |
 | 带版本的 float32 向量列表 | `vectors.VersionedVectors` | 带版本的加载函数、容量预算 |
