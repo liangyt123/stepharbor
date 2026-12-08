@@ -12,9 +12,6 @@ import (
 	"github.com/liangyt123/stepharbor/src/operation"
 )
 
-// ScopedKey is kept as an alias for the Ristretto loader's public API.
-type ScopedKey[S, K comparable] = cache.ScopedKey[S, K]
-
 type loaderConfig struct {
 	buffer         int
 	timeout        time.Duration
@@ -47,28 +44,23 @@ func WithLoadResource(policy operation.ResourcePolicy) LoaderOption {
 	return func(c *loaderConfig) { c.resource = policy }
 }
 
-// WithMissingZero treats omitted keys from a successful load as negative
-// entries. Without this explicit policy omitted keys remain load errors.
-func WithMissingZero() LoaderOption {
-	return WithMissingZeroEnabled(true)
-}
-
-// WithMissingZeroEnabled allows a preset's negative caching policy to be overridden.
-func WithMissingZeroEnabled(enabled bool) LoaderOption {
+// WithMissingZero selects whether missing results become negative cache entries.
+// False preserves strict missing-key errors and overrides preset defaults.
+func WithMissingZero(enabled bool) LoaderOption {
 	return func(c *loaderConfig) { c.missingZero = enabled }
 }
 
 // ScopedLoader owns the cost-bounded backing store, SWR, in-flight loads,
 // refresh lifecycle and statistics. A caller supplies only its scope and keys.
 type ScopedLoader[S, K comparable, V any] struct {
-	backend *Store[ScopedKey[S, K], V]
-	swr     *cache.SWR[ScopedKey[S, K], V]
+	backend *Store[cache.ScopedKey[S, K], V]
+	swr     *cache.SWR[cache.ScopedKey[S, K], V]
 }
 
 func NewScopedLoader[S, K comparable, V any](
 	softTTL time.Duration,
 	load func(context.Context, S, []K) (map[K]V, error),
-	cfg Config[ScopedKey[S, K], V],
+	cfg Config[cache.ScopedKey[S, K], V],
 	options ...LoaderOption,
 ) (*ScopedLoader[S, K, V], error) {
 	opt := loaderConfig{buffer: 64, timeout: 2 * time.Second}
@@ -85,7 +77,7 @@ func NewScopedLoader[S, K comparable, V any](
 	if err != nil {
 		return nil, err
 	}
-	swr := cache.NewSWR(cache.Options[ScopedKey[S, K], V]{
+	swr := cache.NewSWR(cache.Options[cache.ScopedKey[S, K], V]{
 		Policy:           cache.Policy{SoftTTL: softTTL, HardTTL: cfg.HardTTL},
 		RefreshBuffer:    opt.buffer,
 		RefreshTimeout:   opt.timeout,
@@ -97,7 +89,7 @@ func NewScopedLoader[S, K comparable, V any](
 		LoadResource:     opt.resource,
 		Lookup:           backend.Lookup,
 		Store:            backend.Store,
-		Load: func(ctx context.Context, keys []ScopedKey[S, K]) (map[ScopedKey[S, K]]V, error) {
+		Load: func(ctx context.Context, keys []cache.ScopedKey[S, K]) (map[cache.ScopedKey[S, K]]V, error) {
 			// Refresh batching can combine requests from different scopes. Keep
 			// each backing load scoped while still letting the worker pool batch
 			// and schedule those refreshes together.
@@ -105,7 +97,7 @@ func NewScopedLoader[S, K comparable, V any](
 			for _, key := range keys {
 				byScope[key.Scope] = append(byScope[key.Scope], key.Key)
 			}
-			result := make(map[ScopedKey[S, K]]V, len(keys))
+			result := make(map[cache.ScopedKey[S, K]]V, len(keys))
 			for scope, ids := range byScope {
 				values, err := load(ctx, scope, ids)
 				if err != nil {
@@ -113,7 +105,7 @@ func NewScopedLoader[S, K comparable, V any](
 				}
 				for _, id := range ids {
 					if value, ok := values[id]; ok || opt.missingZero {
-						result[ScopedKey[S, K]{Scope: scope, Key: id}] = value
+						result[cache.ScopedKey[S, K]{Scope: scope, Key: id}] = value
 					}
 				}
 			}
@@ -124,13 +116,13 @@ func NewScopedLoader[S, K comparable, V any](
 }
 
 func (c *ScopedLoader[S, K, V]) GetMany(ctx context.Context, scope S, ids []K) (map[K]V, error) {
-	var buffer [32]ScopedKey[S, K]
+	var buffer [32]cache.ScopedKey[S, K]
 	keys := buffer[:0]
 	for _, id := range ids {
-		keys = append(keys, ScopedKey[S, K]{Scope: scope, Key: id})
+		keys = append(keys, cache.ScopedKey[S, K]{Scope: scope, Key: id})
 	}
 	result := make(map[K]V, len(ids))
-	if err := c.swr.Fetch(ctx, keys, func(key ScopedKey[S, K], value V) {
+	if err := c.swr.Fetch(ctx, keys, func(key cache.ScopedKey[S, K], value V) {
 		result[key.Key] = value
 	}); err != nil {
 		return nil, err
@@ -139,7 +131,7 @@ func (c *ScopedLoader[S, K, V]) GetMany(ctx context.Context, scope S, ids []K) (
 }
 
 func (c *ScopedLoader[S, K, V]) Get(ctx context.Context, scope S, id K) (V, error) {
-	return c.swr.Get(ctx, ScopedKey[S, K]{Scope: scope, Key: id})
+	return c.swr.Get(ctx, cache.ScopedKey[S, K]{Scope: scope, Key: id})
 }
 
 func (c *ScopedLoader[S, K, V]) MaxCost() int64 { return c.backend.MaxCost() }

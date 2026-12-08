@@ -60,7 +60,7 @@ func TestVersionedVectorsConfiguration(t *testing.T) {
 		WithTTL(time.Minute, 2*time.Minute),
 		WithStoreConfig(func(cfg *StoreConfig) { cfg.MaxCost = 2 << 20 }),
 		WithLoaderOptions(
-			ristrettostore.WithMissingZeroEnabled(false),
+			ristrettostore.WithMissingZero(false),
 			ristrettostore.WithLoadResource(func(ctx context.Context, run func(context.Context) error) error {
 				calls++
 				return run(ctx)

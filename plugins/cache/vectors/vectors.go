@@ -8,12 +8,13 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/liangyt123/stepharbor/plugins/cache"
 	ristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto"
 	"github.com/liangyt123/stepharbor/src/scheduler"
 )
 
 // StoreConfig is the underlying typed Ristretto configuration.
-type StoreConfig = ristrettostore.Config[ristrettostore.ScopedKey[int, string], [][]float32]
+type StoreConfig = ristrettostore.Config[cache.ScopedKey[int, string], [][]float32]
 
 type vectorConfig struct {
 	softTTL time.Duration
@@ -50,7 +51,7 @@ func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(
 	cfg := vectorConfig{
 		softTTL: time.Minute,
 		store: StoreConfig{
-			Key: func(k ristrettostore.ScopedKey[int, string]) string {
+			Key: func(k cache.ScopedKey[int, string]) string {
 				return strconv.Itoa(k.Scope) + ":" + k.Key
 			},
 			Cost: func(v [][]float32) int64 {
@@ -63,7 +64,7 @@ func VersionedVectors(resources *scheduler.Resources, maxBytes int64, load func(
 			HardTTL: 5 * time.Minute, MaxCost: maxBytes, NumCounters: 20000, BufferItems: 64,
 		},
 		loader: []ristrettostore.LoaderOption{
-			ristrettostore.WithMissingZero(),
+			ristrettostore.WithMissingZero(true),
 			ristrettostore.WithLoadResource(func(ctx context.Context, run func(context.Context) error) error {
 				call := func() error { return run(ctx) }
 				if scope := scheduler.ScopeFrom(ctx); scope != nil {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/liangyt123/stepharbor/plugins/cache"
 )
 
 func TestScopedLoaderIsolatesVersionsAndDeduplicates(t *testing.T) {
@@ -14,8 +16,8 @@ func TestScopedLoaderIsolatesVersionsAndDeduplicates(t *testing.T) {
 			result[key] = version*100 + key
 		}
 		return result, nil
-	}, Config[ScopedKey[int, int], int]{
-		Key:     func(k ScopedKey[int, int]) string { return fmt.Sprintf("%d:%d", k.Scope, k.Key) },
+	}, Config[cache.ScopedKey[int, int], int]{
+		Key:     func(k cache.ScopedKey[int, int]) string { return fmt.Sprintf("%d:%d", k.Scope, k.Key) },
 		Cost:    func(int) int64 { return 1 },
 		HardTTL: 2 * time.Minute, MaxCost: 100, NumCounters: 1000, BufferItems: 64,
 	})
@@ -43,8 +45,8 @@ func TestScopedLoaderRefreshAndHardExpiry(t *testing.T) {
 			result[key] = scope*100 + key
 		}
 		return result, nil
-	}, Config[ScopedKey[int, int], int]{
-		Key:     func(k ScopedKey[int, int]) string { return fmt.Sprintf("%d:%d", k.Scope, k.Key) },
+	}, Config[cache.ScopedKey[int, int], int]{
+		Key:     func(k cache.ScopedKey[int, int]) string { return fmt.Sprintf("%d:%d", k.Scope, k.Key) },
 		Cost:    func(int) int64 { return 1 },
 		HardTTL: hard, MaxCost: 100, NumCounters: 1000, BufferItems: 64,
 	})
@@ -53,8 +55,8 @@ func TestScopedLoaderRefreshAndHardExpiry(t *testing.T) {
 	}
 	defer c.Close()
 	ctx := context.Background()
-	key := ScopedKey[int, int]{Scope: 1, Key: 1}
-	c.backend.Store([]ScopedKey[int, int]{key}, map[ScopedKey[int, int]]int{key: 10}, time.Now().Add(-soft-time.Second))
+	key := cache.ScopedKey[int, int]{Scope: 1, Key: 1}
+	c.backend.Store([]cache.ScopedKey[int, int]{key}, map[cache.ScopedKey[int, int]]int{key: 10}, time.Now().Add(-soft-time.Second))
 	for i := 0; i < 2; i++ {
 		if got, err := c.Get(ctx, 1, 1); err != nil || got != 10 {
 			t.Fatalf("stale value=%d err=%v", got, err)
@@ -88,7 +90,7 @@ func TestScopedLoaderRefreshAndHardExpiry(t *testing.T) {
 	cancel()
 	<-done
 	c.backend.Delete(key)
-	c.backend.Store([]ScopedKey[int, int]{key}, map[ScopedKey[int, int]]int{key: 10}, time.Now().Add(-hard-time.Second))
+	c.backend.Store([]cache.ScopedKey[int, int]{key}, map[cache.ScopedKey[int, int]]int{key: 10}, time.Now().Add(-hard-time.Second))
 	if _, ok := c.backend.Lookup(key); ok {
 		t.Fatal("hard expired value must not be returned")
 	}
@@ -98,8 +100,8 @@ func TestScopedLoaderRefreshAndHardExpiry(t *testing.T) {
 }
 
 func TestScopedLoaderMissingZeroPolicy(t *testing.T) {
-	cfg := Config[ScopedKey[int, int], []int]{
-		Key:     func(k ScopedKey[int, int]) string { return fmt.Sprintf("%d:%d", k.Scope, k.Key) },
+	cfg := Config[cache.ScopedKey[int, int], []int]{
+		Key:     func(k cache.ScopedKey[int, int]) string { return fmt.Sprintf("%d:%d", k.Scope, k.Key) },
 		Cost:    func(v []int) int64 { return int64(len(v)) },
 		HardTTL: time.Minute, MaxCost: 100, NumCounters: 1000, BufferItems: 64,
 	}
@@ -112,7 +114,7 @@ func TestScopedLoaderMissingZeroPolicy(t *testing.T) {
 	if _, err := strict.Get(context.Background(), 1, 2); err == nil {
 		t.Fatal("strict loader accepted missing key")
 	}
-	negative, err := NewScopedLoader(time.Minute, load, cfg, WithMissingZero())
+	negative, err := NewScopedLoader(time.Minute, load, cfg, WithMissingZero(true))
 	if err != nil {
 		t.Fatal(err)
 	}
