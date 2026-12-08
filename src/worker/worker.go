@@ -330,16 +330,9 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 	idleDelay := w.cfg.Scheduling.PollMin
 	idle := false
 	probe, _ := w.cfg.Store.(queue.ReadyProbe)
+
 	for ctx.Err() == nil {
-		for inFlight > 0 {
-			select {
-			case <-finished:
-				inFlight--
-			default:
-				goto claim
-			}
-		}
-	claim:
+		inFlight = drainFinished(finished, inFlight)
 		select {
 		case <-drain:
 			return
@@ -354,118 +347,142 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 			}
 			continue
 		}
-		// Subscribe before Claim: a commit concurrent with the empty
-		// result closes this channel and cannot be lost before the wait.
-		var ready <-chan struct{}
-		if w.cfg.Notifier == nil {
-			if source, ok := w.cfg.Store.(queue.ReadySource); ok {
-				ready = source.ReadySignal()
-			}
-		}
+
+		ready := w.readySignal()
 		limit := min(w.cfg.Scheduling.ClaimBatch, w.cfg.Concurrency-inFlight)
-		claimJobs := func(capacity int) ([]queue.Job, error) {
-			if idle && probe != nil && w.cfg.Notifier == nil {
-				select {
-				case <-ready: // a local notification bypasses the probe
-				default:
-					ok, err := probe.HasReady(ctx, w.cfg.Kind, w.cfg.Version)
-					if err != nil || !ok {
-						return nil, err
-					}
-				}
-			}
-			return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, capacity, w.cfg.Lease)
-		}
-		var jobs []queue.Job
-		var err error
-		if w.cfg.Resources != nil {
-			jobs, err = scheduler.ClaimReserved(ctx, w.cfg.Resources, limit, func(capacity func() int) ([]queue.Job, error) {
-				var claimed []queue.Job
-				err := w.cfg.Resources.Database(ctx, func() error {
-					var e error
-					claimed, e = claimJobs(capacity())
-					return e
-				})
-				return claimed, err
-			})
-		} else {
-			jobs, err = claimJobs(limit)
-		}
+		jobs, err := w.claimJobs(ctx, idle, ready, limit, probe)
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if !errors.Is(err, queue.ErrNoJobs) {
-				w.report(fmt.Errorf("worker: claim: %w", err))
-			}
-			if !pause(ctx, w.cfg.Poll) {
+			if !w.handleClaimError(ctx, err) {
 				return
 			}
 			continue
 		}
 		if len(jobs) == 0 {
 			idle = true
-			if w.cfg.Notifier != nil {
-				if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, idleDelay); err != nil && ctx.Err() == nil {
-					w.report(fmt.Errorf("worker: wait for notification: %w", err))
-					if !pause(ctx, idleDelay) {
-						return
-					}
-				}
-			} else {
-				// A local completion may have made the next step ready.
-				// Wake early rather than waiting for a full idle poll.
-				timer := time.NewTimer(idleDelay)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return
-				case <-ready:
-					idle = false
-					idleDelay = w.cfg.Scheduling.PollMin
-					timer.Stop()
-					continue
-				case <-finished:
-					inFlight--
-					idle = false
-					idleDelay = w.cfg.Scheduling.PollMin
-					timer.Stop()
-					continue
-				case <-timer.C:
-				}
-				timer.Stop()
+			var keepGoing bool
+			keepGoing, idle, idleDelay, inFlight = w.waitIdle(ctx, ready, finished, idleDelay, inFlight)
+			if !keepGoing {
+				return
 			}
-			idleDelay = nextPollDelay(idleDelay, w.cfg.Poll)
 			continue
 		}
+
 		idle = false
 		idleDelay = w.cfg.Scheduling.PollMin
-		for _, job := range jobs {
-			inFlight++
-			active.Add(1)
-			go func(job queue.Job) {
-				defer active.Done()
-				defer func() { finished <- struct{}{} }()
-				if w.cfg.Resources != nil {
-					started := false
-					w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) {
-						started = true
-						w.processManaged(scoped, job, applier, leases)
-					})
-					if !started {
-						w.releaseUnstarted(executionCtx, job)
-					}
-				} else {
-					w.processManaged(executionCtx, job, applier, leases)
-				}
-			}(job)
-		}
+		inFlight = w.dispatchJobs(executionCtx, jobs, applier, leases, &active, finished, inFlight)
 	}
 }
 
-// process keeps a bounded execution window under one live permit. Each
-// successful Advance is still a durable checkpoint, so a crash resumes the
-// next step, not the entire window. Yield after MaxLocalSteps for fairness.
+func drainFinished(finished <-chan struct{}, inFlight int) int {
+	for inFlight > 0 {
+		select {
+		case <-finished:
+			inFlight--
+		default:
+			return inFlight
+		}
+	}
+	return inFlight
+}
+
+func (w *Worker) readySignal() <-chan struct{} {
+	if w.cfg.Notifier != nil {
+		return nil
+	}
+	if source, ok := w.cfg.Store.(queue.ReadySource); ok {
+		return source.ReadySignal()
+	}
+	return nil
+}
+
+func (w *Worker) claimJobs(ctx context.Context, idle bool, ready <-chan struct{}, limit int, probe queue.ReadyProbe) ([]queue.Job, error) {
+	claim := func(capacity int) ([]queue.Job, error) {
+		if idle && probe != nil && w.cfg.Notifier == nil {
+			select {
+			case <-ready: // a local notification bypasses the probe
+			default:
+				ok, err := probe.HasReady(ctx, w.cfg.Kind, w.cfg.Version)
+				if err != nil || !ok {
+					return nil, err
+				}
+			}
+		}
+		return w.cfg.Store.Claim(ctx, w.cfg.Kind, w.cfg.Version, capacity, w.cfg.Lease)
+	}
+	if w.cfg.Resources == nil {
+		return claim(limit)
+	}
+	return scheduler.ClaimReserved(ctx, w.cfg.Resources, limit, func(capacity func() int) ([]queue.Job, error) {
+		var claimed []queue.Job
+		err := w.cfg.Resources.Database(ctx, func() error {
+			var claimErr error
+			claimed, claimErr = claim(capacity())
+			return claimErr
+		})
+		return claimed, err
+	})
+}
+
+func (w *Worker) handleClaimError(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if !errors.Is(err, queue.ErrNoJobs) {
+		w.report(fmt.Errorf("worker: claim: %w", err))
+	}
+	return pause(ctx, w.cfg.Poll)
+}
+
+func (w *Worker) waitIdle(ctx context.Context, ready <-chan struct{}, finished <-chan struct{}, idleDelay time.Duration, inFlight int) (bool, bool, time.Duration, int) {
+	if w.cfg.Notifier != nil {
+		if err := w.cfg.Notifier.Wait(ctx, w.cfg.Kind, w.cfg.Version, idleDelay); err != nil && ctx.Err() == nil {
+			w.report(fmt.Errorf("worker: wait for notification: %w", err))
+			if !pause(ctx, idleDelay) {
+				return false, true, idleDelay, inFlight
+			}
+		}
+		return true, true, nextPollDelay(idleDelay, w.cfg.Poll), inFlight
+	}
+
+	timer := time.NewTimer(idleDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false, true, idleDelay, inFlight
+	case <-ready:
+		return true, false, w.cfg.Scheduling.PollMin, inFlight
+	case <-finished:
+		return true, false, w.cfg.Scheduling.PollMin, inFlight - 1
+	case <-timer.C:
+		return true, true, nextPollDelay(idleDelay, w.cfg.Poll), inFlight
+	}
+}
+
+func (w *Worker) dispatchJobs(executionCtx context.Context, jobs []queue.Job, applier *applyBatcher, leases *leaseManager, active *sync.WaitGroup, finished chan<- struct{}, inFlight int) int {
+	for _, job := range jobs {
+		inFlight++
+		active.Add(1)
+		go func(job queue.Job) {
+			defer active.Done()
+			defer func() { finished <- struct{}{} }()
+			if w.cfg.Resources != nil {
+				started := false
+				w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) {
+					started = true
+					w.processManaged(scoped, job, applier, leases)
+				})
+				if !started {
+					w.releaseUnstarted(executionCtx, job)
+				}
+			} else {
+				w.processManaged(executionCtx, job, applier, leases)
+			}
+		}(job)
+	}
+	return inFlight
+}
+
+
 func (w *Worker) process(ctx context.Context, job queue.Job, applier *applyBatcher) {
 	w.processManaged(ctx, job, applier, nil)
 }

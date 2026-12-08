@@ -187,21 +187,53 @@ func (p *Plan[S, R]) MermaidHTML() []byte {
 }
 
 func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
-	if !validName(spec.Name) || len(spec.Name) > 64 || spec.Version == "" || len(spec.Version) > 128 || !validName(spec.Start) || spec.Result == nil || len(spec.Steps) == 0 {
-		return nil, errors.New("workflow: name, version, start, steps, and result are required")
+	if err := validateSpecHeader(&spec); err != nil {
+		return nil, err
+	}
+	steps, err := cloneAndValidateSteps(spec.Steps)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateWorkflowGraph(spec.Start, steps); err != nil {
+		return nil, err
+	}
+	if err := validateRecordCodec(spec.Codec); err != nil {
+		return nil, err
+	}
+	execution := analyzeExecution(steps, spec.MaxInlineSteps)
+	if err := execution.applyPolicy(spec.InlinePolicy); err != nil {
+		return nil, err
+	}
+	return &Plan[S, R]{
+		name: spec.Name, version: spec.Version, start: spec.Start,
+		steps: steps, result: spec.Result, propagator: spec.Propagator,
+		encoding: spec.Codec, reuseLocalState: spec.ReuseLocalState,
+		execution: execution,
+	}, nil
+}
+
+func validateSpecHeader[S, R any](spec *Spec[S, R]) error {
+	if !validName(spec.Name) || len(spec.Name) > 64 || spec.Version == "" ||
+		len(spec.Version) > 128 || !validName(spec.Start) || spec.Result == nil || len(spec.Steps) == 0 {
+		return errors.New("workflow: name, version, start, steps, and result are required")
 	}
 	if spec.MaxInlineSteps < 0 || spec.MaxInlineSteps > 64 {
-		return nil, errors.New("workflow: max inline steps must be between 0 and 64")
+		return errors.New("workflow: max inline steps must be between 0 and 64")
 	}
 	if spec.MaxInlineSteps == 0 {
 		spec.MaxInlineSteps = 8
 	}
-	steps := make(map[string]Step[S], len(spec.Steps))
-	for name, step := range spec.Steps {
+	return nil
+}
+
+func cloneAndValidateSteps[S any](declared map[string]Step[S]) (map[string]Step[S], error) {
+	steps := make(map[string]Step[S], len(declared))
+	for name, step := range declared {
 		if !validName(name) || (step.Run == nil) == (step.Async == nil) {
 			return nil, fmt.Errorf("workflow: step %q must have one handler", name)
 		}
-		if step.Async != nil && (step.Async.Start == nil || step.Async.OnEvent == nil || step.Async.OnTimeout == nil || step.Async.Timeout <= 0) {
+		if step.Async != nil && (step.Async.Start == nil || step.Async.OnEvent == nil ||
+			step.Async.OnTimeout == nil || step.Async.Timeout <= 0) {
 			return nil, fmt.Errorf("workflow: async step %q requires start, event, timeout handlers and a positive timeout", name)
 		}
 		if step.ReplaySafe && step.Async != nil {
@@ -214,38 +246,41 @@ func Build[S, R any](spec Spec[S, R]) (*Plan[S, R], error) {
 		}
 		steps[name] = step
 	}
-	if _, ok := steps[spec.Start]; !ok {
-		return nil, fmt.Errorf("workflow: start step %q is not declared", spec.Start)
+	return steps, nil
+}
+
+func validateWorkflowGraph[S any](start string, steps map[string]Step[S]) error {
+	if _, ok := steps[start]; !ok {
+		return fmt.Errorf("workflow: start step %q is not declared", start)
 	}
 	for name, step := range steps {
 		seen := make(map[string]bool, len(step.Next))
 		for _, next := range step.Next {
 			if _, ok := steps[next]; !ok {
-				return nil, fmt.Errorf("workflow: step %q points to unknown step %q", name, next)
+				return fmt.Errorf("workflow: step %q points to unknown step %q", name, next)
 			}
 			if seen[next] {
-				return nil, fmt.Errorf("workflow: duplicate edge %q -> %q", name, next)
+				return fmt.Errorf("workflow: duplicate edge %q -> %q", name, next)
 			}
 			seen[next] = true
 		}
 	}
-	if !reachable(spec.Start, steps) {
-		return nil, errors.New("workflow: every declared step must be reachable from start")
+	if !reachable(start, steps) {
+		return errors.New("workflow: every declared step must be reachable from start")
 	}
-	if spec.Codec == nil {
-		return nil, errors.New("workflow: record codec is required")
-	}
-	if validator, ok := spec.Codec.(interface{ Validate() error }); ok {
-		if err := validator.Validate(); err != nil {
-			return nil, err
-		}
-	}
-	execution := analyzeExecution(steps, spec.MaxInlineSteps)
-	if err := execution.applyPolicy(spec.InlinePolicy); err != nil {
-		return nil, err
-	}
-	return &Plan[S, R]{name: spec.Name, version: spec.Version, start: spec.Start, steps: steps, result: spec.Result, propagator: spec.Propagator, encoding: spec.Codec, reuseLocalState: spec.ReuseLocalState, execution: execution}, nil
+	return nil
 }
+
+func validateRecordCodec(recordCodec codec.RecordCodec) error {
+	if recordCodec == nil {
+		return errors.New("workflow: record codec is required")
+	}
+	if validator, ok := recordCodec.(interface{ Validate() error }); ok {
+		return validator.Validate()
+	}
+	return nil
+}
+
 
 func (p *Plan[S, R]) Name() string     { return p.name }
 func (p *Plan[S, R]) Version() string  { return p.version }
