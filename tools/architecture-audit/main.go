@@ -43,6 +43,7 @@ type Package struct {
 }
 
 type Report struct {
+	Review        []ReviewFinding
 	Build         BuildConfig
 	Packages      []Package
 	Edges         []Edge
@@ -297,6 +298,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 		if err != nil {
 			return report, err
 		}
+		report.Review = reviewArchitecture(module, sources, report.FunctionGraph, report.Edges)
 	}
 
 	sort.Slice(report.Findings, func(i, j int) bool {
@@ -517,6 +519,19 @@ func markdown(r Report) string {
 		}
 		if omitted := len(r.FunctionGraph.Unresolved) - unresolvedLimit; omitted > 0 {
 			fmt.Fprintf(&b, "- ... %d additional unresolved call sites are available in the JSON report.\n", omitted)
+		}
+	}
+
+	b.WriteString("\n## Architecture review candidates (current build only)\n\n")
+	fmt.Fprintf(&b, "%d candidates; not deletion proof or baseline gate findings. Tests and external consumers are outside scope.\n\n", len(r.Review))
+	for i, finding := range r.Review {
+		if i >= 100 {
+			fmt.Fprintf(&b, "- ... %d additional candidates in JSON.\n", len(r.Review)-i)
+			break
+		}
+		fmt.Fprintf(&b, "- **%s** %s:%d — %s: %s\n", finding.Rule, finding.File, finding.Line, finding.Symbol, finding.Evidence)
+		for _, peer := range finding.Related {
+			fmt.Fprintf(&b, "  - %s at %s:%d\n", peer.Symbol, peer.File, peer.Line)
 		}
 	}
 

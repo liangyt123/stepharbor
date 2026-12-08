@@ -88,3 +88,15 @@ profiles with CGO disabled. These are target source/type audits, not runtime
 platform tests. The host-built tool runs with each target's Go environment;
 each profile has its own baseline, report, and gate. Unsupported build profiles
 fail explicitly instead of being silently merged or reported as successful.
+
+Architecture review candidates are separate from baseline regression findings
+and never fail the gate. Source-reference reachability roots include exported
+functions, methods, init/main, compiler-directed declarations, package-level
+references, generated source references and all observed SSA targets. Private
+functions not reached from those roots are candidates, not dead-code proof.
+Public top-level functions without typed cross-package references are review
+candidates; external consumers and tests are not included. Exact forwarding
+candidates require identical signatures and unchanged positional arguments.
+Identical nonempty ordinary interface method sets use compiler type identity;
+semantic contracts may still differ. Runtime imports of examples/tools/tests
+are flagged for review. These are current-build observations only.
