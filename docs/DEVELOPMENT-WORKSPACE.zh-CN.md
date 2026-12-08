@@ -4,6 +4,8 @@
 
 框架和业务使用同一套工程原则，Git 历史、权限、CI、发布版本及业务数据由各自工程负责。不需要 AI Context Hook，也不新增 Workspace 管理引擎。
 
+仅作为独立依赖使用时，先阅读[团队接入指南](CONSUMER.zh-CN.md)，不需要建立联合工作区。
+
 ## 1. 固定框架源码版本
 
 根模块为 `module github.com/liangyt123/stepharbor`，核心与 MCP 模块统一要求 Go 1.25 或更新版本。普通业务依赖可使用 `go get github.com/liangyt123/stepharbor@<version-or-commit>`（替换为包含标准模块路径的可信发布版本或提交）。远程安装仍需在该实际版本上验证，本次迁移不代表已经发布版本。联合开发采用以下源码接入方式。

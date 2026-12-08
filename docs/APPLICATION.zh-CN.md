@@ -4,6 +4,8 @@
 
 根包 `stepharbor` 负责应用装配，并非第二套执行引擎。它创建普通 Workflow Worker，共享现有 Engine 的资源协调器。
 
+新建独立 Go 工程请先阅读[团队接入指南](CONSUMER.zh-CN.md)。以下 API 片段使用 `preset`（`github.com/liangyt123/stepharbor/plugins/storage/preset`）；需要持久工作流 Codec 时使用 `recordcodec`（`github.com/liangyt123/stepharbor/plugins/codec/record`）。
+
 ## 执行模式
 
 同一份类型化计划按业务需要选择执行机制，不需要重新定义工作流。
@@ -11,27 +13,24 @@
 | 模式 | 入口 | 语义 |
 |---|---|---|
 | Direct（直接执行） | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | 同步类型化阶段与声明分支，不使用 Queue、序列化或 Store。 |
-| Memory（内存编排） | `stepharbor.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
-| Durable（持久编排） | `stepharbor.SQLite(path)`、`SQL(...)`、`Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
+| Memory（内存编排） | `preset.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
+| Durable（持久编排） | `preset.SQLite(path)`、`preset.SQL(...)`、`preset.Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
 
 ```go
 // Direct：无需应用或存储初始化。
 result, err := plan.Run(ctx, input)
 
 // Memory：沿用 Bind / Start / Submit / Await / Close。
-app, err := stepharbor.Open(ctx, stepharbor.Config{
-    Storage: stepharbor.Memory(),
-    Workers: 4,
-})
+app, err := stepharbor.Open(ctx, preset.Memory(preset.WithWorkers(4)))
 ```
 
 Direct 在调用者 goroutine 中运行，默认最多执行 1024 次阶段处理函数，复用声明边校验。包含 Async 阶段的计划在执行任何处理函数前拒绝；运行中返回 Wait、Spawn 或事务 Effect 也会明确报错。并发、重试、取消与外部副作用由调用方负责，可显式组合现有 Operation 与 scheduler 策略；Direct 不自动运行 Worker 中间件或恢复机制。
 
-Memory 每次 Open 创建独立的进程内 SQLite 数据库，拥有一个执行连接与保活连接。需要 CGO 和 C 编译器，仍有 SQL、队列及序列化开销，但无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
+Memory 每次 Open 创建独立的进程内原生事务存储，不执行 SQL，无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久 SQL 业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
 
 ## 生命周期
 
-1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` 初始化存储，此上下文限定初始化过程。
+1. `Open(ctx, preset.SQLite(path, preset.WithWorkers(4)))` 初始化存储，此上下文限定初始化过程。
 2. 启动前使用 BindTask、Bind、BindSearch、BindTree、BindDAG 或 FanOut 注册全部计划。
 3. Start(lifetimeCtx) 启动 Worker；上下文控制整个应用运行周期。
 4. 使用类型化句柄提交任务并等待持久结果。
@@ -86,7 +85,7 @@ err := handle.SubmitBatch(ctx, []stepharbor.Submission[Order]{
 对于固定顺序的状态转换，可以直接构建普通 Plan，无需手动声明步骤图：
 
 ```go
-plan, err := workflow.Flow("order", "1", func(s Order) Order { return s },
+plan, err := workflow.Flow(recordcodec.RecordOptions{}, "order", "1", func(s Order) Order { return s },
     workflow.Transform("validate", validate),
     workflow.Transform("prepare", prepare),
 )
@@ -103,10 +102,10 @@ go run ./examples/quickstart/pipeline
 
 ## 存储与边界
 
-- Memory()：应用自有、进程内 SQLite；不跨 Open 或进程保留状态。
-- SQLite(path)：应用拥有本地文件连接；需要 CGO 和 C 编译器。
-- SQL(gormqueue.Store, prefix)：借用 GORM 连接，使用稳定、独立的汇聚表前缀；支持 SQLite、PostgreSQL、MySQL。
-- Redis(redisqueue.Store)：借用单实例 Redis 客户端及稳定前缀，需配置持久化和 noeviction。
+- preset.Memory()：应用自有、进程内原生事务存储；不跨 Open 或进程保留状态。
+- preset.SQLite(path)：应用拥有本地文件连接；需要 CGO 和 C 编译器。
+- preset.SQL(gormqueue.Store, prefix)：借用 GORM 连接，使用稳定、独立的汇聚表前缀；支持 SQLite、PostgreSQL、MySQL。
+- preset.Redis(redisqueue.Store)：借用单实例 Redis 客户端及稳定前缀，需配置持久化和 noeviction。
 
 SQL 统一初始化队列表与汇聚表。Close 不关闭借入连接。Config.Performance 直接使用 Worker 的 Auto、Latency、Throughput 偏好，默认 Auto。使用 ConfigureWorker 按计划调整执行策略；原生事务与适配器专属集成仍可使用 Engine 和底层接口。
 
@@ -170,7 +169,7 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 
 ```go
 type Task = dag.Task[int, int]
-child, err := workflow.Flow("node", "1", func(t Task) int { return t.Input },
+child, err := workflow.Flow(recordcodec.RecordOptions{}, "node", "1", func(t Task) int { return t.Input },
     workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
         for _, p := range t.Parents {
             t.Input += p.Value

@@ -6,6 +6,8 @@
 
 StepHarbor validates typed workflow graphs and owns persistence, concurrency, retries, leases and asynchronous waits. Applications provide their data sources and domain policies. See [persistence internals](docs/PERSISTENCE.md) for low-level scheduling and storage contracts.
 
+For a new independent Go project, start with the [consumer guide](docs/CONSUMER.md). API fragments use `preset` (`github.com/liangyt123/stepharbor/plugins/storage/preset`) and, for workflow codecs, `recordcodec` (`github.com/liangyt123/stepharbor/plugins/codec/record`).
+
 ## Execution modes
 
 Choose how to execute the same typed plan, rather than defining a second workflow.
@@ -13,38 +15,33 @@ Choose how to execute the same typed plan, rather than defining a second workflo
 | Mode | Entry | Semantics |
 |---|---|---|
 | Direct | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | Synchronous typed steps and declared branches, no queue, serialization or store. |
-| Memory | `stepharbor.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
-| Durable | `stepharbor.SQLite(path)`, `SQL(...)`, `Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
+| Memory | `preset.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
+| Durable | `preset.SQLite(path)`, `preset.SQL(...)`, `preset.Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
 
 ```go
 // Direct: no application or storage setup.
 result, err := plan.Run(ctx, input)
 
 // Memory: keep the same Bind / Start / Submit / Await / Close lifecycle.
-app, err := stepharbor.Open(ctx, stepharbor.Config{
-    Storage: stepharbor.Memory(),
-    Workers: 4,
-})
+app, err := stepharbor.Open(ctx, preset.Memory(preset.WithWorkers(4)))
 ```
 
 Direct execution runs in the caller's goroutine, with a default limit of 1024 handler invocations. It reuses declared edge validation. Async steps are rejected before any handler runs; waits, spawn and transactional effects returned by a handler fail explicitly. The caller owns concurrency, retry policy, cancellation and external effects; existing Operation and scheduler policies can be composed explicitly. No automatic Worker middleware or recovery is provided in Direct mode.
 
-Memory uses an owned, private in-memory SQLite database per Open, with a single execution connection and a lifetime anchor. It requires CGO and a C compiler, and still incurs SQL, queue and codec overhead. No external database service or persistent application-state file is needed. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent business transactions. External effects are not rolled back by closing a Memory application.
+Memory uses an owned, private native transactional store per Open. It needs no database service or persistent application-state file and does not execute SQL. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent SQL business transactions. External effects are not rolled back by closing a Memory application.
 
 ## 0. Choose the business expression first
 
 Run `go run ./examples/quickstart/task` from the module root. Go 1.25+ is required; SQLite examples require CGO and a C compiler.
 
 ```go
-result, err := stepharbor.RunTask(ctx, stepharbor.Config{
-    Storage: stepharbor.SQLite("app.db"),
-}, "double", "1", "job-001", 21,
+result, err := stepharbor.RunTask(ctx, preset.SQLite("app.db"), "double", "1", "job-001", 21,
     func(ctx context.Context, n int) (int, error) {
         return n * 2, nil
     })
 ```
 
-Supply a bounded context and handle err. This fragment belongs inside a function with context and stepharbor imported. The result is 42; a duplicate logical ID in the same storage does not automatically rerun.
+Supply a bounded context and handle err. This fragment belongs inside a function with context, stepharbor and preset imported. The result is 42; a duplicate logical ID in the same storage does not automatically rerun.
 
 | Pattern | Recommended entry point | Example |
 |---|---|---|
@@ -60,7 +57,7 @@ Supply a bounded context and handle err. This fragment belongs inside a function
 Start with the [Application API](docs/APPLICATION.md). Ordinary ordered flows need no manually declared Steps map:
 
 ```go
-plan, err := workflow.Flow("greeting", "1", func(s string) string { return s },
+plan, err := workflow.Flow(recordcodec.RecordOptions{}, "greeting", "1", func(s string) string { return s },
     workflow.Transform("normalize", func(_ context.Context, s string) (string, error) {
         return strings.TrimSpace(s), nil
     }),
@@ -87,6 +84,7 @@ type State struct {
 type Result struct { People []Person }
 
 plan, err := workflow.Build(workflow.Spec[State, Result]{
+    Codec: recordcodec.RecordOptions{},
 	Name: "people", Version: "v1", Start: "recall",
 	Steps: map[string]workflow.Step[State]{
 		"recall": {Next: []string{"rank"}, Run: recallPeople},
@@ -264,6 +262,7 @@ op, err := operation.New(operation.Config[Input, Output]{
 if err != nil { return err }
 
 plan, err := workflow.Build(workflow.Spec[State, Result]{
+    Codec: recordcodec.RecordOptions{},
     Name: "postmatch", Version: "v1", Start: "understand",
 	Steps: map[string]workflow.Step[State]{
 		"understand": workflow.OperationStep([]string{"finish"}, op, inputFromState, applyResult),
@@ -324,7 +323,7 @@ Search composes Generate, Update and Stop with a child plan, using a durable Nex
 
 ## 9. Persistence and tuning
 
-Spec.Encoding accepts codec.RecordOptions, including JSON or MessagePack and None, Gzip or Zstd compression. Record headers select decoding; decoded records are bounded to 64 MiB. Redis v3 separates scheduling metadata from binary checkpoints and results. Claim/Renew/Retry do not rewrite checkpoint bytes; completion removes the checkpoint. Old development namespaces are not migrated automatically.
+Spec.Codec accepts recordcodec.RecordOptions, including JSON or MessagePack and None, Gzip or Zstd compression. Record headers select decoding; decoded records are bounded to 64 MiB. Redis v3 separates scheduling metadata from binary checkpoints and results. Claim/Renew/Retry do not rewrite checkpoint bytes; completion removes the checkpoint. Old development namespaces are not migrated automatically.
 
 Mark only pure, replayable steps ReplaySafe. Adjacent replay-safe steps may share one claim and skip intermediate checkpoints; the default maximum is eight, configurable up to 64 with MaxInlineSteps. Failures replay from the claim's initial checkpoint. This differs from durable local continuation, which commits every Next. Unchanged outcome helpers and ReuseLocalState have explicit immutability requirements.
 

@@ -1,0 +1,116 @@
+# 独立业务工程接入指南
+
+[English](CONSUMER.md) · [应用 API](APPLICATION.zh-CN.md) · [扩展开发](EXTENSIONS.zh-CN.md)
+
+StepHarbor 是 Go 库，不要求启动独立框架服务，也不是新的 Workspace 管理器或代码生成器。业务团队独立负责仓库、领域模型、数据、部署和 CI。
+
+## 1. 从空工程安装并运行
+
+安装 Go 1.25+；本 SQLite 示例需要 C 编译器（Debian/Ubuntu 可执行 sudo apt-get install build-essential）。选择包含配置插件及消费方示例、已经验收的实际版本或提交。以下为 Bash 命令，先替换 REVISION 占位符，不要将浮动分支作为发布依赖。
+
+```sh
+mkdir business
+cd business
+export GOWORK=off
+go mod init example.com/business
+MODULE=github.com/liangyt123/stepharbor
+REVISION='<reviewed-version-or-commit>'
+go get "$MODULE@$REVISION"
+framework=$(go list -m -f '{{.Dir}}' "$MODULE")
+cp "$framework/testdata/downstream/main.go" .
+cp "$framework/testdata/downstream/main_test.go" .
+cp "$framework/testdata/downstream/config.yaml" .
+go mod tidy
+go test -mod=readonly ./...
+APP_CONFIG=config.yaml APP_WORKERS=3 go run -mod=readonly .
+go list -m "$MODULE"
+```
+
+预期输出 Result: 42。测试提交持久任务，重新打开同一数据库并读取原结果。新的业务执行使用新的 APP_JOB_ID；重复逻辑 ID 不会自动重跑。示例是消费方 CI 使用的普通 Go 代码，不引用 internal 包。提交 go.mod 和 go.sum，不提交 app.db 或密钥。
+
+## 2. 选择业务入口
+
+| 需求 | 推荐 API |
+| --- | --- |
+| 单个类型化函数 | RunTask（单次）/ BindTask（服务） |
+| 顺序流程 | workflow.Flow(recordcodec.RecordOptions{}, ...) + Bind / RunFlow |
+| 多父依赖图 | BindDAG |
+| 有界候选与多轮决策 | BindSearch / RunSearch |
+| 递归派生汇聚 | BindTree / RunTree |
+| 无状态精排和相似度 | plugins/matching、src/rank、src/similarity |
+
+临时状态使用 preset.Memory()，本地持久文件使用 preset.SQLite(path)，外部存储使用 preset.SQL 或 preset.Redis 并由调用方管理连接。preset 导入路径为 github.com/liangyt123/stepharbor/plugins/storage/preset。常驻服务仅 Open 一次，Start 前绑定全部计划，请求复用 Handle，退出时按期限 Shutdown/Close。业务不再实现第二套调度器。详见[应用指南](APPLICATION.zh-CN.md)。
+
+## 3. 配置与资源
+
+可选[配置插件](../plugins/config/README.zh-CN.md)依次加载默认值、一个 JSON/YAML 文件、env 标签覆盖，并执行领域校验。示例通过 APP_CONFIG 选择配置文件，APP_DATABASE 和 APP_WORKERS 覆盖对应值。空路径明确表示不加载文件。资源打开前必须校验成功，不打印密钥。团队自己维护部署凭证和业务约束。
+
+将校验后的值映射到现有 preset 或 stepharbor.Config。Workers 是每计划并发，不是全局上限；共享 CPU、数据库、网络等许可使用 Resources。不要反序列化运行时对象和回调，也不要在运行中随意修改持久化策略。
+
+## 4. 测试与 CI
+
+领域函数使用普通单测。持久化集成测试使用 t.TempDir 内独立 SQLite 文件，覆盖失败、重复身份、取消、重启、外部副作用幂等。生产使用 SQL/Redis 时，以专用测试实例验证实际后端。Memory 不具备跨进程恢复能力。
+
+框架 consumer job 在 GOWORK=off 下创建全新 Go Module。PR 使用明确的临时 replace 验证候选源码；main 使用准确提交的远程依赖且无 replace，只有后者验证远程分发。业务 CI 固定 Go 版本并提供必要编译器和服务：
+
+```sh
+export GOWORK=off
+test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/liangyt123/stepharbor)"
+go mod verify
+go test -mod=readonly -count=1 ./...
+go test -mod=readonly -race ./...
+go build -mod=readonly ./...
+```
+
+审查 go.mod 中其他本地替换，记录实际依赖版本。源码集成通过不等同于发布验收通过。
+
+## 5. 部署
+
+上述 SQLite 消费方的 Linux 容器构建示意（不是已经验证的镜像）：
+
+```dockerfile
+FROM golang:1.25-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=1 go build -mod=readonly -o /out/business .
+
+FROM debian:bookworm-slim
+RUN mkdir /data && chown 10001:10001 /data
+COPY --from=build /out/business /usr/local/bin/business
+USER 10001:10001
+WORKDIR /data
+ENTRYPOINT ["/usr/local/bin/business"]
+```
+
+```sh
+docker build -t business:dev .
+docker run --rm -v business-data:/data \
+  -e APP_DATABASE=/data/app.db -e APP_WORKERS=4 \
+  -e APP_JOB_ID=container-first business:dev
+```
+
+SQLite 使用可写持久卷而不是容器层。生产固定镜像 digest，补齐业务依赖的运行库和证书。常驻服务响应 SIGTERM，先停止入口，Drain 期间保留必要依赖，在期限内调用 App.Shutdown。凭证不写入镜像。外部副作用使用稳定幂等键和对账；租约 Fence 不提供外部 exactly-once 保证。
+
+## 6. AI 辅助与跨团队开发
+
+业务 AGENTS.md 记录自身领域约束，并导航至固定框架版本的[Skill](../.agents/skills/stepharbor/SKILL.md)。使用版本匹配的源码 checkout 查询能力，通过代理支持的原生方式加载 Skill。仅使用开发指导无需启动 MCP。需要同时修改框架与业务时参考[多仓库实践](DEVELOPMENT-WORKSPACE.zh-CN.md)，不要把联合 Workspace 作为普通接入的必经步骤。能力索引用于发现，不能替代实际签名和测试。
+
+## 7. 升级与排障
+
+先审阅目标版本及 API/语义变更，再执行 GOWORK=off go get github.com/liangyt123/stepharbor@实际验收版本，go mod tidy 和业务集成/Race 测试。审查并固定 go.mod/go.sum。备份持久数据；修改计划版本和存储结构前验证恢复与兼容性。没有明确恢复方案时，不要用旧二进制直接访问不兼容的新数据。
+
+| 问题 | 核查 |
+| --- | --- |
+| 依赖下载失败 | 实际版本或提交、标准模块路径、代理和网络、Go 版本 |
+| API 不存在 | 使用固定版本的 go doc 和指南，而非浮动 main |
+| SQLite 编译失败 | CGO_ENABLED=1 与 C 编译工具链 |
+| 配置错误 | 文件后缀/大小、未知字段、环境变量类型、校验阶段；不输出密钥 |
+| 任务 ID 重复 | 查询原身份；新业务使用新 ID |
+| 任务不完成 | Start 前绑定、上下文期限、存储和 Worker 错误、共享许可、任务状态 |
+| 重启丢失状态 | 持久后端、稳定计划版本、前缀与任务身份 |
+
+## 8. 外部验收与反馈
+
+远程依赖解析、独立消费方示例、恢复测试、框架 CI 和准确版本审查都通过后才验收消费方发布。真实下游业务工程是独立里程碑。记录首次接入成本与业务代码量，用脱敏最小复现反馈通用能力缺口，分别向上游贡献 PR。不要复制框架内部实现，也不要泄露业务私有数据。
