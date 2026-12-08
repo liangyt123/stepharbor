@@ -4,6 +4,31 @@
 
 The root package `stepharbor` provides application assembly, not a second execution engine. It constructs ordinary workflow workers sharing the existing Engine resource coordinator.
 
+## Execution modes
+
+Choose how to execute the same typed plan, rather than defining a second workflow.
+
+| Mode | Entry | Semantics |
+|---|---|---|
+| Direct | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | Synchronous typed steps and declared branches, no queue, serialization or store. |
+| Memory | `stepharbor.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
+| Durable | `stepharbor.SQLite(path)`, `SQL(...)`, `Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
+
+```go
+// Direct: no application or storage setup.
+result, err := plan.Run(ctx, input)
+
+// Memory: keep the same Bind / Start / Submit / Await / Close lifecycle.
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.Memory(),
+    Workers: 4,
+})
+```
+
+Direct execution runs in the caller's goroutine, with a default limit of 1024 handler invocations. It reuses declared edge validation. Async steps are rejected before any handler runs; waits, spawn and transactional effects returned by a handler fail explicitly. The caller owns concurrency, retry policy, cancellation and external effects; existing Operation and scheduler policies can be composed explicitly. No automatic Worker middleware or recovery is provided in Direct mode.
+
+Memory uses an owned, private in-memory SQLite database per Open, with a single execution connection and a lifetime anchor. It requires CGO and a C compiler, and still incurs SQL, queue and codec overhead. No external database service or persistent application-state file is needed. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent business transactions. External effects are not rolled back by closing a Memory application.
+
 ## Lifecycle
 
 1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` initializes storage. Its context bounds setup.
@@ -78,6 +103,7 @@ go run ./examples/quickstart/pipeline
 
 ## Storage and limits
 
+- Memory(): owned process-local SQLite; state is not retained across Open or process exit.
 - SQLite(path): owned local file connection; requires CGO and a C compiler.
 - SQL(gormqueue.Store, prefix): borrowed GORM connection, with a stable dedicated join prefix. Supports SQLite, PostgreSQL and MySQL.
 - Redis(redisqueue.Store): borrowed standalone Redis client with a stable prefix. Configure persistence and noeviction.

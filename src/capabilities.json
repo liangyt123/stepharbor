@@ -559,7 +559,7 @@
     },
     {
       "package": "src/workflow",
-      "description": "Typed workflow plans, transformations, waits and replay-safe execution stages",
+      "description": "Typed workflow plans, direct synchronous execution, transformations, waits and replay-safe stages",
       "not_for": "Agent decision policy or independent durable store",
       "keywords": [
         "workflow",
@@ -571,7 +571,10 @@
         "compute",
         "replay",
         "工作流",
-        "阶段"
+        "阶段",
+        "direct",
+        "non-persistent",
+        "直接执行"
       ],
       "sources": [
         "src/workflow/flow.go",
@@ -589,7 +592,9 @@
         "Compute",
         "Await",
         "Stage",
-        "Plan"
+        "Plan",
+        "Plan.Run",
+        "WithMaxSteps"
       ]
     }
   ]

@@ -31,17 +31,20 @@ flowchart TB
     ALG["rank + similarity"]
     M --> ALG
     R --> ALG
+    W --> DIRECT["Plan.Run · Direct"]
     W --> WK --> P
     WK --> SC
     W -. optional .-> OP
     OP --> SC
   end
-  subgraph DATA["Durable state"]
+  subgraph DATA["Queued state storage"]
     Q["queue.Store"]
     GS["dag.Store"]
     GS --> SQL
     GS --> RED
     SQL["queue/gorm"]
+    SQL --> MEM["Memory · SQLite"]
+    SQL --> DISK["SQLite / PostgreSQL / MySQL"]
     RED["queue/redis"]
     Q --> SQL
     Q --> RED
@@ -102,6 +105,31 @@ authentication, endpoint restrictions, error semantics and dependency direction
 are preserved. Remote observation and reconciliation are client concerns, not
 graph scheduling. Independent validation at a trust boundary is not duplicate
 execution. A reduction in files or LOC alone does not justify merging modules.
+
+## Execution modes
+
+Choose how to execute the same typed plan, rather than defining a second workflow.
+
+| Mode | Entry | Semantics |
+|---|---|---|
+| Direct | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | Synchronous typed steps and declared branches, no queue, serialization or store. |
+| Memory | `stepharbor.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
+| Durable | `stepharbor.SQLite(path)`, `SQL(...)`, `Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
+
+```go
+// Direct: no application or storage setup.
+result, err := plan.Run(ctx, input)
+
+// Memory: keep the same Bind / Start / Submit / Await / Close lifecycle.
+app, err := stepharbor.Open(ctx, stepharbor.Config{
+    Storage: stepharbor.Memory(),
+    Workers: 4,
+})
+```
+
+Direct execution runs in the caller's goroutine, with a default limit of 1024 handler invocations. It reuses declared edge validation. Async steps are rejected before any handler runs; waits, spawn and transactional effects returned by a handler fail explicitly. The caller owns concurrency, retry policy, cancellation and external effects; existing Operation and scheduler policies can be composed explicitly. No automatic Worker middleware or recovery is provided in Direct mode.
+
+Memory uses an owned, private in-memory SQLite database per Open, with a single execution connection and a lifetime anchor. It requires CGO and a C compiler, and still incurs SQL, queue and codec overhead. No external database service or persistent application-state file is needed. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent business transactions. External effects are not rolled back by closing a Memory application.
 
 ## Shared persistence
 
