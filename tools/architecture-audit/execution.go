@@ -55,14 +55,14 @@ type executionPosition struct {
 }
 
 type executionIndex struct {
-	nodes      map[string]FunctionNode
-	functions  map[string]*ssa.Function
-	sites      map[executionPosition]MechanismSite
-	direct     map[executionPosition]CallEdge
-	dynamic    map[executionPosition]UnresolvedCall
-	files      map[string]string
-	id         func(*ssa.Function) string
-	fset       *token.FileSet
+	nodes     map[string]FunctionNode
+	functions map[string]*ssa.Function
+	sites     map[executionPosition]MechanismSite
+	direct    map[executionPosition]CallEdge
+	dynamic   map[executionPosition]UnresolvedCall
+	files     map[string]string
+	id        func(*ssa.Function) string
+	fset      *token.FileSet
 }
 
 type executionFrame struct {
