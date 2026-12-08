@@ -459,6 +459,21 @@ func markdown(r Report) string {
 	fmt.Fprintf(&b, "Call-like sites: %d; builtins: %d; conversions: %d; untyped files: %d.\n\n",
 		r.FunctionGraph.Stats.TotalSites, r.FunctionGraph.Stats.BuiltinCalls,
 		r.FunctionGraph.Stats.Conversions, len(r.FunctionGraph.UntypedFiles))
+	coverage := r.FunctionGraph.Coverage
+	fmt.Fprintf(&b, "Active files: %d; generated excluded: %d; typed: %d; untyped: %d.\n\n",
+		coverage.ActiveFiles, coverage.GeneratedFiles, coverage.TypedFiles, coverage.UntypedFiles)
+	if total := r.FunctionGraph.Stats.TotalSites; total > 0 {
+		fmt.Fprintf(&b, "Statically classified sites: %d/%d (%.1f%%).\n\n",
+			coverage.StaticSites, total, 100*float64(coverage.StaticSites)/float64(total))
+	}
+	fmt.Fprintf(&b, "Dynamic sites: %d; SSA-matched: %d; SSA-enriched: %d (possible targets only).\n\n",
+		coverage.DynamicSites, coverage.SSAMatchedSites, coverage.SSAEnrichedSites)
+	for _, reason := range coverage.UnresolvedReasons {
+		fmt.Fprintf(&b, "- %s: %d\n", reason.Reason, reason.Count)
+	}
+	for _, file := range r.FunctionGraph.UntypedFiles {
+		fmt.Fprintf(&b, "- Untyped source: %s\n", file)
+	}
 	const maxCallDetails = 100
 	callLimit := len(r.FunctionGraph.Calls)
 	if callLimit > maxCallDetails {
@@ -495,7 +510,10 @@ func markdown(r Report) string {
 		}
 		for i := 0; i < unresolvedLimit; i++ {
 			call := r.FunctionGraph.Unresolved[i]
-			fmt.Fprintf(&b, "- %s: %s at %s:%d — %s\n", call.From, call.Expression, call.File, call.Line, call.Reason)
+			fmt.Fprintf(&b, "- %s: %s at %s:%d:%d — %s\n", call.From, call.Expression, call.File, call.Line, call.Column, call.Reason)
+			if len(call.FlowTargets) > 0 {
+				fmt.Fprintf(&b, "  - SSA possible targets: %s\n", strings.Join(call.FlowTargets, ", "))
+			}
 		}
 		if omitted := len(r.FunctionGraph.Unresolved) - unresolvedLimit; omitted > 0 {
 			fmt.Fprintf(&b, "- ... %d additional unresolved call sites are available in the JSON report.\n", omitted)

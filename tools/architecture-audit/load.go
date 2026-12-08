@@ -29,6 +29,7 @@ type sourceFile struct {
 	file      *ast.File
 	fset      *token.FileSet
 	info      *types.Info
+	loaded    *packages.Package
 	generated bool
 }
 
@@ -52,7 +53,7 @@ func loadSourceFiles(root, module string, typed bool) ([]sourceFile, BuildConfig
 	}
 	mode := packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles
 	if typed {
-		mode |= packages.NeedTypes | packages.NeedSyntax | packages.NeedTypesInfo
+		mode = packages.LoadSyntax
 	}
 	fset := token.NewFileSet()
 	pkgs, err := packages.Load(&packages.Config{Dir: root, Env: env, Mode: mode, Fset: fset}, "./...")
@@ -98,7 +99,7 @@ func loadSourceFiles(root, module string, typed bool) ([]sourceFile, BuildConfig
 			}
 			sources = append(sources, sourceFile{
 				rel: filepath.ToSlash(rel), pkg: pkg.PkgPath, file: file,
-				fset: fset, info: info, generated: ast.IsGenerated(file),
+				fset: fset, info: info, loaded: pkg, generated: ast.IsGenerated(file),
 			})
 		}
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 	"sort"
 )
@@ -32,13 +33,15 @@ type CallEdge struct {
 }
 
 type UnresolvedCall struct {
-	From       string
-	Expression string
-	File       string
-	Line       int
-	Column     int
-	Reason     string
-	Candidates []string
+	From        string
+	Expression  string
+	File        string
+	Line        int
+	Column      int
+	Reason      string
+	Candidates  []string
+	FlowTargets []string
+	SSAMatched  bool
 }
 
 type FunctionStats struct {
@@ -58,6 +61,7 @@ type FunctionGraph struct {
 	Candidates   []CallEdge
 	Unresolved   []UnresolvedCall
 	UntypedFiles []string
+	Coverage     GraphCoverage
 	Stats        FunctionStats
 }
 
@@ -74,6 +78,7 @@ type graphBuilder struct {
 	nodes   map[string]FunctionNode
 	objects map[*types.Func]string
 	bodies  []callBody
+	sites   map[token.Pos]int
 }
 
 func buildFunctionGraph(module string, sources []sourceFile) (FunctionGraph, error) {
@@ -81,18 +86,26 @@ func buildFunctionGraph(module string, sources []sourceFile) (FunctionGraph, err
 		module:  module,
 		nodes:   make(map[string]FunctionNode),
 		objects: make(map[*types.Func]string),
+		sites:   make(map[token.Pos]int),
 	}
 	for _, source := range sources {
+		b.graph.Coverage.ActiveFiles++
 		if source.generated {
+			b.graph.Coverage.GeneratedFiles++
 			continue
 		}
 		if source.info == nil {
 			b.graph.UntypedFiles = append(b.graph.UntypedFiles, source.rel)
+		} else {
+			b.graph.Coverage.TypedFiles++
 		}
 		b.declare(source)
 	}
 	for _, body := range b.bodies {
 		b.scanBody(body)
+	}
+	if err := b.addSSAFlowEvidence(sources); err != nil {
+		return b.graph, err
 	}
 	for _, node := range b.nodes {
 		b.graph.Functions = append(b.graph.Functions, node)
@@ -116,6 +129,7 @@ func buildFunctionGraph(module string, sources []sourceFile) (FunctionGraph, err
 	b.graph.Stats.ResolvedCalls = len(b.graph.Calls)
 	b.graph.Stats.CandidateCalls = len(b.graph.Candidates)
 	b.graph.Stats.UnresolvedCalls = len(b.graph.Unresolved)
+	b.graph.Coverage = summarizeCoverage(b.graph)
 	return b.graph, validateFunctionGraph(b.graph)
 }
 
@@ -346,6 +360,9 @@ func (b *graphBuilder) unresolved(body callBody, call *ast.CallExpr, reason, con
 		u.Candidates = []string{contract}
 		b.graph.Candidates = append(b.graph.Candidates, edgeAt(body, call, contract, "interface-contract", "contract"))
 	}
+	if reason == "indirect function value" || reason == "dynamic interface dispatch" {
+		b.sites[call.Lparen] = len(b.graph.Unresolved)
+	}
 	b.graph.Unresolved = append(b.graph.Unresolved, u)
 }
 
@@ -453,6 +470,16 @@ func validateFunctionGraph(g FunctionGraph) error {
 			return fmt.Errorf("audit: invalid unresolved site %+v", call)
 		}
 		seen[key] = true
+		if len(call.FlowTargets) > 0 && !call.SSAMatched {
+			return fmt.Errorf("audit: SSA target without matched instruction")
+		}
+		for i, target := range call.FlowTargets {
+			if nodes[target].ID == "" || nodes[target].Kind == "interface-method" ||
+				(i > 0 && call.FlowTargets[i-1] >= target) ||
+				(call.Reason != "indirect function value" && call.Reason != "dynamic interface dispatch") {
+				return fmt.Errorf("audit: invalid SSA flow target %q", target)
+			}
+		}
 		for _, target := range call.Candidates {
 			if nodes[target].Kind != "interface-method" || contracts[key+"|"+target] {
 				return fmt.Errorf("audit: invalid interface contract %q", target)

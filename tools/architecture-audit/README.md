@@ -50,3 +50,11 @@ repeat-report determinism. Run the graph-construction benchmark with
 `go test ./tools/architecture-audit -run '^$' -bench BenchmarkAuditGraph -benchmem`.
 The benchmark excludes Go package loading; it measures graph construction
 and validation, not end-to-end audit latency.
+
+SSA local-flow evidence is attached to unresolved sites separately from interface
+contracts and resolved edges. It follows local SSA copies, phi joins, concrete
+interface boxes and closure/function values with a bounded worklist. It does
+not claim exhaustive targets, interprocedural flow, heap alias analysis, or
+reflection support. Coverage reports active/generated/typed/untyped files,
+static classification, dynamic sites, matched SSA instructions, enriched sites
+and unresolved reasons. Coverage is not accuracy or runtime reachability.
