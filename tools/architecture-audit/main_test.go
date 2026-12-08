@@ -214,7 +214,6 @@ func TestFunctionGraphCallsAndCandidates(t *testing.T) {
 	}
 }
 
-
 func TestFunctionGraphRespectsLexicalScopes(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module example.com/auditfixture\n\ngo 1.23.0\n")
@@ -290,7 +289,6 @@ func invoke() {
 		t.Fatalf("shadowed calls=%d, want 3: %#v", total, shadowed)
 	}
 }
-
 
 func TestFunctionGraphEmpty(t *testing.T) {
 	root := t.TempDir()
