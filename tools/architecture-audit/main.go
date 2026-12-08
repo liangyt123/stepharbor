@@ -346,20 +346,51 @@ func receiverName(e ast.Expr) string {
 	}
 }
 
+// Compare duplicate findings as a multiset, not against one maximum.
+// A warning cannot grandfather a newly introduced hard violation.
 func regressions(current, baseline Report) []Finding {
-	key := func(f Finding) string {
-		return f.Rule + "|" + f.Symbol + "|" + f.File
+	type identity struct {
+		rule, symbol, file string
+		hard               bool
 	}
-	old := map[string]int{}
+	key := func(f Finding) identity {
+		return identity{f.Rule, f.Symbol, f.File, f.Hard}
+	}
+	old := map[identity][]int{}
 	for _, f := range baseline.Findings {
-		if f.Value > old[key(f)] {
-			old[key(f)] = f.Value
+		k := key(f)
+		old[k] = append(old[k], f.Value)
+	}
+	for k := range old {
+		sort.Ints(old[k])
+	}
+
+	// Process larger findings first within each identity, preserving the
+	// original report order for the returned evidence.
+	order := make([]int, len(current.Findings))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return current.Findings[order[i]].Value > current.Findings[order[j]].Value
+	})
+	worse := make([]bool, len(order))
+	for _, i := range order {
+		f := current.Findings[i]
+		k := key(f)
+		values := old[k]
+		if len(values) == 0 {
+			worse[i] = true
+			continue
 		}
+		last := len(values) - 1
+		worse[i] = f.Value > values[last]
+		old[k] = values[:last]
 	}
 
 	var result []Finding
-	for _, f := range current.Findings {
-		if f.Value > old[key(f)] {
+	for i, f := range current.Findings {
+		if worse[i] {
 			result = append(result, f)
 		}
 	}

@@ -36,3 +36,8 @@ Use -core-plugin-boundary -gate to reject new core-to-plugin import
 violations. Self-CI compares findings against the PR merge base and publishes
 JSON and Markdown reports. Thresholds: -complexity 15, -lines 100,
 -nesting 4. The implementation uses only the Go standard library.
+
+Baseline comparison preserves finding multiplicity and distinguishes hard violations
+from warnings. Identity includes rule, symbol and relative file, not line number;
+file moves and inserted/reordered closures may require review. Only new hard
+boundary violations fail the gate; metrics and candidate call edges never do.

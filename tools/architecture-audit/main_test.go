@@ -81,6 +81,48 @@ func TestRegressions(t *testing.T) {
 	}
 }
 
+func TestRegressionsPreserveMultiplicityAndHardness(t *testing.T) {
+	finding := Finding{Rule: "complexity", Symbol: "p.f", File: "f.go", Value: 20}
+	second := finding
+	second.Line = 20
+	second.Value = 16
+	baseline := Report{Findings: []Finding{finding}}
+	if got := regressions(Report{Findings: []Finding{finding, second}}, baseline); len(got) != 1 || got[0] != second {
+		t.Fatalf("additional finding was hidden: %+v", got)
+	}
+	hard := finding
+	hard.Hard = true
+	if got := regressions(Report{Findings: []Finding{hard}}, baseline); len(got) != 1 || !got[0].Hard {
+		t.Fatalf("hard finding was hidden by a warning: %+v", got)
+	}
+}
+
+func TestBoundaryRegressionEvidence(t *testing.T) {
+	base, root := t.TempDir(), t.TempDir()
+	for _, dir := range []string{base, root} {
+		writeFixture(t, dir, "go.mod", "module example.com/auditfixture\n")
+		writeFixture(t, dir, "plugins/p/p.go", "package p\n")
+		writeFixture(t, dir, "src/core/core.go", "package core\n")
+	}
+	writeFixture(t, root, "src/core/core.go", "package core\nimport _ \"example.com/auditfixture/plugins/p\"\n")
+	limits := Limits{Complexity: 15, Lines: 100, Nesting: 4}
+	old, err := scan(base, limits, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := scan(root, limits, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := regressions(current, old)
+	if len(got) != 1 || !got[0].Hard || got[0].Rule != "core-plugin" || got[0].File != "src/core/core.go" || got[0].Line != 2 {
+		t.Fatalf("unexpected boundary evidence: %+v", got)
+	}
+	if got := regressions(current, current); len(got) != 0 {
+		t.Fatalf("unchanged baseline failed: %+v", got)
+	}
+}
+
 func TestGraphMetricsDAG(t *testing.T) {
 	packages := map[string]*Package{"a": {}, "b": {}, "c": {}, "d": {}}
 	imports := map[string]map[string]bool{
