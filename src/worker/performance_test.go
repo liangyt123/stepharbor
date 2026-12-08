@@ -28,16 +28,16 @@ func TestPerformanceProfilesAndAdvancedTuning(t *testing.T) {
 		{"auto-non-continuation", &laneStore{}, Config{Performance: Auto}, 8, false},
 		{"latency", &laneStore{}, Config{Performance: Latency}, 1, false},
 		{"throughput", continuationModeStore{}, Config{Performance: Throughput}, 8, false},
-		{"throughput-advanced", continuationModeStore{}, Config{Performance: Throughput, ApplyBatch: 4}, 4, false},
-		{"advanced-batch-size", continuationModeStore{}, Config{ApplyBatch: 4}, 4, false},
-		{"advanced-delay", continuationModeStore{}, Config{ApplyDelay: time.Millisecond}, 8, false},
-		{"advanced-adaptive", continuationModeStore{}, Config{AdaptiveApply: true}, 8, false},
-		{"advanced-shards", continuationModeStore{}, Config{PersistenceShards: 2}, 8, false},
-		{"advanced-disable-advance", continuationModeStore{}, Config{DisableBatchAdvance: true}, 8, false},
-		{"latency-size-conflict", &laneStore{}, Config{Performance: Latency, ApplyBatch: 4}, 0, true},
-		{"latency-negative-size", &laneStore{}, Config{Performance: Latency, ApplyBatch: -1}, 0, true},
-		{"latency-shards-conflict", &laneStore{}, Config{Performance: Latency, PersistenceShards: 2}, 0, true},
-		{"throughput-disabled", &laneStore{}, Config{Performance: Throughput, ApplyBatch: 1}, 0, true},
+		{"throughput-advanced", continuationModeStore{}, Config{Performance: Throughput, Persistence: PersistencePolicy{ApplyBatch: 4}}, 4, false},
+		{"advanced-batch-size", continuationModeStore{}, Config{Persistence: PersistencePolicy{ApplyBatch: 4}}, 4, false},
+		{"advanced-delay", continuationModeStore{}, Config{Persistence: PersistencePolicy{ApplyDelay: time.Millisecond}}, 8, false},
+		{"advanced-adaptive", continuationModeStore{}, Config{Persistence: PersistencePolicy{AdaptiveApply: true}}, 8, false},
+		{"advanced-shards", continuationModeStore{}, Config{Persistence: PersistencePolicy{PersistenceShards: 2}}, 8, false},
+		{"advanced-disable-advance", continuationModeStore{}, Config{Persistence: PersistencePolicy{DisableBatchAdvance: true}}, 8, false},
+		{"latency-size-conflict", &laneStore{}, Config{Performance: Latency, Persistence: PersistencePolicy{ApplyBatch: 4}}, 0, true},
+		{"latency-negative-size", &laneStore{}, Config{Performance: Latency, Persistence: PersistencePolicy{ApplyBatch: -1}}, 0, true},
+		{"latency-shards-conflict", &laneStore{}, Config{Performance: Latency, Persistence: PersistencePolicy{PersistenceShards: 2}}, 0, true},
+		{"throughput-disabled", &laneStore{}, Config{Performance: Throughput, Persistence: PersistencePolicy{ApplyBatch: 1}}, 0, true},
 		{"unknown", &laneStore{}, Config{Performance: "unknown"}, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,7 +53,7 @@ func TestPerformanceProfilesAndAdvancedTuning(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || w.cfg.ApplyBatch != tc.want {
+			if err != nil || w.cfg.Persistence.ApplyBatch != tc.want {
 				t.Fatalf("worker=%+v err=%v want=%d", w, err, tc.want)
 			}
 		})
@@ -69,14 +69,14 @@ func TestAutomaticPersistenceOnlyWithoutOverrides(t *testing.T) {
 		{Config{Performance: Auto}, true},
 		{Config{Performance: Latency}, false},
 		{Config{Performance: Throughput}, false},
-		{Config{ApplyBatch: 4}, false},
-		{Config{ApplyDelay: time.Millisecond}, false},
-		{Config{AdaptiveApply: true}, false},
-		{Config{AdaptiveAdvance: true}, false},
-		{Config{DisableBatchAdvance: true}, false},
-		{Config{DisableBatchEffects: true}, false},
-		{Config{PersistenceShards: 2}, false},
-		{Config{PersistenceShards: 1}, true},
+		{Config{Persistence: PersistencePolicy{ApplyBatch: 4}}, false},
+		{Config{Persistence: PersistencePolicy{ApplyDelay: time.Millisecond}}, false},
+		{Config{Persistence: PersistencePolicy{AdaptiveApply: true}}, false},
+		{Config{Persistence: PersistencePolicy{AdaptiveAdvance: true}}, false},
+		{Config{Persistence: PersistencePolicy{DisableBatchAdvance: true}}, false},
+		{Config{Persistence: PersistencePolicy{DisableBatchEffects: true}}, false},
+		{Config{Persistence: PersistencePolicy{PersistenceShards: 2}}, false},
+		{Config{Persistence: PersistencePolicy{PersistenceShards: 1}}, true},
 	} {
 		cfg := tc.cfg
 		cfg.Store = &laneStore{}

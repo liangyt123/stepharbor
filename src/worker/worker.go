@@ -60,7 +60,13 @@ type Config struct {
 	PollMin       time.Duration // defaults to min(2ms, Poll)
 	MaxLocalSteps int           // defaults to 4; 1 disables durable continuation
 
-	// Advanced overrides for controlled tuning and diagnostics.
+	// Persistence contains advanced tuning; Performance remains the default entry.
+	Persistence PersistencePolicy
+}
+
+// PersistencePolicy groups advanced durable write execution overrides.
+// The zero value delegates to the configured performance profile.
+type PersistencePolicy struct {
 	ApplyBatch          int           // explicit 1 disables batching
 	ApplyDelay          time.Duration // defaults to 500 microseconds
 	AdaptiveApply       bool
@@ -119,16 +125,16 @@ func New(cfg Config) (*Worker, error) {
 	if err := normalizePersistence(&cfg); err != nil {
 		return nil, err
 	}
-	if cfg.ApplyDelay == 0 {
-		cfg.ApplyDelay = 500 * time.Microsecond
+	if cfg.Persistence.ApplyDelay == 0 {
+		cfg.Persistence.ApplyDelay = 500 * time.Microsecond
 	}
-	if cfg.ApplyBatch < 1 || cfg.ApplyBatch > cfg.Concurrency || cfg.ApplyDelay < 0 || cfg.ApplyDelay > cfg.Lease/10 {
+	if cfg.Persistence.ApplyBatch < 1 || cfg.Persistence.ApplyBatch > cfg.Concurrency || cfg.Persistence.ApplyDelay < 0 || cfg.Persistence.ApplyDelay > cfg.Lease/10 {
 		return nil, errors.New("worker: invalid apply batch limits")
 	}
-	if cfg.PersistenceShards == 0 {
-		cfg.PersistenceShards = 1
+	if cfg.Persistence.PersistenceShards == 0 {
+		cfg.Persistence.PersistenceShards = 1
 	}
-	if cfg.PersistenceShards < 1 || cfg.PersistenceShards > 16 || cfg.PersistenceShards > cfg.Concurrency {
+	if cfg.Persistence.PersistenceShards < 1 || cfg.Persistence.PersistenceShards > 16 || cfg.Persistence.PersistenceShards > cfg.Concurrency {
 		return nil, errors.New("worker: invalid persistence shards")
 	}
 	if cfg.MaxLocalSteps == 0 {
@@ -213,23 +219,23 @@ func (w *Worker) RunDraining(ctx context.Context, drain <-chan struct{}) {
 		}()
 	}
 	var applier *applyBatcher
-	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && (w.cfg.ApplyBatch > 1 || w.autoPersistence) {
-		size := w.cfg.ApplyBatch
+	if store, ok := w.cfg.Store.(queue.BatchApplier); ok && (w.cfg.Persistence.ApplyBatch > 1 || w.autoPersistence) {
+		size := w.cfg.Persistence.ApplyBatch
 		if w.autoPersistence {
 			size = min(16, w.cfg.Concurrency)
 		}
-		applier = newApplyBatcher(store, size, w.cfg.ApplyDelay, w.cfg.Concurrency)
+		applier = newApplyBatcher(store, size, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
 		if w.autoPersistence {
 			applier.controller = newPersistenceController(false)
 		}
-		applier.shards = make([]*applyBatcher, w.cfg.PersistenceShards)
+		applier.shards = make([]*applyBatcher, w.cfg.Persistence.PersistenceShards)
 		for i := range applier.shards {
 			lane := applier
 			if i > 0 {
-				lane = newApplyBatcher(store, w.cfg.ApplyBatch, w.cfg.ApplyDelay, w.cfg.Concurrency)
+				lane = newApplyBatcher(store, w.cfg.Persistence.ApplyBatch, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
 			}
 			lane.resources = w.cfg.Resources
-			lane.adaptive = w.cfg.AdaptiveApply || w.autoPersistence
+			lane.adaptive = w.cfg.Persistence.AdaptiveApply || w.autoPersistence
 			lane.observe = w.cfg.ObservePersistence
 			applier.shards[i] = lane
 			workers.Add(1)
@@ -508,14 +514,14 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 	// persistence completes. An acknowledged commit is authoritative even
 	// if a concurrent renewal observes its now-stale fence.
 	willAdvance := runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)
-	canBatch := applier != nil && transition.Spawn == nil && (transition.Effect == nil || (transition.BatchEffect && !w.cfg.DisableBatchEffects))
+	canBatch := applier != nil && transition.Spawn == nil && (transition.Effect == nil || (transition.BatchEffect && !w.cfg.Persistence.DisableBatchEffects))
 	isolated := false
-	if applier != nil && runErr == nil && w.cfg.AdaptiveAdvance {
+	if applier != nil && runErr == nil && w.cfg.Persistence.AdaptiveAdvance {
 		isolated = applier.pending.Add(1) == 1
 		defer applier.pending.Add(-1)
 	}
 	_, supportsBatchAdvance := w.cfg.Store.(queue.BatchAdvancer)
-	useAdvanceBatch := willAdvance && canBatch && supportsBatchAdvance && !w.cfg.DisableBatchAdvance && !(isolated && transition.Effect == nil)
+	useAdvanceBatch := willAdvance && canBatch && supportsBatchAdvance && !w.cfg.Persistence.DisableBatchAdvance && !(isolated && transition.Effect == nil)
 	useBatch := runErr == nil && !willAdvance && canBatch
 	var ticket persistenceTicket
 	if applier != nil && applier.controller != nil && runErr == nil {

@@ -15,25 +15,25 @@ func PersistenceVariant(t *testing.T, cfg worker.Config) worker.Config {
 	case "", "current", "gorm":
 	case "auto":
 		cfg.Performance = worker.Auto
-		cfg.ApplyBatch = 0
+		cfg.Persistence.ApplyBatch = 0
 	case "batch":
 		cfg.Performance = worker.Throughput
 	case "no-advance":
 		cfg.Performance = worker.Throughput
-		cfg.DisableBatchAdvance = true
+		cfg.Persistence.DisableBatchAdvance = true
 	case "no-effects":
 		cfg.Performance = worker.Throughput
-		cfg.DisableBatchEffects = true
+		cfg.Persistence.DisableBatchEffects = true
 	case "direct":
 		cfg.Performance = worker.Latency
-		cfg.ApplyBatch = 1
+		cfg.Persistence.ApplyBatch = 1
 	case "shards":
 		cfg.Performance = worker.Throughput
-		cfg.PersistenceShards = 2
+		cfg.Persistence.PersistenceShards = 2
 	case "hybrid":
 		cfg.Performance = worker.Throughput
-		cfg.AdaptiveAdvance = true
-		cfg.AdaptiveApply = true
+		cfg.Persistence.AdaptiveAdvance = true
+		cfg.Persistence.AdaptiveApply = true
 	default:
 		t.Fatalf("unknown persistence variant %q", mode)
 	}
