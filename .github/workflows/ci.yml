@@ -102,9 +102,10 @@ jobs:
           )
           
           type transaction struct {
-           *memdb.Txn
+           inner *memdb.Txn
            owner *Store
            live bool
+           notify bool
            results []string
           }
           
@@ -116,13 +117,13 @@ jobs:
            }
            defer func(){<-s.writer}()
            if err:=ctx.Err();err!=nil{return err}
-           tx:=&transaction{Txn:s.db.Txn(true),owner:s,live:true}
-           defer func(){tx.live=false;tx.Abort()}()
+           tx:=&transaction{inner:s.db.Txn(true),owner:s,live:true}
+           defer func(){tx.live=false;tx.inner.Abort()}()
            if err:=fn(tx);err!=nil{return err}
            if err:=ctx.Err();err!=nil{return err}
-           tx.Commit()
+           tx.inner.Commit()
            for _,id:=range tx.results{s.wake.NotifyResult(id)}
-           s.wake.Notify()
+           if tx.notify{s.wake.Notify()}
            return nil
           }
           
@@ -140,7 +141,7 @@ jobs:
           func put(tx *transaction,r record)error{
            r.ActiveKind=""
            if r.State==queue.JobReady || r.State==queue.JobRunning{r.ActiveKind=r.Kind}
-           return tx.Insert("jobs",&r)
+           return tx.inner.Insert("jobs",&r)
           }
           func cloneJob(j queue.Job)queue.Job{j.Payload=slices.Clone(j.Payload);return j}
           func leaseValid(d time.Duration)bool{return d>=time.Millisecond&&d<=24*time.Hour}
@@ -153,10 +154,11 @@ jobs:
            if err:=ctx.Err();err!=nil{return err}
            tx,err:=s.transaction(raw);if err!=nil{return err}
            if !validText(j.ID,128)||!validText(j.Kind,255)||!validText(j.Version,128)||!validText(j.Subject,255)||len(j.TraceParent)>128||len(j.TraceState)>512||j.ReadyAt.IsZero(){return errors.New("queue memory: invalid job")}
-           if _,err=get(tx.Txn,j.ID);err==nil{return errors.New("queue memory: duplicate job")}else if !errors.Is(err,queue.ErrJobNotFound){return err}
+           if _,err=get(tx.inner,j.ID);err==nil{return errors.New("queue memory: duplicate job")}else if !errors.Is(err,queue.ErrJobNotFound){return err}
            j=cloneJob(j)
            j.ReadyAt=j.ReadyAt.UTC()
            j.Attempt,j.Fence,j.LeaseUntil,j.WaitKey,j.WaitUntil=0,0,time.Time{},"",time.Time{}
+           tx.notify=true
            return put(tx,record{Job:j,State:queue.JobReady})
           }
           func (s *Store) EnqueueBatch(ctx context.Context,raw queue.Transaction,jobs []queue.Job)error{
@@ -174,7 +176,7 @@ jobs:
             now:=time.Now().UTC()
             index,arg:="active",kind
             if strings.HasSuffix(kind,".*"){index,arg="active_prefix",strings.TrimSuffix(kind,"*")}
-            it,err:=tx.Get("jobs",index,arg);if err!=nil{return err}
+            it,err:=tx.inner.Get("jobs",index,arg);if err!=nil{return err}
             var ready []record
             for v:=it.Next();v!=nil;v=it.Next(){
              r:=v.(*record)
@@ -194,7 +196,7 @@ jobs:
            if err!=nil{return nil,err};return jobs,nil
           }
           func fenced(tx *transaction,j queue.Job,now time.Time)(record,error){
-           r,err:=get(tx.Txn,j.ID)
+           r,err:=get(tx.inner,j.ID)
            if err!=nil && !errors.Is(err,queue.ErrJobNotFound){return record{},err}
            if err!=nil||j.Fence==0||r.State!=queue.JobRunning||r.Fence!=j.Fence||!r.LeaseUntil.After(now){return record{},queue.ErrLeaseLost}
            return r,nil
@@ -213,7 +215,7 @@ jobs:
           func (s *Store) ReleaseUnstarted(ctx context.Context,j queue.Job)error{
            return s.change(ctx,j,func(tx *transaction,r record,now time.Time)error{
             if r.Attempt<1{return queue.ErrLeaseLost}
-            r.State=queue.JobReady;r.ReadyAt=now;r.LeaseUntil=time.Time{};r.Fence++;r.Attempt--
+            r.State=queue.JobReady;r.ReadyAt=now;r.LeaseUntil=time.Time{};r.Fence++;r.Attempt--;tx.notify=true
             return put(tx,r)
            })
           }
@@ -235,10 +237,10 @@ jobs:
             switch{
             case t.Next!="":
              r.Kind=t.Next;r.Generation++;r.Fence++;r.ReadyAt=now
-             if lease!=0{r.State=queue.JobRunning;r.Attempt=1;r.Fence++;r.LeaseUntil=now.Add(lease)}
+             if lease!=0{r.State=queue.JobRunning;r.Attempt=1;r.Fence++;r.LeaseUntil=now.Add(lease)}else{tx.notify=true}
             case t.Wait!=nil:
-             r.WaitKey=t.Wait.Key;r.WaitUntil=t.Wait.Deadline.UTC();r.ReadyAt=r.WaitUntil;r.Fence++
-             event,err:=tx.First("events","id",eventID(j.ID,r.WaitKey));if err!=nil{return err}
+             r.WaitKey=t.Wait.Key;r.WaitUntil=t.Wait.Deadline.UTC();r.ReadyAt=r.WaitUntil;r.Fence++;tx.notify=true
+             event,err:=tx.inner.First("events","id",eventID(j.ID,r.WaitKey));if err!=nil{return err}
              if event!=nil&&!event.(*receipt).Received.After(r.WaitUntil){r.ReadyAt=now}
             case t.Complete:
              r.State=queue.JobDone;r.Payload=nil;r.Result=slices.Clone(t.Result);tx.results=append(tx.results,j.ID)
@@ -253,7 +255,7 @@ jobs:
           func (s *Store) Retry(ctx context.Context,j queue.Job,at time.Time,cause error)error{
            if at.IsZero()||cause==nil{return errors.New("queue memory: invalid retry")}
            return s.change(ctx,j,func(tx *transaction,r record,_ time.Time)error{
-            r.State=queue.JobReady;r.ReadyAt=at.UTC();r.LeaseUntil=time.Time{};r.LastError=cause.Error();return put(tx,r)
+            r.State=queue.JobReady;r.ReadyAt=at.UTC();r.LeaseUntil=time.Time{};r.LastError=cause.Error();tx.notify=true;return put(tx,r)
            })
           }
           func (s *Store) Fail(ctx context.Context,j queue.Job,cause error)error{
@@ -268,9 +270,9 @@ jobs:
            if err:=ctx.Err();err!=nil{return err}
            if !validText(id,128)||!validText(key,255){return errors.New("queue memory: invalid event")}
            tx,err:=s.transaction(raw);if err!=nil{return err}
-           r,err:=get(tx.Txn,id);if err!=nil{return err}
+           r,err:=get(tx.inner,id);if err!=nil{return err}
            eid:=eventID(id,key)
-           v,err:=tx.First("events","id",eid);if err!=nil{return err}
+           v,err:=tx.inner.First("events","id",eid);if err!=nil{return err}
            if v!=nil{
             if !bytes.Equal(v.(*receipt).Payload,payload){return errors.New("queue memory: event payload conflict")}
             return nil
@@ -278,8 +280,8 @@ jobs:
            if r.State!=queue.JobReady&&r.State!=queue.JobRunning{return errors.New("queue memory: workflow is terminal")}
            now:=time.Now().UTC()
            if r.WaitKey==key&&!now.Before(r.WaitUntil){return errors.New("queue memory: event late")}
-           if err:=tx.Insert("events",&receipt{ID:eid,Payload:slices.Clone(payload),Received:now});err!=nil{return err}
-           if r.State==queue.JobReady&&r.WaitKey==key{r.ReadyAt=now;return put(tx,r)}
+           if err:=tx.inner.Insert("events",&receipt{ID:eid,Payload:slices.Clone(payload),Received:now});err!=nil{return err}
+           if r.State==queue.JobReady&&r.WaitKey==key{r.ReadyAt=now;tx.notify=true;return put(tx,r)}
            return nil
           }
           func (s *Store) Event(ctx context.Context,id,key string,deadline time.Time)([]byte,error){
@@ -317,17 +319,17 @@ jobs:
           func (s *Store) ReplayFailed(ctx context.Context,kind,version,id string,at time.Time)error{
            if at.IsZero()||strings.HasPrefix(id,"dag:"){return queue.ErrJobNotFailed}
            return s.Transact(ctx,func(raw queue.Transaction)error{
-            tx:=raw.(*transaction);r,err:=get(tx.Txn,id)
+            tx:=raw.(*transaction);r,err:=get(tx.inner,id)
             if err!=nil&&!errors.Is(err,queue.ErrJobNotFound){return err}
             if err!=nil||r.State!=queue.JobFailed||r.Version!=version||!match(kind,r.Kind){return queue.ErrJobNotFailed}
-            r.State=queue.JobReady;r.ReadyAt=at.UTC();r.Attempt=0;r.ReplayCount++;r.Fence++;r.LeaseUntil=time.Time{};r.LastError="";r.WaitKey="";r.WaitUntil=time.Time{}
+            r.State=queue.JobReady;r.ReadyAt=at.UTC();r.Attempt=0;r.ReplayCount++;r.Fence++;r.LeaseUntil=time.Time{};r.LastError="";r.WaitKey="";r.WaitUntil=time.Time{};tx.notify=true
             return put(tx,r)
            })
           }
           func (s *Store) CancelTask(ctx context.Context,kind,version,id,reason string)error{
            if !validText(id,128)||strings.HasPrefix(id,"child:")||strings.HasPrefix(id,"dag:")||kind==""||strings.HasSuffix(kind,".*")||version==""||reason==""||len(reason)>2048{return errors.New("queue memory: invalid standalone cancellation")}
            return s.Transact(ctx,func(raw queue.Transaction)error{
-            tx:=raw.(*transaction);r,err:=get(tx.Txn,id);if err!=nil{return err}
+            tx:=raw.(*transaction);r,err:=get(tx.inner,id);if err!=nil{return err}
             if r.Kind!=kind||r.Version!=version{return queue.ErrJobNotFound}
             if r.State==queue.JobCancelled{return nil}
             if r.WaitKey!=""||(r.State!=queue.JobReady&&r.State!=queue.JobRunning){return queue.ErrJobNotActive}
@@ -396,6 +398,36 @@ jobs:
           s=s.replace('if backend == "redis" {','if backend == "memory" {\n s,err:=memoryqueue.New();requireOK(t,err);return s\n }\n if backend == "redis" {',1)
           p.write_text(s)
           PY
+          cat >>src/queue/contract_test.go <<'GO'
+          
+          func BenchmarkClaimRetryBackends(b *testing.B) {
+           for _,backend:=range []string{"memory","sqlite"}{
+            b.Run(backend,func(b *testing.B){
+             ctx:=context.Background()
+             var s contractStore
+             if backend=="memory"{
+              m,err:=memoryqueue.New();if err!=nil{b.Fatal(err)};s=m
+             }else{
+              db,err:=gorm.Open(sqlite.Open(filepath.Join(b.TempDir(),"bench.db")+"?_journal_mode=WAL"),&gorm.Config{Logger:logger.Default.LogMode(logger.Silent)})
+              if err!=nil{b.Fatal(err)}
+              conn,err:=db.DB();if err!=nil{b.Fatal(err)}
+              conn.SetMaxOpenConns(1);b.Cleanup(func(){_ = conn.Close()})
+              store:=gormqueue.Store{DB:db}
+              if err:=store.EnsureTables(ctx);err!=nil{b.Fatal(err)};s=store
+             }
+             if err:=s.Transact(ctx,func(tx queue.Transaction)error{return s.Enqueue(ctx,tx,queue.Job{ID:"same",Kind:"work",Version:"1",Subject:"same",ReadyAt:time.Now(),Payload:[]byte("state")})});err!=nil{b.Fatal(err)}
+             cause:=errors.New("retry")
+             b.ReportAllocs();b.ResetTimer()
+             for i:=0;i<b.N;i++{
+              jobs,err:=s.Claim(ctx,"work","1",1,time.Second)
+              if err!=nil||len(jobs)!=1{b.Fatal(jobs,err)}
+              if err:=s.Retry(ctx,jobs[0],time.Now(),cause);err!=nil{b.Fatal(err)}
+             }
+            })
+           }
+          }
+          
+          GO
           go get github.com/hashicorp/go-memdb@v1.3.5
           git add -N src/queue/memory/store.go src/queue/memory/store_test.go
           gofmt -w src/queue/memory/*.go src/queue/contract_test.go
@@ -408,7 +440,7 @@ jobs:
           go test -count=1 -timeout=2m ./src/queue/memory
           go test -count=1 -timeout=2m -run '^TestDurableStoreContract$/^memory$' ./src/queue
           go test -race -count=1 -timeout=2m ./src/queue/memory
-          go test -run '^$' -bench BenchmarkClaimRetry -benchmem -benchtime=200ms ./src/queue/memory
+          go test -run '^$' -bench BenchmarkClaimRetryBackends -benchmem -benchtime=300ms ./src/queue
           go vet ./src/queue/memory
           python3 - <<'PY'
           import json
