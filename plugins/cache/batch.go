@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // BatchTier is one optional cache level. Implementations own their storage,
@@ -63,6 +64,7 @@ func NewBatchReader[K comparable, V any](policy BatchPolicy[K, V]) (*BatchReader
 			return nil, errors.New("cache: empty cache tier")
 		}
 	}
+	policy.Tiers = slices.Clone(policy.Tiers)
 	return &BatchReader[K, V]{policy: policy}, nil
 }
 
@@ -110,25 +112,40 @@ func (r *BatchReader[K, V]) GetMany(ctx context.Context, keys []K) (map[K]V, err
 		return nil, err
 	}
 	if len(pending) > 0 {
-		values, err := r.policy.Load(ctx, pending)
+		values, err := r.load(ctx, pending)
 		if err != nil {
 			return nil, err
 		}
-		loaded := make(map[K]V, len(pending))
-		for _, key := range pending {
-			if value, ok := values[key]; ok {
-				result[key], loaded[key] = value, value
-			}
-		}
-		for i := len(r.policy.Tiers) - 1; i >= 0 && len(loaded) > 0; i-- {
-			if fill := r.policy.Tiers[i].Fill; fill != nil {
-				if err := fill(ctx, loaded); err != nil {
-					r.cacheError(err)
-				}
-			}
+		for key, value := range values {
+			result[key] = value
 		}
 	}
 	return result, nil
+}
+
+// load bypasses tier lookups; it is also used by authoritative refresh.
+func (r *BatchReader[K, V]) load(ctx context.Context, keys []K) (map[K]V, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	values, err := r.policy.Load(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	loaded := make(map[K]V, len(keys))
+	for _, key := range keys {
+		if value, ok := values[key]; ok {
+			loaded[key] = value
+		}
+	}
+	for i := len(r.policy.Tiers) - 1; i >= 0 && len(loaded) > 0; i-- {
+		if fill := r.policy.Tiers[i].Fill; fill != nil {
+			if err := fill(ctx, loaded); err != nil {
+				r.cacheError(err)
+			}
+		}
+	}
+	return loaded, nil
 }
 
 func (r *BatchReader[K, V]) cacheError(err error) {

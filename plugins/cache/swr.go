@@ -75,6 +75,12 @@ type Options[K comparable, V any] struct {
 	// LoadResource optionally shares resource admission across foreground
 	// misses and background refreshes. Fresh hits never acquire permits.
 	LoadResource operation.ResourcePolicy
+	// Lower tiers have independent TTLs. A lower-tier hit is a new local
+	// admission, not proof of global freshness. Use versioned immutable
+	// values or a domain that accepts independent per-tier expiry.
+	// Refresh bypasses tier lookups and updates the tiers from authority.
+	Tiers        []BatchTier[K, V]
+	OnCacheError func(error)
 	Lookup       func(K) (Entry[V], bool)
 	Load         func(context.Context, []K) (map[K]V, error)
 	Store        func([]K, map[K]V, time.Time)
@@ -86,7 +92,7 @@ type Options[K comparable, V any] struct {
 // explicit caller policies. Values should be treated as immutable.
 type SWR[K comparable, V any] struct {
 	options       Options[K, V]
-	loader        *operation.Operation[[]K, map[K]V]
+	load          func(context.Context, []K) (map[K]V, error)
 	refreshLoader *operation.Operation[[]K, map[K]V]
 	flights       Group[K, V]
 	refresh       chan refreshTask[K, V]
@@ -134,9 +140,31 @@ func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
 	if err != nil {
 		panic(err)
 	}
+	load := loader.Execute
+	refresh := options.Load
+	refreshResource := options.LoadResource
+	if len(options.Tiers) > 0 {
+		reader, err := NewBatchReader(BatchPolicy[K, V]{
+			Tiers:        options.Tiers,
+			OnCacheError: options.OnCacheError,
+			Load: func(ctx context.Context, keys []K) (map[K]V, error) {
+				values, err := loader.Execute(ctx, keys)
+				if err == nil {
+					err = requireKeys(keys, values)
+				}
+				return values, err
+			},
+		})
+		if err != nil {
+			panic(err)
+		}
+		load = reader.GetMany
+		refresh = reader.load
+		refreshResource = nil
+	}
 	refreshLoader, err := operation.New(operation.Config[[]K, map[K]V]{
 		Name: "cache-refresh", Timeout: options.RefreshTimeout,
-		Resource: options.LoadResource, Handle: options.Load,
+		Resource: refreshResource, Handle: refresh,
 	})
 	if err != nil {
 		panic(err)
@@ -150,7 +178,7 @@ func NewSWR[K comparable, V any](options Options[K, V]) *SWR[K, V] {
 		panic(err)
 	}
 	return &SWR[K, V]{
-		options: options, loader: loader, refreshLoader: refreshLoader,
+		options: options, load: load, refreshLoader: refreshLoader,
 		refresh: make(chan refreshTask[K, V], options.RefreshBuffer),
 		done:    make(chan struct{}),
 	}
@@ -248,7 +276,7 @@ func (c *SWR[K, V]) Fetch(ctx context.Context, keys []K, consume func(K, V)) err
 	}
 	// Complete owned loads before waiting on other flights. Overlapping
 	// batches cannot create a circular wait.
-	c.fill(ctx, leaders, c.loader.Execute)
+	c.fill(ctx, leaders, c.load)
 	for _, f := range waiting {
 		value, err := f.Wait(ctx)
 		if err != nil {
@@ -302,12 +330,7 @@ func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V], load func
 	c.loads.Add(1)
 	data, err := load(ctx, keys)
 	if err == nil {
-		for _, key := range keys {
-			if _, ok := data[key]; !ok {
-				err = errors.New("cache loader omitted requested key")
-				break
-			}
-		}
+		err = requireKeys(keys, data)
 	}
 	if err != nil {
 		c.observe(LoadError)
@@ -318,6 +341,15 @@ func (c *SWR[K, V]) fill(ctx context.Context, flights []*Flight[K, V], load func
 	for _, f := range flights {
 		c.flights.Complete(f, data[f.Key()], nil)
 	}
+}
+
+func requireKeys[K comparable, V any](keys []K, values map[K]V) error {
+	for _, key := range keys {
+		if _, ok := values[key]; !ok {
+			return errors.New("cache loader omitted requested key")
+		}
+	}
+	return nil
 }
 
 // Start starts the single-use background refresh service. Foreground loads
