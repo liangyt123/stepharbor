@@ -65,6 +65,22 @@ jobs:
             echo "Obsolete plugin import"
             exit 1
           fi
+      - name: Pure Go development CLI
+        shell: bash
+        env:
+          CGO_ENABLED: 0
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          go test -count=1 ./cmd/stepharbor
+          deps="$(go list -deps ./cmd/stepharbor)"
+          if printf '%s\n' "$deps" | grep -E '^(github.com/mattn/go-sqlite3|gorm.io/|github.com/redis/go-redis/|github.com/liangyt123/stepharbor/plugins/)'; then
+            echo "Development CLI must not import optional storage or plugin dependencies"
+            exit 1
+          fi
+          go build -o "$RUNNER_TEMP/stepharbor-dev" ./cmd/stepharbor
+          "$RUNNER_TEMP/stepharbor-dev" version
+          "$RUNNER_TEMP/stepharbor-dev" help
       - name: Vet
         run: go vet ./...
       - name: Fast unit tests (no external services)

@@ -48,6 +48,15 @@ def static():
                 assert (root / dest).is_file(), (name, link)
                 if target.fragment:
                     assert target.fragment in pages[dest].ids, (name, link)
+    for name in ('index.html', 'zh.html', 'docs.html', 'docs-zh.html'):
+        content = (root / name).read_text(encoding='utf-8')
+        assert 'preset.Memory()' in content, name
+        assert 'Storage: stepharbor.Memory()' not in content, name
+        assert 'in-memory SQLite' not in content and '独立的内存 SQLite' not in content, name
+    for name in ('docs.html', 'docs-zh.html'):
+        content = (root / name).read_text(encoding='utf-8')
+        for command in ('stepharbor init', 'stepharbor doctor', 'stepharbor audit'):
+            assert command in content, (name, command)
     print(f'{len(pages)} HTML pages, assets and repository links validated.')
 
 

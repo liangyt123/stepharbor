@@ -39,6 +39,29 @@ is the same ordinary Go code used by the framework's consumer CI, not an
 internal package import. Commit go.mod and go.sum; do not commit app.db or
 credentials.
 
+### Development CLI
+
+With a reviewed revision that includes these commands, install the CLI without CGO:
+
+```sh
+CGO_ENABLED=0 go install github.com/liangyt123/stepharbor/cmd/stepharbor@$REVISION
+go mod download github.com/liangyt123/stepharbor
+stepharbor version
+stepharbor init
+stepharbor doctor
+stepharbor audit
+```
+
+Add the Go binary directory to PATH. `init` uses the selected module source,
+creates AGENTS.md only if absent, and refuses to overwrite a differing Skill.
+An existing AGENTS.md remains the team's responsibility; add navigation to the
+pinned source and Skill. `audit` delegates to the existing architecture tool at
+the dependency version. It requires Go and the audited project's build environment.
+These development commands reject local replacements and disable GOWORK. For joint
+source development use the workspace guide. The pure-Go CLI does not provide the
+SQLite `serve` command; build with CGO enabled for that demonstration service.
+No automatic update, CI installation or contribution submission is performed.
+
 ## 2. Choose the right API
 
 | Need | Use |

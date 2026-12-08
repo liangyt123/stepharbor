@@ -28,6 +28,21 @@ go list -m "$MODULE"
 
 预期输出 Result: 42。测试提交持久任务，重新打开同一数据库并读取原结果。新的业务执行使用新的 APP_JOB_ID；重复逻辑 ID 不会自动重跑。示例是消费方 CI 使用的普通 Go 代码，不引用 internal 包。提交 go.mod 和 go.sum，不提交 app.db 或密钥。
 
+### 开发 CLI
+
+选择包含这些命令的已验收版本，安装不依赖 CGO 的 CLI：
+
+```sh
+CGO_ENABLED=0 go install github.com/liangyt123/stepharbor/cmd/stepharbor@$REVISION
+go mod download github.com/liangyt123/stepharbor
+stepharbor version
+stepharbor init
+stepharbor doctor
+stepharbor audit
+```
+
+将 Go 二进制目录加入 PATH。init 使用当前固定依赖的模块源码，仅在 AGENTS.md 不存在时创建，拒绝覆盖不同的 Skill。已有 AGENTS.md 由团队维护，请补充固定源码及 Skill 的导航。audit 调用依赖版本对应的现有架构审计工具，仍需要 Go 和目标工程的编译环境。这些开发命令禁用 GOWORK 并拒绝本地 replace；源码联合开发遵循多仓库指南。纯 Go CLI 不提供 SQLite serve 命令；需要演示服务时使用启用 CGO 的构建。当前不会自动更新、安装 CI 或提交贡献。
+
 ## 2. 选择业务入口
 
 | 需求 | 推荐 API |
