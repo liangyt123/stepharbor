@@ -39,7 +39,7 @@ func (p *provider) Submit(ctx context.Context, spec executor.Spec) (executor.Sta
 	if err := json.Unmarshal([]byte(spec.Parameter), &req); err != nil {
 		return executor.Status{}, err
 	}
-	if req.Key == "" || executionID(req.Job) != spec.ID || req.Config.Memory <= 0 {
+	if req.Key == "" || executor.ExecutionID(req.Job) != spec.ID || req.Config.Memory <= 0 {
 		return executor.Status{}, executor.ErrInvalid
 	}
 	status := executor.Status{ID: spec.ID, State: executor.Queued}

@@ -45,7 +45,7 @@ func decodeTraining(spec executor.Spec) (request, error) {
 	if err := json.Unmarshal([]byte(spec.Parameter), &req); err != nil {
 		return req, err
 	}
-	if req.Key == "" || executionID(req.Job) != spec.ID || req.Config.Memory <= 0 || req.Config.Memory > 8*gib {
+	if req.Key == "" || executor.ExecutionID(req.Job) != spec.ID || req.Config.Memory <= 0 || req.Config.Memory > 8*gib {
 		return req, executor.ErrInvalid
 	}
 	return req, nil

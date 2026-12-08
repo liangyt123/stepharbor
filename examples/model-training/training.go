@@ -33,8 +33,6 @@ type request struct {
 	Config   config
 }
 
-func executionID(job string) string { return executor.ExecutionID(job) }
-
 func plan(remote executor.Executor, blobs artifact.Store) (*workflow.Plan[trainingState, trainingState], error) {
 	return workflow.Flow(recordcodec.RecordOptions{}, "training", "1", func(s trainingState) trainingState { return s },
 		workflow.Await("train", workflow.Async[trainingState]{
@@ -44,12 +42,12 @@ func plan(remote executor.Executor, blobs artifact.Store) (*workflow.Plan[traini
 				if err != nil {
 					return err
 				}
-				_, err = executor.SubmitConfirmed(ctx, remote, executor.Spec{ID: executionID(info.JobID), Kind: "training", Parameter: string(raw), Deadline: s.Deadline})
+				_, err = executor.SubmitConfirmed(ctx, remote, executor.Spec{ID: executor.ExecutionID(info.JobID), Kind: "training", Parameter: string(raw), Deadline: s.Deadline})
 				return err
 			},
 			OnEvent: func(ctx context.Context, info workflow.StepContext, s trainingState, _ []byte) (workflow.Outcome[trainingState], error) {
 				var zero workflow.Outcome[trainingState]
-				id := executionID(info.JobID)
+				id := executor.ExecutionID(info.JobID)
 				status, err := executor.InspectConfirmed(ctx, remote, id)
 				if err != nil {
 					return zero, err

@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/liangyt123/stepharbor/internal/jsoncheck"
 )
 
 const MaxRequest = 1 << 20
@@ -61,10 +63,11 @@ func Failure(code, message string) Response {
 func Decode(r io.Reader, dst any) error {
 	d := json.NewDecoder(r)
 	d.DisallowUnknownFields()
-	if err := d.Decode(dst); err != nil {
-		return err
+	first, trailing := jsoncheck.DecodeOne(d, dst)
+	if first != nil {
+		return first
 	}
-	if d.Decode(new(any)) != io.EOF {
+	if trailing != io.EOF {
 		return errors.New("service: trailing JSON")
 	}
 	return nil
@@ -135,10 +138,11 @@ func Call[T any](ctx context.Context, c *Client, req Request) (T, *Fault, error)
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&out); err != nil {
-		return out.Data, out.Error, err
+	first, trailing := jsoncheck.DecodeOne(decoder, &out)
+	if first != nil {
+		return out.Data, out.Error, first
 	}
-	if decoder.Decode(new(any)) != io.EOF {
+	if trailing != io.EOF {
 		return out.Data, nil, errors.New("service: trailing response data")
 	}
 	if res.StatusCode != 200 && out.Error == nil {
