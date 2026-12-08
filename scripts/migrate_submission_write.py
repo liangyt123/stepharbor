@@ -33,7 +33,6 @@ def main() -> None:
     helper = r'''
 package main
 import (
-    "bytes"
     "fmt"
     "go/ast"
     "go/parser"
@@ -72,12 +71,7 @@ func main() {
     fmt.Print(string(formatted))
 }
 func formatSource(src []byte) ([]byte,error) {
-    var out bytes.Buffer
-    if err := format.Node(&out, token.NewFileSet(), mustParse(src)); err != nil { return nil,err }
-    return out.Bytes(),nil
-}
-func mustParse(src []byte) ast.Node {
-    f,err:=parser.ParseFile(token.NewFileSet(),"",src,parser.ParseComments);if err!=nil{panic(err)};return f
+    return format.Source(src)
 }
 '''
     # Add go/format to the helper explicitly after assembling its source.
