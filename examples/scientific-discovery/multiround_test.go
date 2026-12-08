@@ -13,6 +13,8 @@ import (
 	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	"github.com/liangyt123/stepharbor/plugins/artifact"
+	redisbudget "github.com/liangyt123/stepharbor/plugins/budget/redis"
+	sqlbudget "github.com/liangyt123/stepharbor/plugins/budget/sql"
 	"github.com/liangyt123/stepharbor/plugins/executor"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
@@ -147,7 +149,7 @@ func TestScientificMultiroundScenario(t *testing.T) {
 				prefix := fmt.Sprintf("multiround_%d", time.Now().UnixNano())
 				base := redisqueue.Store{Client: client, Prefix: prefix}
 				join := storagejoin.Redis{Base: base}
-				ledger, err := budget.NewRedis(client, prefix)
+				ledger, err := redisbudget.NewRedis(client, prefix)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -163,7 +165,7 @@ func TestScientificMultiroundScenario(t *testing.T) {
 			if err := join.EnsureTables(ctx); err != nil {
 				t.Fatal(err)
 			}
-			ledger, err := budget.NewSQL(db, "multiround")
+			ledger, err := sqlbudget.NewSQL(db, "multiround")
 			if err != nil {
 				t.Fatal(err)
 			}

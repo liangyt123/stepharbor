@@ -302,7 +302,7 @@ jobs:
           STEPHARBOR_SCENARIO_LOAD: "1"
         run: |
           set -o pipefail
-          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./plugins/storage/orchestration ./src/budget | tee orchestration-load.txt
+          go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./plugins/storage/orchestration ./plugins/budget/contract | tee orchestration-load.txt
           grep 'SCENARIO_REPORT ' orchestration-load.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()

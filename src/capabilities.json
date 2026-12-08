@@ -61,7 +61,7 @@
     },
     {
       "package": "src/budget",
-      "description": "Durable cumulative resource and spending accounting",
+      "description": "Backend-neutral budget ledger contract and reference state machine",
       "not_for": "Instantaneous concurrency or memory capacity",
       "keywords": [
         "budget",
@@ -72,9 +72,7 @@
         "额度"
       ],
       "sources": [
-        "src/budget/budget.go",
-        "src/budget/sql.go",
-        "src/budget/redis.go"
+        "src/budget/budget.go"
       ],
       "documentation": [],
       "apis": []

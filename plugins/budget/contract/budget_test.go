@@ -1,9 +1,12 @@
-package budget
+package contract_test
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	redisbudget "github.com/liangyt123/stepharbor/plugins/budget/redis"
+	sqlbudget "github.com/liangyt123/stepharbor/plugins/budget/sql"
+	"github.com/liangyt123/stepharbor/src/budget"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -14,7 +17,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-func testStores(t *testing.T, run func(*testing.T, Store)) {
+func testStores(t *testing.T, run func(*testing.T, budget.Store)) {
 	t.Helper()
 	for _, backend := range []string{"sqlite", "postgres", "mysql", "redis"} {
 		t.Run(backend, func(t *testing.T) {
@@ -26,7 +29,7 @@ func testStores(t *testing.T, run func(*testing.T, Store)) {
 				client := redis.NewClient(&redis.Options{Addr: addr})
 				defer client.Close()
 				prefix := fmt.Sprintf("budget_%d", time.Now().UnixNano())
-				s, err := NewRedis(client, prefix)
+				s, err := redisbudget.NewRedis(client, prefix)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -47,7 +50,7 @@ func testStores(t *testing.T, run func(*testing.T, Store)) {
 				return
 			}
 			db := scenariotest.Open(t, backend, "contract_budget_ledgers", "contract_budget_reservations")
-			s, err := NewSQL(db, "contract")
+			s, err := sqlbudget.NewSQL(db, "contract")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -60,7 +63,7 @@ func testStores(t *testing.T, run func(*testing.T, Store)) {
 }
 
 func TestBudgetContract(t *testing.T) {
-	testStores(t, func(t *testing.T, s Store) {
+	testStores(t, func(t *testing.T, s budget.Store) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		must := func(err error) {
@@ -75,86 +78,86 @@ func TestBudgetContract(t *testing.T) {
 				t.Fatalf("error=%v want=%v", got, want)
 			}
 		}
-		limit := Units{Tokens: MaxUnits - 1, CostMicros: 100, Experiments: 4, ComputeMillis: 1000}
+		limit := budget.Units{Tokens: budget.MaxUnits - 1, CostMicros: 100, Experiments: 4, ComputeMillis: 1000}
 		must(s.Create(ctx, "research", limit))
 		must(s.Create(ctx, "research", limit))
-		wantErr(s.Create(ctx, "research", Units{}), ErrConflict)
-		hold := Units{Tokens: MaxUnits - 2, CostMicros: 30, Experiments: 2, ComputeMillis: 400}
+		wantErr(s.Create(ctx, "research", budget.Units{}), budget.ErrConflict)
+		hold := budget.Units{Tokens: budget.MaxUnits - 2, CostMicros: 30, Experiments: 2, ComputeMillis: 400}
 		r, err := s.Reserve(ctx, "research", "first", hold)
 		must(err)
-		if r.State != Reserved || r.Held != hold {
+		if r.State != budget.Reserved || r.Held != hold {
 			t.Fatal(r)
 		}
 		r, err = s.Reserve(ctx, "research", "first", hold)
 		must(err)
-		if r.State != Reserved {
+		if r.State != budget.Reserved {
 			t.Fatal(r)
 		}
-		_, err = s.Reserve(ctx, "research", "first", Units{})
-		wantErr(err, ErrConflict)
-		_, err = s.Reserve(ctx, "research", "second", Units{Tokens: 2})
-		wantErr(err, ErrExhausted)
-		_, err = s.Settle(ctx, "research", "first", Units{CostMicros: 31})
-		wantErr(err, ErrOverrun)
+		_, err = s.Reserve(ctx, "research", "first", budget.Units{})
+		wantErr(err, budget.ErrConflict)
+		_, err = s.Reserve(ctx, "research", "second", budget.Units{Tokens: 2})
+		wantErr(err, budget.ErrExhausted)
+		_, err = s.Settle(ctx, "research", "first", budget.Units{CostMicros: 31})
+		wantErr(err, budget.ErrOverrun)
 		snap, err := s.Snapshot(ctx, "research")
 		must(err)
-		if snap.Held != hold || snap.Spent != (Units{}) || snap.Available().Tokens != 1 {
+		if snap.Held != hold || snap.Spent != (budget.Units{}) || snap.Available().Tokens != 1 {
 			t.Fatal(snap)
 		}
-		actual := Units{Tokens: MaxUnits - 3, CostMicros: 20, Experiments: 1, ComputeMillis: 300}
+		actual := budget.Units{Tokens: budget.MaxUnits - 3, CostMicros: 20, Experiments: 1, ComputeMillis: 300}
 		r, err = s.Settle(ctx, "research", "first", actual)
 		must(err)
-		if r.State != Settled || r.Actual != actual {
+		if r.State != budget.Settled || r.Actual != actual {
 			t.Fatal(r)
 		}
 		r, err = s.Settle(ctx, "research", "first", actual)
 		must(err)
-		if r.State != Settled {
+		if r.State != budget.Settled {
 			t.Fatal(r)
 		}
-		_, err = s.Settle(ctx, "research", "first", Units{})
-		wantErr(err, ErrConflict)
+		_, err = s.Settle(ctx, "research", "first", budget.Units{})
+		wantErr(err, budget.ErrConflict)
 		_, err = s.Release(ctx, "research", "first")
-		wantErr(err, ErrClosed)
+		wantErr(err, budget.ErrClosed)
 		r, err = s.Reserve(ctx, "research", "first", hold)
 		must(err)
-		if r.State != Settled {
+		if r.State != budget.Settled {
 			t.Fatal("closed key reopened")
 		}
-		_, err = s.Reserve(ctx, "research", "second", Units{Tokens: 2, Experiments: 2})
+		_, err = s.Reserve(ctx, "research", "second", budget.Units{Tokens: 2, Experiments: 2})
 		must(err)
 		r, err = s.Release(ctx, "research", "second")
 		must(err)
-		if r.State != Released {
+		if r.State != budget.Released {
 			t.Fatal(r)
 		}
 		_, err = s.Release(ctx, "research", "second")
 		must(err)
-		_, err = s.Settle(ctx, "research", "second", Units{})
-		wantErr(err, ErrClosed)
+		_, err = s.Settle(ctx, "research", "second", budget.Units{})
+		wantErr(err, budget.ErrClosed)
 		snap, err = s.Snapshot(ctx, "research")
 		must(err)
-		if snap.Limit != limit || snap.Held != (Units{}) || snap.Spent != actual || snap.Available() != limit.sub(actual) {
+		if snap.Limit != limit || snap.Held != (budget.Units{}) || snap.Spent != actual || snap.Available() != limit.Sub(actual) {
 			t.Fatal(snap)
 		}
-		_, err = s.Reserve(ctx, "missing", "first", Units{Tokens: 1})
-		wantErr(err, ErrMissing)
-		_, err = s.Reserve(ctx, "research", "invalid", Units{Tokens: -1})
-		wantErr(err, ErrInvalid)
+		_, err = s.Reserve(ctx, "missing", "first", budget.Units{Tokens: 1})
+		wantErr(err, budget.ErrMissing)
+		_, err = s.Reserve(ctx, "research", "invalid", budget.Units{Tokens: -1})
+		wantErr(err, budget.ErrInvalid)
 	})
 }
 
 func TestBudgetConcurrentReservations(t *testing.T) {
-	testStores(t, func(t *testing.T, s Store) {
+	testStores(t, func(t *testing.T, s budget.Store) {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		n := scenariotest.Size(100, 1000)
 		capacity := n / 4
-		limit := Units{Tokens: int64(capacity * 100), CostMicros: int64(capacity * 5), Experiments: int64(capacity), ComputeMillis: int64(capacity * 10)}
+		limit := budget.Units{Tokens: int64(capacity * 100), CostMicros: int64(capacity * 5), Experiments: int64(capacity), ComputeMillis: int64(capacity * 10)}
 		if err := s.Create(ctx, "race", limit); err != nil {
 			t.Fatal(err)
 		}
-		request := Units{Tokens: 100, CostMicros: 5, Experiments: 1, ComputeMillis: 10}
+		request := budget.Units{Tokens: 100, CostMicros: 5, Experiments: 1, ComputeMillis: 10}
 		var accepted atomic.Int64
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, 16)
@@ -167,10 +170,10 @@ func TestBudgetConcurrentReservations(t *testing.T) {
 				defer func() { <-sem }()
 				key := fmt.Sprintf("experiment_%d", i)
 				r, err := s.Reserve(ctx, "race", key, request)
-				if errors.Is(err, ErrExhausted) {
+				if errors.Is(err, budget.ErrExhausted) {
 					return
 				}
-				if err != nil || r.State != Reserved {
+				if err != nil || r.State != budget.Reserved {
 					t.Errorf("reserve %s: %+v %v", key, r, err)
 					return
 				}
@@ -184,7 +187,7 @@ func TestBudgetConcurrentReservations(t *testing.T) {
 		}
 		wg.Wait()
 		snap, err := s.Snapshot(ctx, "race")
-		if err != nil || accepted.Load() != int64(capacity) || snap.Held != limit || snap.Available() != (Units{}) {
+		if err != nil || accepted.Load() != int64(capacity) || snap.Held != limit || snap.Available() != (budget.Units{}) {
 			t.Fatalf("accepted=%d limit=%+v snapshot=%+v err=%v", accepted.Load(), limit, snap, err)
 		}
 		t.Logf("SCENARIO_REPORT scenario=budget-reservation attempts=%d admitted=%d elapsed=%s attempts_per_second=%.2f", n, accepted.Load(), time.Since(start), float64(n)/time.Since(start).Seconds())
@@ -192,10 +195,10 @@ func TestBudgetConcurrentReservations(t *testing.T) {
 }
 
 func TestBudgetConcurrentSettleRelease(t *testing.T) {
-	testStores(t, func(t *testing.T, s Store) {
+	testStores(t, func(t *testing.T, s budget.Store) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		hold := Units{Tokens: 100, Experiments: 1}
+		hold := budget.Units{Tokens: 100, Experiments: 1}
 		if err := s.Create(ctx, "settle_race", hold); err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +210,7 @@ func TestBudgetConcurrentSettleRelease(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			_, err := s.Settle(ctx, "settle_race", "tool", Units{Tokens: 40, Experiments: 1})
+			_, err := s.Settle(ctx, "settle_race", "tool", budget.Units{Tokens: 40, Experiments: 1})
 			errs <- err
 		}()
 		go func() { defer wg.Done(); _, err := s.Release(ctx, "settle_race", "tool"); errs <- err }()
@@ -217,7 +220,7 @@ func TestBudgetConcurrentSettleRelease(t *testing.T) {
 		for err := range errs {
 			if err == nil {
 				success++
-			} else if errors.Is(err, ErrClosed) {
+			} else if errors.Is(err, budget.ErrClosed) {
 				closed++
 			} else {
 				t.Fatal(err)
@@ -230,7 +233,7 @@ func TestBudgetConcurrentSettleRelease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if snap.Held != (Units{}) || snap.Spent != (Units{}) && snap.Spent != (Units{Tokens: 40, Experiments: 1}) {
+		if snap.Held != (budget.Units{}) || snap.Spent != (budget.Units{}) && snap.Spent != (budget.Units{Tokens: 40, Experiments: 1}) {
 			t.Fatal(snap)
 		}
 	})

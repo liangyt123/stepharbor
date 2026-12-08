@@ -51,6 +51,33 @@
       ]
     },
     {
+      "name": "budget",
+      "description": "Transactional SQL and atomic Redis durable budget ledger adapters",
+      "status": "active",
+      "capabilities": [
+        "budget-ledger",
+        "sql-budget",
+        "redis-budget"
+      ],
+      "keywords": [
+        "budget",
+        "quota",
+        "reservation",
+        "sql",
+        "redis",
+        "预算"
+      ],
+      "manifest": "plugins/budget/capability.json",
+      "packages": [
+        "plugins/budget/redis",
+        "plugins/budget/sql"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/budget/README.md"
+      ]
+    },
+    {
       "name": "cache",
       "description": "Reusable read-through, batch, SWR, versioned value and resource lifecycle caches",
       "status": "active",

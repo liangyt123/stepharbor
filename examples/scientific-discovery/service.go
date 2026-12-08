@@ -11,6 +11,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	sqlbudget "github.com/liangyt123/stepharbor/plugins/budget/sql"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/budget"
 	"github.com/liangyt123/stepharbor/src/dag"
@@ -55,7 +56,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 		return fail(err)
 	}
 	cleanupProvider = closeProvider
-	ledger, err := budget.NewSQL(db, "research")
+	ledger, err := sqlbudget.NewSQL(db, "research")
 	if err != nil {
 		return fail(err)
 	}

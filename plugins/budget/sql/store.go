@@ -1,9 +1,11 @@
-package budget
+package sqlbudget
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/liangyt123/stepharbor/src/budget"
+	"regexp"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -25,12 +27,12 @@ type reservationRow struct {
 
 func NewSQL(db *gorm.DB, prefix string) (*SQL, error) {
 	if db == nil || !prefixPattern.MatchString(prefix) {
-		return nil, ErrInvalid
+		return nil, budget.ErrInvalid
 	}
 	return &SQL{db, prefix + "_budget_ledgers", prefix + "_budget_reservations"}, nil
 }
 
-var _ Store = (*SQL)(nil)
+var _ budget.Store = (*SQL)(nil)
 
 func (s *SQL) EnsureTables(ctx context.Context) error {
 	db := s.db.WithContext(ctx)
@@ -39,11 +41,11 @@ func (s *SQL) EnsureTables(ctx context.Context) error {
 	}
 	return db.Table(s.reservations).AutoMigrate(&reservationRow{})
 }
-func (s *SQL) Create(ctx context.Context, id string, limit Units) error {
-	if !identity.MatchString(id) || !limit.valid() {
-		return ErrInvalid
+func (s *SQL) Create(ctx context.Context, id string, limit budget.Units) error {
+	if !budget.ValidIdentity(id) || !limit.Valid() {
+		return budget.ErrInvalid
 	}
-	raw, err := json.Marshal(Snapshot{Limit: limit})
+	raw, err := json.Marshal(budget.Snapshot{Limit: limit})
 	if err != nil {
 		return err
 	}
@@ -55,46 +57,46 @@ func (s *SQL) Create(ctx context.Context, id string, limit Units) error {
 		if err := tx.Table(s.ledgers).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&row).Error; err != nil {
 			return err
 		}
-		var saved Snapshot
+		var saved budget.Snapshot
 		if err := json.Unmarshal(row.Data, &saved); err != nil {
 			return err
 		}
 		if saved.Limit != limit {
-			return ErrConflict
+			return budget.ErrConflict
 		}
 		return nil
 	})
 }
-func (s *SQL) Snapshot(ctx context.Context, id string) (Snapshot, error) {
-	if !identity.MatchString(id) {
-		return Snapshot{}, ErrInvalid
+func (s *SQL) Snapshot(ctx context.Context, id string) (budget.Snapshot, error) {
+	if !budget.ValidIdentity(id) {
+		return budget.Snapshot{}, budget.ErrInvalid
 	}
 	var row ledgerRow
 	err := s.db.WithContext(ctx).Table(s.ledgers).Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return Snapshot{}, ErrMissing
+		return budget.Snapshot{}, budget.ErrMissing
 	}
 	if err != nil {
-		return Snapshot{}, err
+		return budget.Snapshot{}, err
 	}
-	var out Snapshot
+	var out budget.Snapshot
 	err = json.Unmarshal(row.Data, &out)
 	return out, err
 }
-func (s *SQL) Reserve(ctx context.Context, id, key string, amount Units) (Reservation, error) {
-	return s.change(ctx, id, key, opReserve, amount)
+func (s *SQL) Reserve(ctx context.Context, id, key string, amount budget.Units) (budget.Reservation, error) {
+	return s.change(ctx, id, key, budget.OpReserve, amount)
 }
-func (s *SQL) Settle(ctx context.Context, id, key string, actual Units) (Reservation, error) {
-	return s.change(ctx, id, key, opSettle, actual)
+func (s *SQL) Settle(ctx context.Context, id, key string, actual budget.Units) (budget.Reservation, error) {
+	return s.change(ctx, id, key, budget.OpSettle, actual)
 }
-func (s *SQL) Release(ctx context.Context, id, key string) (Reservation, error) {
-	return s.change(ctx, id, key, opRelease, Units{})
+func (s *SQL) Release(ctx context.Context, id, key string) (budget.Reservation, error) {
+	return s.change(ctx, id, key, budget.OpRelease, budget.Units{})
 }
-func (s *SQL) change(ctx context.Context, id, key string, op operation, amount Units) (Reservation, error) {
-	if err := check(id, key, amount); err != nil {
-		return Reservation{}, err
+func (s *SQL) change(ctx context.Context, id, key string, op budget.Operation, amount budget.Units) (budget.Reservation, error) {
+	if err := budget.ValidateRequest(id, key, amount); err != nil {
+		return budget.Reservation{}, err
 	}
-	var out Reservation
+	var out budget.Reservation
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// SQLite does not support FOR UPDATE. Acquire its write lock
 		// before reading the ledger to avoid a deferred read/write upgrade.
@@ -106,27 +108,27 @@ func (s *SQL) change(ctx context.Context, id, key string, op operation, amount U
 		var row ledgerRow
 		err := tx.Table(s.ledgers).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrMissing
+			return budget.ErrMissing
 		}
 		if err != nil {
 			return err
 		}
-		var snapshot Snapshot
+		var snapshot budget.Snapshot
 		if err := json.Unmarshal(row.Data, &snapshot); err != nil {
 			return err
 		}
 		var receipt reservationRow
 		err = tx.Table(s.reservations).Clauses(clause.Locking{Strength: "UPDATE"}).Where("ledger_id = ? AND reservation_id = ?", id, key).Take(&receipt).Error
-		var prior *Reservation
+		var prior *budget.Reservation
 		if err == nil {
-			prior = &Reservation{}
+			prior = &budget.Reservation{}
 			if err := json.Unmarshal(receipt.Data, prior); err != nil {
 				return err
 			}
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		next, r, err := mutate(snapshot, prior, op, amount)
+		next, r, err := budget.Mutate(snapshot, prior, op, amount)
 		if err != nil {
 			return err
 		}
@@ -151,7 +153,9 @@ func (s *SQL) change(ctx context.Context, id, key string, op operation, amount U
 		return tx.Table(s.reservations).Where("ledger_id = ? AND reservation_id = ?", id, key).UpdateColumn("data", receiptData).Error
 	})
 	if err != nil {
-		return Reservation{}, err
+		return budget.Reservation{}, err
 	}
 	return out, nil
 }
+
+var prefixPattern = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,39}$")
