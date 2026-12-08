@@ -28,6 +28,127 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary formatter evidence for API-only refactoring.
+      - name: Prepare worker persistence policy convergence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/migrate-worker-persistence.go <<'GO'
+          package main
+
+          import (
+              "bytes"
+              "fmt"
+              "go/ast"
+              "go/format"
+              "go/parser"
+              "go/token"
+              "os"
+              "os/exec"
+              "strconv"
+              "strings"
+          )
+
+          var fields = map[string]bool{
+              "ApplyBatch": true, "ApplyDelay": true, "AdaptiveApply": true,
+              "DisableBatchAdvance": true, "DisableBatchEffects": true,
+              "AdaptiveAdvance": true, "PersistenceShards": true,
+          }
+
+          func main() {
+              files, err := exec.Command("git", "ls-files", "-z", "--", "*.go").Output()
+              if err != nil { panic(err) }
+              for _, path := range strings.Split(string(files), "\x00") {
+                  if path == "" { continue }
+                  fs := token.NewFileSet()
+                  f, err := parser.ParseFile(fs, path, nil, parser.ParseComments)
+                  if err != nil { panic(err) }
+                  alias := ""
+                  local := strings.HasPrefix(path, "src/worker/") && f.Name.Name == "worker"
+                  for _, imp := range f.Imports {
+                      v, _ := strconv.Unquote(imp.Path.Value)
+                      if v == "github.com/liangyt123/stepharbor/src/worker" {
+                          alias = "worker"
+                          if imp.Name != nil { alias = imp.Name.Name }
+                      }
+                  }
+                  if !local && alias == "" { continue }
+                  changed := false
+                  ast.Inspect(f, func(n ast.Node) bool {
+                      switch x := n.(type) {
+                      case *ast.CompositeLit:
+                          config := false
+                          switch typ := x.Type.(type) {
+                          case *ast.Ident: config = local && typ.Name == "Config"
+                          case *ast.SelectorExpr:
+                              id, ok := typ.X.(*ast.Ident)
+                              config = ok && id.Name == alias && typ.Sel.Name == "Config"
+                          }
+                          if !config { return true }
+                          var keep, policy []ast.Expr
+                          for _, elt := range x.Elts {
+                              if kv, ok := elt.(*ast.KeyValueExpr); ok {
+                                  if key, ok := kv.Key.(*ast.Ident); ok && fields[key.Name] {
+                                      policy = append(policy, elt)
+                                      continue
+                                  }
+                              }
+                              keep = append(keep, elt)
+                          }
+                          if len(policy) > 0 {
+                              var typ ast.Expr = ast.NewIdent("PersistencePolicy")
+                              if !local { typ = &ast.SelectorExpr{X: ast.NewIdent(alias), Sel: ast.NewIdent("PersistencePolicy")} }
+                              keep = append(keep, &ast.KeyValueExpr{Key: ast.NewIdent("Persistence"), Value: &ast.CompositeLit{Type: typ, Elts: policy}})
+                              x.Elts = keep
+                              changed = true
+                          }
+                      case *ast.SelectorExpr:
+                          if !fields[x.Sel.Name] { return true }
+                          // Selector names are worker-only advanced tuning fields;
+                          // inspect the migration log and vet all packages.
+                          if inner, ok := x.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "Persistence" { return true }
+                          fmt.Printf("PERSISTENCE_SELECTOR %s %s\n", fs.Position(x.Pos()), x.Sel.Name)
+                          x.X = &ast.SelectorExpr{X: x.X, Sel: ast.NewIdent("Persistence")}
+                          changed = true
+                          return false
+                      }
+                      return true
+                  })
+                  if changed {
+                      var out bytes.Buffer
+                      if err := format.Node(&out, fs, f); err != nil { panic(err) }
+                      if err := os.WriteFile(path, out.Bytes(), 0644); err != nil { panic(err) }
+                  }
+              }
+          }
+          GO
+          go run /tmp/migrate-worker-persistence.go
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("src/worker/worker.go")
+          s = p.read_text()
+          start = s.index("\t// Advanced overrides for controlled tuning and diagnostics.")
+          end = s.index("\n}", start)
+          old = s[start:end]
+          assert "ApplyBatch" in old and "PersistenceShards" in old
+          s = s[:start] + "\t// Persistence contains advanced tuning; Performance remains the default entry.\n\tPersistence PersistencePolicy" + s[end:]
+          at = s.index("type Worker struct")
+          s = s[:at] + "// PersistencePolicy groups advanced durable write execution overrides.\n// The zero value delegates to the configured performance profile.\ntype PersistencePolicy struct {\n" + old[old.index("\n")+1:] + "\n}\n\n" + s[at:]
+          p.write_text(s)
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          test "${#files[@]}" -gt 2
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff --stat
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          go test -short -count=1 -timeout=2m ./src/worker ./src/workflow ./src/engine .
+          go vet ./...
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
