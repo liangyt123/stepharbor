@@ -28,6 +28,111 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary formatter evidence for the API-only refactor.
+      - name: Prepare scoped cache tier options
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          def replace(s, old, new):
+              assert old in s, old
+              return s.replace(old, new, 1)
+          p = Path("plugins/cache/ristretto/loader.go")
+          s = replace(p.read_text(), '"math"\n', '"math"\n\t"slices"\n')
+          s = replace(s, 'type loaderConfig struct {', 'type loaderConfig[S, K comparable, V any] struct {')
+          s = replace(s, 'resource       operation.ResourcePolicy\n', 'resource       operation.ResourcePolicy\n\ttiers []cache.BatchTier[cache.ScopedKey[S, K], V]\n\tonCacheError func(error)\n')
+          s = replace(s, 'type LoaderOption func(*loaderConfig)', 'type LoaderOption[S, K comparable, V any] func(*loaderConfig[S, K, V])')
+          for name in ("WithRefresh", "WithRefreshScheduling", "WithLoadResource", "WithMissingZero"):
+              s = replace(s, "func "+name+"(", "func "+name+"[S, K comparable, V any](")
+          s = s.replace(") LoaderOption {", ") LoaderOption[S, K, V] {").replace("*loaderConfig)", "*loaderConfig[S, K, V])")
+          s = replace(s, '// ScopedLoader owns', '''// WithTiers configures lower cache levels in lookup order. Passing no tiers
+          // removes preset tiers. Each tier owns its TTL and lifecycle.
+          func WithTiers[S, K comparable, V any](tiers ...cache.BatchTier[cache.ScopedKey[S, K], V]) LoaderOption[S, K, V] {
+              tiers = slices.Clone(tiers)
+              return func(c *loaderConfig[S, K, V]) { c.tiers = tiers }
+          }
+
+          // WithCacheError observes recoverable lower-tier failures.
+          func WithCacheError[S, K comparable, V any](observe func(error)) LoaderOption[S, K, V] {
+              return func(c *loaderConfig[S, K, V]) { c.onCacheError = observe }
+          }
+
+          // ScopedLoader owns''')
+          s = replace(s, 'options ...LoaderOption,', 'options ...LoaderOption[S, K, V],')
+          s = replace(s, 'opt := loaderConfig{', 'opt := loaderConfig[S, K, V]{')
+          s = replace(s, 'backend, err := New(cfg)', '''for _, tier := range opt.tiers {
+                  if tier.Lookup == nil && tier.Fill == nil {
+                      return nil, errors.New("cache: empty cache tier")
+                  }
+              }
+              backend, err := New(cfg)''')
+          s = replace(s, 'LoadResource:     opt.resource,', 'LoadResource:     opt.resource,\n\t\tTiers: opt.tiers,\n\t\tOnCacheError: opt.onCacheError,')
+          p.write_text(s)
+          p = Path("plugins/cache/vectors/vectors.go")
+          s = p.read_text().replace("ristrettostore.LoaderOption", "ristrettostore.LoaderOption[int, string, [][]float32]")
+          s = s.replace("ristrettostore.WithMissingZero(", "ristrettostore.WithMissingZero[int, string, [][]float32](").replace("ristrettostore.WithLoadResource(", "ristrettostore.WithLoadResource[int, string, [][]float32](")
+          p.write_text(s)
+          p = Path("plugins/cache/vectors/vectors_test.go")
+          s = p.read_text()
+          for name in ("WithMissingZero", "WithLoadResource", "WithRefreshScheduling"):
+              s = s.replace("ristrettostore."+name+"(", "ristrettostore."+name+"[int, string, [][]float32](")
+          s = replace(s, 'ristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto"', '"github.com/liangyt123/stepharbor/plugins/cache"\n\tristrettostore "github.com/liangyt123/stepharbor/plugins/cache/ristretto"')
+          s += '''
+          func TestVersionedVectorsTierOptionPreservesBusinessRead(t *testing.T) {
+              ctx := context.Background()
+              resources := scheduler.NewResources(scheduler.ResourceConfig{DatabaseSlots: 1})
+              type key = cache.ScopedKey[int, string]
+              lower := map[key][][]float32{{Scope: 1, Key: "id"}: {{10}}}
+              calls := 0
+              tier := cache.BatchTier[key, [][]float32]{
+                  Lookup: func(_ context.Context, keys []key) (map[key][][]float32, error) {
+                      result := make(map[key][][]float32)
+                      for _, k := range keys {
+                          if v, ok := lower[k]; ok { result[k] = v }
+                      }
+                      return result, nil
+                  },
+                  Fill: func(_ context.Context, values map[key][][]float32) error {
+                      for k, v := range values { lower[k] = v }
+                      return nil
+                  },
+              }
+              loader, err := VersionedVectors(resources, 1<<20, func(_ context.Context, version int, ids []string) (map[string][][]float32, error) {
+                  calls++
+                  return map[string][][]float32{"id": {{float32(version)}}}, nil
+              }, WithLoaderOptions(ristrettostore.WithTiers(tier)))
+              if err != nil { t.Fatal(err) }
+              defer loader.Close()
+              for _, version := range []int{1, 2, 1, 2} {
+                  values, err := loader.GetMany(ctx, version, []string{"id"})
+                  want := float32(version)
+                  if version == 1 { want = 10 }
+                  if err != nil || len(values["id"]) != 1 || values["id"][0][0] != want {
+                      t.Fatalf("version=%d values=%v err=%v", version, values, err)
+                  }
+              }
+              if calls != 1 || resources.Stats().DatabaseCalls != 1 || lower[key{Scope: 2, Key: "id"}][0][0] != 2 {
+                  t.Fatalf("authority calls=%d stats=%+v lower=%v", calls, resources.Stats(), lower)
+              }
+          }
+          '''
+          p.write_text(s)
+          p = Path("plugins/cache/ristretto/loader_test.go")
+          s = p.read_text().replace('WithMissingZero(true)', 'WithMissingZero[int, int, []int](true)')
+          p.write_text(s)
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          test "${#files[@]}" -eq 4
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          go test -short -count=1 -timeout=2m ./plugins/cache/... ./examples/postmatch
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
