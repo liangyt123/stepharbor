@@ -99,6 +99,37 @@ source development use the workspace guide. The pure-Go CLI does not provide the
 SQLite `serve` command; build with CGO enabled for that demonstration service.
 No automatic update, CI installation or contribution submission is performed; explicit reviewed issue submission is described below.
 
+### Release checks and upgrade preview
+
+Stable CLI builds check the public GitHub latest Release endpoint when an
+interactive user runs init, version, help, audit or check. The request has a
+two-second timeout and sends no project identifiers, credentials or source.
+Release metadata is cached in the operating system's user cache directory for
+24 hours (one hour after an unsuccessful request). Offline diagnostics, JSON
+commands, staged hooks, CI and redirected standard streams do not trigger an
+automatic request. Set STEPHARBOR_NO_UPDATE=1 to disable release network
+requests. Notices go to stderr and never change files or install software.
+
+```sh
+stepharbor outdated
+stepharbor outdated --offline
+stepharbor update --check
+stepharbor update --preview --to v0.1.0
+```
+
+Replace v0.1.0 with an actual reviewed target. The check explicitly refreshes
+release metadata unless offline; its JSON reports the CLI and selected
+framework versions separately, the observed stable release and check status.
+Unpublished source builds and Go pseudo-versions are not treated as directly
+comparable to a stable tag. No-release, unavailable and unknown states are
+not evidence that the installed version is current. Cached-only results
+may be stale. The preview is a read-only command plan, not proof that the
+specified release exists or that the change is compatible. Verify the
+release and its checksums first. The CLI can be upgraded independently of
+the application module. Use the reviewed Go module upgrade and Git-based
+rollback below; Skill and workflow synchronization remain manual. Do not
+overwrite business-owned instructions or roll back durable data implicitly.
+
 ### Environment management
 
 The standalone binary has no mandatory Python, Docker, database or C compiler

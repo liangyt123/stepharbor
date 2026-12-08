@@ -72,6 +72,29 @@ stepharbor audit
 
 将 Go 二进制目录加入 PATH。init 使用当前固定依赖的模块源码，仅在 AGENTS.md 不存在时创建，拒绝覆盖不同的 Skill。已有 AGENTS.md 由团队维护，请补充固定源码及 Skill 的导航。audit 调用依赖版本对应的现有架构审计工具，仍需要 Go 和目标工程的编译环境。这些开发命令禁用 GOWORK 并拒绝本地 replace；源码联合开发遵循多仓库指南。纯 Go CLI 不提供 SQLite serve 命令；需要演示服务时使用启用 CGO 的构建。当前不会自动更新、安装 CI 或提交贡献；下文说明显式审阅后提交 Issue 的方式。
 
+### 更新提醒与升级预览
+
+稳定版 CLI 在交互式执行 init、version、help、audit 或 check 时检查官方 GitHub
+最新 Release。请求超时 2 秒，不发送业务工程标识、凭证或源码。元数据缓存在系统
+用户缓存目录，成功检查后 24 小时刷新，失败后间隔 1 小时重试。离线诊断、JSON 命令、
+暂存区 Hook、CI 及重定向标准流时不自动联网。设置 STEPHARBOR_NO_UPDATE=1
+可禁用版本检查联网。提醒写入 stderr，不修改业务文件或自动安装。
+
+```sh
+stepharbor outdated
+stepharbor outdated --offline
+stepharbor update --check
+stepharbor update --preview --to v0.1.0
+```
+
+将示例 v0.1.0 替换为实际审阅版本。显式检查默认刷新 Release，离线时只读缓存。
+JSON 分别报告 CLI 版本、业务工程选定的框架版本、稳定 Release 及检查状态。
+源码开发构建和 Go 伪版本不直接与稳定标签比较。没有 Release、网络失败或未知状态
+均不代表已经是最新版；缓存结果可能过期。preview 只生成升级命令计划，不证明目标
+版本存在或兼容。先核实 Release 和校验值。CLI 自身可独立升级，业务依赖继续使用
+下方经审阅的 Go Module 升级和 Git 回滚流程；Skill 和 Workflow 目前仍需手动同步。
+不要覆盖业务团队规则，也不要隐式回滚持久数据。
+
 ### 环境管理
 
 基础二进制不强制依赖 Python、Docker、数据库或 C 编译器；Go、Git 仅在相应流程中需要。在业务工程执行：

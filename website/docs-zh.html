@@ -132,7 +132,10 @@ go mod download github.com/liangyt123/stepharbor
 CGO_ENABLED=0 go install github.com/liangyt123/stepharbor/cmd/stepharbor@&lt;reviewed-revision&gt;
 stepharbor init
 stepharbor doctor
-stepharbor audit</code></pre></div><p class="note">init 保留已有 AGENTS.md，拒绝覆盖冲突的 Skill。audit 调用固定依赖版本的现有架构审计工具，仍需要 Go 及目标工程实际编译依赖。CLI 的 SQLite 演示 serve 命令需要启用 CGO 的构建。</p><h3>按需检查开发环境</h3><p>基础 CLI 不强制依赖 Python、Docker 或 C 编译器。按实际开发、构建、贡献或服务场景检查；可选工具显式检查 PATH，build 检测当前 Go 包依赖。检查默认离线，setup 显式下载固定框架模块，不安装系统软件。</p><div class="terminal"><pre tabindex="0"><code>stepharbor env
+stepharbor audit</code></pre></div><p class="note">init 保留已有 AGENTS.md，拒绝覆盖冲突的 Skill。audit 调用固定依赖版本的现有架构审计工具，仍需要 Go 及目标工程实际编译依赖。CLI 的 SQLite 演示 serve 命令需要启用 CGO 的构建。</p><h3>更新提醒与升级预览</h3><p>交互式开发命令检查稳定 Release，24 小时缓存、2 秒请求超时，离线或 CI 不自动联网。显式检查分别报告 CLI 和项目依赖版本；预览只生成计划，不安装或升级。可设置 STEPHARBOR_NO_UPDATE=1 禁用联网。</p><div class="terminal"><pre tabindex="0"><code>stepharbor outdated
+stepharbor outdated --offline
+stepharbor update --check
+stepharbor update --preview --to v0.1.0</code></pre></div><h3>按需检查开发环境</h3><p>基础 CLI 不强制依赖 Python、Docker 或 C 编译器。按实际开发、构建、贡献或服务场景检查；可选工具显式检查 PATH，build 检测当前 Go 包依赖。检查默认离线，setup 显式下载固定框架模块，不安装系统软件。</p><div class="terminal"><pre tabindex="0"><code>stepharbor env
 stepharbor doctor
 stepharbor env check --profile build
 stepharbor env check --require docker

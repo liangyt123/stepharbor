@@ -19,6 +19,7 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	notifyUpdate(ctx, os.Args[1:])
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -36,6 +37,8 @@ const usage = `Usage: stepharbor <command>
   check      Check Go formatting, vet and tests (or staged formatting)
   hooks      Install, inspect or remove the consumer pre-commit hook
   ci         Initialize a pinned consumer workflow or run local checks
+  outdated   Check stable release availability without changing the project
+  update     Check releases or preview a version change
   version    Show CLI build version
   serve      Start the local SQLite demonstration service (CGO build)
   call       Call a registered local capability
@@ -49,6 +52,8 @@ func run(ctx context.Context, args []string) error {
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return nil
+	case "outdated", "update":
+		return updateCommand(ctx, args)
 	case "check", "hooks", "ci":
 		return quality(ctx, args)
 	case "search":
