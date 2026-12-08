@@ -397,6 +397,35 @@
       ]
     },
     {
+      "name": "storage",
+      "description": "Native transactional storage adapters for queues, dependency graphs and task trees",
+      "status": "active",
+      "capabilities": [
+        "memory-storage",
+        "transactional-queue",
+        "dag-storage",
+        "spawn-join",
+        "tree-cancellation"
+      ],
+      "keywords": [
+        "memdb",
+        "memory",
+        "storage",
+        "queue",
+        "transaction",
+        "存储",
+        "事务"
+      ],
+      "manifest": "plugins/storage/capability.json",
+      "packages": [
+        "plugins/storage/memory"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/storage/README.md"
+      ]
+    },
+    {
       "name": "tuning",
       "description": "Per-role worker persistence profiles using existing worker configuration",
       "status": "active",

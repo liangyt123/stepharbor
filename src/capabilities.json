@@ -325,8 +325,7 @@
         "src/queue/queue.go",
         "src/queue/effects.go",
         "src/queue/gorm/store.go",
-        "src/queue/redis/store.go",
-        "src/queue/memory/store.go"
+        "src/queue/redis/store.go"
       ],
       "documentation": [
         "docs/PERSISTENCE.md",

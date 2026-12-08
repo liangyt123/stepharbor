@@ -1,0 +1,20 @@
+{
+  "description": "Native transactional storage adapters for queues, dependency graphs and task trees",
+  "status": "active",
+  "capabilities": [
+    "memory-storage",
+    "transactional-queue",
+    "dag-storage",
+    "spawn-join",
+    "tree-cancellation"
+  ],
+  "keywords": [
+    "memdb",
+    "memory",
+    "storage",
+    "queue",
+    "transaction",
+    "存储",
+    "事务"
+  ]
+}

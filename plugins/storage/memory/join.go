@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode/utf8"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hashicorp/go-memdb"
 	"github.com/liangyt123/stepharbor/src/orchestration"
@@ -21,7 +21,7 @@ type JoinStore struct {
 type joinGroup struct {
 	orchestration.Group
 	Expected, Finished, Successes, Threshold, DecisionAt int
-	Satisfied                                             bool
+	Satisfied                                            bool
 }
 
 type joinChild struct {
