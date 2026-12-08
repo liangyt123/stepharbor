@@ -1,0 +1,15 @@
+{
+  "description": "Optional Gin router and standard HTTP handler bridge",
+  "status": "active",
+  "capabilities": [
+    "gin-router",
+    "http-handler-bridge"
+  ],
+  "keywords": [
+    "gin",
+    "http",
+    "router",
+    "transport",
+    "路由"
+  ]
+}

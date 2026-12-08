@@ -1,4 +1,4 @@
-package httpkit
+package ginadapter
 
 import (
 	"net/http"

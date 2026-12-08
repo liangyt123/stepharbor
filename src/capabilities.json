@@ -167,7 +167,6 @@
         "src/httpkit/json.go",
         "src/httpkit/auth.go",
         "src/httpkit/events.go",
-        "src/httpkit/gin.go",
         "src/httpkit/image.go"
       ],
       "documentation": [
@@ -183,7 +182,6 @@
         "WriteJSON",
         "Authenticator",
         "EventHandler",
-        "NewGinRouter",
         "ImageAllowlist"
       ]
     },

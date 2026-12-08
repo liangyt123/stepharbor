@@ -210,6 +210,30 @@
       ]
     },
     {
+      "name": "http",
+      "description": "Optional Gin router and standard HTTP handler bridge",
+      "status": "active",
+      "capabilities": [
+        "gin-router",
+        "http-handler-bridge"
+      ],
+      "keywords": [
+        "gin",
+        "http",
+        "router",
+        "transport",
+        "路由"
+      ],
+      "manifest": "plugins/http/capability.json",
+      "packages": [
+        "plugins/http/gin"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/http/README.md"
+      ]
+    },
+    {
       "name": "knowledge",
       "description": "Backend-neutral scoped knowledge catalog with optional SQLite adapter",
       "status": "active",
