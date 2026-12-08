@@ -350,9 +350,9 @@ func New(storage stepharbor.Storage, options ...Option) stepharbor.Config {
     research_path = "examples/deep-research/failure_test.go"
     research = edits.get(research_path, read(research_path))
     research = research.replace(
-        '"github.com/liangyt123/stepharbor/src/orchestration"\\n',
-        '"github.com/liangyt123/stepharbor/src/orchestration"\\n'
-        '\\t"github.com/liangyt123/stepharbor/src/queue"\\n',
+        '"github.com/liangyt123/stepharbor/src/orchestration"\n',
+        '"github.com/liangyt123/stepharbor/src/orchestration"\n'
+        '\t"github.com/liangyt123/stepharbor/src/queue"\n',
         1,
     )
     research = replace_once(
@@ -372,7 +372,7 @@ func (failedResearchJoin) SpawnTransition(orchestration.Group, []queue.Job) orch
         "deep research failure join spawn contract",
     )
     # The fake uses errors.New for an unreachable spawn path.
-    research = research.replace('"context"\\n', '"context"\\n\\t"errors"\\n', 1)
+    research = research.replace('"context"\n', '"context"\n\t"errors"\n', 1)
     edits[research_path] = research
 
     # Refuse to apply if any Go caller still references removed contracts.
