@@ -98,7 +98,7 @@ func WithSingleRound() Option {
 
 // Build creates a parent workflow around an arbitrary child workflow.
 // Parent wait, children and join receipts share one transaction domain.
-func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.JoinReader, options ...Option) (*workflow.Plan[State[S, C], State[S, C]], error) {
+func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S, C, R], child *workflow.Plan[C, R], backend orchestration.SpawnBackend, options ...Option) (*workflow.Plan[State[S, C], State[S, C]], error) {
 	var config buildConfig
 	for _, option := range options {
 		if option == nil {
@@ -113,9 +113,6 @@ func Build[S, C, R any](name, version string, limits Limits, strategy Strategy[S
 	}
 	if name == child.Name() {
 		return nil, errors.New("search: parent and child need distinct workflow names")
-	}
-	if !orchestration.SupportsSpawn(backend) {
-		return nil, errors.New("search: unsupported spawn backend")
 	}
 	type checkpoint = State[S, C]
 	finish := func(s checkpoint, status Status) workflow.Outcome[checkpoint] {

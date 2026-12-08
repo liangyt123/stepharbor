@@ -19,7 +19,7 @@ type question struct {
 }
 type answer struct{ Leaves []string }
 
-func plans(backend orchestration.JoinReader) (*workflow.Plan[question, answer], *workflow.Plan[question, answer], error) {
+func plans(backend orchestration.SpawnBackend) (*workflow.Plan[question, answer], *workflow.Plan[question, answer], error) {
 	var node *workflow.Plan[question, answer]
 	run := func(ctx context.Context, info workflow.StepContext, s question) (workflow.Outcome[question], error) {
 		var zero workflow.Outcome[question]

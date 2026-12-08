@@ -50,6 +50,10 @@ func loadJoin(tx *memdb.Txn, g orchestration.Group) (joinGroup, error) {
 	return *v.(*joinGroup), nil
 }
 
+func (s *JoinStore) SpawnTransition(g orchestration.Group, jobs []queue.Job) orchestration.SpawnPlan {
+	return orchestration.SpawnPlan{Effect: orchestration.SpawnEffect(s, g, jobs)}
+}
+
 func (s *JoinStore) Spawn(raw queue.Transaction, g orchestration.Group, jobs []queue.Job) error {
 	tx, err := s.base.transaction(raw)
 	if err != nil {

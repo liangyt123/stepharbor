@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/plugins/codec/record"
+	appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
 	"testing"
 	"time"
 )
@@ -19,7 +20,7 @@ func TestPresetOptions(t *testing.T) {
 	if Memory().RecordCodec == nil {
 		t.Fatal("missing default codec")
 	}
-	if Configure(cfg).RecordCodec != custom {
+	if New(appstorage.Memory(), WithCodec(custom)).RecordCodec != custom {
 		t.Fatal("explicit codec replaced")
 	}
 }

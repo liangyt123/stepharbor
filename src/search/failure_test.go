@@ -25,8 +25,10 @@ func (j *failureJoin) Results(context.Context, orchestration.Group) ([]orchestra
 	return j.rows, j.err
 }
 
-func (j *failureJoin) Spawn(queue.Transaction, orchestration.Group, []queue.Job) error {
-	return errors.New("unexpected spawn")
+func (j *failureJoin) SpawnTransition(orchestration.Group, []queue.Job) orchestration.SpawnPlan {
+	return orchestration.SpawnPlan{Effect: func(queue.Transaction) error {
+		return errors.New("unexpected spawn")
+	}}
 }
 
 func TestSearchRejectsInvalidCheckpointsAndReceipts(t *testing.T) {

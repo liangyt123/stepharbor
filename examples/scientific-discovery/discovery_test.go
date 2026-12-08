@@ -23,7 +23,7 @@ type research struct {
 	Done                       bool
 }
 
-func loadPlans(join orchestration.JoinReader, n int) (*workflow.Plan[search.State[research, int], search.State[research, int]], *workflow.Plan[int, int], error) {
+func loadPlans(join orchestration.SpawnBackend, n int) (*workflow.Plan[search.State[research, int], search.State[research, int]], *workflow.Plan[int, int], error) {
 	child, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "experiment", Version: "1", Start: "evaluate",
 		Result: func(v int) int { return (v - 7) * (v - 7) },
 		Steps: map[string]workflow.Step[int]{"evaluate": {Run: func(_ context.Context, _ workflow.StepContext, v int) (workflow.Outcome[int], error) {

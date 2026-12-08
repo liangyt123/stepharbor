@@ -27,7 +27,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-func runResearch(t *testing.T, ctx context.Context, backend string, base exampletest.Store, join orchestration.JoinReader, childStore queue.Store, ledger budget.Store, exec executor.Executor, blobs artifact.Store, execCount func() int64) {
+func runResearch(t *testing.T, ctx context.Context, backend string, base exampletest.Store, join orchestration.SpawnBackend, childStore queue.Store, ledger budget.Store, exec executor.Executor, blobs artifact.Store, execCount func() int64) {
 	t.Helper()
 	must := func(e error) {
 		t.Helper()

@@ -103,6 +103,10 @@ func (s *SQL) EnsureTables(ctx context.Context) error {
 // Spawn is called ONLY from the parent's fenced Wait transition effect.
 // Group, membership, parent checkpoint and children commit or roll back
 // together. Duplicate attempts cannot create duplicate groups or children.
+func (s *SQL) SpawnTransition(g Group, jobs []queue.Job) SpawnPlan {
+	return SpawnPlan{Effect: SpawnEffect(s, g, jobs)}
+}
+
 func (s *SQL) Spawn(transaction queue.Transaction, g Group, jobs []queue.Job) error {
 	tx, ok := transaction.(*gorm.DB)
 	if !ok || tx == nil || !ValidGroupID(g.ID) || g.ParentID == "" || len(g.ParentID) > 128 || g.Deadline.IsZero() || len(jobs) < 1 || len(jobs) > MaxChildren {

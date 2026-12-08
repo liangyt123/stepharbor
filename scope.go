@@ -65,7 +65,7 @@ func RunSearch[S, C, R any](ctx context.Context, cfg Config, name, version strin
 
 // RunTree executes a recursive computation using the same scoped lifecycle as
 // RunFlow and RunSearch. The builder receives the application's join reader.
-func RunTree[S, R, C, V any](ctx context.Context, cfg Config, build func(orchestration.JoinReader) (*workflow.Plan[S, R], *workflow.Plan[C, V], error), id string, input S) (R, error) {
+func RunTree[S, R, C, V any](ctx context.Context, cfg Config, build func(orchestration.SpawnBackend) (*workflow.Plan[S, R], *workflow.Plan[C, V], error), id string, input S) (R, error) {
 	return runScoped(ctx, cfg, func(app *App) (*Handle[S, R], error) {
 		return BindTree(app, build)
 	}, id, input)

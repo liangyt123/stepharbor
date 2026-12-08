@@ -27,7 +27,7 @@ type DurableStore interface {
 type backend struct {
 	base  DurableStore
 	child queue.Store
-	join  orchestration.JoinReader
+	join  orchestration.SpawnBackend
 	tree  orchestration.TreeLifecycle
 	graph func(context.Context) (dag.Store, error)
 	close func() error
@@ -39,7 +39,7 @@ type backend struct {
 type StorageAdapter struct {
 	Base  DurableStore
 	Child queue.Store
-	Join  orchestration.JoinReader
+	Join  orchestration.SpawnBackend
 	Tree  orchestration.TreeLifecycle
 	// Graph is optional. It must share the Base transaction domain.
 	Graph     dag.Store

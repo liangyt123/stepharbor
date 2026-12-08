@@ -60,7 +60,7 @@ Use App.Use for a lifecycle.Component returning a Runner, cleanup function and e
 
 ## 4. Custom storage
 
-CustomStorage accepts func(context.Context) (stepharbor.StorageAdapter, error). The adapter supplies Base (DurableStore), Child (queue.Store), Join (orchestration.JoinReader), Tree (orchestration.TreeLifecycle) and optional Close.
+CustomStorage accepts func(context.Context) (stepharbor.StorageAdapter, error). The adapter supplies Base (DurableStore), Child (queue.Store), Join (orchestration.SpawnBackend), Tree (orchestration.TreeLifecycle) and optional Close.
 
 | Interface | Required semantics |
 |---|---|

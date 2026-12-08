@@ -60,7 +60,7 @@ if err := app.Use("transform", stepharbor.WithComponent(lifecycle.Manage(op))); 
 
 ## 4. 自定义存储
 
-CustomStorage 接收 func(context.Context) (stepharbor.StorageAdapter, error)。Adapter 提供 Base（DurableStore）、Child（queue.Store）、Join（orchestration.JoinReader）、Tree（orchestration.TreeLifecycle）及可选 Close。
+CustomStorage 接收 func(context.Context) (stepharbor.StorageAdapter, error)。Adapter 提供 Base（DurableStore）、Child（queue.Store）、Join（orchestration.SpawnBackend）、Tree（orchestration.TreeLifecycle）及可选 Close。
 
 | 接口 | 必须满足的语义 |
 |---|---|
