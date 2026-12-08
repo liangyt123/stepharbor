@@ -88,7 +88,7 @@ func TestPortableBulkApply(t *testing.T) {
 				}
 			}
 			// Expired fence is rejected even if every identity is otherwise valid.
-			if err := db.Table(s.Tables.Jobs).Where("id = ?", next[4].ID).Update("lease_until", time.Now().Add(-time.Second)).Error; err != nil {
+			if err := db.Table(s.Tables.Jobs).Where("id = ?", next[4].ID).Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 				t.Fatal(err)
 			}
 			errs = s.ApplyBatch(ctx, []queue.ApplyItem{{Job: next[3], Transition: terminal}, {Job: next[4], Transition: terminal}})
