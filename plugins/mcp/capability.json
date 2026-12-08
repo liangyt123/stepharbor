@@ -1,5 +1,5 @@
 {
-  "description": "Stdio and authenticated Streamable HTTP MCP bridge for registered StepHarbor service capabilities",
+  "description": "Stdio and authenticated Streamable HTTP MCP bridge for registered StepHarbor capabilities and versioned workflow definitions",
   "status": "active",
   "capabilities": [
     "mcp-bridge",
@@ -7,7 +7,11 @@
     "external-agent",
     "remote-mcp-http",
     "cloudflare-tunnel-deployment",
-    "cloudflare-oauth-gateway"
+    "cloudflare-oauth-gateway",
+    "workflow-definition-store",
+    "workflow-definition-compiler",
+    "workflow-definition-validation",
+    "workflow-definition-submission"
   ],
   "keywords": [
     "mcp",
@@ -24,6 +28,11 @@
     "隧道",
     "oauth",
     "github-login",
-    "授权"
+    "授权",
+    "workflow-definition",
+    "compiler",
+    "workflow",
+    "工作流",
+    "动态编译"
   ]
 }

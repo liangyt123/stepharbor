@@ -1,0 +1,20 @@
+{
+  "description": "Versioned declarative workflow definitions compiled into existing typed StepHarbor DAGs",
+  "status": "active",
+  "capabilities": [
+    "workflow-definition",
+    "workflow-compiler",
+    "capability-registry",
+    "dynamic-dag-adapter"
+  ],
+  "keywords": [
+    "workflow",
+    "compiler",
+    "declarative",
+    "dag",
+    "mcp",
+    "工作流",
+    "动态编译",
+    "能力注册"
+  ]
+}
