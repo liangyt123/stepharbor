@@ -7,6 +7,8 @@ import (
 	"github.com/liangyt123/stepharbor/src/search"
 )
 
+func keyFor(c MatrixCase) matrixKey { return matrixKey{c.Stage, c.Environment, c.Case.ID} }
+
 // matrixStrategy shares the ordinary Search runtime. An exhausted candidate
 // budget or timed-out join is never a release authorization.
 func matrixStrategy() search.Strategy[Pipeline, MatrixCase, MatrixResult] {

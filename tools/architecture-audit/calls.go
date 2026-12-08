@@ -508,11 +508,3 @@ func validateFunctionGraph(g FunctionGraph) error {
 	}
 	return nil
 }
-
-func scanFunctionGraph(root, module string) (FunctionGraph, error) {
-	sources, _, err := loadSourceFiles(root, module, true)
-	if err != nil {
-		return FunctionGraph{}, err
-	}
-	return buildFunctionGraph(module, sources)
-}

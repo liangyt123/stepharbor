@@ -109,7 +109,6 @@ func validatePipeline(p Pipeline) error {
 
 type matrixKey struct{ Stage, Environment, ID string }
 
-func keyFor(c MatrixCase) matrixKey      { return matrixKey{c.Stage, c.Environment, c.Case.ID} }
 func resultKey(r MatrixResult) matrixKey { return matrixKey{r.Stage, r.Environment, r.CaseID} }
 
 // releaseGate also checks the outer search outcome. A search can terminate
