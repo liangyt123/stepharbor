@@ -325,7 +325,7 @@ func TestShutdownComponentOrder(t *testing.T) {
 		}
 	})
 	must(t, err)
-	must(t, app.UseIngress("ingress", func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
+	must(t, app.Use("ingress", stepharbor.WithDrain(stepharbor.DrainIngress, func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
 		return func(ctx context.Context) error {
 			select {
 			case <-drain:
@@ -340,8 +340,8 @@ func TestShutdownComponentOrder(t *testing.T) {
 				return ctx.Err()
 			}
 		}, nil, nil
-	}))
-	must(t, app.UseDependency("dependency", func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
+	})))
+	must(t, app.Use("dependency", stepharbor.WithDrain(stepharbor.DrainDependency, func(_ context.Context, drain <-chan struct{}) (lifecycle.Runner, func(), error) {
 		return func(ctx context.Context) error {
 			select {
 			case <-drain:
@@ -351,7 +351,7 @@ func TestShutdownComponentOrder(t *testing.T) {
 				return ctx.Err()
 			}
 		}, nil, nil
-	}))
+	})))
 	must(t, app.Start(ctx))
 	done := make(chan error, 1)
 	go func() { done <- app.Close() }()

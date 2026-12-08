@@ -97,17 +97,17 @@ func TestExtensionStartupRollback(t *testing.T) {
 	must(t, err)
 	defer app.Close()
 	for _, name := range []string{"first", "second"} {
-		must(t, app.Use(name, func(context.Context) (lifecycle.Runner, func(), error) {
+		must(t, app.Use(name, stepharbor.WithComponent(func(context.Context) (lifecycle.Runner, func(), error) {
 			order = append(order, "open:"+name)
 			return func(ctx context.Context) error {
 				<-ctx.Done()
 				return nil
 			}, func() { order = append(order, "close:"+name) }, nil
-		}))
+		})))
 	}
-	must(t, app.Use("fail", func(context.Context) (lifecycle.Runner, func(), error) {
+	must(t, app.Use("fail", stepharbor.WithComponent(func(context.Context) (lifecycle.Runner, func(), error) {
 		return nil, nil, sentinel
-	}))
+	})))
 	_, err = stepharbor.BindTask(app, "double", "1", double)
 	must(t, err)
 	if err := app.Start(ctx); !errors.Is(err, sentinel) {
@@ -194,5 +194,28 @@ func TestExtensionStorageRoundTrip(t *testing.T) {
 	must(t, app.Close())
 	if closed.Load() != 2 {
 		t.Fatal(closed.Load())
+	}
+}
+
+func TestUnifiedRegistrationValidatesPoliciesAndIdentity(t *testing.T) {
+	ctx := context.Background()
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "registration.db"))})
+	must(t, err)
+	defer app.Close()
+	ordinary := func(context.Context) (lifecycle.Runner, func(), error) {
+		return func(ctx context.Context) error { <-ctx.Done(); return nil }, nil, nil
+	}
+	draining := func(context.Context, <-chan struct{}) (lifecycle.Runner, func(), error) { return ordinary(ctx) }
+	for _, option := range []stepharbor.ComponentOption{
+		{}, stepharbor.WithComponent(nil), stepharbor.WithDrain(stepharbor.DrainPhase(99), draining),
+		stepharbor.WithDrain(stepharbor.DrainIngress, nil), stepharbor.WithDrain(0, draining),
+	} {
+		if err := app.Use("same", option); err == nil {
+			t.Fatal("invalid registration accepted")
+		}
+	}
+	must(t, app.Use("same", stepharbor.WithComponent(ordinary)))
+	if err := app.Use("same", stepharbor.WithDrain(stepharbor.DrainDependency, draining)); err == nil {
+		t.Fatal("duplicate identity across lifecycle policies accepted")
 	}
 }

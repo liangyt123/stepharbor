@@ -63,7 +63,7 @@ STEPHARBOR_SCENARIO_LOAD=1 for the larger burst.
 
 ## Application contract
 
-App.Manage owns the batch Operation lifecycle. The source window controls backpressure; the Operation controls batching and estimated memory admission.
+App.Use with stepharbor.WithComponent(lifecycle.Manage(op)) owns the batch Operation lifecycle. The source window controls backpressure; the Operation controls batching and estimated memory admission.
 
 ## HTTP
 

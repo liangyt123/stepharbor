@@ -103,7 +103,7 @@ func openTraining(ctx context.Context, dir string) (*trainingService, error) {
 		}
 		return handle.Signal(ctx, run.ID, req.Key, []byte("ready"))
 	}
-	if err := app.UseDependency("executor", ledger.Component(simulatorConfig(blobs, capacity, deliver, func(err error) { log.Print(err) }))); err != nil {
+	if err := app.Use("executor", stepharbor.WithDrain(stepharbor.DrainDependency, ledger.Component(simulatorConfig(blobs, capacity, deliver, func(err error) { log.Print(err) })))); err != nil {
 		_ = app.Abort()
 		return fail(err)
 	}

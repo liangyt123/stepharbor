@@ -9,6 +9,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/src/batch"
+	"github.com/liangyt123/stepharbor/src/lifecycle"
 	"github.com/liangyt123/stepharbor/src/operation"
 	"github.com/liangyt123/stepharbor/src/resource"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -127,7 +128,7 @@ func bindETL(app *stepharbor.App) (*stepharbor.Handle[record, record], *resource
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if err := app.Manage("clean-transform", op); err != nil {
+	if err := app.Use("clean-transform", stepharbor.WithComponent(lifecycle.Manage(op))); err != nil {
 		return nil, nil, nil, err
 	}
 	handle, err := stepharbor.Bind(app, p)
