@@ -135,7 +135,8 @@ stepharbor doctor
 stepharbor audit</code></pre></div><p class="note">init 仅在 AGENTS.md 缺少 StepHarbor 导航时追加说明，保留全部原有规则，不重复追加；拒绝覆盖冲突的 Skill。audit 调用固定依赖版本的现有架构审计工具，仍需要 Go 及目标工程实际编译依赖。CLI 的 SQLite 演示 serve 命令需要启用 CGO 的构建。</p><h3>更新提醒与升级预览</h3><p>交互式开发命令检查稳定 Release，24 小时缓存、2 秒请求超时，离线或 CI 不自动联网。显式检查分别报告 CLI 和项目依赖版本；预览只生成计划，不安装或升级。可设置 STEPHARBOR_NO_UPDATE=1 禁用联网。</p><div class="terminal"><pre tabindex="0"><code>stepharbor outdated
 stepharbor outdated --offline
 stepharbor update --check
-stepharbor update --preview --to v0.1.0</code></pre></div><h3>初始化失败与恢复</h3><p>使用 <code>stepharbor init --json</code> 获取结构化结果；失败时 stderr 输出错误码、阶段、完成与待处理项，并返回非零退出码。预检发现已有文件冲突时不安装 Skill；部分成功时先查看 Git diff，再修复导航。不会强制覆盖或自动截断 AGENTS.md。</p><h3>同步 Skill</h3><p>新旧依赖版本已缓存后，先预览，再显式应用；仅替换与旧版本完全一致的 Skill，不修改 AGENTS.md、业务代码或 CI。将示例版本替换为真实旧模块版本。</p><div class="terminal"><pre tabindex="0"><code>stepharbor sync --from v0.1.0
+stepharbor update --preview --to v0.1.0</code></pre></div><h3>初始化失败与恢复</h3><p>使用 <code>stepharbor init --json</code> 获取结构化结果；失败时 stderr 输出错误码、阶段、完成与待处理项，并返回非零退出码。预检发现已有文件冲突时不安装 Skill；部分成功时先查看 Git diff，再修复导航。不会强制覆盖或自动截断 AGENTS.md。</p><h3>升级与回滚业务依赖</h3><p>明确选择已审阅版本后升级干净、已提交的 go.mod/go.sum；回滚按完整本地提交 SHA 恢复准确模块文件。仍需检查差异、实际业务测试与单独同步 Skill，不自动更改二进制、CI 或数据库。</p><div class="terminal"><pre tabindex="0"><code>stepharbor update --apply --to v0.2.0
+stepharbor update --rollback --ref FULL_COMMIT_SHA</code></pre></div><h3>同步 Skill</h3><p>新旧依赖版本已缓存后，先预览，再显式应用；仅替换与旧版本完全一致的 Skill，不修改 AGENTS.md、业务代码或 CI。将示例版本替换为真实旧模块版本。</p><div class="terminal"><pre tabindex="0"><code>stepharbor sync --from v0.1.0
 stepharbor sync --from v0.1.0 --apply</code></pre></div><h3>按需检查开发环境</h3><p>基础 CLI 不强制依赖 Python、Docker 或 C 编译器。按实际开发、构建、贡献或服务场景检查；可选工具显式检查 PATH，build 检测当前 Go 包依赖。检查默认离线，setup 显式下载固定框架模块，不安装系统软件。</p><div class="terminal"><pre tabindex="0"><code>stepharbor env
 stepharbor doctor
 stepharbor env check --profile build

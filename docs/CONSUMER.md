@@ -126,8 +126,8 @@ not evidence that the installed version is current. Cached-only results
 may be stale. The preview is a read-only command plan, not proof that the
 specified release exists or that the change is compatible. Verify the
 release and its checksums first. The CLI can be upgraded independently of
-the application module. Use the reviewed Go module upgrade and Git-based
-rollback below; Skill synchronization is available separately and workflow
+the application module. Use the explicit module upgrade and exact Git-based
+rollback commands below; Skill synchronization is available separately and workflow
 changes remain manual. Do not overwrite business-owned instructions or roll
 back durable data implicitly.
 
@@ -155,6 +155,37 @@ the missing navigation before retrying. Retryable is guidance, not permission
 to retry blindly. Apply-time errors can leave newly created parent directories.
 This is not an atomic transaction over the entire project; use exclusive
 project access. No automatic truncation or deletion of AGENTS.md is attempted.
+
+### Apply or roll back an application dependency
+
+Review the target release first. In an independent Git-tracked Go module,
+commit go.mod and go.sum before applying. Keep exclusive access to the
+module during the operation.
+
+```sh
+stepharbor update --preview --to v0.2.0
+stepharbor update --apply --to v0.2.0
+git diff -- go.mod go.sum
+stepharbor check
+# Review and commit the new module files, then synchronize Skill separately.
+# To restore exact module files from an older reviewed local commit:
+stepharbor update --rollback --ref FULL_COMMIT_SHA
+```
+
+The version above is an example, not a published release claim. Apply resolves
+the requested stable version using Go's solver and an alternate modfile. It
+validates the selected dependency (without a framework replacement), runs
+go mod verify, and checks that the original committed bytes are still unchanged
+before replacing only go.mod and go.sum. Rollback reads the exact two files
+from the reviewed commit and rejects a verification that changes those bytes.
+Both operations reject pending module-file edits, including staged edits.
+They may download module dependencies and use a temporary recovery directory.
+The two-file replacement is not atomic; if restoration fails, retain the
+reported backup directory and inspect the Git diff. This is not a compatibility
+or application test; run actual business tests and review transitive changes.
+To discard an uncommitted upgrade, inspect the diff and use ordinary Git
+restore for the two files yourself. CLI installation, CI, Skill and durable
+data are separate; no automatic binary or data rollback is attempted.
 
 ### Synchronize the installed Skill
 

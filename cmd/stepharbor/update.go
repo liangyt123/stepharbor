@@ -20,7 +20,9 @@ const releasePage = "https://github.com/liangyt123/stepharbor/releases"
 const updateUsage = `Usage: stepharbor outdated [--offline]
        stepharbor update --check [--offline]
        stepharbor update --preview --to v0.x.y
-Checks report stable releases, not the newest commit. Preview does not install anything.`
+       stepharbor update --apply --to v0.x.y
+       stepharbor update --rollback --ref FULL_COMMIT_SHA
+Checks report stable releases, not the newest commit. Preview does not install anything. Apply and rollback modify only clean committed go.mod/go.sum.`
 
 var stableRelease = regexp.MustCompile(`^v[01]\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
@@ -174,6 +176,9 @@ func notifyUpdate(ctx context.Context, args []string) {
 }
 
 func updateCommand(ctx context.Context, args []string) error {
+	if args[0] == "update" && len(args) > 1 && (args[1] == "--apply" || args[1] == "--rollback") {
+		return moduleUpdate(ctx, args[1:])
+	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	offline := flags.Bool("offline", false, "use cached release metadata only")

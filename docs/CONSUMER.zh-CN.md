@@ -101,6 +101,22 @@ JSON 分别报告 CLI 版本、业务工程选定的框架版本、稳定 Releas
 
 初始化先预检已有导航、需要时的追加权限、Skill 目标与模块规范，再安装完整暂存的 Skill。已有导航的只读 AGENTS.md 不需要写入权限。常见错误码包括 AGENTS_INVALID_FILE、AGENTS_READ_FAILED、AGENTS_WRITE_DENIED、AGENTS_CONCURRENT_CHANGE 和 SKILL_CONFLICT。修复相应问题后再重试，不覆盖业务规则。Skill 已就绪但导航失败时 status 为 partial，completed 包含 skill，pending 包含 agents_navigation。AGENTS_WRITE_FAILED 可能意味着部分追加或新文件未完整写入；先检查 Git diff，仅修复缺失导航，再重试。retryable 是恢复建议，不代表可以盲目重试。应用阶段失败可能保留新建的父目录；整个初始化并非原子事务，须确保工程未被同时编辑。不自动截断或删除 AGENTS.md。
 
+### 实际升级与回滚业务依赖
+
+先审阅目标 Release。在独立 Git 工程提交 go.mod 和 go.sum，确保操作期间没有其他编辑。
+
+```sh
+stepharbor update --preview --to v0.2.0
+stepharbor update --apply --to v0.2.0
+git diff -- go.mod go.sum
+stepharbor check
+# 审阅并提交模块文件，再单独同步 Skill。
+# 从已审阅的旧本地提交准确恢复两个模块文件：
+stepharbor update --rollback --ref FULL_COMMIT_SHA
+```
+
+示例版本不代表已经正式发布。apply 使用 Go 原生依赖求解器和临时 modfile，验证选中的框架版本（无框架 replace），执行 go mod verify，并在原始提交字节仍一致时才替换 go.mod 和 go.sum。rollback 从指定提交读取准确的两个文件，拒绝会改变历史文件内容的验证结果。两种操作都拒绝模块文件存在未提交或已暂存修改。可能下载模块依赖并建立临时恢复目录。双文件替换不是原子事务；若恢复失败，保留报告的备份目录并审查 Git 差异。这不等于应用兼容性测试，仍须执行实际业务测试及审查传递依赖变更。未提交的升级应自行查看 diff 后使用原生 Git restore 恢复两个文件。CLI、CI、Skill 和持久数据独立管理，不自动回滚二进制或数据。
+
 ### 同步已安装的 Skill
 
 完成经过审阅的 Go Module 升级后，明确指定实际安装过的旧模块版本。新旧两个版本
