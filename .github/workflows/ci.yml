@@ -65,6 +65,22 @@ jobs:
             echo "Obsolete plugin import"
             exit 1
           fi
+      - name: Pure Go development CLI
+        shell: bash
+        env:
+          CGO_ENABLED: 0
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          go test -count=1 ./cmd/stepharbor
+          deps="$(go list -deps ./cmd/stepharbor)"
+          if printf '%s\n' "$deps" | grep -E '^(github.com/mattn/go-sqlite3|gorm.io/|github.com/redis/go-redis/|github.com/liangyt123/stepharbor/plugins/)'; then
+            echo "Development CLI must not import optional storage or plugin dependencies"
+            exit 1
+          fi
+          go build -o "$RUNNER_TEMP/stepharbor-dev" ./cmd/stepharbor
+          "$RUNNER_TEMP/stepharbor-dev" version
+          "$RUNNER_TEMP/stepharbor-dev" help
       - name: Vet
         run: go vet ./...
       - name: Fast unit tests (no external services)
@@ -105,16 +121,45 @@ jobs:
 
   consumer:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
+    services:
+      redis:
+        image: redis:7.4
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
     env:
       CGO_ENABLED: 1
       GOWORK: "off"
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+      - name: Build candidate consumer CLI
+        env:
+          CGO_ENABLED: "0"
+        run: go build -o "$RUNNER_TEMP/stepharbor-consumer" ./cmd/stepharbor
       - name: Verify independent consumer
         shell: bash
         run: |
@@ -136,9 +181,85 @@ jobs:
             test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/liangyt123/stepharbor)"
           fi
           test "$(go env GOWORK)" = off
-          go test -mod=readonly -count=1 -timeout=90s ./...
+          deps="$(go list -mod=readonly -deps .)"
+          if printf '%s\n' "$deps" | grep -E '^(github.com/redis/go-redis/|gorm.io/driver/(postgres|mysql)(/|$)|github.com/liangyt123/stepharbor/plugins/storage/(application|preset|memory|redis)(/|$))'; then
+            echo "SQLite consumer imports an unused storage backend"
+            exit 1
+          fi
+          "$RUNNER_TEMP/stepharbor-consumer" check
           APP_CONFIG=config.yaml APP_WORKERS=3 go run -mod=readonly . | grep -Fx 'Result: 42'
           go list -m github.com/liangyt123/stepharbor
+
+      - name: Verify native memory consumer without CGO
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          cp testdata/downstream-memory/main.go "$dir/"
+          cd "$dir"
+          go mod init example.com/memory-consumer
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            go mod edit -require=github.com/liangyt123/stepharbor@v0.0.0
+            go mod edit -replace=github.com/liangyt123/stepharbor="$GITHUB_WORKSPACE"
+          else
+            go get "github.com/liangyt123/stepharbor@$GITHUB_SHA"
+            test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/liangyt123/stepharbor)"
+          fi
+          go mod tidy
+          deps="$(go list -mod=readonly -deps .)"
+          if printf '%s\n' "$deps" | grep -E '^(runtime/cgo|database/sql|github.com/mattn/go-sqlite3|gorm.io/|github.com/redis/go-redis/|github.com/liangyt123/stepharbor/plugins/storage/(application|preset|gorm|dagsql|redis|orchestration)(/|$))'; then
+            echo "Native memory consumer imports an unused storage backend"
+            exit 1
+          fi
+          "$RUNNER_TEMP/stepharbor-consumer" ci run
+          go build -mod=readonly -o memory-consumer .
+          ./memory-consumer > result.txt
+          printf 'Result: 42\nResult: 44\n' > expected.txt
+          cmp expected.txt result.txt
+
+      - name: Verify isolated Redis and PostgreSQL consumers without CGO
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          for backend in redis sql; do
+            mkdir "$dir/$backend"
+            cp "$GITHUB_WORKSPACE/testdata/downstream-$backend/main.go" "$dir/$backend/"
+            (
+              cd "$dir/$backend"
+              go mod init "example.com/$backend-consumer"
+              if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                go mod edit -require=github.com/liangyt123/stepharbor@v0.0.0
+                go mod edit -replace=github.com/liangyt123/stepharbor="$GITHUB_WORKSPACE"
+              else
+                go get "github.com/liangyt123/stepharbor@$GITHUB_SHA"
+                test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/liangyt123/stepharbor)"
+              fi
+              go mod tidy
+              deps="$(go list -mod=readonly -deps .)"
+              forbidden='^(runtime/cgo|github.com/mattn/go-sqlite3|gorm.io/driver/(sqlite|mysql)(/|$)|github.com/liangyt123/stepharbor/plugins/storage/(application|preset|memory|sqlite)(/|$))'
+              if [ "$backend" = redis ]; then
+                forbidden="$forbidden|^(database/sql|gorm.io/|github.com/liangyt123/stepharbor/plugins/storage/(gorm|dagsql|orchestration)(/|$))"
+              else
+                forbidden="$forbidden|^(github.com/redis/go-redis/|github.com/liangyt123/stepharbor/plugins/storage/redis(/|$))"
+              fi
+              if printf '%s\n' "$deps" | grep -E "$forbidden"; then
+                echo "$backend consumer imports an unused storage backend"
+                exit 1
+              fi
+              "$RUNNER_TEMP/stepharbor-consumer" ci run
+              go build -mod=readonly -o consumer .
+              ./consumer | grep -Fx 'Result: 42'
+            )
+          done
+      - name: Verify shared tree cancellation and recovery against real backends
+        run: go test -count=1 -timeout=3m -run '^TestTreeCancellationIntegration$' ./plugins/storage/orchestration
 
   cache-check:
     runs-on: ubuntu-latest

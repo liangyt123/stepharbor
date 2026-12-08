@@ -148,7 +148,7 @@ func TestScientificMultiroundScenario(t *testing.T) {
 				defer client.Close()
 				prefix := fmt.Sprintf("multiround_%d", time.Now().UnixNano())
 				base := redisqueue.Store{Client: client, Prefix: prefix}
-				join := storagejoin.Redis{Base: base}
+				join := redisqueue.JoinStore{Base: base}
 				ledger, err := redisbudget.NewRedis(client, prefix)
 				if err != nil {
 					t.Fatal(err)

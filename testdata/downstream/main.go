@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/codec/record"
 	"github.com/liangyt123/stepharbor/plugins/config"
-	"github.com/liangyt123/stepharbor/plugins/storage/preset"
+	"github.com/liangyt123/stepharbor/plugins/storage/sqlite"
 )
 
 type settings struct {
@@ -33,8 +34,12 @@ func settingsFor(path string) (settings, error) {
 
 func double(_ context.Context, n int) (int, error) { return n * 2, nil }
 
+func applicationConfig(cfg settings) stepharbor.Config {
+	return stepharbor.Config{Storage: sqlite.Storage(cfg.Database), RecordCodec: record.RecordOptions{}, Workers: cfg.Workers}
+}
+
 func run(ctx context.Context, cfg settings, id string) (int, error) {
-	return stepharbor.RunTask(ctx, preset.SQLite(cfg.Database, preset.WithWorkers(cfg.Workers)), "double", "1", id, 21, double)
+	return stepharbor.RunTask(ctx, applicationConfig(cfg), "double", "1", id, 21, double)
 }
 
 func main() {

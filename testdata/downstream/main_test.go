@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor"
-	"github.com/liangyt123/stepharbor/plugins/storage/preset"
 )
 
 func TestConsumerRecovery(t *testing.T) {
@@ -29,7 +28,7 @@ func TestConsumerRecovery(t *testing.T) {
 	if err != nil || got != 42 {
 		t.Fatalf("run: %d %v", got, err)
 	}
-	app, err := stepharbor.Open(ctx, preset.SQLite(cfg.Database, preset.WithWorkers(cfg.Workers)))
+	app, err := stepharbor.Open(ctx, applicationConfig(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,5 @@
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
 import (
 	"context"
 	"errors"
@@ -12,7 +10,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/liangyt123/stepharbor"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 )
 
 type paymentRequest struct {
@@ -86,7 +86,7 @@ func openPayment(ctx context.Context, dir string, timeout time.Duration) (*payme
 	if err != nil {
 		return fail(err)
 	}
-	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "payment_demo", preset.WithWorkers(2)))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "payment_demo"), RecordCodec: recordcodec.RecordOptions{}, Workers: 2})
 	if err != nil {
 		return fail(err)
 	}

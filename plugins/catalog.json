@@ -569,7 +569,8 @@
         "transactional-queue",
         "dag-storage",
         "spawn-join",
-        "tree-cancellation"
+        "tree-cancellation",
+        "backend-isolation"
       ],
       "keywords": [
         "memdb",
@@ -578,17 +579,25 @@
         "queue",
         "transaction",
         "存储",
-        "事务"
+        "事务",
+        "redis",
+        "sql",
+        "sqlite",
+        "postgresql",
+        "mysql",
+        "cgo"
       ],
       "manifest": "plugins/storage/capability.json",
       "packages": [
         "plugins/storage/application",
         "plugins/storage/dagsql",
         "plugins/storage/gorm",
+        "plugins/storage/internal/joinutil",
         "plugins/storage/memory",
         "plugins/storage/orchestration",
         "plugins/storage/preset",
-        "plugins/storage/redis"
+        "plugins/storage/redis",
+        "plugins/storage/sqlite"
       ],
       "modules": [],
       "documentation": [

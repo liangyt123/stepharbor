@@ -35,7 +35,13 @@ type MechanismReport struct {
 	Groups []MechanismGroup
 }
 
+const frameworkModule = "github.com/liangyt123/stepharbor"
+
 func mechanismCategory(module, id string) string {
+	// Downstream modules import the canonical framework package identities.
+	if strings.HasPrefix(id, frameworkModule+"/") {
+		module = frameworkModule
+	}
 	switch id {
 	case module + "/src/queue.Store.Apply", module + "/src/queue.Store.Retry",
 		module + "/src/queue.Store.Fail", module + "/src/queue.ContinuationStore.Advance",
@@ -218,7 +224,11 @@ func statePredicate(module string, info *types.Info, expr *ast.BinaryExpr) strin
 			receiver = types.Unalias(pointer.Elem())
 		}
 		named, ok := receiver.(*types.Named)
-		if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != module+"/src/queue" {
+		if !ok || named.Obj().Pkg() == nil {
+			continue
+		}
+		packagePath := named.Obj().Pkg().Path()
+		if packagePath != module+"/src/queue" && packagePath != frameworkModule+"/src/queue" {
 			continue
 		}
 		field := named.Obj().Name() + "." + selection.Obj().Name()
@@ -236,7 +246,7 @@ func statePredicate(module string, info *types.Info, expr *ast.BinaryExpr) strin
 			constant = value.Value.ExactString()
 		}
 		if constant != "" {
-			return strings.Join([]string{module + "/src/queue." + field, expr.Op.String(), constant}, " ")
+			return strings.Join([]string{packagePath + "." + field, expr.Op.String(), constant}, " ")
 		}
 	}
 	return ""

@@ -17,7 +17,9 @@ Apply root AGENTS.md before every new development task or delegated task. Use na
 
 ## Framework and downstream ownership
 
-Apply the same engineering principles to framework maintenance and downstream business development. Read the application repository's instructions as well as this Skill at the actual framework revision. Resolve framework-relative paths from the framework checkout, not the application's working directory or a copied Skill directory. Use existing Git and Go workspace mechanisms for joint development; see the framework's `docs/DEVELOPMENT-WORKSPACE.md`. Keep separate Git permissions and release identities. Modify a framework capability, its metadata and tests at its owner; maintain application capabilities and retirement obligations in their owning repository. Scale local catalogs and mechanical checks to demonstrated need, not a mandatory directory layout. Do not send private business code to upstream or change another repository without authorization.
+Apply the same engineering principles to framework maintenance and downstream business development. Read the application repository's instructions as well as this Skill at the actual framework revision. Resolve framework-relative paths from the framework checkout, not the application's working directory or a copied Skill directory. Use existing Git and Go workspace mechanisms for joint development; see the framework's `docs/DEVELOPMENT-WORKSPACE.md`. Keep separate Git permissions and release identities. Business AGENTS.md remains team-owned: init may append missing StepHarbor navigation, never replace existing rules or duplicate a custom reference. Skill sync is explicit and must preserve local modifications by rejecting conflicts; it does not edit business instructions. Modify a framework capability, its metadata and tests at its owner; maintain application capabilities and retirement obligations in their owning repository. Scale local catalogs and mechanical checks to demonstrated need, not a mandatory directory layout. Do not send private business code to upstream or change another repository without authorization.
+
+**Optional environment isolation:** A capability must not impose an unused storage driver, native compiler, language runtime or external service on unrelated callers. Check the actual build dependency closure, selected build profile and real runtime behavior; an import, manifest or successful cross-compile alone is not evidence of runtime readiness. Reuse native package and environment managers rather than implementing another installer. Keep diagnostic reports local and review them before sharing.
 
 ## Required development sequence
 
@@ -219,6 +221,8 @@ new boundary and report production Go LOC, public API and duplication changes
 across the repository. If a worthwhile extraction cannot safely be completed,
 state the blocker and mark the harvest incomplete rather than claim convergence.
 
+For downstream applications, use `stepharbor search QUERY` for the pinned catalog and `stepharbor harvest scan REPORT.json` after the existing audit to review local static evidence and package navigation hints. Do not treat candidates or missing matches as semantic conclusions, or publish the raw report. Use `stepharbor harvest FILE` and `stepharbor contribute check/preview FILE` to prepare a local proposal for a demonstrated gap. Follow the consumer guide. Do not submit a public issue until the user has authorized the exact reviewed title and body. For code contributions, use a separately authorized, already pushed public framework fork/branch; review its actual diff and use `contribute pr-preview` before explicit authorization of `contribute pr`. Recheck the resulting head and use `contribute status` for read-only tracking. A valid proposal or review digest is not proof of privacy, correctness or approval; do not automatically transfer source or audit artifacts. Keep the generic implementation, tests and release in the upstream owner repository.
+
 ## Choose the smallest model
 
 - Plain typed Go functions: synchronous business rules and calculations.
@@ -229,6 +233,8 @@ state the blocker and mark the harvest incomplete rather than claim convergence.
 - BindSearch / RunSearch: bounded Generate / Update / Stop with joined evaluation.
 - BindDAG: multiple parents, shared evidence and dynamic dependency topology.
 - For iterative DAG candidate subgraphs, inspect plugins/search.IterationPlan and reuse src/search.Strategy. Do not write another plan/verify/join engine.
+
+For independent consumer modules, reuse `stepharbor check` and the pinned consumer CI workflow for shared Go quality checks; `hooks install` is optional and preserves existing hooks. `check --staged` only verifies staged Go formatting and cannot replace actual formatting, tests or repository-owned checks. Use the consumer guide to select CGO/Race and keep business-specific checks local. The framework's own maintenance and workflow checks remain mandatory here.
 
 ## Mandatory Go formatting gate — before every commit
 

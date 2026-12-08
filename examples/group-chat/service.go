@@ -1,7 +1,5 @@
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
 import (
 	"context"
 	"errors"
@@ -11,7 +9,9 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 )
 
 var errExistingMessage = errors.New("message already accepted")
@@ -52,7 +52,7 @@ func openChat(ctx context.Context, path string, count int) (*chatService, error)
 		return fail(err)
 	}
 	store := &chatStore{db: db}
-	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "chat", preset.WithWorkers(4)))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "chat"), RecordCodec: recordcodec.RecordOptions{}, Workers: 4})
 	if err != nil {
 		return fail(err)
 	}

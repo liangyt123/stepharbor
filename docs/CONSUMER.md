@@ -39,6 +39,217 @@ is the same ordinary Go code used by the framework's consumer CI, not an
 internal package import. Commit go.mod and go.sum; do not commit app.db or
 credentials.
 
+### Download a prebuilt CLI
+
+Once a reviewed version is published, download the matching archive and
+SHA256SUMS from [GitHub Releases](https://github.com/liangyt123/stepharbor/releases).
+Until then, use the version-pinned go install method below. The distribution
+workflow builds and tests native Linux, Windows and macOS binaries for amd64
+and arm64, with CGO disabled:
+
+| Host | Archive |
+| --- | --- |
+| Linux x86-64 / WSL x86-64 | stepharbor-linux-amd64.tar.gz |
+| Linux ARM64 / WSL ARM64 | stepharbor-linux-arm64.tar.gz |
+| Windows x86-64 | stepharbor-windows-amd64.zip |
+| Windows ARM64 | stepharbor-windows-arm64.zip |
+| macOS Intel | stepharbor-darwin-amd64.tar.gz |
+| macOS Apple Silicon | stepharbor-darwin-arm64.tar.gz |
+
+Verify the archive's SHA256 against the published manifest before extraction.
+For example, on Linux use `sha256sum <archive>`, on macOS use
+`shasum -a 256 <archive>`, and in PowerShell use
+`Get-FileHash <archive> -Algorithm SHA256`. Compare the complete hash for the
+exact filename. Extract the executable and LICENSE, place the executable in
+a user-owned directory on PATH, and run `stepharbor version` and
+`stepharbor env check --profile cli`. No Go, Python or C compiler is needed
+for these basic commands. Building/auditing your Go application still needs
+its Go toolchain and any actually selected backend dependencies. The prebuilt
+CLI does not include the SQLite demonstration server. No system package
+installation or binary replacement is performed automatically; on macOS
+these are not notarized installers. Review the release source and checksum
+over a trusted connection; a checksum alone is not a signature.
+
+Maintainers: only a stable v0.x.y or v1.x.y tag on a commit in main's history
+with successful exact-commit main CI and Self-CI may produce a draft Release.
+All six native test/build jobs must pass. Review the draft archives, test
+results and release notes before publishing. PRs build artifacts but cannot
+create releases. No tag or public release is created by the PR itself.
+
+### Development CLI
+
+With a reviewed revision that includes these commands, install the CLI without CGO:
+
+```sh
+CGO_ENABLED=0 go install github.com/liangyt123/stepharbor/cmd/stepharbor@$REVISION
+go mod download github.com/liangyt123/stepharbor
+stepharbor version
+stepharbor init
+stepharbor doctor
+stepharbor audit
+```
+
+Add the Go binary directory to PATH. `init` uses the selected module source,
+creates AGENTS.md if absent, and appends only a missing StepHarbor navigation
+section to an existing file. Existing team instructions and custom navigation
+are preserved; repeated init is idempotent. A differing Skill is never overwritten. `audit` delegates to the existing architecture tool at
+the dependency version. It requires Go and the audited project's build environment.
+These development commands reject local replacements and disable GOWORK. For joint
+source development use the workspace guide. The pure-Go CLI does not provide the
+SQLite `serve` command; build with CGO enabled for that demonstration service.
+No automatic update, CI installation or contribution submission is performed; explicit reviewed issue submission is described below.
+
+### Release checks and upgrade preview
+
+Stable CLI builds check the public GitHub latest Release endpoint when an
+interactive user runs init, version, help, audit or check. The request has a
+two-second timeout and sends no project identifiers, credentials or source.
+Release metadata is cached in the operating system's user cache directory for
+24 hours (one hour after an unsuccessful request). Offline diagnostics, JSON
+commands, staged hooks, CI and redirected standard streams do not trigger an
+automatic request. Set STEPHARBOR_NO_UPDATE=1 to disable release network
+requests. Notices go to stderr and never change files or install software.
+
+```sh
+stepharbor outdated
+stepharbor outdated --offline
+stepharbor update --check
+stepharbor update --preview --to v0.1.0
+```
+
+Replace v0.1.0 with an actual reviewed target. The check explicitly refreshes
+release metadata unless offline; its JSON reports the CLI and selected
+framework versions separately, the observed stable release and check status.
+Unpublished source builds and Go pseudo-versions are not treated as directly
+comparable to a stable tag. No-release, unavailable and unknown states are
+not evidence that the installed version is current. Cached-only results
+may be stale. The preview is a read-only command plan, not proof that the
+specified release exists or that the change is compatible. Verify the
+release and its checksums first. The CLI can be upgraded independently of
+the application module. Use the explicit module upgrade and exact Git-based
+rollback commands below; Skill synchronization is available separately and workflow
+changes remain manual. Do not overwrite business-owned instructions or roll
+back durable data implicitly.
+
+### Recover from initialization errors
+
+Run `stepharbor init --json` for a JSON success result on stdout or a
+structured error on stderr with exit code 1. Other CLI commands accept the
+global prefix `stepharbor --json-errors COMMAND` to emit the same error envelope
+for returned errors; this does not change subprocess output or command-specific
+success output. The envelope has schema, status (failed or partial), code,
+phase, file, message, action, retryable, completed and pending fields where
+applicable. Unclassified errors use COMMAND_FAILED; JSON omits raw OS errors
+and private paths. Run in human mode for local details.
+
+Initialization checks existing navigation, append access (when needed),
+Skill destination and module guidance before installing. A complete Skill
+is staged before being installed. Existing AGENTS.md with navigation requires
+no write access. AGENTS_INVALID_FILE, AGENTS_READ_FAILED, AGENTS_WRITE_DENIED,
+AGENTS_CONCURRENT_CHANGE and SKILL_CONFLICT identify common preflight failures.
+Correct the indicated problem and retry; do not replace business rules.
+If Skill is ready but navigation fails, status is partial, completed contains
+skill and pending contains agents_navigation. AGENTS_WRITE_FAILED may mean
+a partial append or newly created file; inspect the Git diff and repair only
+the missing navigation before retrying. Retryable is guidance, not permission
+to retry blindly. Apply-time errors can leave newly created parent directories.
+This is not an atomic transaction over the entire project; use exclusive
+project access. No automatic truncation or deletion of AGENTS.md is attempted.
+
+### Apply or roll back an application dependency
+
+Review the target release first. In an independent Git-tracked Go module,
+commit go.mod and go.sum before applying. Keep exclusive access to the
+module during the operation.
+
+```sh
+stepharbor update --preview --to v0.2.0
+stepharbor update --apply --to v0.2.0
+git diff -- go.mod go.sum
+stepharbor check
+# Review and commit the new module files, then synchronize Skill separately.
+# To restore exact module files from an older reviewed local commit:
+stepharbor update --rollback --ref FULL_COMMIT_SHA
+```
+
+The version above is an example, not a published release claim. Apply resolves
+the requested stable version using Go's solver and an alternate modfile. It
+validates the selected dependency (without a framework replacement), runs
+go mod verify, and checks that the original committed bytes are still unchanged
+before replacing only go.mod and go.sum. Rollback reads the exact two files
+from the reviewed commit and rejects a verification that changes those bytes.
+Both operations reject pending module-file edits, including staged edits.
+They may download module dependencies and use a temporary recovery directory.
+The two-file replacement is not atomic; if restoration fails, retain the
+reported backup directory and inspect the Git diff. This is not a compatibility
+or application test; run actual business tests and review transitive changes.
+To discard an uncommitted upgrade, inspect the diff and use ordinary Git
+restore for the two files yourself. CLI installation, CI, Skill and durable
+data are separate; no automatic binary or data rollback is attempted.
+
+### Synchronize the installed Skill
+
+After a reviewed Go module upgrade, use the exact previously installed
+module version (not a branch or floating tag). Both versions must be present
+in the module cache. Download them explicitly using Go before syncing if
+needed. For example, replace v0.1.0 with the actual previous version:
+
+```sh
+go mod download github.com/liangyt123/stepharbor@v0.1.0
+stepharbor env setup
+stepharbor sync --from v0.1.0
+stepharbor sync --from v0.1.0 --apply
+```
+
+Preview is read-only. Apply replaces only the installed StepHarbor Skill
+when its complete contents match the previous module exactly. Local edits,
+extra files, missing files and symlinked directories are rejected; an
+already-current Skill is a no-op. The replacement is staged beside the old
+tree and restores it if the installation rename fails; if restoration fails,
+the backup location is reported. Run with exclusive project access and keep
+the changes in Git. To reverse a Skill upgrade, first restore the project's
+reviewed previous Go dependency and then sync from the newer installed
+version. This is not automatic dependency, binary, CI or durable-data
+rollback. Sync never changes AGENTS.md or any other application rules.
+Run init to append missing navigation, and review the resulting Git diff.
+
+### Environment management
+
+The standalone binary has no mandatory Python, Docker, database or C compiler
+dependency. Use Go and Git only for the workflows that need them. From your
+application module, use:
+
+```sh
+stepharbor env
+stepharbor doctor
+stepharbor env check --profile build
+stepharbor env check --profile contribute
+stepharbor env check --profile development --require python3 --require docker
+stepharbor env export --profile build > environment.json
+stepharbor env setup
+```
+
+`env` inventories the CLI host and optional executable availability; it works
+outside a module. `doctor` and `env check` default to the development profile.
+Choose `cli`, `development`, `build`, `contribute` or `serve`. Only the build
+profile loads the selected Go package dependency graph to detect active CGO
+files and the configured compiler. An imported SQLite driver with CGO disabled
+is a warning, not evidence of runtime SQLite use. Actual compilation and backend
+tests are still required. The serve profile checks whether the CLI was built with
+CGO, not whether a database is healthy.
+
+Repeated `--require TOOL` flags check only presence on PATH, not executable
+versions or service readiness. Explicitly select the tools your business uses.
+Inspection uses the installed local Go toolchain and cached modules, disables
+workspaces and remote module lookup, and has a 15-second timeout. Required failed
+or unknown checks cause `doctor` and `env check` to return nonzero. `env export`
+writes a versioned JSON inventory to stdout, without raw paths or subprocess
+errors; review any report before sharing. `env setup` explicitly downloads
+only the pinned framework module with Go's normal proxy and checksum settings;
+it may populate the module cache and go.sum. It neither upgrades dependencies
+nor installs OS software. Use Go, your platform package manager, virtual
+environments or pinned container images to manage any additional requirements.
+
 ## 2. Choose the right API
 
 | Need | Use |
@@ -57,6 +268,50 @@ github.com/liangyt123/stepharbor/plugins/storage/preset.
 For long-running services open once, bind before Start, reuse handles for
 requests, then close or shut down within a deadline. Never create a second
 scheduler in the application. See the [application guide](APPLICATION.md).
+
+For a memory-only application, do not import the combined preset. Use the native
+factory and select the existing record codec explicitly:
+
+```go
+import (
+    "github.com/liangyt123/stepharbor"
+    "github.com/liangyt123/stepharbor/plugins/codec/record"
+    "github.com/liangyt123/stepharbor/plugins/storage/memory"
+)
+
+func memoryConfig() stepharbor.Config {
+    return stepharbor.Config{
+        Storage: memory.Storage(),
+        RecordCodec: record.RecordOptions{},
+    }
+}
+```
+
+Use the returned configuration with Open or RunTask/RunFlow. No database or C
+compiler is needed for the memory backend. The independent
+[testdata/downstream-memory](../testdata/downstream-memory/main.go) fixture
+checks the CGO-disabled build and actual package dependency closure in CI.
+Module download dependencies and active compile dependencies are different.
+Memory state does not survive application close or process exit.
+
+For dependency-isolated applications, use stepharbor.Config directly. Select
+one factory from the following table (paths relative to plugins/storage), not
+the combined application or preset package, including preset.New.
+
+| Backend | Storage factory | Build / runtime requirement |
+| --- | --- | --- |
+| Memory | memory.Storage() | Process-local; no external database |
+| SQLite | sqlite.Storage(path) | CGO and C compiler; owns file connection |
+| SQL (PostgreSQL/MySQL) | sqljoin.Storage(gormqueue.Store{DB: db}, prefix) | Only the selected GORM dialect; caller owns connection |
+| Redis | redisqueue.Storage(redisqueue.Store{Client: client, Prefix: prefix}) | Standalone Redis; caller owns client |
+
+Import sqljoin from plugins/storage/orchestration and redisqueue from
+plugins/storage/redis. The SQL factory does not choose a dialect. Use a
+dedicated stable prefix and keep the borrowed connection alive until Close.
+Configure Redis persistence and noeviction. Direct Redis and PostgreSQL
+examples are in testdata/downstream-redis and testdata/downstream-sql;
+the SQLite fixture is testdata/downstream. CI checks their actual compile
+dependency closure and runs tasks with the corresponding disposable backend.
 
 ## 3. Configuration and resources
 
@@ -98,6 +353,55 @@ go build -mod=readonly ./...
 Review go.mod for other local replacements. Keep tests reproducible and record
 the actual dependency version. A local source integration pass is not a
 release acceptance test.
+
+### Shared consumer quality checks
+
+Use one CLI implementation locally, in the Git hook and in reusable CI.
+Run from the root Go module (run checks separately for nested modules):
+
+```sh
+stepharbor check
+stepharbor ci run
+stepharbor check --race
+stepharbor hooks install
+stepharbor hooks status
+stepharbor hooks uninstall
+```
+
+The full check verifies Go formatting in the module (excluding hidden,
+underscore, vendor and nested-module directories), module cache integrity,
+go vet and go test with GOWORK=off and readonly module mode for vet/tests.
+It does not format or stage files, and retains the selected build environment.
+Go may resolve dependencies and run project tests. Race requires the
+appropriate CGO toolchain. The hook only checks the exact staged Go bytes;
+it does not test unstaged changes or replace the framework's internal hook.
+Keep the CLI and Go on PATH for Git. Existing custom hook paths and pre-commit
+hooks are preserved; integrate the command manually in those cases. Uninstall
+removes only the identical managed hook. Git worktrees may share hooks.
+
+To opt in to the public workflow, review a full upstream commit SHA that
+contains consumer-ci.yml and a framework dependency that contains the CLI
+check command. The two pins have different purposes: the workflow reference
+is explicit; the workflow installs the CLI at the application's selected
+StepHarbor module version, never at latest.
+
+```sh
+stepharbor ci init --ref FULL_COMMIT_SHA
+# For SQLite or race-enabled tests, explicitly select CGO:
+stepharbor ci init --ref FULL_COMMIT_SHA --cgo --race
+```
+
+Choose one initialization command. It creates
+.github/workflows/stepharbor-consumer.yml without overwriting existing files.
+Review and commit it. If it already exists, edit its reviewed SHA and options
+yourself. The reusable GitHub Actions job currently supports a root Go module
+on Linux, defaults to CGO disabled, grants read-only contents permission,
+rejects framework replacements, and runs the same check command. It does not
+provision service containers or replace team-specific CI. Add those jobs in the
+business repository. The framework's independent consumer fixtures exercise
+the candidate CLI locally in CI; actual remote reusable-workflow adoption
+must also be verified after publication.
+
 
 ## 5. Deployment
 
@@ -172,3 +476,86 @@ version. A real downstream application is a separate engineering milestone.
 Measure onboarding effort and business-only code; report generic gaps with a
 minimal reproduction and contribute changes upstream in separate PRs. Do not
 copy framework internals into business code or transfer private business data.
+
+### Contribute reusable capabilities and rules
+
+After the business flow works, use the existing architecture audit locally and
+review the pinned core and plugin catalogs. Apply the Skill's harvest criteria:
+reuse existing capabilities first; keep domain-specific behavior local. For an
+actual upstream gap, initialize one proposal per capability or rule:
+
+```sh
+stepharbor search "batch scheduling"
+stepharbor audit -output architecture-report
+stepharbor harvest scan architecture-report.json > harvest-local.json
+stepharbor harvest proposal.json
+# Fill the JSON manually or with your coding agent, using synthetic examples.
+stepharbor contribute check proposal.json
+stepharbor contribute preview proposal.json
+# Only after authorized human review of the exact public title and body:
+stepharbor contribute issue proposal.json --reviewed REVIEW_DIGEST
+```
+
+`search` and `harvest scan` read the actual downloaded capability indexes of the
+project's pinned module offline. Search returns ranked keyword matches, package
+names, and available API, source and documentation pointers in JSON. The scan
+selects six kinds of existing static audit evidence (identical bodies, execution
+overlap/repeats, component overlap, forwarding chains, and shared mechanisms).
+It attaches navigation hints where a qualified framework package is referenced;
+no match does not prove a capability is absent. The output includes the catalog
+version, total and omitted counts, at most 200 candidates, and accepts audit
+JSON up to 64 MiB. Audit and catalog revisions must be checked by the developer.
+**Keep the scan output local**: it retains raw evidence including private
+identifiers and paths. Candidates are not proof of redundancy, extraction
+suitability, or runtime behavior. Review source, contracts and actual tests
+before preparing a separate sanitized proposal.
+
+`harvest FILE` is an alias of `contribute init`; it creates a blank proposal, not an
+automated architecture judgment or source export. Record the tested framework
+version (for example, from doctor), closest existing contract, gap, independent
+reuse case, ownership, disposition, sanitized minimal reproduction and acceptance
+evidence or required tests. Proposal kinds are capability, rule, bug and
+documentation; dispositions are extend, extract and fix. Keep reuse and
+keep-local decisions in the application instead. The check validates the
+schema and required fields, not the truth of evidence or absence of secrets.
+Review every field before publication; do not include private repositories,
+credentials, customer data or proprietary code.
+
+The preview prints the public destination, title, body and review SHA256.
+Submitting requires that exact digest; changed content requires a new review.
+Issue submission and the explicit PR and status commands below use the network,
+via the existing authenticated GitHub CLI (`gh`) with the fixed upstream destination. It sends the reviewed title and
+body, not source files, audit reports, attachments or project configuration.
+Use `gh auth login` yourself if needed. For a code contribution, create a
+separate fork/branch of StepHarbor, implement the generic change with tests,
+link the issue in its PR and migrate the original caller after a reviewed
+release. The CLI does not automatically copy code, create forks or merge PRs.
+
+### Submit and track a code contribution
+
+After implementing and testing the generic change in a separate public
+StepHarbor fork named stepharbor (or an authorized upstream feature branch),
+push that branch yourself. Use the reviewed proposal and the explicit remote
+owner and branch:
+
+```sh
+stepharbor env check --profile contribute --require gh
+stepharbor contribute pr-preview proposal.json YOUR_ACCOUNT:feat/generic
+# Review the displayed title, body, destination and actual remote code diff.
+stepharbor contribute pr proposal.json YOUR_ACCOUNT:feat/generic --reviewed REVIEW_DIGEST
+stepharbor contribute status issue 123
+stepharbor contribute status pr 124
+```
+
+The PR preview checks that the repository is a public StepHarbor fork (or
+upstream), resolves the remote head commit and hashes it with the exact
+draft PR request. The submit command checks again and rejects a changed head
+or changed proposal. GitHub creates the PR against a branch, so this check is
+not an atomic server-side ref lock: keep the reviewed branch unchanged and
+verify the resulting PR head. Review the code itself, not only its digest.
+The CLI creates a draft targeting upstream main, without cloning, forking,
+pushing, merging or inspecting the business worktree. Status is a read-only
+JSON response for the explicitly supplied upstream issue or PR number.
+Follow upstream CI and review in GitHub, and upgrade the application only
+after a verified release. No automatic issue-to-PR linking or release upgrade
+is performed; add any reviewed issue reference in the proposal yourself.

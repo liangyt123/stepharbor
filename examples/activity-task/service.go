@@ -1,7 +1,5 @@
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
 import (
 	"context"
 	"errors"
@@ -11,7 +9,9 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 )
 
 type participant struct {
@@ -66,7 +66,7 @@ func openActivity(ctx context.Context, path string) (*activityService, error) {
 	if err != nil {
 		return fail(err)
 	}
-	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "activity"))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "activity"), RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return fail(err)
 	}

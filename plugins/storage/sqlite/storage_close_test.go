@@ -1,4 +1,4 @@
-package appstorage
+package sqlite
 
 import (
 	"context"

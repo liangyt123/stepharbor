@@ -1,7 +1,5 @@
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
 import (
 	"context"
 	"errors"
@@ -13,7 +11,9 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 	"github.com/liangyt123/stepharbor/src/httpkit"
 )
 
@@ -34,7 +34,7 @@ func openService(ctx context.Context, dir string) (http.Handler, func(), error) 
 		closeDB()
 		return nil, nil, err
 	}
-	app, err := stepharbor.Open(ctx, preset.SQL(gormqueue.Store{DB: db}, "demo", preset.WithWorkers(8)))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "demo"), RecordCodec: recordcodec.RecordOptions{}, Workers: 8})
 	if err != nil {
 		closeDB()
 		return nil, nil, err

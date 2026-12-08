@@ -1,8 +1,6 @@
 // Run a typed branching workflow through the durable application API.
 package main
 
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
 import (
 	"context"
 	"fmt"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+	sqlitequeue "github.com/liangyt123/stepharbor/plugins/storage/sqlite"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -64,7 +63,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	result, err := stepharbor.RunFlow(ctx, preset.SQLite(filepath.Join(dir, "app.db")), plan, "greeting-001", state{Text: " StepHarbor "})
+	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: sqlitequeue.Storage(filepath.Join(dir, "app.db")), RecordCodec: recordcodec.RecordOptions{}}, plan, "greeting-001", state{Text: " StepHarbor "})
 	if err != nil {
 		return err
 	}

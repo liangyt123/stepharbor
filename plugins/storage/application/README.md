@@ -1,7 +1,8 @@
-# Application storage assembly
+# Combined application storage factories
 
-Explicit built-in factories SQLite, Memory, SQL and Redis return
-stepharbor.Storage via CustomStorage. The facade imports no backend.
-The factories preserve ownership, lazy graph initialization and connection
-cleanup semantics. Set Config.RecordCodec for BindTask, for example
-record.RecordOptions{}. Other bound plans use their own codec.
+SQLite, Memory, SQL and Redis delegate to the backend-owned Storage factories
+through CustomStorage. This convenience package intentionally imports multiple
+backends. For isolated applications use the direct factories documented in
+[Storage adapters](../README.md). The core facade imports no backend. Factories
+preserve connection ownership, lazy graph initialization and cleanup. Set
+Config.RecordCodec for BindTask, e.g. record.RecordOptions{}.

@@ -2,8 +2,6 @@
 package main
 
 import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
-
 import (
 	"context"
 	"encoding/json"
@@ -19,6 +17,7 @@ import (
 	"github.com/liangyt123/stepharbor/examples/internal/demoruntime"
 	"github.com/liangyt123/stepharbor/plugins/harness"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	sqljoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
 )
 
 const usage = "usage: serve | enqueue ID TASK | approve ID KEY yes/no | result ID"
@@ -55,7 +54,7 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "agent_v2"), OnError: func(err error) { log.Print(err) }, RecordCodec: recordcodec.RecordOptions{}})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqljoin.Storage(gormqueue.Store{DB: db}, "agent_v2"), OnError: func(err error) { log.Print(err) }, RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return err
 	}

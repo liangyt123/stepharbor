@@ -108,6 +108,12 @@ are also recorded. Groups count distinct owners and packages sharing an
 operation; they do not prove redundant execution or equivalent state changes.
 Unknown APIs, indirect dispatch, different predicate forms and transitive
 effects are outside this inventory. Review each site's physical source evidence.
+The canonical StepHarbor package identities are recognized even when the
+analyzed module has a different module path. Local module-relative catalog
+identities remain supported. The downstream oracle exercises the canonical
+imports and rejects an unrelated same-named method. Consumers can use
+`stepharbor harvest scan architecture-report.json` to select local review
+candidates without running another source analyzer.
 
 Structural review groups exact formatted multi-statement bodies with their
 compiler signature and typed reference evidence. Forwarding chains follow

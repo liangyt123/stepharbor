@@ -28,6 +28,132 @@ go list -m "$MODULE"
 
 预期输出 Result: 42。测试提交持久任务，重新打开同一数据库并读取原结果。新的业务执行使用新的 APP_JOB_ID；重复逻辑 ID 不会自动重跑。示例是消费方 CI 使用的普通 Go 代码，不引用 internal 包。提交 go.mod 和 go.sum，不提交 app.db 或密钥。
 
+### 下载预编译 CLI
+
+正式验收版本发布后，在 [GitHub Releases](https://github.com/liangyt123/stepharbor/releases)
+下载对应系统及架构的压缩包和 SHA256SUMS。发布前仍可采用下方固定版本的
+go install 方式。发布流水线在六种原生平台启用 CGO=0 构建并测试：
+
+| 系统 | 下载文件 |
+| --- | --- |
+| Linux / WSL x86-64 | stepharbor-linux-amd64.tar.gz |
+| Linux / WSL ARM64 | stepharbor-linux-arm64.tar.gz |
+| Windows x86-64 | stepharbor-windows-amd64.zip |
+| Windows ARM64 | stepharbor-windows-arm64.zip |
+| macOS Intel | stepharbor-darwin-amd64.tar.gz |
+| macOS Apple Silicon | stepharbor-darwin-arm64.tar.gz |
+
+解压前核对压缩包完整 SHA256 与清单中对应文件的值。Linux 可运行
+`sha256sum <压缩包>`，macOS 使用 `shasum -a 256 <压缩包>`，
+PowerShell 使用 `Get-FileHash <压缩包> -Algorithm SHA256`。
+解压后将程序放入用户有权限且已加入 PATH 的目录，保留 LICENSE，执行
+`stepharbor version` 与 `stepharbor env check --profile cli`。
+基础命令无需 Go、Python 或 C 编译器；业务 Go 编译与审计仍需要其实际工具链和后端依赖。
+预编译 CLI 不包含 SQLite 演示服务，不自动安装系统软件或替换二进制；macOS 产物并非公证安装包。
+请通过可信渠道核对发布来源，SHA256 本身不是签名。
+
+维护者：仅 main 历史中准确提交的 CI 和 Self-CI 成功，且六平台原生测试和构建
+均通过后，稳定 v0.x.y 或 v1.x.y 标签才能生成 Draft Release。
+正式发布前审阅产物、测试结果及发布说明；PR 仅生成构建产物，不创建 Release。
+本 PR 不会自动创建标签或公开发布。
+
+### 开发 CLI
+
+选择包含这些命令的已验收版本，安装不依赖 CGO 的 CLI：
+
+```sh
+CGO_ENABLED=0 go install github.com/liangyt123/stepharbor/cmd/stepharbor@$REVISION
+go mod download github.com/liangyt123/stepharbor
+stepharbor version
+stepharbor init
+stepharbor doctor
+stepharbor audit
+```
+
+将 Go 二进制目录加入 PATH。init 使用当前固定依赖的模块源码，AGENTS.md 不存在时创建；已有文件缺少 StepHarbor Skill 导航时仅在末尾追加独立说明，保留原规则与自定义导航；重复执行不会重复追加。拒绝覆盖不同的 Skill。audit 调用依赖版本对应的现有架构审计工具，仍需要 Go 和目标工程的编译环境。这些开发命令禁用 GOWORK 并拒绝本地 replace；源码联合开发遵循多仓库指南。纯 Go CLI 不提供 SQLite serve 命令；需要演示服务时使用启用 CGO 的构建。当前不会自动更新、安装 CI 或提交贡献；下文说明显式审阅后提交 Issue 的方式。
+
+### 更新提醒与升级预览
+
+稳定版 CLI 在交互式执行 init、version、help、audit 或 check 时检查官方 GitHub
+最新 Release。请求超时 2 秒，不发送业务工程标识、凭证或源码。元数据缓存在系统
+用户缓存目录，成功检查后 24 小时刷新，失败后间隔 1 小时重试。离线诊断、JSON 命令、
+暂存区 Hook、CI 及重定向标准流时不自动联网。设置 STEPHARBOR_NO_UPDATE=1
+可禁用版本检查联网。提醒写入 stderr，不修改业务文件或自动安装。
+
+```sh
+stepharbor outdated
+stepharbor outdated --offline
+stepharbor update --check
+stepharbor update --preview --to v0.1.0
+```
+
+将示例 v0.1.0 替换为实际审阅版本。显式检查默认刷新 Release，离线时只读缓存。
+JSON 分别报告 CLI 版本、业务工程选定的框架版本、稳定 Release 及检查状态。
+源码开发构建和 Go 伪版本不直接与稳定标签比较。没有 Release、网络失败或未知状态
+均不代表已经是最新版；缓存结果可能过期。preview 只生成升级命令计划，不证明目标
+版本存在或兼容。先核实 Release 和校验值。CLI 自身可独立升级，业务依赖继续使用
+下方经审阅的 Go Module 升级和 Git 回滚流程；Skill 可单独同步，Workflow 仍需手动审阅修改。
+不要覆盖业务团队规则，也不要隐式回滚持久数据。
+
+### 初始化错误与恢复
+
+执行 `stepharbor init --json`，成功时 stdout 输出 JSON，失败时 stderr 输出结构化错误且退出码为 1。其他命令可使用全局前缀 `stepharbor --json-errors COMMAND` 统一输出返回错误；不会改变子进程输出或各命令自身成功输出。错误包含 schema、status（failed 或 partial）、code、phase、file、message、action、retryable、completed 和 pending 等适用字段。尚未分类的错误使用 COMMAND_FAILED；JSON 不输出原始系统错误或私有路径，人类模式可查看本地详情。
+
+初始化先预检已有导航、需要时的追加权限、Skill 目标与模块规范，再安装完整暂存的 Skill。已有导航的只读 AGENTS.md 不需要写入权限。常见错误码包括 AGENTS_INVALID_FILE、AGENTS_READ_FAILED、AGENTS_WRITE_DENIED、AGENTS_CONCURRENT_CHANGE 和 SKILL_CONFLICT。修复相应问题后再重试，不覆盖业务规则。Skill 已就绪但导航失败时 status 为 partial，completed 包含 skill，pending 包含 agents_navigation。AGENTS_WRITE_FAILED 可能意味着部分追加或新文件未完整写入；先检查 Git diff，仅修复缺失导航，再重试。retryable 是恢复建议，不代表可以盲目重试。应用阶段失败可能保留新建的父目录；整个初始化并非原子事务，须确保工程未被同时编辑。不自动截断或删除 AGENTS.md。
+
+### 实际升级与回滚业务依赖
+
+先审阅目标 Release。在独立 Git 工程提交 go.mod 和 go.sum，确保操作期间没有其他编辑。
+
+```sh
+stepharbor update --preview --to v0.2.0
+stepharbor update --apply --to v0.2.0
+git diff -- go.mod go.sum
+stepharbor check
+# 审阅并提交模块文件，再单独同步 Skill。
+# 从已审阅的旧本地提交准确恢复两个模块文件：
+stepharbor update --rollback --ref FULL_COMMIT_SHA
+```
+
+示例版本不代表已经正式发布。apply 使用 Go 原生依赖求解器和临时 modfile，验证选中的框架版本（无框架 replace），执行 go mod verify，并在原始提交字节仍一致时才替换 go.mod 和 go.sum。rollback 从指定提交读取准确的两个文件，拒绝会改变历史文件内容的验证结果。两种操作都拒绝模块文件存在未提交或已暂存修改。可能下载模块依赖并建立临时恢复目录。双文件替换不是原子事务；若恢复失败，保留报告的备份目录并审查 Git 差异。这不等于应用兼容性测试，仍须执行实际业务测试及审查传递依赖变更。未提交的升级应自行查看 diff 后使用原生 Git restore 恢复两个文件。CLI、CI、Skill 和持久数据独立管理，不自动回滚二进制或数据。
+
+### 同步已安装的 Skill
+
+完成经过审阅的 Go Module 升级后，明确指定实际安装过的旧模块版本。新旧两个版本
+都必须在本地模块缓存中；如缺失，先显式下载。以下 v0.1.0 应替换为真实旧版本：
+
+```sh
+go mod download github.com/liangyt123/stepharbor@v0.1.0
+stepharbor env setup
+stepharbor sync --from v0.1.0
+stepharbor sync --from v0.1.0 --apply
+```
+
+默认仅预览。只有本地 StepHarbor Skill 完整内容与指定旧版本完全一致时，apply 才会
+替换为当前依赖版本。拒绝覆盖本地修改、多余或缺失文件及符号链接目录；已匹配当前
+版本时不重复修改。新目录先在同级暂存，替换失败时恢复旧目录；若恢复失败则报告备份
+位置。操作时确保工程未被同时编辑，并使用 Git 保存变更。反向同步时先恢复经过审阅的
+旧 Go 依赖，再从已经安装的新 Skill 版本同步。此操作不是自动依赖、二进制、CI 或持久化
+数据回滚。sync 不修改 AGENTS.md 或其他业务规则；缺少导航时执行 init 追加，审查 Git 差异。
+
+### 环境管理
+
+基础二进制不强制依赖 Python、Docker、数据库或 C 编译器；Go、Git 仅在相应流程中需要。在业务工程执行：
+
+```sh
+stepharbor env
+stepharbor doctor
+stepharbor env check --profile build
+stepharbor env check --profile contribute
+stepharbor env check --profile development --require python3 --require docker
+stepharbor env export --profile build > environment.json
+stepharbor env setup
+```
+
+env 展示 CLI 宿主环境及可选工具是否存在，可在模块外使用。doctor 和 env check 默认使用 development。支持 cli、development、build、contribute、serve 五种检查场景。只有 build 场景加载当前构建的 Go 包依赖图，检测实际选中的 CGO 源文件及配置的 C 编译器。CGO 禁用时发现 SQLite 驱动引用仅产生警告，不代表业务实际使用 SQLite；仍须进行真实编译及后端测试。serve 只检查 CLI 是否启用 CGO 构建，不代表数据库健康。
+
+可重复使用 --require TOOL 显式选择业务所需工具，只检测 PATH 中是否存在，不代表版本兼容或服务可用。检查使用本地 Go 工具链和模块缓存，关闭 Workspace 及远程模块查询，超时为 15 秒。必需项失败或无法确认时，doctor 和 env check 返回非零退出码。env export 输出版本化 JSON 到 stdout，不包含原始路径和子进程错误，分享前仍应审阅。env setup 显式使用 Go 的正常代理和校验配置下载已固定的框架模块，可能更新缓存和 go.sum；不升级依赖、不安装系统软件。其他环境由 Go、系统包管理器、独立虚拟环境或固定版本的容器镜像管理。
+
 ## 2. 选择业务入口
 
 | 需求 | 推荐 API |
@@ -40,6 +166,36 @@ go list -m "$MODULE"
 | 无状态精排和相似度 | plugins/matching、src/rank、src/similarity |
 
 临时状态使用 preset.Memory()，本地持久文件使用 preset.SQLite(path)，外部存储使用 preset.SQL 或 preset.Redis 并由调用方管理连接。preset 导入路径为 github.com/liangyt123/stepharbor/plugins/storage/preset。常驻服务仅 Open 一次，Start 前绑定全部计划，请求复用 Handle，退出时按期限 Shutdown/Close。业务不再实现第二套调度器。详见[应用指南](APPLICATION.zh-CN.md)。
+
+仅使用 Memory 时，不要导入综合 preset 包，直接选择原生存储工厂和已有记录编解码器：
+
+```go
+import (
+    "github.com/liangyt123/stepharbor"
+    "github.com/liangyt123/stepharbor/plugins/codec/record"
+    "github.com/liangyt123/stepharbor/plugins/storage/memory"
+)
+
+func memoryConfig() stepharbor.Config {
+    return stepharbor.Config{
+        Storage: memory.Storage(),
+        RecordCodec: record.RecordOptions{},
+    }
+}
+```
+
+该配置可用于 Open、RunTask 或 RunFlow。Memory 后端不需要外部数据库和 C 编译器。[独立消费方示例](../testdata/downstream-memory/main.go) 在 CI 中检查 CGO=0 构建、实际包依赖闭包及运行结果。Go Module 下载依赖与实际编译依赖不同。关闭应用或退出进程后 Memory 状态丢失。
+
+需要隔离依赖时直接使用 stepharbor.Config，从下表选择唯一的 Storage 工厂（路径相对于 plugins/storage），不要导入综合 application 或 preset（包括 preset.New）。
+
+| 后端 | Storage 工厂 | 构建及运行要求 |
+| --- | --- | --- |
+| Memory | memory.Storage() | 进程内，无外部数据库 |
+| SQLite | sqlite.Storage(path) | CGO 和 C 编译器；应用拥有文件连接 |
+| SQL（PostgreSQL/MySQL） | sqljoin.Storage(gormqueue.Store{DB: db}, prefix) | 仅导入所选 GORM 方言；调用方管理连接 |
+| Redis | redisqueue.Storage(redisqueue.Store{Client: client, Prefix: prefix}) | 单实例 Redis；调用方管理客户端 |
+
+sqljoin 对应 plugins/storage/orchestration，redisqueue 对应 plugins/storage/redis。SQL 工厂不绑定具体方言。使用稳定、独立前缀，借入连接在应用 Close 前保持可用；Redis 配置持久化与 noeviction。独立 Redis、PostgreSQL 示例分别位于 testdata/downstream-redis、testdata/downstream-sql，SQLite 示例位于 testdata/downstream。CI 检查实际编译依赖闭包并在对应独立测试后端运行任务。
 
 ## 3. 配置与资源
 
@@ -63,6 +219,32 @@ go build -mod=readonly ./...
 ```
 
 审查 go.mod 中其他本地替换，记录实际依赖版本。源码集成通过不等同于发布验收通过。
+
+### 公共工程质量检查
+
+本地、Git Hook 和公共 CI 共用 CLI 的检查实现。在 Go Module 根目录运行，嵌套模块分别检查：
+
+```sh
+stepharbor check
+stepharbor ci run
+stepharbor check --race
+stepharbor hooks install
+stepharbor hooks status
+stepharbor hooks uninstall
+```
+
+完整检查包含 Module 内 Go 格式（跳过隐藏、下划线、vendor 和嵌套模块目录）、模块缓存完整性、go vet、go test；关闭 GOWORK，vet/test 使用 readonly 模块模式。不会自动格式化或暂存文件，保留当前构建环境。Go 可能下载依赖并运行项目测试。Race 需要相应 CGO 工具链。Hook 只检查准确暂存区 Go 字节，不测试未暂存代码，不替代框架内部 Hook。Git 运行时需要 CLI 和 Go 在 PATH 中。已有自定义 hooksPath 或 pre-commit 不覆盖，请手工接入命令。卸载只删除内容一致的受管 Hook，Git Worktree 可能共享 Hook。
+
+选择包含 consumer-ci.yml 的已审阅上游完整提交 SHA，并确保业务固定的框架依赖包含 CLI check 命令。Workflow 引用与 Go 依赖分别固定，公共 CI 安装业务选择的框架版本对应 CLI，不使用 latest。
+
+```sh
+stepharbor ci init --ref FULL_COMMIT_SHA
+# SQLite 或 Race 测试显式启用 CGO：
+stepharbor ci init --ref FULL_COMMIT_SHA --cgo --race
+```
+
+任选一种初始化方式，生成 .github/workflows/stepharbor-consumer.yml，不覆盖已有文件，审阅后提交。已生成时手工更新审阅过的 SHA 与配置。公共 Workflow 当前支持 Linux 下根 Go Module，默认关闭 CGO，使用只读 contents 权限，拒绝框架 replace，并执行同一 check 命令。不自动配置业务服务容器、不替代团队自己的 CI，额外任务由业务仓库维护。框架独立消费方 fixture 在 CI 运行候选 CLI；发布后仍需验收真实跨仓库 Workflow 调用。
+
 
 ## 5. 部署
 
@@ -114,3 +296,40 @@ SQLite 使用可写持久卷而不是容器层。生产固定镜像 digest，补
 ## 8. 外部验收与反馈
 
 远程依赖解析、独立消费方示例、恢复测试、框架 CI 和准确版本审查都通过后才验收消费方发布。真实下游业务工程是独立里程碑。记录首次接入成本与业务代码量，用脱敏最小复现反馈通用能力缺口，分别向上游贡献 PR。不要复制框架内部实现，也不要泄露业务私有数据。
+
+### 跨工程能力与规则贡献
+
+业务流程可运行后，在本地执行已有架构审计，查看固定版本的 Core 和 Plugin 能力索引，按 Skill 的沉淀原则优先复用已有能力、保留领域专属逻辑。发现真实通用缺口时，每项能力或规则建立独立提案：
+
+```sh
+stepharbor search "batch scheduling"
+stepharbor audit -output architecture-report
+stepharbor harvest scan architecture-report.json > harvest-local.json
+stepharbor harvest proposal.json
+# 手工或使用编码 Agent 填写 JSON，使用合成数据和最小复现。
+stepharbor contribute check proposal.json
+stepharbor contribute preview proposal.json
+# 获得授权并审阅完整公开标题、正文后，再执行：
+stepharbor contribute issue proposal.json --reviewed REVIEW_DIGEST
+```
+
+search 和 harvest scan 离线读取业务工程已下载的固定版本能力索引。search 输出排序后的关键词匹配、包名以及可用的 API、源码和文档导航（JSON）。scan 复用已有架构审计的六类静态证据：相同函数体、执行路径重叠与重复、组件重叠、转发链、共享机制；发现框架限定包名时附加对应索引导航。没有匹配不代表框架没有相关能力。报告记录目录版本、总数和省略数，最多输出 200 个候选，接受不超过 64 MiB 的审计 JSON。开发者需要核对审计和索引版本是否一致。**候选报告仅供本地审阅**，包含原始证据和可能的私有标识符、路径，不能直接公开；候选不等于重复机制、可抽取能力或实际运行行为的证明。审查真实源码、契约和测试后另行填写脱敏提案。
+
+harvest FILE 是 contribute init 的别名，只生成空白结构化提案，不自动判断架构或导出源码。填写实际测试的框架版本（可参考 doctor）、已有最接近的契约、缺口、独立复用场景、归属边界、处理方式、脱敏最小复现及验收证据或待执行测试。支持 capability、rule、bug、documentation 四类提案，以及 extend、extract、fix 三种处理方式；直接复用或保留本地的决策留在业务工程。check 校验格式及必填字段，不保证证据真实或材料已脱敏。公开前逐项审阅，不包含私有仓库、凭证、客户数据和专有代码。
+
+preview 输出公开目标仓库、标题、正文及审阅 SHA256。修改内容后必须重新预览审阅。issue 提交及下文显式 PR、状态命令通过已登录的 GitHub CLI（gh）联网，固定上游仓库为目标；issue，发送审阅过的标题和正文，不收集源码、审计报告、附件或工程配置。需要登录时由用户执行 gh auth login。代码贡献在 StepHarbor 独立 Fork/分支完成通用实现和测试，在 PR 中关联 Issue，经上游验收发布后迁移业务调用者。CLI 不自动复制代码、创建 Fork 或合并 PR。
+
+### 提交并跟踪代码贡献
+
+在独立公开 StepHarbor Fork（仓库名称为 stepharbor）或已授权的上游开发分支完成通用实现和测试，用户自行推送分支。使用已审阅提案和明确的远端分支：
+
+```sh
+stepharbor env check --profile contribute --require gh
+stepharbor contribute pr-preview proposal.json YOUR_ACCOUNT:feat/generic
+# 核对公开标题、正文、目标及实际远端代码差异。
+stepharbor contribute pr proposal.json YOUR_ACCOUNT:feat/generic --reviewed REVIEW_DIGEST
+stepharbor contribute status issue 123
+stepharbor contribute status pr 124
+```
+
+PR 预览检查公开 Fork 归属（或上游仓库本身）、解析远端 head 提交号，并将其与准确 Draft PR 请求共同计算校验值。提交时再次检查，拒绝已变更的提案或 head。GitHub 按分支创建 PR，因此这不是服务端原子锁定：保持审阅过的分支不变并核对创建后的 PR head，不能用校验值代替代码审阅。CLI 只创建指向上游 main 的 Draft PR，不自动 clone、Fork、push、merge，也不读取业务工作区代码。status 对指定上游 Issue 或 PR 编号返回只读 JSON。继续在 GitHub 查看 CI、评审，待可信版本发布后再升级业务依赖。不会自动关联 Issue 或自动升级；可自行在提案中添加已审阅的 Issue 引用。
