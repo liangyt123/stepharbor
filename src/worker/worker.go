@@ -665,7 +665,6 @@ func (w *Worker) persistDirect(ctx context.Context, job queue.Job, transition qu
 	return next, terminalFailure, err
 }
 
-
 func (w *Worker) renew(ctx context.Context, cancelJob context.CancelFunc, job queue.Job, stop <-chan struct{}, done chan<- error) {
 	interval := w.cfg.Lease / 3
 	ticker := time.NewTicker(interval)
