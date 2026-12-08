@@ -113,7 +113,7 @@ func WithManaged(name string, component lifecycle.Managed) Option {
 }
 
 func WithService(name string, run func(context.Context), close func()) Option {
-	return func(e *Engine) error { return e.services.AddService(name, run, close) }
+	return WithComponent(name, lifecycle.Service(run, close))
 }
 
 func WithWorker(name string, worker *worker.Worker) Option {

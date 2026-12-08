@@ -44,15 +44,15 @@ func (g *Group) Add(name string, open Component) error {
 	return nil
 }
 
-// AddService adapts an already constructed context-driven service. close runs
-// after the service has stopped and joined.
-func (g *Group) AddService(name string, run func(context.Context), close func()) error {
+// Service adapts a context-driven service to the canonical Component.
+// Cleanup runs only after its runner has joined.
+func Service(run func(context.Context), close func()) Component {
 	if run == nil {
-		return errors.New("lifecycle: service runner is required")
+		return nil
 	}
-	return g.Add(name, func(context.Context) (Runner, func(), error) {
+	return func(context.Context) (Runner, func(), error) {
 		return func(ctx context.Context) error { run(ctx); return nil }, close, nil
-	})
+	}
 }
 
 // Run opens components in declaration order, starts their services together,

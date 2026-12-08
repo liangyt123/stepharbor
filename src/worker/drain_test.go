@@ -33,7 +33,7 @@ func TestWorkerDrainPreservesPersistence(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		w.RunDraining(ctx, drain)
+		w.Run(ctx, WithDrain(drain))
 	}()
 	defer func() { cancel(); <-done }()
 	for range 2 {

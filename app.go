@@ -120,7 +120,7 @@ func (a *App) register(items ...registration) error {
 		done = append(done, stopped)
 		opts = append(opts, engine.WithService(item.name, func(ctx context.Context) {
 			defer close(stopped)
-			item.worker.RunDraining(ctx, a.drain)
+			item.worker.Run(ctx, worker.WithDrain(a.drain))
 		}, nil))
 	}
 	if err := a.engine.Use(opts...); err != nil {

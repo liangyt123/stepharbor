@@ -175,17 +175,27 @@ func New(cfg Config) (*Worker, error) {
 	return &Worker{cfg: cfg, autoPersistence: autoPersistence}, nil
 }
 
-// Run starts the configured worker loops and returns after cancellation and
-// all currently executing handlers have stopped.
-func (w *Worker) Run(ctx context.Context) {
-	w.RunDraining(ctx, nil)
+// RunOption configures the execution lifetime without changing worker policy.
+type RunOption func(*runConfig)
+type runConfig struct{ drain <-chan struct{} }
+
+// WithDrain stops claiming new work when the signal closes, while allowing
+// claimed jobs to reach their durable boundary with renewals still alive.
+func WithDrain(drain <-chan struct{}) RunOption {
+	return func(c *runConfig) { c.drain = drain }
 }
 
-// RunDraining stops claiming when drain closes, but lets already claimed
-// work reach its durable boundary with renewals and persistence still alive.
-// Cancellation of ctx remains an immediate stop. Pending jobs and durable
-// waits are not drained to completion; another worker may resume them.
-func (w *Worker) RunDraining(ctx context.Context, drain <-chan struct{}) {
+// Run starts the worker and joins all claimed work. Context cancellation
+// immediately stops execution; WithDrain instead stops admission first.
+func (w *Worker) Run(ctx context.Context, options ...RunOption) {
+	var config runConfig
+	for _, option := range options {
+		if option == nil {
+			panic("worker: nil run option")
+		}
+		option(&config)
+	}
+	drain := config.drain
 	// A worker owns its execution scopes. Preserve the caller's cancellation
 	// and other values, but never inherit a goroutine-local CPU permit.
 	ctx = scheduler.WithScope(ctx, nil)
