@@ -137,3 +137,25 @@ func TestAutoDispatcherUsesBoundedAdaptiveCapacity(t *testing.T) {
 		t.Fatalf("dispatched %d want %d", sum, total)
 	}
 }
+
+func TestPersistenceAcknowledgmentWinsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 64; i++ {
+		apply := make(chan error, 1)
+		apply <- queue.ErrLeaseLost
+		result, err := awaitPersistence(ctx, apply)
+		if err != nil || !errors.Is(result, queue.ErrLeaseLost) {
+			t.Fatalf("apply acknowledgment lost: result=%v err=%v", result, err)
+		}
+		advance := make(chan queue.AdvanceResult, 1)
+		advance <- queue.AdvanceResult{Job: queue.Job{ID: "successor"}}
+		next, err := awaitPersistence(ctx, advance)
+		if err != nil || next.Job.ID != "successor" {
+			t.Fatalf("advance acknowledgment lost: result=%v err=%v", next, err)
+		}
+	}
+	if _, err := awaitPersistence(ctx, make(chan error, 1)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("unacknowledged cancellation: %v", err)
+	}
+}

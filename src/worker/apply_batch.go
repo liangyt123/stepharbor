@@ -50,29 +50,12 @@ func (b *applyBatcher) lane(id string) *applyBatcher {
 }
 
 func (b *applyBatcher) submit(ctx context.Context, item queue.ApplyItem) error {
-	b = b.lane(item.Job.ID)
 	call := applyCall{ctx: ctx, item: item, done: make(chan error, 1)}
-	if b.observe != nil || b.controller != nil {
-		call.queuedAt = time.Now()
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case b.input <- call:
-	}
-	select {
-	case err := <-call.done:
+	result, err := submitPersistence(b, call, call.done)
+	if err != nil {
 		return err
-	case <-ctx.Done():
-		// Prefer a result already acknowledged by the store. A cancellation
-		// after dispatch can still leave the remote commit outcome unknown.
-		select {
-		case err := <-call.done:
-			return err
-		default:
-			return ctx.Err()
-		}
 	}
+	return result
 }
 
 func (c applyCall) finish(result queue.AdvanceResult) {
@@ -82,26 +65,47 @@ func (c applyCall) finish(result queue.AdvanceResult) {
 		c.done <- result.Err
 	}
 }
+
 func (b *applyBatcher) submitAdvance(ctx context.Context, item queue.ApplyItem, lease time.Duration) (queue.Job, error) {
-	b = b.lane(item.Job.ID)
 	call := applyCall{ctx: ctx, item: item, lease: lease, advanced: make(chan queue.AdvanceResult, 1)}
+	result, err := submitPersistence(b, call, call.advanced)
+	if err != nil {
+		return queue.Job{}, err
+	}
+	return result.Job, result.Err
+}
+
+// Both persistence routes share admission, shard selection and the
+// acknowledgment preference on cancellation. Do not replace this with
+// batch.Call: ordinary batching may return cancellation instead of an
+// already acknowledged durable commit.
+func submitPersistence[R any](b *applyBatcher, call applyCall, reply <-chan R) (R, error) {
+	b = b.lane(call.item.Job.ID)
 	if b.observe != nil || b.controller != nil {
 		call.queuedAt = time.Now()
 	}
+	var zero R
 	select {
-	case <-ctx.Done():
-		return queue.Job{}, ctx.Err()
+	case <-call.ctx.Done():
+		return zero, call.ctx.Err()
 	case b.input <- call:
 	}
+	return awaitPersistence(call.ctx, reply)
+}
+
+func awaitPersistence[R any](ctx context.Context, reply <-chan R) (R, error) {
 	select {
-	case result := <-call.advanced:
-		return result.Job, result.Err
+	case result := <-reply:
+		return result, nil
 	case <-ctx.Done():
+		// A cancellation after dispatch can leave the remote commit
+		// outcome unknown. Prefer an already acknowledged result.
 		select {
-		case result := <-call.advanced:
-			return result.Job, result.Err
+		case result := <-reply:
+			return result, nil
 		default:
-			return queue.Job{}, ctx.Err()
+			var zero R
+			return zero, ctx.Err()
 		}
 	}
 }

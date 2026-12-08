@@ -39,6 +39,22 @@ func RunTasks(ctx context.Context, tasks ...Task) {
 // Poll waits for interval before each serial execution of run. Each execution
 // gets a fresh timeout derived from ctx. The callback must honor cancellation.
 func Poll(ctx context.Context, interval, timeout time.Duration, run func(context.Context)) {
+	periodic(ctx, interval, func() {
+		operation, cancel := context.WithTimeout(ctx, timeout)
+		run(operation)
+		cancel()
+	})
+}
+
+// Periodic declares a serial periodic callback with a fixed delay after
+// each completion. The callback must return; cancellation stops future runs.
+func Periodic(interval time.Duration, run func()) Task {
+	return Task{Run: func(ctx context.Context) {
+		periodic(ctx, interval, run)
+	}}
+}
+
+func periodic(ctx context.Context, interval time.Duration, run func()) {
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	for {
@@ -50,33 +66,9 @@ func Poll(ctx context.Context, interval, timeout time.Duration, run func(context
 				return
 			}
 		}
-
-		operation, cancel := context.WithTimeout(ctx, timeout)
-		run(operation)
-		cancel()
+		run()
 		timer.Reset(interval)
 	}
-}
-
-// Periodic declares a serial periodic callback with a fixed delay after
-// each completion. The callback must return; cancellation stops future runs.
-func Periodic(interval time.Duration, run func()) Task {
-	return Task{Run: func(ctx context.Context) {
-		timer := time.NewTimer(interval)
-		defer timer.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-timer.C:
-				if ctx.Err() != nil {
-					return
-				}
-				run()
-				timer.Reset(interval)
-			}
-		}
-	}}
 }
 
 // ParallelEach calls run once per item, with at most limit callbacks active.
