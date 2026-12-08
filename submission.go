@@ -20,7 +20,11 @@ type Submission[Q any] struct {
 
 // SubmitBatch commits all jobs in one transaction. Duplicate IDs reject the
 // entire batch. The bound limits staging memory and transaction size.
-func (h *Handle[Q, R]) SubmitBatch(ctx context.Context, items []Submission[Q]) error {
+func (h *Handle[Q, R]) SubmitBatch(ctx context.Context, items []Submission[Q], options ...SubmitOption) error {
+	effect, err := submissionEffect(options)
+	if err != nil {
+		return err
+	}
 	if len(items) == 0 || len(items) > MaxSubmitBatch {
 		return errors.New("stepharbor: invalid batch size")
 	}
@@ -48,6 +52,11 @@ func (h *Handle[Q, R]) SubmitBatch(ctx context.Context, items []Submission[Q]) e
 	}
 	base := h.app.backend.base
 	return base.Transact(ctx, func(tx queue.Transaction) error {
+		if effect != nil {
+			if err := effect(tx); err != nil {
+				return err
+			}
+		}
 		return queue.EnqueueJobs(ctx, base, tx, jobs)
 	})
 }

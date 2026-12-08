@@ -98,7 +98,14 @@ func (h *GraphHandle[Q, R]) begin(ctx context.Context, id string) (context.Conte
 	return h.app.begin(ctx)
 }
 
-func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.Node[Q], sealed bool) error {
+func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.Node[Q], sealed bool, options ...SubmitOption) error {
+	effect, err := submissionEffect(options)
+	if err != nil {
+		return err
+	}
+	if effect != nil && !sealed {
+		return errors.New("stepharbor: SQL write requires sealed graph admission")
+	}
 	ctx, end, err := h.begin(ctx, id)
 	if err != nil {
 		return err
@@ -108,11 +115,15 @@ func (h *GraphHandle[Q, R]) create(ctx context.Context, id string, nodes []dag.N
 	if err != nil {
 		return err
 	}
-	return h.store.Create(ctx, dag.GraphSpec{ID: h.RunID(id), MaxNodes: h.limits.MaxNodes, MaxParallel: h.limits.MaxParallel, Sealed: sealed}, specs)
+	spec := dag.GraphSpec{ID: h.RunID(id), MaxNodes: h.limits.MaxNodes, MaxParallel: h.limits.MaxParallel, Sealed: sealed}
+	if effect != nil {
+		return h.createWithEffect(ctx, spec, specs, effect)
+	}
+	return h.store.Create(ctx, spec, specs)
 }
 
-func (h *GraphHandle[Q, R]) Submit(ctx context.Context, id string, nodes []dag.Node[Q]) error {
-	return h.create(ctx, id, nodes, true)
+func (h *GraphHandle[Q, R]) Submit(ctx context.Context, id string, nodes []dag.Node[Q], options ...SubmitOption) error {
+	return h.create(ctx, id, nodes, true, options...)
 }
 
 func (h *GraphHandle[Q, R]) Create(ctx context.Context, id string, nodes []dag.Node[Q]) error {

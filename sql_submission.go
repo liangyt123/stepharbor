@@ -1,43 +1,38 @@
 package stepharbor
 
 import (
-	"context"
 	"errors"
-	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
-// SubmitSQL commits database-only business writes and a typed initial job in
-// the same GORM transaction. The callback must use only the supplied tx;
-// it must not commit, call the application, or perform external effects.
-// A callback error or duplicate queue ID rolls back all writes. This method
-// does not silently deduplicate business requests; the caller owns identity
-// conflict handling. Unsupported transaction types fail before invoking write.
-func (h *Handle[Q, R]) SubmitSQL(ctx context.Context, id string, input Q, write func(*gorm.DB) error) error {
-	if !validID(id) || write == nil {
-		return errors.New("stepharbor: logical ID and SQL write are required")
+// SubmitOption configures admission without changing the business input.
+type SubmitOption struct {
+	sqlWrite func(*gorm.DB) error
+}
+
+// WithSQLWrite enlists database-only writes in the same transaction as
+// admission. The callback must not commit, reenter the app or perform
+// external effects. Unsupported stores reject it before invocation.
+func WithSQLWrite(write func(*gorm.DB) error) SubmitOption {
+	return SubmitOption{sqlWrite: write}
+}
+
+func submissionEffect(options []SubmitOption) (func(queue.Transaction) error, error) {
+	if len(options) == 0 {
+		return nil, nil
 	}
-	ctx, end, err := h.app.begin(ctx)
-	if err != nil {
-		return err
+	if len(options) != 1 || options[0].sqlWrite == nil {
+		return nil, errors.New("stepharbor: exactly one nonnil SQL write required")
 	}
-	defer end()
-	job, err := h.newJob(ctx, h.JobID(id), input, time.Now().UTC())
-	if err != nil {
-		return err
-	}
-	base := h.app.backend.base
-	return base.Transact(ctx, func(tx queue.Transaction) error {
+	write := options[0].sqlWrite
+	return func(tx queue.Transaction) error {
 		db, ok := tx.(*gorm.DB)
 		if !ok || db == nil {
 			return errors.New("stepharbor: SQL submission requires a GORM transaction")
 		}
-		if err := write(db); err != nil {
-			return err
-		}
-		return base.Enqueue(ctx, tx, job)
-	})
+		return write(db)
+	}, nil
 }

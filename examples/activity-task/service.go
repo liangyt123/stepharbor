@@ -89,7 +89,7 @@ func (s *activityService) submit(ctx context.Context, p progress) error {
 		return errInvalidProgress
 	}
 	input := task{Activity: p.Activity, Participant: p.Participant, CompletedActions: p.CompletedActions}
-	err := s.handle.SubmitSQL(ctx, p.ID, input, func(tx *gorm.DB) error {
+	err := s.handle.Submit(ctx, p.ID, input, stepharbor.WithSQLWrite(func(tx *gorm.DB) error {
 		var old progress
 		err := tx.First(&old, "id = ?", p.ID).Error
 		if err == nil {
@@ -110,7 +110,7 @@ func (s *activityService) submit(ctx context.Context, p progress) error {
 			return err
 		}
 		return tx.Create(&p).Error
-	})
+	}))
 	if errors.Is(err, errExistingProgress) {
 		_, err = s.handle.Status(ctx, p.ID)
 	}
