@@ -328,6 +328,53 @@ func New(storage stepharbor.Storage, options ...Option) stepharbor.Config {
         )
     edits[test_path] = test
 
+    # Join-only test doubles must satisfy the new combined SpawnBackend
+    # contract. Their spawn callback fails loudly because these tests exercise
+    # receipt reading only and must never submit children.
+    failure_path = "src/search/failure_test.go"
+    failure = edits.get(failure_path, read(failure_path))
+    failure = replace_once(
+        failure,
+        """func (j *failureJoin) Spawn(queue.Transaction, orchestration.Group, []queue.Job) error {
+	return errors.New("unexpected spawn")
+}""",
+        """func (j *failureJoin) SpawnTransition(orchestration.Group, []queue.Job) orchestration.SpawnPlan {
+	return orchestration.SpawnPlan{Effect: func(queue.Transaction) error {
+		return errors.New("unexpected spawn")
+	}}
+}""",
+        "search failure join spawn contract",
+    )
+    edits[failure_path] = failure
+
+    research_path = "examples/deep-research/failure_test.go"
+    research = edits.get(research_path, read(research_path))
+    research = research.replace(
+        '"github.com/liangyt123/stepharbor/src/orchestration"\\n',
+        '"github.com/liangyt123/stepharbor/src/orchestration"\\n'
+        '\\t"github.com/liangyt123/stepharbor/src/queue"\\n',
+        1,
+    )
+    research = replace_once(
+        research,
+        """func (j failedResearchJoin) Results(context.Context, orchestration.Group) ([]orchestration.ChildResult, error) {
+	return j.rows, j.err
+}""",
+        """func (j failedResearchJoin) Results(context.Context, orchestration.Group) ([]orchestration.ChildResult, error) {
+	return j.rows, j.err
+}
+
+func (failedResearchJoin) SpawnTransition(orchestration.Group, []queue.Job) orchestration.SpawnPlan {
+	return orchestration.SpawnPlan{Effect: func(queue.Transaction) error {
+		return errors.New("unexpected spawn")
+	}}
+}""",
+        "deep research failure join spawn contract",
+    )
+    # The fake uses errors.New for an unreachable spawn path.
+    research = research.replace('"context"\\n', '"context"\\n\\t"errors"\\n', 1)
+    edits[research_path] = research
+
     # Refuse to apply if any Go caller still references removed contracts.
     for rel in tracked:
         if not rel.endswith(".go"):
