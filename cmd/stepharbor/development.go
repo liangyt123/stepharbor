@@ -23,9 +23,16 @@ type moduleInfo struct {
 	Replace *moduleInfo
 }
 
+// releaseVersion is set by the release workflow for a native binary built
+// from a checkout. go install at a module version uses Go build metadata.
+var releaseVersion string
+
 // Separate the binary's own version from the dependency selected by each project.
 func buildVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}
 	return "unknown"

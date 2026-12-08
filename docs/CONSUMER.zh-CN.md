@@ -28,6 +28,35 @@ go list -m "$MODULE"
 
 预期输出 Result: 42。测试提交持久任务，重新打开同一数据库并读取原结果。新的业务执行使用新的 APP_JOB_ID；重复逻辑 ID 不会自动重跑。示例是消费方 CI 使用的普通 Go 代码，不引用 internal 包。提交 go.mod 和 go.sum，不提交 app.db 或密钥。
 
+### 下载预编译 CLI
+
+正式验收版本发布后，在 [GitHub Releases](https://github.com/liangyt123/stepharbor/releases)
+下载对应系统及架构的压缩包和 SHA256SUMS。发布前仍可采用下方固定版本的
+go install 方式。发布流水线在六种原生平台启用 CGO=0 构建并测试：
+
+| 系统 | 下载文件 |
+| --- | --- |
+| Linux / WSL x86-64 | stepharbor-linux-amd64.tar.gz |
+| Linux / WSL ARM64 | stepharbor-linux-arm64.tar.gz |
+| Windows x86-64 | stepharbor-windows-amd64.zip |
+| Windows ARM64 | stepharbor-windows-arm64.zip |
+| macOS Intel | stepharbor-darwin-amd64.tar.gz |
+| macOS Apple Silicon | stepharbor-darwin-arm64.tar.gz |
+
+解压前核对压缩包完整 SHA256 与清单中对应文件的值。Linux 可运行
+`sha256sum <压缩包>`，macOS 使用 `shasum -a 256 <压缩包>`，
+PowerShell 使用 `Get-FileHash <压缩包> -Algorithm SHA256`。
+解压后将程序放入用户有权限且已加入 PATH 的目录，保留 LICENSE，执行
+`stepharbor version` 与 `stepharbor env check --profile cli`。
+基础命令无需 Go、Python 或 C 编译器；业务 Go 编译与审计仍需要其实际工具链和后端依赖。
+预编译 CLI 不包含 SQLite 演示服务，不自动安装系统软件或替换二进制；macOS 产物并非公证安装包。
+请通过可信渠道核对发布来源，SHA256 本身不是签名。
+
+维护者：仅 main 历史中准确提交的 CI 和 Self-CI 成功，且六平台原生测试和构建
+均通过后，稳定 v0.x.y 或 v1.x.y 标签才能生成 Draft Release。
+正式发布前审阅产物、测试结果及发布说明；PR 仅生成构建产物，不创建 Release。
+本 PR 不会自动创建标签或公开发布。
+
 ### 开发 CLI
 
 选择包含这些命令的已验收版本，安装不依赖 CGO 的 CLI：

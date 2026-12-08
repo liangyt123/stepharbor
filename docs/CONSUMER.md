@@ -39,6 +39,43 @@ is the same ordinary Go code used by the framework's consumer CI, not an
 internal package import. Commit go.mod and go.sum; do not commit app.db or
 credentials.
 
+### Download a prebuilt CLI
+
+Once a reviewed version is published, download the matching archive and
+SHA256SUMS from [GitHub Releases](https://github.com/liangyt123/stepharbor/releases).
+Until then, use the version-pinned go install method below. The distribution
+workflow builds and tests native Linux, Windows and macOS binaries for amd64
+and arm64, with CGO disabled:
+
+| Host | Archive |
+| --- | --- |
+| Linux x86-64 / WSL x86-64 | stepharbor-linux-amd64.tar.gz |
+| Linux ARM64 / WSL ARM64 | stepharbor-linux-arm64.tar.gz |
+| Windows x86-64 | stepharbor-windows-amd64.zip |
+| Windows ARM64 | stepharbor-windows-arm64.zip |
+| macOS Intel | stepharbor-darwin-amd64.tar.gz |
+| macOS Apple Silicon | stepharbor-darwin-arm64.tar.gz |
+
+Verify the archive's SHA256 against the published manifest before extraction.
+For example, on Linux use `sha256sum <archive>`, on macOS use
+`shasum -a 256 <archive>`, and in PowerShell use
+`Get-FileHash <archive> -Algorithm SHA256`. Compare the complete hash for the
+exact filename. Extract the executable and LICENSE, place the executable in
+a user-owned directory on PATH, and run `stepharbor version` and
+`stepharbor env check --profile cli`. No Go, Python or C compiler is needed
+for these basic commands. Building/auditing your Go application still needs
+its Go toolchain and any actually selected backend dependencies. The prebuilt
+CLI does not include the SQLite demonstration server. No system package
+installation or binary replacement is performed automatically; on macOS
+these are not notarized installers. Review the release source and checksum
+over a trusted connection; a checksum alone is not a signature.
+
+Maintainers: only a stable v0.x.y or v1.x.y tag on a commit in main's history
+with successful exact-commit main CI and Self-CI may produce a draft Release.
+All six native test/build jobs must pass. Review the draft archives, test
+results and release notes before publishing. PRs build artifacts but cannot
+create releases. No tag or public release is created by the PR itself.
+
 ### Development CLI
 
 With a reviewed revision that includes these commands, install the CLI without CGO:
