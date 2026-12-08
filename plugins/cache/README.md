@@ -8,7 +8,7 @@ Choose the business behavior first. Import the root package `github.com/liangyt1
 |---|---|---|
 | Local immutable values, explicit get/put | `ristretto.New` | Positive cost budget; defaults for string keys, unit cost and TTL |
 | Local query results, automatic loading and optional background refresh | `ristretto.NewScopedLoader` | Loader, scope/key encoding, TTLs, cost budget |
-| Shared Redis read-through | `redis.NewLoader` | Redis client, loader, cache eligibility, prefix |
+| Shared Redis read-through | `redis.New` + `WithLoad` | Redis client, loader, cache eligibility, prefix |
 | Multi-level batch loading | `cache.NewBatchReader` / `NewScopedReader` | Authoritative batch loader, configured tiers |
 | Already have a value store and want custom read-through | `cache.BindReader` | Load and storage Lookup/Fill policies |
 | Keep one interpreter, model session or other live resource | `cache.BindReader` with Release | Loader, release callback |
@@ -41,7 +41,7 @@ Defaults: one-minute HardTTL, cost 1 per value, 20,000 admission counters and bu
 
 For query results, use [ScopedLoader](ristretto/loader.go) with a function of shape `func(context.Context, S, []K) (map[K]V, error)`. Use a constant scope (for example an int with value 0) when there is no version or tenant. Set a unique key encoder, positive hard/soft TTLs and MaxCost; Cost defaults to one per value, and NumCounters/BufferItems use the shared defaults when omitted. The [executable loader test](ristretto/loader_test.go) demonstrates Get/GetMany and error handling. Start background refresh with `loader.Start(ctx)` or register the loader with App.Manage before App.Start; merely constructing it does not start the refresh workers. Stop users before Close. Use `cache.ScopedKey` for scoped keys. Omitted keys are errors by default; `WithMissingZero(true)` enables negative caching and `WithMissingZero(false)` overrides a preset to restore strict errors. Do not cache mutable resources here.
 
-For shared Redis use [NewLoader](redis/loader.go), supplying an existing client, authoritative load function and eligibility predicate; set WithPrefix for a nonnil client. Defaults: one-minute TTL, 25ms cache timeout, key limit 128 bytes, value limit 16KiB. A nil client explicitly disables caching, not loading. See [Redis tests](redis/loader_test.go). Combine Redis and a local store through their existing Tier adapters and [BatchReader](batch.go) only if multi-level batch behavior is needed; no additional scheduler or store wrapper.
+For shared Redis use [New](redis/loader.go), supplying an existing client and eligibility predicate; set WithPrefix for a nonnil client. Add `WithLoad(load)` for single-key read-through. For batch tiers, omit this option and use `Tier()` directly; the BatchReader owns the authoritative loader. Defaults: one-minute TTL, 25ms cache timeout, key limit 128 bytes, value limit 16KiB. A nil client explicitly disables caching, not loading. See [Redis tests](redis/loader_test.go). Combine Redis and a local store through their existing Tier adapters and [BatchReader](batch.go) only if multi-level batch behavior is needed; no additional scheduler or store wrapper.
 
 ## Custom policy and one live resource
 

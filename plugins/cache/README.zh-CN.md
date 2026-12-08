@@ -8,7 +8,7 @@
 |---|---|---|
 | 本地普通数据，自己读写 | `ristretto.New` | 正数成本预算；字符串键、单位成本和 TTL 有默认值 |
 | 本地查询结果，自动加载、可选后台刷新 | `ristretto.NewScopedLoader` | 加载函数、作用域及键编码、TTL、容量预算 |
-| Redis 共享读穿缓存 | `redis.NewLoader` | Redis 客户端、加载函数、缓存资格、前缀 |
+| Redis 共享读穿缓存 | `redis.New` + `WithLoad` | Redis 客户端、加载函数、缓存资格、前缀 |
 | 多级批量加载 | `cache.NewBatchReader` / `NewScopedReader` | 权威批量加载函数、各级缓存 |
 | 已有值存储，需要自定义读穿 | `cache.BindReader` | Load 和存储 Lookup/Fill 策略 |
 | 复用单个解释器、模型会话等活跃资源 | `cache.BindReader` + Release | 加载与释放函数 |
@@ -41,7 +41,7 @@ c.Delete("answer")
 
 查询结果使用 [ScopedLoader](ristretto/loader.go)，提供形如 `func(context.Context, S, []K) (map[K]V, error)` 的加载函数。不需要版本或租户时使用固定作用域，例如整数 0。配置唯一键编码、正数软/硬 TTL 和 MaxCost；Cost 默认每条为 1，NumCounters 和 BufferItems 省略时使用统一默认值。[实际测试](ristretto/loader_test.go) 展示 Get/GetMany 及错误处理。后台刷新需要显式 Start(ctx)，或在 App.Start 前通过 App.Manage 注册；仅构造不会启动刷新。停止使用者后 Close。统一使用 `cache.ScopedKey`；默认缺失结果是错误，`WithMissingZero(true)` 启用负缓存，`WithMissingZero(false)` 可覆盖预设并恢复严格错误语义。不要用于可关闭的活跃资源。
 
-Redis 共享缓存使用 [NewLoader](redis/loader.go)，提供已有客户端、权威加载函数和缓存资格谓词；非空客户端须配置 WithPrefix。默认 TTL 一分钟，缓存操作超时 25ms，键限制 128 字节、值限制 16KiB。nil 客户端只禁用缓存，不禁用加载。参见 [Redis 测试](redis/loader_test.go)。需要多级批量缓存时通过已有 Tier 和 [BatchReader](batch.go) 组合，不自行实现调度或包装层。
+Redis 共享缓存使用 [New](redis/loader.go)，提供已有客户端和缓存资格谓词；非空客户端须配置 WithPrefix。单键读穿使用 `WithLoad(load)`；批量缓存层直接使用 `Tier()`，不配置单键加载函数，由 BatchReader 负责权威加载。默认 TTL 一分钟，缓存操作超时 25ms，键限制 128 字节、值限制 16KiB。nil 客户端只禁用缓存，不禁用加载。参见 [Redis 测试](redis/loader_test.go)。需要多级批量缓存时通过已有 Tier 和 [BatchReader](batch.go) 组合，不自行实现调度或包装层。
 
 ## 自定义策略及活跃资源
 
