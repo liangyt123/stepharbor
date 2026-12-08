@@ -222,7 +222,11 @@ func (s *JoinStore) terminal(ctx context.Context, raw queue.Transaction, id stri
 		}
 		key, payload = wait.Key, []byte("join-progress")
 	}
-	return s.base.EmitEvent(ctx, tx, group.ParentID, key, payload)
+	err = s.base.EmitEvent(ctx, tx, group.ParentID, key, payload)
+	if errors.Is(err, errEventLate) || errors.Is(err, errEventClosed) {
+		return nil
+	}
+	return err
 }
 
 type joinWorker struct {
@@ -526,4 +530,15 @@ func (s *JoinStore) CancelTree(ctx context.Context, id, kind, version, reason st
 // In-memory tree cancellation never leaves a partially committed intent.
 func (s *JoinStore) RunTreeRecovery(ctx context.Context, _ func(error)) {
 	<-ctx.Done()
+}
+
+// ReleaseUnstarted and Advance cannot commit terminal transitions.
+func (w joinWorker) ReleaseUnstarted(ctx context.Context, job queue.Job) error {
+	return w.join.base.ReleaseUnstarted(ctx, job)
+}
+
+func (w joinWorker) SupportsContinuation() bool { return true }
+
+func (w joinWorker) Advance(ctx context.Context, job queue.Job, change queue.Transition, lease time.Duration) (queue.Job, error) {
+	return w.join.base.Advance(ctx, job, change, lease)
 }

@@ -398,6 +398,11 @@ func (s *Store) FailWithEffect(ctx context.Context, j queue.Job, cause error, ef
 }
 
 func eventID(id, key string) string { return fmt.Sprintf("%d:%s%s", len(id), id, key) }
+var (
+	errEventClosed = errors.New("queue memory: workflow is terminal")
+	errEventLate   = errors.New("queue memory: event late")
+)
+
 func (s *Store) EmitEvent(ctx context.Context, raw queue.Transaction, id, key string, payload []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -425,11 +430,11 @@ func (s *Store) EmitEvent(ctx context.Context, raw queue.Transaction, id, key st
 		return nil
 	}
 	if r.State != queue.JobReady && r.State != queue.JobRunning {
-		return errors.New("queue memory: workflow is terminal")
+		return errEventClosed
 	}
 	now := time.Now().UTC()
 	if r.WaitKey == key && !now.Before(r.WaitUntil) {
-		return errors.New("queue memory: event late")
+		return errEventLate
 	}
 	if err := tx.inner.Insert("events", &receipt{ID: eid, Payload: slices.Clone(payload), Received: now}); err != nil {
 		return err

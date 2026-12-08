@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/go-memdb"
 	"github.com/liangyt123/stepharbor/src/dag/model"
@@ -399,3 +400,14 @@ func (w graphWorker) Fail(ctx context.Context, job queue.Job, cause error) error
 }
 
 func (w graphWorker) ReadySignal() <-chan struct{} { return w.graph.base.ReadySignal() }
+
+// ReleaseUnstarted and Advance cannot commit terminal transitions.
+func (w graphWorker) ReleaseUnstarted(ctx context.Context, job queue.Job) error {
+	return w.graph.base.ReleaseUnstarted(ctx, job)
+}
+
+func (w graphWorker) SupportsContinuation() bool { return true }
+
+func (w graphWorker) Advance(ctx context.Context, job queue.Job, change queue.Transition, lease time.Duration) (queue.Job, error) {
+	return w.graph.base.Advance(ctx, job, change, lease)
+}
