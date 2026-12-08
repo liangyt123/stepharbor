@@ -103,6 +103,43 @@ jobs:
             cmp "$d/$mode.json" "$d/$mode-resume.json"
           done
 
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CGO_ENABLED: 1
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify independent consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          cp testdata/downstream/*.go testdata/downstream/config.yaml "$dir/"
+          cd "$dir"
+          go mod init example.com/consumer
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "Candidate source integration with an explicit temporary replacement"
+            go mod edit -require=github.com/liangyt123/stepharbor@v0.0.0
+            go mod edit -replace=github.com/liangyt123/stepharbor="$GITHUB_WORKSPACE"
+            go mod tidy
+          else
+            echo "Remote module resolution at exact commit $GITHUB_SHA (no replace)"
+            go get "github.com/liangyt123/stepharbor@$GITHUB_SHA"
+            go mod tidy
+            test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/liangyt123/stepharbor)"
+          fi
+          test "$(go env GOWORK)" = off
+          go test -mod=readonly -count=1 -timeout=90s ./...
+          APP_CONFIG=config.yaml APP_WORKERS=3 go run -mod=readonly . | grep -Fx 'Result: 42'
+          go list -m github.com/liangyt123/stepharbor
+
   cache-check:
     runs-on: ubuntu-latest
     timeout-minutes: 5

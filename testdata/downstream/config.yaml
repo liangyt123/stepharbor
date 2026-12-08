@@ -1,0 +1,2 @@
+database: app.db
+workers: 2

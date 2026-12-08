@@ -4,6 +4,8 @@
 
 Use one engineering method across framework and application repositories. Keep domain code, Git history, permissions, CI and release identities with their owners. No AI context injection hook or custom workspace manager is required.
 
+For ordinary dependency use, start with the [consumer guide](CONSUMER.md); a joint workspace is not required.
+
 ## 1. Start with a pinned source checkout
 
 The root module declares `module github.com/liangyt123/stepharbor`; both the root and MCP modules require Go 1.25 or later. For ordinary dependency use, pin a reviewed published version or commit containing the canonical module path with `go get github.com/liangyt123/stepharbor@<version-or-commit>` (replace the placeholder). Remote installation must be verified against that actual revision; no release is implied by this migration. For joint development use the source integration below.

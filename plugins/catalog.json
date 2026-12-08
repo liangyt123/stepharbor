@@ -151,6 +151,33 @@
       ]
     },
     {
+      "name": "config",
+      "description": "Startup-only typed application configuration from JSON, YAML, and environment",
+      "status": "experimental",
+      "capabilities": [
+        "configuration-loading",
+        "environment-overrides",
+        "configuration-validation"
+      ],
+      "keywords": [
+        "config",
+        "configuration",
+        "yaml",
+        "json",
+        "environment",
+        "配置",
+        "环境变量"
+      ],
+      "manifest": "plugins/config/capability.json",
+      "packages": [
+        "plugins/config"
+      ],
+      "modules": [],
+      "documentation": [
+        "plugins/config/README.md"
+      ]
+    },
+    {
       "name": "executor",
       "description": "External execution contracts, HTTP transport and durable SQL execution ledger",
       "status": "active",

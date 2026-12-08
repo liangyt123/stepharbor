@@ -4,6 +4,8 @@
 
 The root package `stepharbor` provides application assembly, not a second execution engine. It constructs ordinary workflow workers sharing the existing Engine resource coordinator.
 
+For a new independent Go project, start with the [consumer guide](CONSUMER.md). API fragments use `preset` (`github.com/liangyt123/stepharbor/plugins/storage/preset`) and, for workflow codecs, `recordcodec` (`github.com/liangyt123/stepharbor/plugins/codec/record`).
+
 ## Execution modes
 
 Choose how to execute the same typed plan, rather than defining a second workflow.
@@ -11,27 +13,24 @@ Choose how to execute the same typed plan, rather than defining a second workflo
 | Mode | Entry | Semantics |
 |---|---|---|
 | Direct | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | Synchronous typed steps and declared branches, no queue, serialization or store. |
-| Memory | `stepharbor.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
-| Durable | `stepharbor.SQLite(path)`, `SQL(...)`, `Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
+| Memory | `preset.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
+| Durable | `preset.SQLite(path)`, `preset.SQL(...)`, `preset.Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
 
 ```go
 // Direct: no application or storage setup.
 result, err := plan.Run(ctx, input)
 
 // Memory: keep the same Bind / Start / Submit / Await / Close lifecycle.
-app, err := stepharbor.Open(ctx, stepharbor.Config{
-    Storage: stepharbor.Memory(),
-    Workers: 4,
-})
+app, err := stepharbor.Open(ctx, preset.Memory(preset.WithWorkers(4)))
 ```
 
 Direct execution runs in the caller's goroutine, with a default limit of 1024 handler invocations. It reuses declared edge validation. Async steps are rejected before any handler runs; waits, spawn and transactional effects returned by a handler fail explicitly. The caller owns concurrency, retry policy, cancellation and external effects; existing Operation and scheduler policies can be composed explicitly. No automatic Worker middleware or recovery is provided in Direct mode.
 
-Memory uses an owned, private in-memory SQLite database per Open, with a single execution connection and a lifetime anchor. It requires CGO and a C compiler, and still incurs SQL, queue and codec overhead. No external database service or persistent application-state file is needed. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent business transactions. External effects are not rolled back by closing a Memory application.
+Memory uses an owned, private native transactional store per Open. It needs no database service or persistent application-state file and does not execute SQL. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent SQL business transactions. External effects are not rolled back by closing a Memory application.
 
 ## Lifecycle
 
-1. `Open(ctx, Config{Storage: SQLite(path), Workers: 4})` initializes storage. Its context bounds setup.
+1. `Open(ctx, preset.SQLite(path, preset.WithWorkers(4)))` initializes storage. Its context bounds setup.
 2. Bind all plans with `BindTask`, `Bind`, `BindSearch`, `BindTree`, `BindDAG` or `FanOut` before starting.
 3. `Start(lifetimeCtx)` starts registered workers. This context governs the application lifetime, not just startup.
 4. Submit work and await persisted results using typed handles.
@@ -86,7 +85,7 @@ See [deep research](../examples/deep-research/README.md).
 For a fixed sequence of state transformations, build an ordinary Plan without manually declaring graph edges:
 
 ```go
-plan, err := workflow.Flow("order", "1", func(s Order) Order { return s },
+plan, err := workflow.Flow(recordcodec.RecordOptions{}, "order", "1", func(s Order) Order { return s },
     workflow.Transform("validate", validate),
     workflow.Transform("prepare", prepare),
 )
@@ -103,10 +102,10 @@ go run ./examples/quickstart/pipeline
 
 ## Storage and limits
 
-- Memory(): owned process-local SQLite; state is not retained across Open or process exit.
-- SQLite(path): owned local file connection; requires CGO and a C compiler.
-- SQL(gormqueue.Store, prefix): borrowed GORM connection, with a stable dedicated join prefix. Supports SQLite, PostgreSQL and MySQL.
-- Redis(redisqueue.Store): borrowed standalone Redis client with a stable prefix. Configure persistence and noeviction.
+- preset.Memory(): owned native process-local transactional store; state is not retained across Open or process exit.
+- preset.SQLite(path): owned local file connection; requires CGO and a C compiler.
+- preset.SQL(gormqueue.Store, prefix): borrowed GORM connection, with a stable dedicated join prefix. Supports SQLite, PostgreSQL and MySQL.
+- preset.Redis(redisqueue.Store): borrowed standalone Redis client with a stable prefix. Configure persistence and noeviction.
 
 SQL initializes ordinary queue and join tables together. Borrowed connections remain open after App.Close. Config.Performance uses the existing Worker Auto, Latency and Throughput profiles; Auto is the default. Use ConfigureWorker for per-plan execution policy; native transactions and adapter-specific integrations can still use Engine and the adapter APIs.
 
@@ -170,7 +169,7 @@ Open an application, register the plan before Start, and close it after use. The
 
 ```go
 type Task = dag.Task[int, int]
-child, err := workflow.Flow("node", "1", func(t Task) int { return t.Input },
+child, err := workflow.Flow(recordcodec.RecordOptions{}, "node", "1", func(t Task) int { return t.Input },
     workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
         for _, p := range t.Parents {
             t.Input += p.Value

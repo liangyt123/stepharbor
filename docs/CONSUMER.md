@@ -1,0 +1,174 @@
+# Independent application development
+
+[简体中文](CONSUMER.zh-CN.md) · [Application API](APPLICATION.md) · [Extensions](EXTENSIONS.md)
+
+StepHarbor is a Go library, not a mandatory service, workspace manager or
+code generator. Keep business types, repositories, data, deployment and CI
+under the application team's ownership.
+
+## 1. Install and run from an empty project
+
+Install Go 1.25+ and a C compiler for the SQLite example (on Debian/Ubuntu:
+`sudo apt-get install build-essential`). Select an actual reviewed framework
+version or commit containing the configuration plugin and consumer fixture.
+Do not use an unverified moving branch for a release. The following shell
+commands use a placeholder; substitute the real revision.
+
+```sh
+mkdir business
+cd business
+export GOWORK=off
+go mod init example.com/business
+MODULE=github.com/liangyt123/stepharbor
+REVISION='<reviewed-version-or-commit>'
+go get "$MODULE@$REVISION"
+framework=$(go list -m -f '{{.Dir}}' "$MODULE")
+cp "$framework/testdata/downstream/main.go" .
+cp "$framework/testdata/downstream/main_test.go" .
+cp "$framework/testdata/downstream/config.yaml" .
+go mod tidy
+go test -mod=readonly ./...
+APP_CONFIG=config.yaml APP_WORKERS=3 go run -mod=readonly .
+go list -m "$MODULE"
+```
+
+The expected output is Result: 42. The test submits a durable task and reopens
+the same database to read its persisted result. Use a new APP_JOB_ID for a
+different invocation; the same logical ID is not an automatic rerun. The fixture
+is the same ordinary Go code used by the framework's consumer CI, not an
+internal package import. Commit go.mod and go.sum; do not commit app.db or
+credentials.
+
+## 2. Choose the right API
+
+| Need | Use |
+| --- | --- |
+| One typed function | RunTask (one-shot), BindTask (service) |
+| Ordered stages | workflow.Flow(recordcodec.RecordOptions{}, ...) + Bind / RunFlow |
+| Multi-parent dependency graph | BindDAG |
+| Repeated decisions and bounded candidates | BindSearch / RunSearch |
+| Recursive spawn/join | BindTree / RunTree |
+| Stateless ranking or similarity | plugins/matching, src/rank, src/similarity |
+
+Use `preset.Memory()` for ephemeral state, `preset.SQLite(path)` for a local
+durable file, and `preset.SQL` or `preset.Redis` with caller-owned connections
+for external storage. The preset package is
+github.com/liangyt123/stepharbor/plugins/storage/preset.
+For long-running services open once, bind before Start, reuse handles for
+requests, then close or shut down within a deadline. Never create a second
+scheduler in the application. See the [application guide](APPLICATION.md).
+
+## 3. Configuration and resources
+
+The optional [config plugin](../plugins/config/README.md) loads ordinary typed
+application structs from defaults, one JSON/YAML file, env tags and domain
+validation, in that order. The fixture's APP_CONFIG selects a file; APP_DATABASE
+and APP_WORKERS override its values. File absence is explicit: an empty path
+means no file. Validation must finish before any resource opens. Avoid logging
+secret values. Each team owns its deployment credentials and domain rules.
+
+Pass validated settings into the existing preset or stepharbor.Config.
+Workers is concurrency per plan, not a process-wide limit; use shared Resources
+for CPU/database/network admission. Do not deserialize runtime objects or
+callbacks, or dynamically change persistence policy during active execution.
+
+## 4. Tests and CI
+
+Use plain unit tests for domain functions. For durable integration, use a fresh
+SQLite file in t.TempDir, then exercise failure, duplicate identity, cancellation,
+restart and external-effect idempotency. If production uses SQL/Redis, test
+against disposable services configured like production. Do not infer
+cross-process recovery from Memory. The repository's consumer job creates a
+fresh module with GOWORK=off. PRs test candidate source through an explicit
+temporary replace; main tests remote resolution at the exact pushed commit
+with no replacement. Only the latter verifies remote distribution.
+
+In your own CI install the pinned Go version and required compiler/services,
+then run:
+
+```sh
+export GOWORK=off
+test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/liangyt123/stepharbor)"
+go mod verify
+go test -mod=readonly -count=1 ./...
+go test -mod=readonly -race ./...
+go build -mod=readonly ./...
+```
+
+Review go.mod for other local replacements. Keep tests reproducible and record
+the actual dependency version. A local source integration pass is not a
+release acceptance test.
+
+## 5. Deployment
+
+For the SQLite consumer above, an illustrative Linux container build (not a
+claim of a tested image):
+
+```dockerfile
+FROM golang:1.25-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=1 go build -mod=readonly -o /out/business .
+
+FROM debian:bookworm-slim
+RUN mkdir /data && chown 10001:10001 /data
+COPY --from=build /out/business /usr/local/bin/business
+USER 10001:10001
+WORKDIR /data
+ENTRYPOINT ["/usr/local/bin/business"]
+```
+
+```sh
+docker build -t business:dev .
+docker run --rm -v business-data:/data \
+  -e APP_DATABASE=/data/app.db -e APP_WORKERS=4 \
+  -e APP_JOB_ID=container-first business:dev
+```
+
+Use a writable persistent volume for SQLite, not the container layer. Pin
+base images by digest in production; ensure the runtime image includes the
+libraries/certificates your application needs. For long-lived services, handle
+SIGTERM, stop ingress, keep required dependencies running during drain, and
+use App.Shutdown with a deadline. Store credentials outside images. For
+external effects use stable idempotency keys and reconciliation; lease fencing
+does not guarantee exactly-once external work.
+
+## 6. AI-assisted and multi-team development
+
+Keep business AGENTS.md with domain constraints and point it at the framework's
+[Skill](../.agents/skills/stepharbor/SKILL.md) at the exact pinned revision.
+Use a version-matched source checkout for capability navigation; install the
+Skill through the agent's supported mechanism. No MCP server is needed merely
+to read development guidance. Use [workspace practices](DEVELOPMENT-WORKSPACE.md)
+only when developing framework and business together. The framework catalog is
+a discovery aid, not a substitute for source signatures and tests.
+
+## 7. Upgrade and troubleshoot
+
+Review the target revision and its API/behavior changes, then run
+`GOWORK=off go get github.com/liangyt123/stepharbor@<reviewed-version-or-commit>`,
+`go mod tidy`, and your integration/race tests. Review go.mod/go.sum and pin the
+result. Keep backups of durable data; test recovery and compatibility before
+changing workflow versions or storage layouts. Do not roll back binaries
+against incompatible persisted data without an explicit recovery plan.
+
+| Symptom | Check |
+| --- | --- |
+| Cannot resolve module | Exact commit/tag, canonical module path, proxy/network, Go version |
+| Undefined API | Read go doc and guides for the pinned revision, not moving main |
+| SQLite build fails | CGO_ENABLED=1 and C compiler/toolchain |
+| Config error | File extension, size, unknown fields, env types, validation stage; never log raw secrets |
+| Duplicate task ID | Observe the original identity; new business execution uses a new ID |
+| Task does not finish | Bind before Start, bound context, storage/worker errors, shared permits, durable status |
+| Restart loses state | Confirm durable backend and stable version, prefix and task identity |
+
+## 8. External acceptance and feedback
+
+A consumer release is accepted only after remote dependency resolution,
+the independent fixture, recovery tests, framework CI and review of the actual
+version. A real downstream application is a separate engineering milestone.
+Measure onboarding effort and business-only code; report generic gaps with a
+minimal reproduction and contribute changes upstream in separate PRs. Do not
+copy framework internals into business code or transfer private business data.

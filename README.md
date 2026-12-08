@@ -37,7 +37,7 @@ flowchart TD
   H --> E["queue.Store"]
   D --> E
   C --> DIRECT["Plan.Run · Direct"]
-  E --> MEM["Memory · SQLite"]
+  E --> MEM["Native Memory"]
   E --> F["SQLite · PostgreSQL · MySQL"]
   E --> G["Standalone Redis"]
   D --> I["operation · batch · scheduler · resource"]
@@ -49,6 +49,8 @@ flowchart TD
 See the [architecture guide](ARCHITECTURE.md) for component responsibilities, persistence, and dynamic execution sequences.
 
 ## Quickstart
+
+For a new independent Go project, start with the [consumer guide](docs/CONSUMER.md). API fragments use `preset` (`github.com/liangyt123/stepharbor/plugins/storage/preset`) and, for workflow codecs, `recordcodec` (`github.com/liangyt123/stepharbor/plugins/codec/record`).
 
 Requires Go 1.25 or later. Clone the repository and run commands from the module root. SQLite examples require CGO and a C compiler.
 
@@ -67,9 +69,7 @@ go run ./examples/quickstart/task
 Execute a typed durable task with a scoped runtime. Error checks are omitted below; the [complete runnable program](examples/quickstart/task/main.go) includes them.
 
 ```go
-result, err := stepharbor.RunTask(ctx, stepharbor.Config{
-    Storage: stepharbor.SQLite("app.db"),
-}, "double", "1", "job-001", 21,
+result, err := stepharbor.RunTask(ctx, preset.SQLite("app.db"), "double", "1", "job-001", 21,
     func(ctx context.Context, n int) (int, error) {
         return n * 2, nil
     }) // 42
@@ -84,23 +84,20 @@ Choose how to execute the same typed plan, rather than defining a second workflo
 | Mode | Entry | Semantics |
 |---|---|---|
 | Direct | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | Synchronous typed steps and declared branches, no queue, serialization or store. |
-| Memory | `stepharbor.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
-| Durable | `stepharbor.SQLite(path)`, `SQL(...)`, `Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
+| Memory | `preset.Memory()` | Process-local queued orchestration: Task, Workflow, DAG, Search, Tree, FanOut, retries and callbacks. |
+| Durable | `preset.SQLite(path)`, `preset.SQL(...)`, `preset.Redis(...)` | Queued orchestration with persistent checkpoints and recovery when storage is configured durably. |
 
 ```go
 // Direct: no application or storage setup.
 result, err := plan.Run(ctx, input)
 
 // Memory: keep the same Bind / Start / Submit / Await / Close lifecycle.
-app, err := stepharbor.Open(ctx, stepharbor.Config{
-    Storage: stepharbor.Memory(),
-    Workers: 4,
-})
+app, err := stepharbor.Open(ctx, preset.Memory(preset.WithWorkers(4)))
 ```
 
 Direct execution runs in the caller's goroutine, with a default limit of 1024 handler invocations. It reuses declared edge validation. Async steps are rejected before any handler runs; waits, spawn and transactional effects returned by a handler fail explicitly. The caller owns concurrency, retry policy, cancellation and external effects; existing Operation and scheduler policies can be composed explicitly. No automatic Worker middleware or recovery is provided in Direct mode.
 
-Memory uses an owned, private in-memory SQLite database per Open, with a single execution connection and a lifetime anchor. It requires CGO and a C compiler, and still incurs SQL, queue and codec overhead. No external database service or persistent application-state file is needed. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent business transactions. External effects are not rolled back by closing a Memory application.
+Memory uses an owned, private native transactional store per Open. It needs no database service or persistent application-state file and does not execute SQL. Data and callbacks are lost on Close or process exit; there is no cross-process recovery. Bound workload and retained results to control memory usage. Use Durable for restart recovery or persistent SQL business transactions. External effects are not rolled back by closing a Memory application.
 
 ## Choose a business API
 

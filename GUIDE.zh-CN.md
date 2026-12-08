@@ -6,6 +6,8 @@
 
 可运行的示例见[示例索引](examples/README.zh-CN.md)，完整架构见[架构设计](ARCHITECTURE.zh-CN.md)。持久化实现细节见[持久化设计](docs/PERSISTENCE.zh-CN.md)。
 
+新建独立 Go 工程请先阅读[团队接入指南](docs/CONSUMER.zh-CN.md)。以下 API 片段使用 `preset`（`github.com/liangyt123/stepharbor/plugins/storage/preset`）；需要持久工作流 Codec 时使用 `recordcodec`（`github.com/liangyt123/stepharbor/plugins/codec/record`）。
+
 ## 执行模式
 
 同一份类型化计划按业务需要选择执行机制，不需要重新定义工作流。
@@ -13,38 +15,33 @@
 | 模式 | 入口 | 语义 |
 |---|---|---|
 | Direct（直接执行） | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | 同步类型化阶段与声明分支，不使用 Queue、序列化或 Store。 |
-| Memory（内存编排） | `stepharbor.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
-| Durable（持久编排） | `stepharbor.SQLite(path)`、`SQL(...)`、`Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
+| Memory（内存编排） | `preset.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
+| Durable（持久编排） | `preset.SQLite(path)`、`preset.SQL(...)`、`preset.Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
 
 ```go
 // Direct：无需应用或存储初始化。
 result, err := plan.Run(ctx, input)
 
 // Memory：沿用 Bind / Start / Submit / Await / Close。
-app, err := stepharbor.Open(ctx, stepharbor.Config{
-    Storage: stepharbor.Memory(),
-    Workers: 4,
-})
+app, err := stepharbor.Open(ctx, preset.Memory(preset.WithWorkers(4)))
 ```
 
 Direct 在调用者 goroutine 中运行，默认最多执行 1024 次阶段处理函数，复用声明边校验。包含 Async 阶段的计划在执行任何处理函数前拒绝；运行中返回 Wait、Spawn 或事务 Effect 也会明确报错。并发、重试、取消与外部副作用由调用方负责，可显式组合现有 Operation 与 scheduler 策略；Direct 不自动运行 Worker 中间件或恢复机制。
 
-Memory 每次 Open 创建独立的进程内 SQLite 数据库，拥有一个执行连接与保活连接。需要 CGO 和 C 编译器，仍有 SQL、队列及序列化开销，但无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
+Memory 每次 Open 创建独立的进程内原生事务存储，不执行 SQL，无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久 SQL 业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
 
 ## 0. 先选择业务表达方式
 
 从仓库根目录运行 `go run ./examples/quickstart/task`。需要 Go 1.25+，SQLite 示例需要 CGO 和 C 编译器。
 
 ```go
-result, err := stepharbor.RunTask(ctx, stepharbor.Config{
-    Storage: stepharbor.SQLite("app.db"),
-}, "double", "1", "job-001", 21,
+result, err := stepharbor.RunTask(ctx, preset.SQLite("app.db"), "double", "1", "job-001", 21,
     func(ctx context.Context, n int) (int, error) {
         return n * 2, nil
     })
 ```
 
-`ctx` 是有截止时间的调用上下文，需处理 err；片段在导入 context 和 stepharbor 后放入函数中执行。结果为 42；同一数据库中重复逻辑 ID 不会自动重新执行。
+`ctx` 是有截止时间的调用上下文，需处理 err；片段在导入 context、stepharbor 与 preset 后放入函数中执行。结果为 42；同一数据库中重复逻辑 ID 不会自动重新执行。
 
 | 场景 | 推荐入口 | 学习示例 |
 |---|---|---|
@@ -60,7 +57,7 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 先阅读 [Application API](docs/APPLICATION.zh-CN.md)。普通顺序流程不需要自己构建 Steps map：
 
 ```go
-plan, err := workflow.Flow("greeting", "1", func(s string) string { return s },
+plan, err := workflow.Flow(recordcodec.RecordOptions{}, "greeting", "1", func(s string) string { return s },
     workflow.Transform("normalize", func(_ context.Context, s string) (string, error) {
         return strings.TrimSpace(s), nil
     }),
@@ -87,6 +84,7 @@ type State struct {
 type Result struct { People []Person }
 
 plan, err := workflow.Build(workflow.Spec[State, Result]{
+    Codec: recordcodec.RecordOptions{},
 	Name: "people", Version: "v1", Start: "recall",
 	Steps: map[string]workflow.Step[State]{
 		"recall": {Next: []string{"rank"}, Run: recallPeople},
@@ -291,6 +289,7 @@ op, err := operation.New(operation.Config[Input, Output]{
 if err != nil { return err }
 
 plan, err := workflow.Build(workflow.Spec[State, Result]{
+    Codec: recordcodec.RecordOptions{},
     Name: "postmatch", Version: "v1", Start: "understand",
 	Steps: map[string]workflow.Step[State]{
 		"understand": workflow.OperationStep([]string{"finish"}, op, inputFromState, applyResult),
@@ -390,7 +389,7 @@ go test ./src/rank -run '^$' -fuzz FuzzTopKMatchesFullSort -fuzztime 10s
 
 ## 持久化记录编码
 
-`workflow.Spec.Encoding` 使用 `codec.RecordOptions`，零值默认 MessagePack + 自适应 Zstd。可独立选择 `codec.JSON`、`codec.MessagePack` 与 `codec.None`、`codec.Gzip`、`codec.Zstd`。例如 `codec.RecordOptions{Encoding: codec.MessagePack, Compression: codec.Gzip, CompressMinBytes: 4096}`。状态与结果使用同一套带版本的二进制记录；队列后端保存原始记录字节，回调事件仍由业务定义。最大解码记录为 64 MiB，解码按记录头选择算法。SQL/Redis 低层结果读取也接受原始 JSON。Redis v3 将调度元数据与原始二进制 checkpoint/result 分开存储；回调通过 Lua cmsgpack 保存二进制数据。Claim/Renew/Retry 不重写 checkpoint，完成时删除 checkpoint。v3 使用独立 Redis key 命名空间，不会自动读取旧版 Redis 任务；新部署无需迁移。运行 `go test -bench BenchmarkRecord -benchmem ./src/codec` 对比格式、存储字节及分配。
+`workflow.Spec.Codec` 使用 `recordcodec.RecordOptions`，零值默认 MessagePack + 自适应 Zstd。可独立选择 `recordcodec.JSON`、`recordcodec.MessagePack` 与 `recordcodec.None`、`recordcodec.Gzip`、`recordcodec.Zstd`。例如 `recordcodec.RecordOptions{Encoding: recordcodec.MessagePack, Compression: recordcodec.Gzip, CompressMinBytes: 4096}`。状态与结果使用同一套带版本的二进制记录；队列后端保存原始记录字节，回调事件仍由业务定义。最大解码记录为 64 MiB，解码按记录头选择算法。SQL/Redis 低层结果读取也接受原始 JSON。Redis v3 将调度元数据与原始二进制 checkpoint/result 分开存储；回调通过 Lua cmsgpack 保存二进制数据。Claim/Renew/Retry 不重写 checkpoint，完成时删除 checkpoint。v3 使用独立 Redis key 命名空间，不会自动读取旧版 Redis 任务；新部署无需迁移。运行 `go test -bench BenchmarkRecord -benchmem ./plugins/codec/record` 对比格式、存储字节及分配。
 
 ## 纯计算步骤直接流转
 

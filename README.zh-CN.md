@@ -37,7 +37,7 @@ flowchart TD
   H --> E["queue.Store"]
   D --> E
   C --> DIRECT["Plan.Run · Direct"]
-  E --> MEM["Memory · SQLite"]
+  E --> MEM["Native Memory"]
   E --> F["SQLite · PostgreSQL · MySQL"]
   E --> G["单实例 Redis"]
   D --> I["operation · batch · scheduler · resource"]
@@ -49,6 +49,8 @@ flowchart TD
 完整分层、持久化与动态任务时序见[架构设计](ARCHITECTURE.zh-CN.md)。
 
 ## 快速开始
+
+新建独立 Go 工程请先阅读[团队接入指南](docs/CONSUMER.zh-CN.md)。以下 API 片段使用 `preset`（`github.com/liangyt123/stepharbor/plugins/storage/preset`）；需要持久工作流 Codec 时使用 `recordcodec`（`github.com/liangyt123/stepharbor/plugins/codec/record`）。
 
 需要 Go 1.25 或更新版本。克隆仓库后从模块根目录运行；SQLite 示例需要 CGO 和 C 编译器。
 
@@ -67,9 +69,7 @@ go run ./examples/quickstart/task
 业务代码只需声明函数并执行持久任务。以下片段省略错误检查；[完整可运行程序](examples/quickstart/task/main.go)包含所有检查。
 
 ```go
-result, err := stepharbor.RunTask(ctx, stepharbor.Config{
-    Storage: stepharbor.SQLite("app.db"),
-}, "double", "1", "job-001", 21,
+result, err := stepharbor.RunTask(ctx, preset.SQLite("app.db"), "double", "1", "job-001", 21,
     func(ctx context.Context, n int) (int, error) {
         return n * 2, nil
     }) // 42
@@ -84,23 +84,20 @@ result, err := stepharbor.RunTask(ctx, stepharbor.Config{
 | 模式 | 入口 | 语义 |
 |---|---|---|
 | Direct（直接执行） | `plan.Run(ctx, input, workflow.WithMaxSteps(1024))` | 同步类型化阶段与声明分支，不使用 Queue、序列化或 Store。 |
-| Memory（内存编排） | `stepharbor.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
-| Durable（持久编排） | `stepharbor.SQLite(path)`、`SQL(...)`、`Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
+| Memory（内存编排） | `preset.Memory()` | 进程内队列编排，支持 Task、Workflow、DAG、Search、Tree、FanOut、重试及回调。 |
+| Durable（持久编排） | `preset.SQLite(path)`、`preset.SQL(...)`、`preset.Redis(...)` | 使用正确配置的持久存储，支持检查点与重启恢复。 |
 
 ```go
 // Direct：无需应用或存储初始化。
 result, err := plan.Run(ctx, input)
 
 // Memory：沿用 Bind / Start / Submit / Await / Close。
-app, err := stepharbor.Open(ctx, stepharbor.Config{
-    Storage: stepharbor.Memory(),
-    Workers: 4,
-})
+app, err := stepharbor.Open(ctx, preset.Memory(preset.WithWorkers(4)))
 ```
 
 Direct 在调用者 goroutine 中运行，默认最多执行 1024 次阶段处理函数，复用声明边校验。包含 Async 阶段的计划在执行任何处理函数前拒绝；运行中返回 Wait、Spawn 或事务 Effect 也会明确报错。并发、重试、取消与外部副作用由调用方负责，可显式组合现有 Operation 与 scheduler 策略；Direct 不自动运行 Worker 中间件或恢复机制。
 
-Memory 每次 Open 创建独立的进程内 SQLite 数据库，拥有一个执行连接与保活连接。需要 CGO 和 C 编译器，仍有 SQL、队列及序列化开销，但无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
+Memory 每次 Open 创建独立的进程内原生事务存储，不执行 SQL，无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久 SQL 业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
 
 ## 选择业务 API
 
