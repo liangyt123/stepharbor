@@ -60,14 +60,17 @@ func TestParallelProcessorRunsTwoBatches(t *testing.T) {
 	defer cancel()
 	entered := make(chan int, 2)
 	release := make(chan struct{})
-	p := batch.NewProcessor(ctx, func(ctx context.Context, items []int) batch.Outcome[int] {
+	p, err := batch.OpenProcessor(ctx, (batch.ProcessorConfig{Workers: 2, Capacity: 2, Options: batch.Options{MaxSize: 1}}).WithDefaults(), func(ctx context.Context, items []int) batch.Outcome[int] {
 		entered <- items[0]
 		select {
 		case <-release:
 		case <-ctx.Done():
 		}
 		return batch.Outcome[int]{Results: []batch.Result[int]{{Value: items[0]}}}
-	}, batch.ProcessorConfig{Workers: 2, Capacity: 2, Options: batch.Options{MaxSize: 1}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		p.Close()
 		<-p.Done()

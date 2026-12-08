@@ -66,13 +66,16 @@ func TestTryCallFullAndCancelled(t *testing.T) {
 }
 
 func TestProcessorConcurrentResults(t *testing.T) {
-	p := New(context.Background(), 16, Options{MaxSize: 8, MaxWait: time.Millisecond}, func(_ context.Context, values []int) []Result[int] {
+	p, err := OpenProcessor(context.Background(), ProcessorConfig{Capacity: 16, Options: Options{MaxSize: 8, MaxWait: time.Millisecond}}, func(_ context.Context, values []int) Outcome[int] {
 		out := make([]Result[int], len(values))
 		for i, v := range values {
 			out[i].Value = v * 2
 		}
-		return out
+		return Outcome[int]{Results: out}
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		p.Close()
 		<-p.Done()
@@ -94,9 +97,12 @@ func TestProcessorConcurrentResults(t *testing.T) {
 }
 
 func TestProcessorResultCountAndClose(t *testing.T) {
-	p := New(context.Background(), 1, Options{MaxSize: 1}, func(_ context.Context, _ []int) []Result[int] {
-		return nil
+	p, err := OpenProcessor(context.Background(), ProcessorConfig{Capacity: 1, Options: Options{MaxSize: 1}}, func(_ context.Context, _ []int) Outcome[int] {
+		return Outcome[int]{}
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if _, err := p.Submit(ctx, 1); !errors.Is(err, ErrResultCount) {
@@ -194,7 +200,7 @@ func TestProcessorRepliesBeforeAfterReplyReturns(t *testing.T) {
 	cleanupStarted := make(chan struct{})
 	cleanupDone := make(chan struct{})
 	var metrics Metrics
-	p := NewProcessor(ctx, func(_ context.Context, values []int) Outcome[int] {
+	p, err := OpenProcessor(ctx, (ProcessorConfig{Options: Options{Metrics: &metrics}}).WithDefaults(), func(_ context.Context, values []int) Outcome[int] {
 		return Outcome[int]{
 			Results: []Result[int]{{Value: values[0] * 2}},
 			AfterReply: func() {
@@ -202,7 +208,10 @@ func TestProcessorRepliesBeforeAfterReplyReturns(t *testing.T) {
 				<-cleanupDone
 			},
 		}
-	}, ProcessorConfig{Options: Options{Metrics: &metrics}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer func() {
 		close(cleanupDone)
 		p.Close()

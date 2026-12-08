@@ -93,38 +93,6 @@ func (cfg ProcessorConfig) Validate() error {
 	return nil
 }
 
-// NewProcessor starts a processor with defaults for zero-valued limits.
-// It panics on invalid configuration. Use OpenProcessor for explicit limits
-// or to handle configuration errors.
-func NewProcessor[Q, R any](ctx context.Context, handle func(context.Context, []Q) Outcome[R], config ...ProcessorConfig) *Processor[Q, R] {
-	if len(config) > 1 {
-		panic(ErrConfig)
-	}
-	defaults := DefaultProcessorConfig()
-	if len(config) == 0 {
-		return newProcessor(ctx, defaults, handle)
-	}
-	return newProcessor(ctx, config[0].WithDefaults(), handle)
-}
-
-// New starts a processor with explicit queue and collection limits.
-func New[Q, R any](ctx context.Context, capacity int, options Options, handle func(context.Context, []Q) []Result[R]) *Processor[Q, R] {
-	if handle == nil {
-		panic("nil batch processor handler")
-	}
-	return newProcessor(ctx, ProcessorConfig{Capacity: capacity, Options: options}, func(ctx context.Context, items []Q) Outcome[R] {
-		return Outcome[R]{Results: handle(ctx, items)}
-	})
-}
-
-func newProcessor[Q, R any](ctx context.Context, cfg ProcessorConfig, handle func(context.Context, []Q) Outcome[R]) *Processor[Q, R] {
-	p, err := OpenProcessor(ctx, cfg, handle)
-	if err != nil {
-		panic(err)
-	}
-	return p
-}
-
 // OpenProcessor validates explicit limits before starting a worker.
 // Zero capacity means an unbuffered queue. Zero MaxWait drains already available requests without a collection timer.
 // The handler and its AfterReply hook may borrow inputs until the hook returns.
