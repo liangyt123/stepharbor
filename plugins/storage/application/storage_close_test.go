@@ -1,4 +1,4 @@
-package stepharbor
+package appstorage
 
 import (
 	"context"

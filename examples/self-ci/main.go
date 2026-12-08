@@ -1,6 +1,8 @@
 // Run actual repository checks and fail the gate if any verdict is missing or unsuccessful.
 package main
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -177,14 +179,14 @@ func run(ctx context.Context, dir string, checks []check, runner func(context.Co
 	// Allow one bounded round containing the selected check matrix.
 	limits := search.Limits{MaxRounds: 1, MaxPerRound: len(checks), MaxCandidates: len(checks), RoundTimeout: 7 * time.Minute}
 	// Run a bounded check matrix using the scoped application API.
-	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2, ConfigureWorker: func(info stepharbor.WorkerInfo, cfg *worker.Config) error {
+	result, err := stepharbor.RunSearch(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(dir, "workflow.db")), Workers: 2, ConfigureWorker: func(info stepharbor.WorkerInfo, cfg *worker.Config) error {
 		if info.Role == stepharbor.ChildWorker {
 			cfg.Timeout = 3*time.Minute + 10*time.Second
 			cfg.Lease = 4 * time.Minute
 			cfg.Recovery.MaxAttempts = 1
 		}
 		return nil
-	}}, "self-ci", "2", limits, strategy(), child, "checks", report{Checks: checks})
+	}, RecordCodec: recordcodec.RecordOptions{}}, "self-ci", "2", limits, strategy(), child, "checks", report{Checks: checks})
 	if err != nil {
 		return err
 	}

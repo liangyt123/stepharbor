@@ -1,5 +1,8 @@
 package main
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"fmt"
@@ -29,7 +32,7 @@ func run(ctx context.Context, dir string, demonstrateTimeout bool) error {
 	}
 	p := &provider{db: remote}
 	// Bind business plans before starting the durable workers.
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "payment_demo"), Workers: 2})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "payment_demo"), Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return err
 	}

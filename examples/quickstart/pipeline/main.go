@@ -1,6 +1,8 @@
 // Chain two typed string transformations into a durable workflow.
 package main
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"fmt"
@@ -40,7 +42,7 @@ func run() error {
 		return err
 	}
 	// Execute the durable flow with a scoped runtime.
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))}, plan, "greeting-001", " StepHarbor ")
+	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(dir, "app.db")), RecordCodec: recordcodec.RecordOptions{}}, plan, "greeting-001", " StepHarbor ")
 	if err != nil {
 		return err
 	}

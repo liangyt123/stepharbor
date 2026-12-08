@@ -1,5 +1,7 @@
 package search
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"path/filepath"
@@ -16,7 +18,7 @@ import (
 func TestRunGraphResume(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "sealed.db")), Workers: 1}
+	cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "sealed.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}}
 	type task = dag.Task[int, int]
 	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "sum-node", "1", func(t task) int { return t.Input },
 		workflow.Transform("sum", func(_ context.Context, t task) (task, error) {
@@ -45,7 +47,7 @@ func TestRunGraphResume(t *testing.T) {
 func TestRunExpandingGraphResume(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "expanding.db")), Workers: 1}
+	cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "expanding.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}}
 	type task = dag.Task[int, int]
 	build := func(graph **stepharbor.GraphHandle[int, int]) (*workflow.Plan[task, int], error) {
 		return workflow.Flow(recordcodec.RecordOptions{}, "expand-node", "1", func(t task) int { return t.Input },

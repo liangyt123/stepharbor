@@ -1,12 +1,13 @@
 package main
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
 	"testing"
 	"time"
 
-	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/examples/internal/exampletest"
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
@@ -17,7 +18,7 @@ func TestStreamingETLScenario(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	f := exampletest.Open(t, ctx, "sqlite", "stream_etl")
-	result, err := runETL(ctx, stepharbor.SQL(f.Base.(gormqueue.Store), "stream_etl"), []int{16, scenariotest.Size(96, 512), 16}, func(n int, elapsed time.Duration) {
+	result, err := runETL(ctx, appstorage.SQL(f.Base.(gormqueue.Store), "stream_etl"), []int{16, scenariotest.Size(96, 512), 16}, func(n int, elapsed time.Duration) {
 		t.Logf("ETL_PHASE records=%d elapsed=%s", n, elapsed)
 	})
 	exampletest.Must(t, err)

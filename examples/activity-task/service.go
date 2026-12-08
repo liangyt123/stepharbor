@@ -1,5 +1,8 @@
 package main
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -64,7 +67,7 @@ func openActivity(ctx context.Context, path string) (*activityService, error) {
 	if err != nil {
 		return fail(err)
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "activity")})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "activity"), RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return fail(err)
 	}

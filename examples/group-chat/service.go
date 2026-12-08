@@ -1,5 +1,8 @@
 package main
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -50,7 +53,7 @@ func openChat(ctx context.Context, path string, count int) (*chatService, error)
 		return fail(err)
 	}
 	store := &chatStore{db: db}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "chat"), Workers: 4})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "chat"), Workers: 4, RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return fail(err)
 	}

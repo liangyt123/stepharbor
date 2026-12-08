@@ -53,7 +53,7 @@ jobs:
         run: bash scripts/test-hooks.sh
       - name: Plugin dependency boundary
         run: |
-          if git grep -n 'github.com/liangyt123/stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**' ':(exclude)storage.go' ':(exclude,glob)**/*_test.go'; then
+          if git grep -n 'github.com/liangyt123/stepharbor/plugins/' -- 'src/**' ':(top,glob)*.go' 'internal/**' ':(exclude,glob)**/*_test.go'; then
             echo "Core must not import plugins (except application storage assembly)"
             exit 1
           fi

@@ -1,5 +1,8 @@
 package deepseek_test
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"encoding/json"
@@ -58,7 +61,7 @@ func TestSandboxWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "agent.db"))}, plan, "sandbox-test", harness.AgentState{Task: "Inspect immutable runtime", MaxTurns: 2})
+	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "agent.db")), RecordCodec: recordcodec.RecordOptions{}}, plan, "sandbox-test", harness.AgentState{Task: "Inspect immutable runtime", MaxTurns: 2})
 	if err != nil {
 		t.Fatal(err)
 	}

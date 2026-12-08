@@ -555,6 +555,7 @@
       ],
       "manifest": "plugins/storage/capability.json",
       "packages": [
+        "plugins/storage/application",
         "plugins/storage/dagsql",
         "plugins/storage/gorm",
         "plugins/storage/memory",
@@ -563,7 +564,8 @@
       ],
       "modules": [],
       "documentation": [
-        "plugins/storage/README.md"
+        "plugins/storage/README.md",
+        "plugins/storage/application/README.md"
       ]
     },
     {

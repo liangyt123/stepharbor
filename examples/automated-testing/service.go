@@ -1,5 +1,8 @@
 package main
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"encoding/json"
@@ -99,7 +102,7 @@ func openTesting(ctx context.Context, dir string) (*testingService, error) {
 	if err != nil {
 		return failRunner(err)
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "autotest"), Workers: 4})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "autotest"), Workers: 4, RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return failRunner(err)
 	}

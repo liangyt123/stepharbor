@@ -1,5 +1,8 @@
 package deepseek_test
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"encoding/json"
@@ -87,7 +90,7 @@ func TestNativeWorkspaceTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "agent.db"))}, plan, "profile-test", harness.AgentState{Task: "Discover workspace dependencies and workflows", MaxTurns: 3})
+	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "agent.db")), RecordCodec: recordcodec.RecordOptions{}}, plan, "profile-test", harness.AgentState{Task: "Discover workspace dependencies and workflows", MaxTurns: 3})
 	if err != nil {
 		t.Fatal(err)
 	}

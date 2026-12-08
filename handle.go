@@ -69,10 +69,13 @@ type taskState[Q, R any] struct {
 // BindTask registers a durable one-step task. The function may execute more
 // than once after a lease failure; external effects must be idempotent.
 func BindTask[Q, R any](a *App, name, version string, fn func(context.Context, Q) (R, error)) (*Handle[Q, R], error) {
+	if a == nil || a.cfg.RecordCodec == nil {
+		return nil, errors.New("stepharbor: BindTask requires Config.RecordCodec")
+	}
 	if fn == nil {
 		return nil, errors.New("stepharbor: task function is required")
 	}
-	p, err := workflow.Flow(defaultRecordCodec(), name, version, func(s taskState[Q, R]) R { return s.Output },
+	p, err := workflow.Flow(a.cfg.RecordCodec, name, version, func(s taskState[Q, R]) R { return s.Output },
 		workflow.Do("run", func(ctx context.Context, s taskState[Q, R]) (workflow.Outcome[taskState[Q, R]], error) {
 			result, err := fn(ctx, s.Input)
 			if err != nil {

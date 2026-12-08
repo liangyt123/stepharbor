@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -18,7 +20,7 @@ import (
 func TestShutdownDrainsClaimedTask(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "drain.db")), Workers: 1}
+	cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "drain.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}}
 	app, err := stepharbor.Open(ctx, cfg)
 	must(t, err)
 	defer app.Close()
@@ -104,7 +106,7 @@ func TestShutdownDrainsClaimedTask(t *testing.T) {
 func TestShutdownDeadlineCancelsHandler(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "deadline.db")), Workers: 1})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "deadline.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Close()
 	entered := make(chan struct{})
@@ -141,7 +143,7 @@ func TestShutdownDeadlineCancelsHandler(t *testing.T) {
 func TestShutdownResumesFanOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "tree.db")), Workers: 1}
+	cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "tree.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}}
 	type state struct {
 		Total int
 	}
@@ -236,7 +238,7 @@ func TestDefaultCloseAndContextCancellationDrain(t *testing.T) {
 			defer cancel()
 			lifetime, stop := context.WithCancel(ctx)
 			defer stop()
-			cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "default.db")), Workers: 1, ShutdownTimeout: 2 * time.Second}
+			cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "default.db")), Workers: 1, ShutdownTimeout: 2 * time.Second, RecordCodec: recordcodec.RecordOptions{}}
 			app, err := stepharbor.Open(ctx, cfg)
 			must(t, err)
 			defer app.Abort()
@@ -310,7 +312,7 @@ func TestDefaultCloseAndContextCancellationDrain(t *testing.T) {
 func TestShutdownComponentOrder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "phases.db")), Workers: 1})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "phases.db")), Workers: 1, RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Abort()
 	ingress, releaseIngress := make(chan struct{}), make(chan struct{})

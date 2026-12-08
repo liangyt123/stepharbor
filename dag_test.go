@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -31,9 +33,9 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			var storage stepharbor.Storage
 			switch backend {
 			case "memory":
-				storage = stepharbor.Memory()
+				storage = appstorage.Memory()
 			case "sqlite":
-				storage = stepharbor.SQLite(filepath.Join(t.TempDir(), "dag.db"))
+				storage = appstorage.SQLite(filepath.Join(t.TempDir(), "dag.db"))
 			case "redis":
 				addr := os.Getenv("STEPHARBOR_REDIS_TEST_ADDR")
 				if addr == "" {
@@ -41,10 +43,10 @@ func TestDAGBindingAllBackends(t *testing.T) {
 				}
 				client := redis.NewClient(&redis.Options{Addr: addr})
 				defer client.Close()
-				storage = stepharbor.Redis(redisqueue.Store{Client: client, Prefix: fmt.Sprintf("dag-binding-%d", time.Now().UnixNano())})
+				storage = appstorage.Redis(redisqueue.Store{Client: client, Prefix: fmt.Sprintf("dag-binding-%d", time.Now().UnixNano())})
 			default:
 				db := scenariotest.Open(t, backend, "graph_bind_jobs", "graph_bind_events", "graph_bind_results", "graph_bind_groups", "graph_bind_children", "graph_bind_cancellations", "graph_bind_dag_runs", "graph_bind_dag_nodes", "graph_bind_dag_edges")
-				storage = stepharbor.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_bind_jobs", Events: "graph_bind_events", Results: "graph_bind_results"}}, "graph_bind")
+				storage = appstorage.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_bind_jobs", Events: "graph_bind_events", Results: "graph_bind_results"}}, "graph_bind")
 			}
 			type task = dag.Task[int, int]
 			slow := make(chan struct{})
@@ -78,7 +80,7 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			open := func() (*stepharbor.App, *stepharbor.GraphHandle[int, int]) {
 				t.Helper()
-				app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2})
+				app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
 				must(t, err)
 				h, err := bind(app)
 				if err != nil {
@@ -162,7 +164,7 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 			defer cancel()
 			db := scenariotest.Open(t, backend, "graph_admissions", "graph_submit_jobs", "graph_submit_events", "graph_submit_results", "graph_submit_groups", "graph_submit_children", "graph_submit_cancellations", "graph_submit_dag_runs", "graph_submit_dag_nodes", "graph_submit_dag_edges")
 			must(t, db.AutoMigrate(&graphAdmission{}))
-			app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_submit_jobs", Events: "graph_submit_events", Results: "graph_submit_results"}}, "graph_submit"), Workers: 1})
+			app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: "graph_submit_jobs", Events: "graph_submit_events", Results: "graph_submit_results"}}, "graph_submit"), Workers: 1, RecordCodec: recordcodec.RecordOptions{}})
 			must(t, err)
 			defer app.Close()
 			type task = dag.Task[int, int]

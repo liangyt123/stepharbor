@@ -1,6 +1,8 @@
 // Run a typed branching workflow through the durable application API.
 package main
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"fmt"
@@ -62,7 +64,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(dir, "app.db"))}, plan, "greeting-001", state{Text: " StepHarbor "})
+	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(dir, "app.db")), RecordCodec: recordcodec.RecordOptions{}}, plan, "greeting-001", state{Text: " StepHarbor "})
 	if err != nil {
 		return err
 	}

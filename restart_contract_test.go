@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -17,11 +19,11 @@ import (
 func TestCallbackSurvivesApplicationRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cfg := stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "restart.db")), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
+	cfg := stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "restart.db")), Workers: 1, ConfigureWorker: func(_ stepharbor.WorkerInfo, cfg *worker.Config) error {
 		cfg.Lease = 2 * time.Second
 		cfg.Timeout = time.Second
 		return nil
-	}}
+	}, RecordCodec: recordcodec.RecordOptions{}}
 	keys := make(chan string, 8)
 	var completed atomic.Int32
 	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "approval", "1", func(n int) int { return n },

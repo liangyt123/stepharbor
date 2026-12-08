@@ -1,5 +1,8 @@
 package stepharbor_test
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -14,14 +17,14 @@ import (
 )
 
 func TestApplicationStatusRetry(t *testing.T) {
-	testApplicationStatusRetry(t, stepharbor.SQLite(filepath.Join(t.TempDir(), "status.db")))
+	testApplicationStatusRetry(t, appstorage.SQLite(filepath.Join(t.TempDir(), "status.db")))
 }
 
 func testApplicationStatusRetry(t *testing.T, storage stepharbor.Storage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Close()
 	var repaired atomic.Bool

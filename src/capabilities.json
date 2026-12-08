@@ -26,7 +26,8 @@
         "fanout.go",
         "scope.go",
         "submission_effect.go",
-        "dag_submission_effect.go"
+        "dag_submission_effect.go",
+        "storage.go"
       ],
       "documentation": [
         "docs/APPLICATION.md",
@@ -40,7 +41,8 @@
         "BindDAG",
         "Handle",
         "GraphHandle",
-        "WithWrite"
+        "WithWrite",
+        "CustomStorage"
       ]
     },
     {

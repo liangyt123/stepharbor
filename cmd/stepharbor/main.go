@@ -2,6 +2,8 @@
 // bounded demonstration graph and task; applications register their own plans.
 package main
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"bytes"
 	"context"
@@ -97,7 +99,7 @@ func run(ctx context.Context, args []string) error {
 }
 
 func serve(ctx context.Context, addr, db, token string) error {
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(db), Workers: 4})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(db), Workers: 4, RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return err
 	}

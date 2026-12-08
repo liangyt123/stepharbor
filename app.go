@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/liangyt123/stepharbor/src/codec"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ var ErrNotRunning = errors.New("stepharbor: application is not running")
 // plan, not a global concurrency limit; use Resources for shared permits.
 type Config struct {
 	Storage     Storage
+	RecordCodec codec.RecordCodec
 	Workers     int
 	Performance worker.PerformanceProfile
 	Resources   scheduler.ResourceConfig

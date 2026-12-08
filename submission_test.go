@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -14,14 +16,14 @@ import (
 )
 
 func TestApplicationBatchAndSignal(t *testing.T) {
-	testApplicationBatchAndSignal(t, stepharbor.SQLite(filepath.Join(t.TempDir(), "batch.db")))
+	testApplicationBatchAndSignal(t, appstorage.SQLite(filepath.Join(t.TempDir(), "batch.db")))
 }
 
 func testApplicationBatchAndSignal(t *testing.T, storage stepharbor.Storage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Close()
 	task, err := stepharbor.BindTask(app, "batch", "1", double)

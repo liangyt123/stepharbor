@@ -1,5 +1,8 @@
 package stepharbor_test
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -43,7 +46,7 @@ func TestExtensionMiddlewareOrder(t *testing.T) {
 		}
 	}
 	cfg := stepharbor.Config{
-		Storage:    stepharbor.SQLite(filepath.Join(t.TempDir(), "middleware.db")),
+		Storage:    appstorage.SQLite(filepath.Join(t.TempDir(), "middleware.db")),
 		Middleware: []worker.Middleware{mark("global")},
 		ConfigureWorker: func(info stepharbor.WorkerInfo, cfg *worker.Config) error {
 			if info.Name != "retry" || info.Role != stepharbor.StandaloneWorker {
@@ -53,7 +56,7 @@ func TestExtensionMiddlewareOrder(t *testing.T) {
 			cfg.Recovery.BaseDelay = 10 * time.Millisecond
 			cfg.Middleware = []worker.Middleware{mark("local")}
 			return nil
-		},
+		}, RecordCodec: recordcodec.RecordOptions{},
 	}
 	got, err := stepharbor.RunTask(ctx, cfg, "retry", "1", "job", 21, func(_ context.Context, n int) (int, error) {
 		if calls.Add(1) == 1 {
@@ -73,11 +76,11 @@ func TestExtensionAuthorization(t *testing.T) {
 	defer cancel()
 	var calls, denied atomic.Int32
 	cfg := stepharbor.Config{
-		Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "denial.db")),
+		Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "denial.db")),
 		Middleware: []worker.Middleware{middleware.Authorize(func(context.Context, queue.Job) bool {
 			denied.Add(1)
 			return false
-		})},
+		})}, RecordCodec: recordcodec.RecordOptions{},
 	}
 	_, err := stepharbor.RunTask(ctx, cfg, "denial", "1", "job", 1, func(context.Context, int) (int, error) {
 		calls.Add(1)
@@ -93,7 +96,7 @@ func TestExtensionStartupRollback(t *testing.T) {
 	defer cancel()
 	var order []string
 	sentinel := errors.New("startup failure")
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "lifecycle.db"))})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "lifecycle.db")), RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Close()
 	for _, name := range []string{"first", "second"} {
@@ -131,7 +134,7 @@ func TestExtensionIncompleteStorage(t *testing.T) {
 			return sentinel
 		}}, nil
 	})
-	app, err := stepharbor.Open(context.Background(), stepharbor.Config{Storage: storage})
+	app, err := stepharbor.Open(context.Background(), stepharbor.Config{Storage: storage, RecordCodec: recordcodec.RecordOptions{}})
 	if app != nil || !errors.Is(err, sentinel) || closed.Load() != 1 {
 		t.Fatalf("app=%v error=%v closed=%d", app, err, closed.Load())
 	}
@@ -173,7 +176,7 @@ func TestExtensionStorageRoundTrip(t *testing.T) {
 			},
 		}, nil
 	})
-	cfg := stepharbor.Config{Storage: storage}
+	cfg := stepharbor.Config{Storage: storage, RecordCodec: recordcodec.RecordOptions{}}
 	got, err := stepharbor.RunTask(ctx, cfg, "double", "1", "persisted", 21, double)
 	must(t, err)
 	if got != 42 || closed.Load() != 1 {
@@ -199,7 +202,7 @@ func TestExtensionStorageRoundTrip(t *testing.T) {
 
 func TestUnifiedRegistrationValidatesPoliciesAndIdentity(t *testing.T) {
 	ctx := context.Background()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "registration.db"))})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "registration.db")), RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Close()
 	ordinary := func(context.Context) (lifecycle.Runner, func(), error) {

@@ -1,5 +1,7 @@
 package stepharbor_test
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"errors"
@@ -27,7 +29,7 @@ func TestApplicationLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "app.db")
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(path), Workers: 2})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(path), Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Close()
 	if err := app.Start(ctx); err == nil {
@@ -81,7 +83,7 @@ func TestApplicationLifecycle(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	// Persisted results survive an application restart with the same identity.
-	reopened, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(path)})
+	reopened, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(path), RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer reopened.Close()
 	restored, err := stepharbor.BindTask(reopened, "double", "1", double)
@@ -95,14 +97,14 @@ func TestApplicationLifecycle(t *testing.T) {
 }
 
 func TestApplicationSearch(t *testing.T) {
-	testApplicationSearch(t, stepharbor.SQLite(filepath.Join(t.TempDir(), "search.db")))
+	testApplicationSearch(t, appstorage.SQLite(filepath.Join(t.TempDir(), "search.db")))
 }
 
 func testApplicationSearch(t *testing.T, storage stepharbor.Storage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
 	must(t, err)
 	defer app.Close()
 	child, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "evaluate", Version: "1", Start: "score", Result: func(n int) int { return n * n }, Steps: map[string]workflow.Step[int]{"score": {Run: func(_ context.Context, _ workflow.StepContext, n int) (workflow.Outcome[int], error) {

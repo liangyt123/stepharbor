@@ -33,7 +33,7 @@ type summary struct {
 // The source generates deterministic input; the sink verifies every result.
 func runETL(ctx context.Context, storage stepharbor.Storage, phases []int, onPhase func(int, time.Duration)) (summary, error) {
 	var result summary
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 8})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 8, RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return result, err
 	}

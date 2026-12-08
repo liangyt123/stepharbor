@@ -2,20 +2,7 @@ package stepharbor
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-	storagejoin "github.com/liangyt123/stepharbor/plugins/storage/orchestration"
-	"strings"
-
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
-
-	dagsql "github.com/liangyt123/stepharbor/plugins/storage/dagsql"
-	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
-	memoryqueue "github.com/liangyt123/stepharbor/plugins/storage/memory"
-	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -55,8 +42,9 @@ type StorageAdapter struct {
 	Join  orchestration.JoinReader
 	Tree  orchestration.TreeLifecycle
 	// Graph is optional. It must share the Base transaction domain.
-	Graph dag.Store
-	Close func() error
+	Graph     dag.Store
+	OpenGraph func(context.Context) (dag.Store, error)
+	Close     func() error
 }
 
 // CustomStorage opens a third-party adapter through the same runtime used by
@@ -79,122 +67,17 @@ func CustomStorage(open func(context.Context) (StorageAdapter, error)) Storage {
 			return backend{}, err
 		}
 		b := backend{base: adapter.Base, child: adapter.Child, join: adapter.Join, tree: adapter.Tree, close: adapter.Close}
+		if adapter.Graph != nil && adapter.OpenGraph != nil {
+			err := errors.New("stepharbor: choose Graph or OpenGraph, not both")
+			if adapter.Close != nil {
+				err = errors.Join(err, adapter.Close())
+			}
+			return backend{}, err
+		}
+		b.graph = adapter.OpenGraph
 		if adapter.Graph != nil {
 			b.graph = func(context.Context) (dag.Store, error) { return adapter.Graph, nil }
 		}
 		return b, nil
 	}}
 }
-
-// SQLite opens and owns a local file database. Use a dedicated database file.
-// The application closes the connection after workers and callers have stopped.
-func SQLite(path string) Storage {
-	return Storage{open: func(ctx context.Context) (backend, error) {
-		if strings.TrimSpace(path) == "" || strings.Contains(path, "?") || path == ":memory:" {
-			return backend{}, errors.New("stepharbor: SQLite requires a file path without DSN options")
-		}
-		return openOwnedSQLite(ctx, path+"?_busy_timeout=5000&_journal_mode=WAL")
-	}}
-}
-
-// Memory owns a private, process-local native transactional store.
-// Every Open starts empty; Close or process exit discards the data.
-func Memory() Storage {
-	return CustomStorage(func(ctx context.Context) (StorageAdapter, error) {
-		if err := ctx.Err(); err != nil {
-			return StorageAdapter{}, err
-		}
-		base, err := memoryqueue.New()
-		if err != nil {
-			return StorageAdapter{}, err
-		}
-		join := base.Joins()
-		return StorageAdapter{Base: base, Child: join.ChildStore(), Join: join, Tree: join, Graph: base.Graphs()}, nil
-	})
-}
-
-func openOwnedSQLite(ctx context.Context, dsn string) (backend, error) {
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		return backend{}, err
-	}
-	conn, err := db.DB()
-	if err != nil {
-		return backend{}, err
-	}
-	conn.SetMaxOpenConns(1)
-	closeDB := func() error { return closeOwnedSQLite(conn) }
-	b, err := SQL(gormqueue.Store{DB: db}, "application").open(ctx)
-	if err != nil {
-		return backend{}, errors.Join(err, closeDB())
-	}
-	b.close = closeDB
-	return b, nil
-}
-
-// closeOwnedSQLite is called only after the application's workers and
-// handle operations have joined, or during failed initialization. SQLite
-// owns a single execution connection. database/sql may still be rolling back
-// a cancelled transaction in its own goroutine after GORM has returned
-// ErrTxDone; DB.Close closes idle connections but does not join that
-// rollback. Acquire the sole connection to wait for rollback and any
-// discarded driver's Close, then return it and close the pool.
-func closeOwnedSQLite(db *sql.DB) error {
-	conn, err := db.Conn(context.Background())
-	if err != nil {
-		return errors.Join(err, db.Close())
-	}
-	return errors.Join(conn.Close(), db.Close())
-}
-
-// SQL borrows an existing GORM adapter (SQLite, PostgreSQL or MySQL).
-// The caller owns its database connection and must keep it open until Close.
-// The join prefix must be stable across restarts and unique to this queue.
-func SQL(adapter gormqueue.Store, prefix string) Storage {
-	return Storage{open: func(ctx context.Context) (backend, error) {
-		base := adapter
-		if base.Wakeup == nil {
-			base.Wakeup = &queue.Wakeup{}
-		}
-		join, err := storagejoin.NewSQL(base, prefix)
-		if err != nil {
-			return backend{}, err
-		}
-		if err := join.EnsureTables(ctx); err != nil {
-			return backend{}, err
-		}
-		graph := func(ctx context.Context) (dag.Store, error) {
-			store, err := dagsql.New(base, prefix)
-			if err != nil {
-				return nil, err
-			}
-			if err := store.EnsureTables(ctx); err != nil {
-				return nil, err
-			}
-			return store, nil
-		}
-		return backend{base: base, child: join.ChildStore(), join: join, tree: join, graph: graph}, nil
-	}}
-}
-
-// Redis borrows a standalone Redis adapter. Use a stable, dedicated prefix,
-// persistence and noeviction. The caller owns the client connection.
-func Redis(adapter redisqueue.Store) Storage {
-	return Storage{open: func(ctx context.Context) (backend, error) {
-		base := adapter
-		if base.Client == nil || strings.TrimSpace(base.Prefix) == "" {
-			return backend{}, errors.New("stepharbor: Redis client and prefix are required")
-		}
-		if err := base.Client.Ping(ctx).Err(); err != nil {
-			return backend{}, err
-		}
-		if base.Wakeup == nil {
-			base.Wakeup = &queue.Wakeup{}
-		}
-		join := storagejoin.Redis{Base: base}
-		graph := func(context.Context) (dag.Store, error) { return redisqueue.NewGraphStore(base) }
-		return backend{base: base, child: join.ChildStore(), join: join, tree: join, graph: graph}, nil
-	}}
-}
-
-func defaultRecordCodec() recordcodec.RecordOptions { return recordcodec.RecordOptions{} }

@@ -1,5 +1,7 @@
 package service_test
 
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"encoding/json"
@@ -25,7 +27,7 @@ func TestRegisteredHandles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQLite(filepath.Join(t.TempDir(), "handles.db")), Workers: 2})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQLite(filepath.Join(t.TempDir(), "handles.db")), Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
 	must(err)
 	defer app.Close()
 	task, err := stepharbor.BindTask(app, "double", "1", func(_ context.Context, n int) (int, error) {

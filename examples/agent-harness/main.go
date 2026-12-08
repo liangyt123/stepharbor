@@ -1,6 +1,9 @@
 // Run a durable mock agent through the typed application API.
 package main
 
+import recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
+import appstorage "github.com/liangyt123/stepharbor/plugins/storage/application"
+
 import (
 	"context"
 	"encoding/json"
@@ -52,7 +55,7 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: stepharbor.SQL(gormqueue.Store{DB: db}, "agent_v2"), OnError: func(err error) { log.Print(err) }})
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: appstorage.SQL(gormqueue.Store{DB: db}, "agent_v2"), OnError: func(err error) { log.Print(err) }, RecordCodec: recordcodec.RecordOptions{}})
 	if err != nil {
 		return err
 	}
