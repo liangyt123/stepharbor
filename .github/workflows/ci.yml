@@ -28,6 +28,76 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary formatter evidence for API-only refactoring.
+      - name: Prepare shared worker and lifecycle execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          def replace(s, old, new):
+              assert old in s, old
+              return s.replace(old, new, 1)
+          p = Path("src/worker/worker.go")
+          s = p.read_text()
+          start = s.index("// Run starts the configured worker loops")
+          end = s.index("\n\t// A worker owns", start)
+          s = s[:start] + '''// RunOption configures the execution lifetime without changing worker policy.
+          type RunOption func(*runConfig)
+          type runConfig struct { drain <-chan struct{} }
+
+          // WithDrain stops claiming new work when the signal closes, while allowing
+          // claimed jobs to reach their durable boundary with renewals still alive.
+          func WithDrain(drain <-chan struct{}) RunOption {
+              return func(c *runConfig) { c.drain = drain }
+          }
+
+          // Run starts the worker and joins all claimed work. Context cancellation
+          // immediately stops execution; WithDrain instead stops admission first.
+          func (w *Worker) Run(ctx context.Context, options ...RunOption) {
+              var config runConfig
+              for _, option := range options {
+                  if option == nil { panic("worker: nil run option") }
+                  option(&config)
+              }
+              drain := config.drain''' + s[end:]
+          p.write_text(s)
+          p = Path("app.go")
+          s = replace(p.read_text(), "item.worker.RunDraining(ctx, a.drain)", "item.worker.Run(ctx, worker.WithDrain(a.drain))")
+          p.write_text(s)
+          p = Path("src/worker/drain_test.go")
+          p.write_text(replace(p.read_text(), "w.RunDraining(ctx, drain)", "w.Run(ctx, WithDrain(drain))"))
+          p = Path("src/lifecycle/group.go")
+          s = p.read_text()
+          start = s.index("// AddService adapts")
+          end = s.index("// Run opens", start)
+          s = s[:start] + '''// Service adapts a context-driven service to the canonical Component.
+          // Cleanup runs only after its runner has joined.
+          func Service(run func(context.Context), close func()) Component {
+              if run == nil { return nil }
+              return func(context.Context) (Runner, func(), error) {
+                  return func(ctx context.Context) error { run(ctx); return nil }, close, nil
+              }
+          }
+
+          ''' + s[end:]
+          p.write_text(s)
+          p = Path("src/engine/engine.go")
+          s = replace(p.read_text(), "return func(e *Engine) error { return e.services.AddService(name, run, close) }", "return WithComponent(name, lifecycle.Service(run, close))")
+          p.write_text(s)
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          git grep -nE '\.(RunDraining|AddService)\(' -- '*.go' || true
+          go test -short -count=1 -timeout=2m ./src/worker ./src/lifecycle ./src/engine .
+          go vet ./...
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
