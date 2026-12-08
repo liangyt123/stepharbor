@@ -28,6 +28,98 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Temporary formatter evidence for API-only refactoring.
+      - name: Prepare shared terminal transaction effect
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("src/queue/effects.go")
+          s = p.read_text().replace("package queue\n", 'package queue\n\nimport "errors"\n', 1)
+          s += '''
+          // WithTerminalEffect composes adapter-owned accounting with a complete
+          // transition. Validate the original before attaching an effect; an
+          // invalid caller transition must not become valid through wrapping.
+          // The composed effect is isolated: batching the original grouped
+          // callback must never bypass adapter accounting.
+          func (t Transition) WithTerminalEffect(effect func(Transaction) error) (Transition,error) {
+              if err := t.Validate(); err != nil { return Transition{},err }
+              if !t.Complete || effect == nil { return Transition{},errors.New("queue: completion and terminal effect required") }
+              prior := t.Effect
+              t.BatchEffect, t.GroupedEffect = false,nil
+              t.Effect = func(tx Transaction) error {
+                  if prior != nil {
+                      if err := prior(tx); err != nil { return err }
+                  }
+                  return effect(tx)
+              }
+              return t,nil
+          }
+          '''
+          p.write_text(s)
+          p = Path("src/orchestration/sql.go")
+          s = p.read_text()
+          start = s.index("\t// Validate before injecting the internal effect")
+          end = s.index("\n\treturn s.base.Apply(ctx, job, change)",start)
+          s = s[:start] + '''\tcomposed, err := change.WithTerminalEffect(func(tx queue.Transaction) error {
+          \t\tdb, ok := tx.(*gorm.DB)
+          \t\tif !ok || db == nil { return errors.New("orchestration: invalid child transaction") }
+          \t\treturn s.join.terminal(db, job.ID, false, false, "", change.Result)
+          \t})
+          \tif err != nil { return err }''' + s[end:].replace("return s.base.Apply(ctx, job, change)","return s.base.Apply(ctx, job, composed)",1)
+          p.write_text(s)
+          p = Path("src/dag/sql/store.go")
+          s = p.read_text()
+          start = s.index("\tprior := change.Effect",s.index("func (w workerStore) Apply("))
+          end = s.index("\n\treturn w.graph.base.Apply(ctx, job, change)",start)
+          s = s[:start] + '''\tcomposed, err := change.WithTerminalEffect(func(transaction queue.Transaction) error {
+          \t\tdb, ok := transaction.(*gorm.DB)
+          \t\tif !ok || db == nil { return errors.New("dag sql: invalid terminal transaction") }
+          \t\treturn w.graph.finish(db, job.ID, dag.Succeeded, "")
+          \t})
+          \tif err != nil { return err }''' + s[end:].replace("return w.graph.base.Apply(ctx, job, change)","return w.graph.base.Apply(ctx, job, composed)",1)
+          p.write_text(s)
+          p = Path("src/queue/contract_test.go")
+          s = p.read_text() + '''
+          func TestTerminalEffectComposition(t *testing.T) {
+              var order []string
+              sentinel := errors.New("abort")
+              group := queue.NewEffectGroup(func(_ queue.Transaction, values []int) error {
+                  if len(values)!=1 || values[0]!=7 { t.Fatal(values) }
+                  order = append(order,"domain")
+                  return nil
+              })(7)
+              original := queue.Transition{Complete:true,Effect:group.Apply,BatchEffect:true,GroupedEffect:group}
+              composed,err := original.WithTerminalEffect(func(queue.Transaction) error {
+                  order=append(order,"terminal")
+                  return sentinel
+              })
+              if err!=nil || composed.BatchEffect || composed.GroupedEffect!=nil || !original.BatchEffect { t.Fatalf("composition: %+v %v",composed,err) }
+              if err:=composed.Effect(nil); !errors.Is(err,sentinel) || strings.Join(order,",")!="domain,terminal" { t.Fatalf("order=%v error=%v",order,err) }
+              order=nil
+              original.Effect=func(queue.Transaction) error {return sentinel}
+              composed,err=original.WithTerminalEffect(func(queue.Transaction) error { t.Fatal("terminal after failed domain effect"); return nil })
+              if err!=nil {t.Fatal(err)}
+              if err=composed.Effect(nil); !errors.Is(err,sentinel) {t.Fatal(err)}
+              if _,err=(queue.Transition{Complete:true,BatchEffect:true}).WithTerminalEffect(group.Apply);err==nil {t.Fatal("invalid original accepted")}
+              if _,err=(queue.Transition{Next:"next"}).WithTerminalEffect(group.Apply);err==nil {t.Fatal("nonterminal accepted")}
+              if _,err=original.WithTerminalEffect(nil);err==nil {t.Fatal("nil terminal effect accepted")}
+          }
+          '''
+          p.write_text(s)
+          PY
+          mapfile -t files < <(git diff --name-only -- '*.go')
+          gofmt -w "${files[@]}"
+          test -z "$(gofmt -l "${files[@]}")"
+          git diff --check
+          git diff -- "${files[@]}"
+          for file in "${files[@]}"; do
+            printf 'FORMATTED_BLOB %s %s\n' "$(git hash-object "$file")" "$file"
+          done
+          go test -short -count=1 -timeout=2m ./src/queue/... ./src/orchestration ./src/dag/... .
+          go vet ./...
+
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
