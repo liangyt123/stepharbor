@@ -118,6 +118,22 @@ func New(cfg Config) (*Worker, error) {
 }
 
 func normalizeWorkerConfig(cfg *Config) (bool, error) {
+	applyWorkerDefaults(cfg)
+	if cfg.Scheduling.PollMin <= 0 || cfg.Scheduling.PollMin > cfg.Poll {
+		return false, errors.New("worker: invalid polling limits")
+	}
+	autoPersistence, err := normalizePersistenceConfig(cfg)
+	if err != nil {
+		return false, err
+	}
+	cfg.Recovery = cfg.Recovery.Normalized()
+	if err := validateWorkerLimits(*cfg); err != nil {
+		return false, err
+	}
+	return autoPersistence, nil
+}
+
+func applyWorkerDefaults(cfg *Config) {
 	if cfg.Concurrency == 0 {
 		cfg.Concurrency = 1
 	}
@@ -136,10 +152,9 @@ func normalizeWorkerConfig(cfg *Config) (bool, error) {
 	if cfg.Scheduling.PollMin == 0 {
 		cfg.Scheduling.PollMin = min(2*time.Millisecond, cfg.Poll)
 	}
-	if cfg.Scheduling.PollMin <= 0 || cfg.Scheduling.PollMin > cfg.Poll {
-		return false, errors.New("worker: invalid polling limits")
-	}
+}
 
+func normalizePersistenceConfig(cfg *Config) (bool, error) {
 	autoPersistence := automaticPersistence(*cfg)
 	if err := normalizePersistence(cfg); err != nil {
 		return false, err
@@ -147,32 +162,48 @@ func normalizeWorkerConfig(cfg *Config) (bool, error) {
 	if cfg.Persistence.ApplyDelay == 0 {
 		cfg.Persistence.ApplyDelay = 500 * time.Microsecond
 	}
+	if err := validateApplyBatch(*cfg); err != nil {
+		return false, err
+	}
 	if cfg.Persistence.PersistenceShards == 0 {
 		cfg.Persistence.PersistenceShards = 1
+	}
+	if err := validatePersistenceShards(*cfg); err != nil {
+		return false, err
 	}
 	if cfg.Scheduling.MaxLocalSteps == 0 {
 		cfg.Scheduling.MaxLocalSteps = 4
 	}
-	cfg.Recovery = cfg.Recovery.Normalized()
-
-	if cfg.Persistence.ApplyBatch < 1 || cfg.Persistence.ApplyBatch > cfg.Concurrency ||
-		cfg.Persistence.ApplyDelay < 0 || cfg.Persistence.ApplyDelay > cfg.Lease/10 {
-		return false, errors.New("worker: invalid apply batch limits")
-	}
-	if cfg.Persistence.PersistenceShards < 1 || cfg.Persistence.PersistenceShards > 16 ||
-		cfg.Persistence.PersistenceShards > cfg.Concurrency {
-		return false, errors.New("worker: invalid persistence shards")
-	}
 	if cfg.Scheduling.MaxLocalSteps < 1 || cfg.Scheduling.MaxLocalSteps > 64 {
 		return false, errors.New("worker: invalid local continuation limit")
 	}
+	return autoPersistence, nil
+}
+
+func validateApplyBatch(cfg Config) error {
+	if cfg.Persistence.ApplyBatch < 1 || cfg.Persistence.ApplyBatch > cfg.Concurrency ||
+		cfg.Persistence.ApplyDelay < 0 || cfg.Persistence.ApplyDelay > cfg.Lease/10 {
+		return errors.New("worker: invalid apply batch limits")
+	}
+	return nil
+}
+
+func validatePersistenceShards(cfg Config) error {
+	if cfg.Persistence.PersistenceShards < 1 || cfg.Persistence.PersistenceShards > 16 ||
+		cfg.Persistence.PersistenceShards > cfg.Concurrency {
+		return errors.New("worker: invalid persistence shards")
+	}
+	return nil
+}
+
+func validateWorkerLimits(cfg Config) error {
 	if cfg.Concurrency < 1 || cfg.Concurrency > 1000 ||
 		cfg.Scheduling.ClaimBatch < 1 || cfg.Scheduling.ClaimBatch > cfg.Concurrency ||
 		cfg.Lease < 300*time.Millisecond || cfg.Lease > 24*time.Hour ||
 		cfg.Timeout <= 0 || cfg.Poll <= 0 || cfg.Recovery.Validate() != nil {
-		return false, errors.New("worker: invalid worker limits")
+		return errors.New("worker: invalid worker limits")
 	}
-	return autoPersistence, nil
+	return nil
 }
 
 func configureHandlerMiddleware(cfg *Config) error {
@@ -537,7 +568,7 @@ func (w *Worker) processStep(ctx context.Context, job queue.Job, applier *applyB
 
 	persistCtx, cancelPersist := context.WithTimeout(leaseCtx, w.cfg.Timeout)
 	defer cancelPersist()
-	route, release := w.selectPersistenceRoute(job, transition, runErr, advance, applier)
+	route, release := w.selectPersistenceRoute(transition, runErr, advance, applier)
 	defer release()
 
 	var terminalFailure bool
@@ -576,35 +607,57 @@ type persistenceRoute struct {
 	ticket          persistenceTicket
 }
 
-func (w *Worker) selectPersistenceRoute(job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher) (persistenceRoute, func()) {
-	route := persistenceRoute{
-		willAdvance: runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next),
+func (w *Worker) selectPersistenceRoute(transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher) (persistenceRoute, func()) {
+	route := persistenceRoute{willAdvance: w.willAdvance(runErr, transition, advance)}
+	isolated, release := w.beginAdaptiveAdvance(runErr, applier)
+	supportsBatchAdvance := w.setFixedBatchRoute(&route, transition, applier, isolated)
+	w.setAutomaticBatchRoute(&route, transition, runErr, applier, supportsBatchAdvance)
+	return route, release
+}
+
+func (w *Worker) willAdvance(runErr error, transition queue.Transition, advance queue.ContinuationStore) bool {
+	return runErr == nil && advance != nil && transition.Next != "" && w.acceptsKind(transition.Next)
+}
+
+func (w *Worker) beginAdaptiveAdvance(runErr error, applier *applyBatcher) (bool, func()) {
+	if applier == nil || runErr != nil || !w.cfg.Persistence.AdaptiveAdvance {
+		return false, nil
 	}
-	release := func() {}
-	canBatch := applier != nil && transition.Spawn == nil &&
+	isolated := applier.pending.Add(1) == 1
+	return isolated, func() { applier.pending.Add(-1) }
+}
+
+func (w *Worker) setFixedBatchRoute(route *persistenceRoute, transition queue.Transition, applier *applyBatcher, isolated bool) bool {
+	if applier == nil {
+		return false
+	}
+	canBatch := transition.Spawn == nil &&
 		(transition.Effect == nil || (transition.BatchEffect && !w.cfg.Persistence.DisableBatchEffects))
-	isolated := false
-	if applier != nil && runErr == nil && w.cfg.Persistence.AdaptiveAdvance {
-		isolated = applier.pending.Add(1) == 1
-		release = func() { applier.pending.Add(-1) }
-	}
 	_, supportsBatchAdvance := w.cfg.Store.(queue.BatchAdvancer)
 	route.useAdvanceBatch = route.willAdvance && canBatch && supportsBatchAdvance &&
 		!w.cfg.Persistence.DisableBatchAdvance && !(isolated && transition.Effect == nil)
-	route.useBatch = runErr == nil && !route.willAdvance && canBatch
-	if applier != nil && applier.controller != nil && runErr == nil {
-		// Auto explores only effect-free, non-Wait transitions. Explicit
-		// effects and waits retain isolated transaction semantics.
-		route.useBatch, route.useAdvanceBatch = false, false
-		if transition.Spawn == nil && transition.Effect == nil && transition.Wait == nil &&
-			(!route.willAdvance || supportsBatchAdvance) {
-			route.ticket = applier.controller.admit(route.willAdvance, time.Now())
-			route.useAdvanceBatch = route.willAdvance && route.ticket.batch()
-			route.useBatch = !route.willAdvance && route.ticket.batch()
-		}
-	}
-	return route, release
+	route.useBatch = !route.willAdvance && canBatch
+	return supportsBatchAdvance
 }
+
+func (w *Worker) setAutomaticBatchRoute(route *persistenceRoute, transition queue.Transition, runErr error, applier *applyBatcher, supportsBatchAdvance bool) {
+	if applier == nil || applier.controller == nil || runErr != nil {
+		return
+	}
+	// Auto explores only effect-free, non-Wait transitions. Explicit
+	// effects and waits retain isolated transaction semantics.
+	route.useBatch, route.useAdvanceBatch = false, false
+	if transition.Spawn != nil || transition.Effect != nil || transition.Wait != nil {
+		return
+	}
+	if route.willAdvance && !supportsBatchAdvance {
+		return
+	}
+	route.ticket = applier.controller.admit(route.willAdvance, time.Now())
+	route.useAdvanceBatch = route.willAdvance && route.ticket.batch()
+	route.useBatch = !route.willAdvance && route.ticket.batch()
+}
+
 
 func (w *Worker) persistTransition(ctx, persistCtx context.Context, job queue.Job, transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher, route persistenceRoute) (next *queue.Job, persisted, terminalFailure bool, err error) {
 	commit := func() error {

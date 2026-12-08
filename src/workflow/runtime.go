@@ -175,26 +175,43 @@ func resolveStepContext(ctx context.Context, job queue.Job, events queue.Events)
 func (p *Plan[S, R]) executeInline(ctx context.Context, step string, info StepContext, state S) (string, Outcome[S], bool, error) {
 	keepPayload := true
 	for n := 1; ; n++ {
-		if err := ctx.Err(); err != nil {
-			return step, Outcome[S]{}, false, err
-		}
-		outcome, err := p.Execute(ctx, step, info, state)
+		outcome, err := p.executeStep(ctx, step, info, state)
 		if err != nil {
-			return step, Outcome[S]{}, false, fmt.Errorf("workflow: step %s: %w", step, err)
-		}
-		if err := ctx.Err(); err != nil {
 			return step, Outcome[S]{}, false, err
 		}
 		keepPayload = keepPayload && outcome.KeepState
-		if n >= p.execution.plan.MaxInlineSteps || info.WaitKey != "" || outcome.Next == "" ||
-			outcome.Effect != nil || outcome.BatchEffect || outcome.GroupedEffect != nil ||
-			outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete ||
-			!p.execution.canInline(step, outcome.Next) {
+		if !p.canInlineOutcome(step, info, n, outcome) {
 			return step, outcome, keepPayload, nil
 		}
 		step, state = outcome.Next, outcome.State
 	}
 }
+
+func (p *Plan[S, R]) executeStep(ctx context.Context, step string, info StepContext, state S) (Outcome[S], error) {
+	if err := ctx.Err(); err != nil {
+		return Outcome[S]{}, err
+	}
+	outcome, err := p.Execute(ctx, step, info, state)
+	if err != nil {
+		return Outcome[S]{}, fmt.Errorf("workflow: step %s: %w", step, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return Outcome[S]{}, err
+	}
+	return outcome, nil
+}
+
+func (p *Plan[S, R]) canInlineOutcome(step string, info StepContext, count int, outcome Outcome[S]) bool {
+	if count >= p.execution.plan.MaxInlineSteps || info.WaitKey != "" || outcome.Next == "" {
+		return false
+	}
+	if outcome.Effect != nil || outcome.BatchEffect || outcome.GroupedEffect != nil ||
+		outcome.Spawn != nil || outcome.Wait != nil || outcome.Complete {
+		return false
+	}
+	return p.execution.canInline(step, outcome.Next)
+}
+
 
 func (p *Plan[S, R]) buildTransition(job queue.Job, outcome Outcome[S], keepPayload bool) (queue.Transition, error) {
 	transition := queue.Transition{
