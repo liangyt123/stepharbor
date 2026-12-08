@@ -46,6 +46,9 @@ func init() { _ = callback; supportUse(); altered(1); swapped(1,2) }
 		"private-function-unreached-candidate|" + p + "deadB",
 		"exact-forwarder-candidate|" + p + "Exposed",
 		"exact-forwarder-candidate|" + p + "Called",
+		"exact-forwarder-candidate|" + p + "deadA",
+		"exact-forwarder-candidate|" + p + "deadB",
+		"exact-forwarder-candidate|" + p + "supportUse",
 		"identical-interface-method-set|" + p + "A",
 		"runtime-support-dependency|example.com/auditfixture/src/core -> example.com/auditfixture/tools/support",
 	} {
