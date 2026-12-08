@@ -81,7 +81,7 @@ func TestRegistryRegistrationAndSnapshotAreImmutable(t *testing.T) {
 	capability := Capability{
 		Name: "demo.run", Version: "1", Description: "Run a demo operation.",
 		InputSchema: json.RawMessage(`{"type":"object"}`),
-		Validate: func(json.RawMessage) error { return nil },
+		Validate:    func(json.RawMessage) error { return nil },
 		Execute: func(_ context.Context, input json.RawMessage, _ []dag.Parent[Result]) (json.RawMessage, error) {
 			return input, nil
 		},

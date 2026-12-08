@@ -372,14 +372,14 @@ func (b *Binding) InputSchema() json.RawMessage {
 		"type": "object", "additionalProperties": false,
 		"required": []string{"workflow_id", "workflow_version", "workflow_digest", "capability", "capability_version", "input"},
 		"properties": map[string]any{
-			"workflow_id": map[string]any{"type": "string", "pattern": "^[a-z0-9_-]{1,128}$"},
-			"workflow_version": map[string]any{"type": "string"},
-			"workflow_digest": map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"},
-			"capability": map[string]any{"type": "string"},
+			"workflow_id":        map[string]any{"type": "string", "pattern": "^[a-z0-9_-]{1,128}$"},
+			"workflow_version":   map[string]any{"type": "string"},
+			"workflow_digest":    map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$"},
+			"capability":         map[string]any{"type": "string"},
 			"capability_version": map[string]any{"type": "string"},
-			"input": map[string]any{"type": "object"},
+			"input":              map[string]any{"type": "object"},
 		},
-		"x-step-harbor-capabilities": capabilities,
+		"x-step-harbor-capabilities":    capabilities,
 		"x-step-harbor-capability-refs": names,
 	}
 	raw, _ := json.Marshal(schema)

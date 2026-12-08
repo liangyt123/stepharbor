@@ -200,8 +200,8 @@ type workflowTarget struct {
 
 func workflowTargetProperties() map[string]any {
 	return map[string]any{
-		"capability": map[string]any{"type": "string", "pattern": "^[a-z0-9_-]{1,128}$"},
-		"definition_id": workflowIDSchema(),
+		"capability":         map[string]any{"type": "string", "pattern": "^[a-z0-9_-]{1,128}$"},
+		"definition_id":      workflowIDSchema(),
 		"definition_version": workflowVersionSchema(),
 	}
 }
@@ -229,14 +229,14 @@ func workflowDefinitionSchema() map[string]any {
 		"id": workflowIDSchema(),
 		"capability": map[string]any{"type": "string", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$"},
 		"capability_version": workflowVersionSchema(),
-		"input": map[string]any{"type": "object"},
-		"depends_on": map[string]any{"type": "array", "maxItems": 1000, "uniqueItems": true, "items": workflowIDSchema()},
+		"input":              map[string]any{"type": "object"},
+		"depends_on":         map[string]any{"type": "array", "maxItems": 1000, "uniqueItems": true, "items": workflowIDSchema()},
 	}, "id", "capability", "capability_version", "input")
 	return objectSchema(map[string]any{
-		"id": workflowIDSchema(),
-		"version": workflowVersionSchema(),
+		"id":          workflowIDSchema(),
+		"version":     workflowVersionSchema(),
 		"description": map[string]any{"type": "string", "maxLength": 2048},
-		"nodes": map[string]any{"type": "array", "minItems": 1, "maxItems": 1000, "items": node},
+		"nodes":       map[string]any{"type": "array", "minItems": 1, "maxItems": 1000, "items": node},
 	}, "id", "version", "nodes")
 }
 

@@ -67,8 +67,8 @@ func main() {
 
 	capabilities := workflowplugin.NewRegistry()
 	err = capabilities.Register(workflowplugin.Capability{
-		Name: "math.add",
-		Version: "1",
+		Name:        "math.add",
+		Version:     "1",
 		Description: "Add the input value to the outputs of its parent nodes.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"value":{"type":"integer","minimum":0,"maximum":1000}},"required":["value"]}`),
 		Validate: func(raw json.RawMessage) error {
@@ -110,10 +110,10 @@ func main() {
 
 	registry := service.NewRegistry()
 	err = service.RegisterGraph(registry, service.Descriptor{
-		Name: "workflow-runtime",
+		Name:        "workflow-runtime",
 		Description: "Execute versioned workflows using registered application capabilities.",
 		InputSchema: binding.InputSchema(),
-		MaxNodes: maxNodes,
+		MaxNodes:    maxNodes,
 		MaxParallel: maxParallel,
 	}, binding.Handle, binding.ValidateInvocation)
 	if err != nil {
