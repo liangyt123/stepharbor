@@ -4,9 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -17,6 +15,7 @@ import (
 	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
 	gormqueue "github.com/liangyt123/stepharbor/src/queue/gorm"
+	memoryqueue "github.com/liangyt123/stepharbor/src/queue/memory"
 	redisqueue "github.com/liangyt123/stepharbor/src/queue/redis"
 )
 
@@ -92,23 +91,27 @@ func SQLite(path string) Storage {
 		if strings.TrimSpace(path) == "" || strings.Contains(path, "?") || path == ":memory:" {
 			return backend{}, errors.New("stepharbor: SQLite requires a file path without DSN options")
 		}
-		return openOwnedSQLite(ctx, path+"?_busy_timeout=5000&_journal_mode=WAL", false)
+		return openOwnedSQLite(ctx, path+"?_busy_timeout=5000&_journal_mode=WAL")
 	}}
 }
 
-var memorySequence atomic.Uint64
-
-// Memory owns a private, process-local SQLite database. It reuses
-// the same worker, fencing, joins, DAG and event contracts as SQL.
+// Memory owns a private, process-local native transactional store.
 // Every Open starts empty; Close or process exit discards the data.
 func Memory() Storage {
-	return Storage{open: func(ctx context.Context) (backend, error) {
-		name := strconv.FormatUint(memorySequence.Add(1), 10)
-		return openOwnedSQLite(ctx, "file:stepharbor-memory-"+name+"?mode=memory&cache=shared&_busy_timeout=5000&_journal_mode=MEMORY", true)
-	}}
+	return CustomStorage(func(ctx context.Context) (StorageAdapter, error) {
+		if err := ctx.Err(); err != nil {
+			return StorageAdapter{}, err
+		}
+		base, err := memoryqueue.New()
+		if err != nil {
+			return StorageAdapter{}, err
+		}
+		join := base.Joins()
+		return StorageAdapter{Base: base, Child: join.ChildStore(), Join: join, Tree: join, Graph: base.Graphs()}, nil
+	})
 }
 
-func openOwnedSQLite(ctx context.Context, dsn string, memory bool) (backend, error) {
+func openOwnedSQLite(ctx context.Context, dsn string) (backend, error) {
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return backend{}, err
@@ -119,17 +122,6 @@ func openOwnedSQLite(ctx context.Context, dsn string, memory bool) (backend, err
 	}
 	conn.SetMaxOpenConns(1)
 	closeDB := func() error { return closeOwnedSQLite(conn) }
-	if memory {
-		// A borrowed anchor keeps the named database alive even
-		// if database/sql discards a cancelled execution connection.
-		// Exactly one other connection is available for execution.
-		conn.SetMaxOpenConns(2)
-		anchor, err := conn.Conn(ctx)
-		if err != nil {
-			return backend{}, errors.Join(err, conn.Close())
-		}
-		closeDB = func() error { return errors.Join(closeOwnedSQLite(conn), anchor.Close()) }
-	}
 	b, err := SQL(gormqueue.Store{DB: db}, "application").open(ctx)
 	if err != nil {
 		return backend{}, errors.Join(err, closeDB())
@@ -140,7 +132,7 @@ func openOwnedSQLite(ctx context.Context, dsn string, memory bool) (backend, err
 
 // closeOwnedSQLite is called only after the application's workers and
 // handle operations have joined, or during failed initialization. SQLite
-// owns a single execution connection (plus an idle memory anchor, if any). database/sql may still be rolling back
+// owns a single execution connection. database/sql may still be rolling back
 // a cancelled transaction in its own goroutine after GORM has returned
 // ErrTxDone; DB.Close closes idle connections but does not join that
 // rollback. Acquire the sole connection to wait for rollback and any
