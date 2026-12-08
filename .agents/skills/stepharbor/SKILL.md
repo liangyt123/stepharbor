@@ -234,6 +234,8 @@ For downstream applications, use `stepharbor search QUERY` for the pinned catalo
 - BindDAG: multiple parents, shared evidence and dynamic dependency topology.
 - For iterative DAG candidate subgraphs, inspect plugins/search.IterationPlan and reuse src/search.Strategy. Do not write another plan/verify/join engine.
 
+For independent consumer modules, reuse `stepharbor check` and the pinned consumer CI workflow for shared Go quality checks; `hooks install` is optional and preserves existing hooks. `check --staged` only verifies staged Go formatting and cannot replace actual formatting, tests or repository-owned checks. Use the consumer guide to select CGO/Race and keep business-specific checks local. The framework's own maintenance and workflow checks remain mandatory here.
+
 ## Mandatory Go formatting gate — before every commit
 
 For a local clone, install the tracked hook once with `bash scripts/install-hooks.sh` and verify `git config --get core.hooksPath` is `.githooks`. The hook rejects unformatted or invalid staged Go files without changing the index or worktree. Do not bypass it with `--no-verify`. If a hook path is already configured, preserve it and integrate the checks explicitly. Remote GitHub API commits do not execute local hooks; use the actual formatter gate below before publishing them. CI must also pass before merging.

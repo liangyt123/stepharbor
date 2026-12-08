@@ -137,7 +137,10 @@ stepharbor doctor
 stepharbor env check --profile build
 stepharbor env check --require docker
 stepharbor env export --profile build
-stepharbor env setup</code></pre></div></section><section id="engineering"><div class="section-tag">AI-NATIVE ENGINEERING</div><h2>跨团队使用 StepHarbor 开发</h2><p>普通依赖使用包含标准 Go 模块路径的可信版本或提交。将命令中的占位符替换为实际验证过的版本。</p><div class="terminal"><pre tabindex="0"><code>go get github.com/liangyt123/stepharbor@&lt;version-or-commit&gt;</code></pre></div><p>联合开发时，将框架与业务模块检出为相邻目录，从父目录运行：</p><div class="terminal"><pre tabindex="0"><code>go work init ./stepharbor ./business
+stepharbor env setup</code></pre></div><h3>公共 CI 与 Git Hook</h3><p>check 和 ci run 使用同一检查实现；Hook 只核对 Git 暂存区格式，不覆盖已有规则。ci init 固定已审阅的完整上游提交 SHA，默认纯 Go，按业务启用 CGO/Race。</p><div class="terminal"><pre tabindex="0"><code>stepharbor check
+stepharbor hooks install
+stepharbor ci init --ref FULL_COMMIT_SHA
+stepharbor ci run</code></pre></div></section><section id="engineering"><div class="section-tag">AI-NATIVE ENGINEERING</div><h2>跨团队使用 StepHarbor 开发</h2><p>普通依赖使用包含标准 Go 模块路径的可信版本或提交。将命令中的占位符替换为实际验证过的版本。</p><div class="terminal"><pre tabindex="0"><code>go get github.com/liangyt123/stepharbor@&lt;version-or-commit&gt;</code></pre></div><p>联合开发时，将框架与业务模块检出为相邻目录，从父目录运行：</p><div class="terminal"><pre tabindex="0"><code>go work init ./stepharbor ./business
 (cd stepharbor &amp;&amp; go test ./...)
 (cd business &amp;&amp; go test ./...)</code></pre></div><p>在业务 AGENTS.md 中导航至固定版本的框架 Skill，使用原生发现或显式读取。私有业务留在自己的仓库，正式发布前以 GOWORK=off 且无本地 replace 验证发布依赖。仅使用开发规范不需要启动运行时服务。</p><p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/DEVELOPMENT-WORKSPACE.zh-CN.md">完整团队最佳实践 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/src/capabilities.json">核心能力索引 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/plugins/catalog.json">插件目录 ↗</a></p><h3>贡献通用能力与规则</h3><p>搜索当前固定版本的能力索引，并从原有架构审计 JSON 中筛选候选。候选报告包含原始私有证据，仅供本地审阅，不能直接公开。</p><p>业务开发完成后，可将通用能力缺口或规则改进写成结构化提案。先在本地审计、填写脱敏最小复现、校验和预览；只有用户确认具体公开内容后，才使用已登录的 gh 提交 Issue。不会自动上传源码或审计报告。代码 PR 仍在独立上游 Fork/分支开发。</p><div class="terminal"><pre tabindex="0"><code>stepharbor search "batch scheduling"
 stepharbor audit -output architecture-report

@@ -33,6 +33,9 @@ const usage = `Usage: stepharbor <command>
   search     Search the pinned core and plugin capability indexes
   harvest    Scan local audit evidence or initialize a capability proposal
   contribute Manage and explicitly submit a reviewed proposal
+  check      Check Go formatting, vet and tests (or staged formatting)
+  hooks      Install, inspect or remove the consumer pre-commit hook
+  ci         Initialize a pinned consumer workflow or run local checks
   version    Show CLI build version
   serve      Start the local SQLite demonstration service (CGO build)
   call       Call a registered local capability
@@ -46,6 +49,8 @@ func run(ctx context.Context, args []string) error {
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return nil
+	case "check", "hooks", "ci":
+		return quality(ctx, args)
 	case "search":
 		return discovery(ctx, args)
 	case "harvest", "contribute":

@@ -184,6 +184,55 @@ Review go.mod for other local replacements. Keep tests reproducible and record
 the actual dependency version. A local source integration pass is not a
 release acceptance test.
 
+### Shared consumer quality checks
+
+Use one CLI implementation locally, in the Git hook and in reusable CI.
+Run from the root Go module (run checks separately for nested modules):
+
+```sh
+stepharbor check
+stepharbor ci run
+stepharbor check --race
+stepharbor hooks install
+stepharbor hooks status
+stepharbor hooks uninstall
+```
+
+The full check verifies Go formatting in the module (excluding hidden,
+underscore, vendor and nested-module directories), module cache integrity,
+go vet and go test with GOWORK=off and readonly module mode for vet/tests.
+It does not format or stage files, and retains the selected build environment.
+Go may resolve dependencies and run project tests. Race requires the
+appropriate CGO toolchain. The hook only checks the exact staged Go bytes;
+it does not test unstaged changes or replace the framework's internal hook.
+Keep the CLI and Go on PATH for Git. Existing custom hook paths and pre-commit
+hooks are preserved; integrate the command manually in those cases. Uninstall
+removes only the identical managed hook. Git worktrees may share hooks.
+
+To opt in to the public workflow, review a full upstream commit SHA that
+contains consumer-ci.yml and a framework dependency that contains the CLI
+check command. The two pins have different purposes: the workflow reference
+is explicit; the workflow installs the CLI at the application's selected
+StepHarbor module version, never at latest.
+
+```sh
+stepharbor ci init --ref FULL_COMMIT_SHA
+# For SQLite or race-enabled tests, explicitly select CGO:
+stepharbor ci init --ref FULL_COMMIT_SHA --cgo --race
+```
+
+Choose one initialization command. It creates
+.github/workflows/stepharbor-consumer.yml without overwriting existing files.
+Review and commit it. If it already exists, edit its reviewed SHA and options
+yourself. The reusable GitHub Actions job currently supports a root Go module
+on Linux, defaults to CGO disabled, grants read-only contents permission,
+rejects framework replacements, and runs the same check command. It does not
+provision service containers or replace team-specific CI. Add those jobs in the
+business repository. The framework's independent consumer fixtures exercise
+the candidate CLI locally in CI; actual remote reusable-workflow adoption
+must also be verified after publication.
+
+
 ## 5. Deployment
 
 For the SQLite consumer above, an illustrative Linux container build (not a

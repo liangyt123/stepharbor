@@ -116,6 +116,32 @@ go build -mod=readonly ./...
 
 审查 go.mod 中其他本地替换，记录实际依赖版本。源码集成通过不等同于发布验收通过。
 
+### 公共工程质量检查
+
+本地、Git Hook 和公共 CI 共用 CLI 的检查实现。在 Go Module 根目录运行，嵌套模块分别检查：
+
+```sh
+stepharbor check
+stepharbor ci run
+stepharbor check --race
+stepharbor hooks install
+stepharbor hooks status
+stepharbor hooks uninstall
+```
+
+完整检查包含 Module 内 Go 格式（跳过隐藏、下划线、vendor 和嵌套模块目录）、模块缓存完整性、go vet、go test；关闭 GOWORK，vet/test 使用 readonly 模块模式。不会自动格式化或暂存文件，保留当前构建环境。Go 可能下载依赖并运行项目测试。Race 需要相应 CGO 工具链。Hook 只检查准确暂存区 Go 字节，不测试未暂存代码，不替代框架内部 Hook。Git 运行时需要 CLI 和 Go 在 PATH 中。已有自定义 hooksPath 或 pre-commit 不覆盖，请手工接入命令。卸载只删除内容一致的受管 Hook，Git Worktree 可能共享 Hook。
+
+选择包含 consumer-ci.yml 的已审阅上游完整提交 SHA，并确保业务固定的框架依赖包含 CLI check 命令。Workflow 引用与 Go 依赖分别固定，公共 CI 安装业务选择的框架版本对应 CLI，不使用 latest。
+
+```sh
+stepharbor ci init --ref FULL_COMMIT_SHA
+# SQLite 或 Race 测试显式启用 CGO：
+stepharbor ci init --ref FULL_COMMIT_SHA --cgo --race
+```
+
+任选一种初始化方式，生成 .github/workflows/stepharbor-consumer.yml，不覆盖已有文件，审阅后提交。已生成时手工更新审阅过的 SHA 与配置。公共 Workflow 当前支持 Linux 下根 Go Module，默认关闭 CGO，使用只读 contents 权限，拒绝框架 replace，并执行同一 check 命令。不自动配置业务服务容器、不替代团队自己的 CI，额外任务由业务仓库维护。框架独立消费方 fixture 在 CI 运行候选 CLI；发布后仍需验收真实跨仓库 Workflow 调用。
+
+
 ## 5. 部署
 
 上述 SQLite 消费方的 Linux 容器构建示意（不是已经验证的镜像）：

@@ -1,0 +1,54 @@
+name: Reusable StepHarbor consumer CI
+on:
+  workflow_call:
+    inputs:
+      cgo:
+        description: Enable CGO for the consumer's build and tests
+        type: boolean
+        default: false
+      race:
+        description: Enable race-enabled tests (requires cgo)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOWORK: "off"
+      CGO_ENABLED: ${{ inputs.cgo && '1' || '0' }}
+      RACE: ${{ inputs.race }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install CLI at the consumer's pinned framework version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RACE" == true && "$CGO_ENABLED" != 1 ]]; then
+            echo 'Race tests require cgo: true' >&2
+            exit 1
+          fi
+          module=github.com/liangyt123/stepharbor
+          version=$(go list -mod=readonly -m -f '{{.Version}}' "$module")
+          replacement=$(go list -mod=readonly -m -f '{{if .Replace}}replaced{{end}}' "$module")
+          if [[ -n "$replacement" || ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo 'Consumer must pin a published StepHarbor version without replace' >&2
+            exit 1
+          fi
+          CGO_ENABLED=0 GOBIN="$RUNNER_TEMP/stepharbor-bin" go install "$module/cmd/stepharbor@$version"
+      - name: Run shared consumer quality checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$RACE" == true ]]; then args+=(--race); fi
+          "$RUNNER_TEMP/stepharbor-bin/stepharbor" check "${args[@]}"
+          git diff --exit-code -- go.mod go.sum

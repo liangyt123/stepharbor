@@ -131,6 +131,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Build candidate consumer CLI
+        env:
+          CGO_ENABLED: "0"
+        run: go build -o "$RUNNER_TEMP/stepharbor-consumer" ./cmd/stepharbor
       - name: Verify independent consumer
         shell: bash
         run: |
@@ -152,7 +156,7 @@ jobs:
             test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' github.com/liangyt123/stepharbor)"
           fi
           test "$(go env GOWORK)" = off
-          go test -mod=readonly -count=1 -timeout=90s ./...
+          "$RUNNER_TEMP/stepharbor-consumer" check
           APP_CONFIG=config.yaml APP_WORKERS=3 go run -mod=readonly . | grep -Fx 'Result: 42'
           go list -m github.com/liangyt123/stepharbor
 
@@ -180,6 +184,7 @@ jobs:
             echo "Native memory consumer imports an unused storage backend"
             exit 1
           fi
+          "$RUNNER_TEMP/stepharbor-consumer" ci run
           go build -mod=readonly -o memory-consumer .
           ./memory-consumer > result.txt
           printf 'Result: 42\nResult: 44\n' > expected.txt
