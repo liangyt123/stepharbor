@@ -34,7 +34,8 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           go test -v ./tools/architecture-audit
-          go test ./tools/architecture-audit -run '^          args=()
+          go test ./tools/architecture-audit -run '^$' -bench '^BenchmarkAudit(Graph|EndToEnd)$' -benchmem -benchtime=3x
+          args=()
           if [ -n "$BASE_SHA" ]; then
             base=$(git merge-base HEAD "$BASE_SHA")
             git worktree add --detach "$RUNNER_TEMP/architecture-base" "$base"
@@ -71,75 +72,4 @@ jobs:
             architecture-report.md
             architecture-report.json
             architecture-audit-timing.txt
-            ${{ runner.temp }}/stepharbor-self-ci-*
- -bench '^BenchmarkAudit(Graph|EndToEnd)          args=()
-          if [ -n "$BASE_SHA" ]; then
-            base=$(git merge-base HEAD "$BASE_SHA")
-            git worktree add --detach "$RUNNER_TEMP/architecture-base" "$base"
-            args=(-base "$RUNNER_TEMP/architecture-base")
-          elif [ -n "$BEFORE_SHA" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            git worktree add --detach "$RUNNER_TEMP/architecture-base" "$BEFORE_SHA"
-            args=(-base "$RUNNER_TEMP/architecture-base")
-          fi
-          go run ./tools/architecture-audit "${args[@]}" -core-plugin-boundary -gate
-      - name: Run real checks using StepHarbor
-        shell: bash
-        run: |
-          set -o pipefail
-          go run ./examples/self-ci | tee self-ci.txt
-          grep -Fx 'SELF_CI gate=APPROVED' self-ci.txt
-      - name: Publish execution evidence
-        if: always()
-        shell: bash
-        run: |
-          if [ -f architecture-report.md ]; then
-            cat architecture-report.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ -f self-ci.txt ]; then
-            cat self-ci.txt >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: self-ci-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            self-ci.txt
-            architecture-report.md
-            architecture-report.json
-            ${{ runner.temp }}/stepharbor-self-ci-*
- -benchmem -benchtime=3x
-          args=()
-          if [ -n "$BASE_SHA" ]; then
-            base=$(git merge-base HEAD "$BASE_SHA")
-            git worktree add --detach "$RUNNER_TEMP/architecture-base" "$base"
-            args=(-base "$RUNNER_TEMP/architecture-base")
-          elif [ -n "$BEFORE_SHA" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            git worktree add --detach "$RUNNER_TEMP/architecture-base" "$BEFORE_SHA"
-            args=(-base "$RUNNER_TEMP/architecture-base")
-          fi
-          go run ./tools/architecture-audit "${args[@]}" -core-plugin-boundary -gate
-      - name: Run real checks using StepHarbor
-        shell: bash
-        run: |
-          set -o pipefail
-          go run ./examples/self-ci | tee self-ci.txt
-          grep -Fx 'SELF_CI gate=APPROVED' self-ci.txt
-      - name: Publish execution evidence
-        if: always()
-        shell: bash
-        run: |
-          if [ -f architecture-report.md ]; then
-            cat architecture-report.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ -f self-ci.txt ]; then
-            cat self-ci.txt >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: self-ci-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            self-ci.txt
-            architecture-report.md
-            architecture-report.json
             ${{ runner.temp }}/stepharbor-self-ci-*
