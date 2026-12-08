@@ -39,14 +39,17 @@ func TestETLBackpressure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	entered, release := make(chan struct{}), make(chan struct{})
-	p := batch.New(ctx, 0, batch.Options{MaxSize: 1}, func(ctx context.Context, items []int) []batch.Result[int] {
+	p, err := batch.OpenProcessor(ctx, batch.ProcessorConfig{Options: batch.Options{MaxSize: 1}}, func(ctx context.Context, items []int) batch.Outcome[int] {
 		close(entered)
 		select {
 		case <-release:
 		case <-ctx.Done():
 		}
-		return []batch.Result[int]{{Value: items[0]}}
+		return batch.Outcome[int]{Results: []batch.Result[int]{{Value: items[0]}}}
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer func() { p.Close(); <-p.Done() }()
 	done := make(chan error, 1)
 	go func() { _, err := p.Submit(ctx, 1); done <- err }()
