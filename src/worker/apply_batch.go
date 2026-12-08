@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/liangyt123/stepharbor/internal/batchcollect"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/scheduler"
 )
@@ -143,15 +144,11 @@ func (b *applyBatcher) run(ctx context.Context) {
 			}
 		}
 		wasProbe = probe
-		// Drain already queued submissions without paying a timer delay.
-	drain:
-		for len(calls) < limit {
-			select {
-			case call := <-b.input:
-				calls = append(calls, call)
-			default:
-				break drain
-			}
+		// Drain already queued submissions before choosing adaptive wait.
+		collected := batchcollect.Collect(ctx, b.input, calls, limit, nil, nil)
+		calls = collected.Items
+		if collected.Canceled || collected.Closed {
+			return
 		}
 		wait := b.delay
 		if b.controller != nil {
@@ -163,18 +160,12 @@ func (b *applyBatcher) run(ctx context.Context) {
 		}
 		if len(calls) < limit && wait > 0 {
 			timer.Reset(wait)
-		collect:
-			for len(calls) < limit {
-				select {
-				case <-ctx.Done():
-					return
-				case <-timer.C:
-					break collect
-				case call := <-b.input:
-					calls = append(calls, call)
-				}
-			}
+			collected = batchcollect.Collect(ctx, b.input, calls, limit, timer.C, nil)
+			calls = collected.Items
 			timer.Stop()
+			if collected.Canceled || collected.Closed {
+				return
+			}
 		}
 		// Drop cancelled submissions before dispatch. Respect the earliest
 		// deadline in the remaining batch instead of using an unbounded
@@ -214,40 +205,8 @@ func (b *applyBatcher) run(ctx context.Context) {
 						end++
 					}
 					started := time.Now()
-					if ordered[start].lease > 0 {
-						store, ok := b.store.(queue.BatchAdvancer)
-						if !ok {
-							sample.failed = true
-							for _, call := range ordered[start:end] {
-								call.finish(queue.AdvanceResult{Err: errors.New("worker: batch advance unsupported")})
-							}
-						} else {
-							results := store.AdvanceBatch(batchCtx, items[start:end], ordered[start].lease)
-							for i, call := range ordered[start:end] {
-								if len(results) != end-start {
-									sample.failed = true
-									call.finish(queue.AdvanceResult{Err: errors.New("worker: invalid advance batch response")})
-								} else {
-									if results[i].Err != nil {
-										sample.failed = true
-									}
-									call.finish(results[i])
-								}
-							}
-						}
-					} else {
-						results := b.store.ApplyBatch(batchCtx, items[start:end])
-						for i, call := range ordered[start:end] {
-							if len(results) != end-start {
-								sample.failed = true
-								call.finish(queue.AdvanceResult{Err: errors.New("worker: invalid batch response")})
-							} else {
-								if results[i] != nil {
-									sample.failed = true
-								}
-								call.finish(queue.AdvanceResult{Err: results[i]})
-							}
-						}
+					if b.dispatchPersistence(batchCtx, ordered[start:end], items[start:end]) {
+						sample.failed = true
 					}
 					if b.observe != nil || b.controller != nil {
 						duration := time.Since(started)
@@ -292,4 +251,44 @@ func (b *applyBatcher) run(ctx context.Context) {
 		calls = calls[:0]
 		items = items[:0]
 	}
+}
+
+// dispatchPersistence keeps adapter calls distinct while sharing ordered
+// result validation and delivery. It does not retry an ambiguous commit.
+func (b *applyBatcher) dispatchPersistence(ctx context.Context, calls []applyCall, items []queue.ApplyItem) bool {
+	if calls[0].lease > 0 {
+		store, ok := b.store.(queue.BatchAdvancer)
+		if !ok {
+			return failPersistenceCalls(calls, "worker: batch advance unsupported")
+		}
+		results := store.AdvanceBatch(ctx, items, calls[0].lease)
+		return finishPersistenceResults(calls, results, "worker: invalid advance batch response", func(result queue.AdvanceResult) queue.AdvanceResult {
+			return result
+		})
+	}
+	results := b.store.ApplyBatch(ctx, items)
+	return finishPersistenceResults(calls, results, "worker: invalid batch response", func(err error) queue.AdvanceResult {
+		return queue.AdvanceResult{Err: err}
+	})
+}
+
+func failPersistenceCalls(calls []applyCall, message string) bool {
+	err := errors.New(message)
+	for _, call := range calls {
+		call.finish(queue.AdvanceResult{Err: err})
+	}
+	return true
+}
+
+func finishPersistenceResults[R any](calls []applyCall, results []R, invalid string, convert func(R) queue.AdvanceResult) bool {
+	if len(results) != len(calls) {
+		return failPersistenceCalls(calls, invalid)
+	}
+	failed := false
+	for i, call := range calls {
+		result := convert(results[i])
+		failed = failed || result.Err != nil
+		call.finish(result)
+	}
+	return failed
 }

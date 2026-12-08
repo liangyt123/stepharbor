@@ -497,9 +497,7 @@ func (w *Worker) dispatchJobs(executionCtx context.Context, jobs []queue.Job, ap
 			defer active.Done()
 			defer func() { finished <- struct{}{} }()
 			if w.cfg.Resources != nil {
-				started := false
-				w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) {
-					started = true
+				started := w.cfg.Resources.RunReserved(executionCtx, func(scoped context.Context) {
 					w.processManaged(scoped, job, applier, leases)
 				})
 				if !started {

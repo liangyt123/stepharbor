@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/liangyt123/stepharbor/internal/ctxwait"
 )
 
 // ClaimedLoop describes one source of already-reserved work. Claim must
@@ -34,12 +36,8 @@ func runClaimed[T any](ctx context.Context, jobs *sync.WaitGroup, resources *Res
 	for ctx.Err() == nil {
 		items, err := loop.Claim(ctx)
 		if err != nil {
-			timer := time.NewTimer(loop.RetryDelay(err))
-			select {
-			case <-ctx.Done():
-				timer.Stop()
+			if !ctxwait.Wait(ctx, loop.RetryDelay(err)) {
 				return
-			case <-timer.C:
 			}
 			continue
 		}
