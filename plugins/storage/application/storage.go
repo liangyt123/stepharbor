@@ -17,8 +17,19 @@ import (
 	memoryqueue "github.com/liangyt123/stepharbor/plugins/storage/memory"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
+
+// assemble uses the same join implementation for spawn and tree lifecycle
+// across built-in backends. Graph creation and connection ownership remain
+// specific to the backend.
+func assemble(base stepharbor.DurableStore, child queue.Store, join interface {
+	orchestration.SpawnBackend
+	orchestration.TreeLifecycle
+}) stepharbor.StorageAdapter {
+	return stepharbor.StorageAdapter{Base: base, Child: child, Join: join, Tree: join}
+}
 
 // SQLite opens and owns a local file database. Use a dedicated database file.
 // The application closes the connection after workers and callers have stopped.
@@ -43,7 +54,9 @@ func Memory() stepharbor.Storage {
 			return stepharbor.StorageAdapter{}, err
 		}
 		join := base.Joins()
-		return stepharbor.StorageAdapter{Base: base, Child: join.ChildStore(), Join: join, Tree: join, Graph: base.Graphs()}, nil
+		adapter := assemble(base, join.ChildStore(), join)
+		adapter.Graph = base.Graphs()
+		return adapter, nil
 	})
 }
 
@@ -110,7 +123,9 @@ func openSQL(ctx context.Context, adapter gormqueue.Store, prefix string) (steph
 		}
 		return store, nil
 	}
-	return stepharbor.StorageAdapter{Base: base, Child: join.ChildStore(), Join: join, Tree: join, OpenGraph: graph}, nil
+	result := assemble(base, join.ChildStore(), join)
+	result.OpenGraph = graph
+	return result, nil
 }
 
 // Redis borrows a standalone Redis adapter. Use a stable, dedicated prefix,
@@ -129,6 +144,8 @@ func Redis(adapter redisqueue.Store) stepharbor.Storage {
 		}
 		join := storagejoin.Redis{Base: base}
 		graph := func(context.Context) (dag.Store, error) { return redisqueue.NewGraphStore(base) }
-		return stepharbor.StorageAdapter{Base: base, Child: join.ChildStore(), Join: join, Tree: join, OpenGraph: graph}, nil
+		result := assemble(base, join.ChildStore(), join)
+		result.OpenGraph = graph
+		return result, nil
 	})
 }
