@@ -115,3 +115,15 @@ strict forwarding candidates and flag cycles. Component overlap compares
 exact typed operation sets, requiring at least two shared operations and
 one non-concurrency operation; unique operations remain visible. None of
 these review-only observations establishes semantic interchangeability.
+
+End-to-end execution review follows bounded SSA control-flow paths and
+source-verified internal call edges. Known possible dynamic targets branch
+separately from the unknown alternative. Only returned paths with multiple
+operation kinds and at least one internal hop are compared. Exact operation
+sequences are grouped across distinct physical site routes; entry wrappers
+sharing the same physical sites are deduplicated. Contiguous repeats inside
+one returned path are separately reported. Each event retains the original
+site and call chain. Async/defer/external/unknown effects are opaque; recursion,
+loop backedges and depth/work/path budgets limit exploration and are counted
+as incomplete entries. This is bounded static path evidence, not an actual
+runtime trace, proof of feasibility, or proof of safe removal.

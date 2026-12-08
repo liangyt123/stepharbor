@@ -14,8 +14,8 @@ import (
 
 // This pass records witnessed possible local targets. It does not assert a
 // complete target set or promote dynamic sites to statically resolved calls.
-func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
-	if len(b.sites) == 0 {
+func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile, inventories ...MechanismReport) error {
+	if len(b.sites) == 0 && (len(inventories) == 0 || len(inventories[0].Sites) == 0) {
 		return nil
 	}
 	var initial []*packages.Package
@@ -143,6 +143,9 @@ func (b *graphBuilder) addSSAFlowEvidence(sources []sourceFile) error {
 		}
 		u.FlowTargets = u.FlowTargets[:n]
 		u.SSAMatched = true
+	}
+	if len(inventories) != 0 {
+		b.graph.Execution = executionAudit(b, sources, functions, targetID, inventories[0])
 	}
 	return nil
 }

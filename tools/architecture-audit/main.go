@@ -296,12 +296,12 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 	})
 
 	if includeFunctionGraph {
-		report.FunctionGraph, err = buildFunctionGraph(module, sources)
+		report.Mechanisms = mechanismAudit(module, sources)
+		report.FunctionGraph, err = buildFunctionGraph(module, sources, report.Mechanisms)
 		if err != nil {
 			return report, err
 		}
 		report.Review = reviewArchitecture(module, sources, report.FunctionGraph, report.Edges)
-		report.Mechanisms = mechanismAudit(module, sources)
 		report.Structure = structuralAudit(sources, report.Review, report.Mechanisms)
 	}
 
@@ -561,6 +561,28 @@ func markdown(r Report) string {
 			break
 		}
 		fmt.Fprintf(&b, "- %s / %s: %d shared operations, %d / %d unique\n", overlap.Left, overlap.Right, len(overlap.Shared), len(overlap.LeftOnly), len(overlap.RightOnly))
+	}
+
+	b.WriteString("\n## End-to-end execution path candidates\n\n")
+	execution := r.FunctionGraph.Execution
+	fmt.Fprintf(&b, "Entries: %d; returned paths: %d; incomplete entries: %d; duplicate route groups: %d; repeated sequences: %d. Bounded SSA control-flow evidence, not runtime traces.\n\n", execution.Entries, execution.ReturnedPaths, execution.IncompleteEntries, len(execution.Groups), len(execution.Repeats))
+	for i, group := range execution.Groups {
+		if i >= 30 {
+			break
+		}
+		fmt.Fprintf(&b, "- %s (%d distinct physical routes)\n", strings.Join(group.Operations, " -> "), len(group.Routes))
+		for _, trace := range group.Routes {
+			fmt.Fprintf(&b, "  - %s (possible dispatch=%t, opaque boundaries=%d)\n", trace.Entry, trace.Possible, trace.Opaque)
+			for _, event := range trace.Events {
+				fmt.Fprintf(&b, "    - %s at %s:%d:%d\n", event.Site.Owner, event.Site.File, event.Site.Line, event.Site.Column)
+			}
+		}
+	}
+	for i, repeat := range execution.Repeats {
+		if i >= 30 {
+			break
+		}
+		fmt.Fprintf(&b, "- Repeated sequence in %s: %s\n", repeat.Trace.Entry, strings.Join(repeat.Operations, " -> "))
 	}
 
 	b.WriteString("\n## Architecture review candidates (current build only)\n\n")

@@ -57,6 +57,7 @@ type FunctionStats struct {
 }
 
 type FunctionGraph struct {
+	Execution    ExecutionReport
 	Functions    []FunctionNode
 	Calls        []CallEdge
 	Candidates   []CallEdge
@@ -82,7 +83,7 @@ type graphBuilder struct {
 	sites   map[token.Pos]int
 }
 
-func buildFunctionGraph(module string, sources []sourceFile) (FunctionGraph, error) {
+func buildFunctionGraph(module string, sources []sourceFile, inventories ...MechanismReport) (FunctionGraph, error) {
 	b := graphBuilder{
 		module:  module,
 		nodes:   make(map[string]FunctionNode),
@@ -105,7 +106,7 @@ func buildFunctionGraph(module string, sources []sourceFile) (FunctionGraph, err
 	for _, body := range b.bodies {
 		b.scanBody(body)
 	}
-	if err := b.addSSAFlowEvidence(sources); err != nil {
+	if err := b.addSSAFlowEvidence(sources, inventories...); err != nil {
 		return b.graph, err
 	}
 	for _, node := range b.nodes {
