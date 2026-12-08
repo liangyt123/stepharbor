@@ -1,0 +1,18 @@
+{
+  "description": "Startup-only typed application configuration from JSON, YAML, and environment",
+  "status": "experimental",
+  "capabilities": [
+    "configuration-loading",
+    "environment-overrides",
+    "configuration-validation"
+  ],
+  "keywords": [
+    "config",
+    "configuration",
+    "yaml",
+    "json",
+    "environment",
+    "配置",
+    "环境变量"
+  ]
+}
