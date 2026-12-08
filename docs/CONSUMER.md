@@ -60,7 +60,7 @@ the dependency version. It requires Go and the audited project's build environme
 These development commands reject local replacements and disable GOWORK. For joint
 source development use the workspace guide. The pure-Go CLI does not provide the
 SQLite `serve` command; build with CGO enabled for that demonstration service.
-No automatic update, CI installation or contribution submission is performed.
+No automatic update, CI installation or contribution submission is performed; explicit reviewed issue submission is described below.
 
 ### Environment management
 
@@ -257,3 +257,41 @@ version. A real downstream application is a separate engineering milestone.
 Measure onboarding effort and business-only code; report generic gaps with a
 minimal reproduction and contribute changes upstream in separate PRs. Do not
 copy framework internals into business code or transfer private business data.
+
+### Contribute reusable capabilities and rules
+
+After the business flow works, use the existing architecture audit locally and
+review the pinned core and plugin catalogs. Apply the Skill's harvest criteria:
+reuse existing capabilities first; keep domain-specific behavior local. For an
+actual upstream gap, initialize one proposal per capability or rule:
+
+```sh
+stepharbor audit
+stepharbor harvest proposal.json
+# Fill the JSON manually or with your coding agent, using synthetic examples.
+stepharbor contribute check proposal.json
+stepharbor contribute preview proposal.json
+# Only after authorized human review of the exact public title and body:
+stepharbor contribute issue proposal.json --reviewed REVIEW_DIGEST
+```
+
+`harvest` is an alias of `contribute init`; it creates a blank proposal, not an
+automated architecture judgment or source export. Record the tested framework
+version (for example, from doctor), closest existing contract, gap, independent
+reuse case, ownership, disposition, sanitized minimal reproduction and acceptance
+evidence or required tests. Proposal kinds are capability, rule, bug and
+documentation; dispositions are extend, extract and fix. Keep reuse and
+keep-local decisions in the application instead. The check validates the
+schema and required fields, not the truth of evidence or absence of secrets.
+Review every field before publication; do not include private repositories,
+credentials, customer data or proprietary code.
+
+The preview prints the public destination, title, body and review SHA256.
+Submitting requires that exact digest; changed content requires a new review.
+Only the issue command uses the network, via the existing authenticated GitHub
+CLI (`gh`) with the fixed upstream destination. It sends the reviewed title and
+body, not source files, audit reports, attachments or project configuration.
+Use `gh auth login` yourself if needed. For a code contribution, create a
+separate fork/branch of StepHarbor, implement the generic change with tests,
+link the issue in its PR and migrate the original caller after a reviewed
+release. The CLI does not automatically copy code, create forks or merge PRs.

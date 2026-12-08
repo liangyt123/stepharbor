@@ -41,7 +41,7 @@ stepharbor doctor
 stepharbor audit
 ```
 
-将 Go 二进制目录加入 PATH。init 使用当前固定依赖的模块源码，仅在 AGENTS.md 不存在时创建，拒绝覆盖不同的 Skill。已有 AGENTS.md 由团队维护，请补充固定源码及 Skill 的导航。audit 调用依赖版本对应的现有架构审计工具，仍需要 Go 和目标工程的编译环境。这些开发命令禁用 GOWORK 并拒绝本地 replace；源码联合开发遵循多仓库指南。纯 Go CLI 不提供 SQLite serve 命令；需要演示服务时使用启用 CGO 的构建。当前不会自动更新、安装 CI 或提交贡献。
+将 Go 二进制目录加入 PATH。init 使用当前固定依赖的模块源码，仅在 AGENTS.md 不存在时创建，拒绝覆盖不同的 Skill。已有 AGENTS.md 由团队维护，请补充固定源码及 Skill 的导航。audit 调用依赖版本对应的现有架构审计工具，仍需要 Go 和目标工程的编译环境。这些开发命令禁用 GOWORK 并拒绝本地 replace；源码联合开发遵循多仓库指南。纯 Go CLI 不提供 SQLite serve 命令；需要演示服务时使用启用 CGO 的构建。当前不会自动更新、安装 CI 或提交贡献；下文说明显式审阅后提交 Issue 的方式。
 
 ### 环境管理
 
@@ -166,3 +166,21 @@ SQLite 使用可写持久卷而不是容器层。生产固定镜像 digest，补
 ## 8. 外部验收与反馈
 
 远程依赖解析、独立消费方示例、恢复测试、框架 CI 和准确版本审查都通过后才验收消费方发布。真实下游业务工程是独立里程碑。记录首次接入成本与业务代码量，用脱敏最小复现反馈通用能力缺口，分别向上游贡献 PR。不要复制框架内部实现，也不要泄露业务私有数据。
+
+### 跨工程能力与规则贡献
+
+业务流程可运行后，在本地执行已有架构审计，查看固定版本的 Core 和 Plugin 能力索引，按 Skill 的沉淀原则优先复用已有能力、保留领域专属逻辑。发现真实通用缺口时，每项能力或规则建立独立提案：
+
+```sh
+stepharbor audit
+stepharbor harvest proposal.json
+# 手工或使用编码 Agent 填写 JSON，使用合成数据和最小复现。
+stepharbor contribute check proposal.json
+stepharbor contribute preview proposal.json
+# 获得授权并审阅完整公开标题、正文后，再执行：
+stepharbor contribute issue proposal.json --reviewed REVIEW_DIGEST
+```
+
+harvest 是 contribute init 的别名，只生成空白结构化提案，不自动判断架构或导出源码。填写实际测试的框架版本（可参考 doctor）、已有最接近的契约、缺口、独立复用场景、归属边界、处理方式、脱敏最小复现及验收证据或待执行测试。支持 capability、rule、bug、documentation 四类提案，以及 extend、extract、fix 三种处理方式；直接复用或保留本地的决策留在业务工程。check 校验格式及必填字段，不保证证据真实或材料已脱敏。公开前逐项审阅，不包含私有仓库、凭证、客户数据和专有代码。
+
+preview 输出公开目标仓库、标题、正文及审阅 SHA256。修改内容后必须重新预览审阅。仅 issue 命令通过已登录的 GitHub CLI（gh）联网提交至固定上游仓库，发送审阅过的标题和正文，不收集源码、审计报告、附件或工程配置。需要登录时由用户执行 gh auth login。代码贡献在 StepHarbor 独立 Fork/分支完成通用实现和测试，在 PR 中关联 Issue，经上游验收发布后迁移业务调用者。CLI 不自动复制代码、创建 Fork 或合并 PR。

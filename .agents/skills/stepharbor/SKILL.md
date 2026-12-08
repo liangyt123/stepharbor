@@ -221,6 +221,8 @@ new boundary and report production Go LOC, public API and duplication changes
 across the repository. If a worthwhile extraction cannot safely be completed,
 state the blocker and mark the harvest incomplete rather than claim convergence.
 
+For downstream applications, use `stepharbor harvest FILE` and `stepharbor contribute check/preview FILE` to prepare a local proposal for a demonstrated gap. Follow the consumer guide. Do not submit a public issue until the user has authorized the exact reviewed title and body. A valid proposal or review digest is not proof of privacy, correctness or approval; do not automatically transfer source or audit artifacts. Keep the generic implementation, tests and release in the upstream owner repository.
+
 ## Choose the smallest model
 
 - Plain typed Go functions: synchronous business rules and calculations.
