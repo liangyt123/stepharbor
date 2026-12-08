@@ -15,7 +15,7 @@ import (
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/plugins/codec/record"
-	"github.com/liangyt123/stepharbor/plugins/storage/preset"
+	sqlitequeue "github.com/liangyt123/stepharbor/plugins/storage/sqlite"
 	workflowplugin "github.com/liangyt123/stepharbor/plugins/workflow"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/httpkit"
@@ -59,7 +59,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	app, err := stepharbor.Open(ctx, preset.SQLite(filepath.Join(dataDir, "workflow.db"), preset.WithWorkers(4)))
+	app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: sqlitequeue.Storage(filepath.Join(dataDir, "workflow.db")), RecordCodec: record.RecordOptions{}, Workers: 4})
 	if err != nil {
 		log.Fatal(err)
 	}

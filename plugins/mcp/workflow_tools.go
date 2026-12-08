@@ -70,7 +70,7 @@ func addWorkflowTools(server *mcp.Server, client caller, store workflowplugin.St
 
 	add("get_workflow_definition", "Read one saved workflow definition version.",
 		objectSchema(map[string]any{
-			"id": workflowIDSchema(), "version": workflowVersionSchema(),
+			"id":                 workflowIDSchema(), "version": workflowVersionSchema(),
 		}, "id", "version"), true, false,
 		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var args struct {
@@ -226,8 +226,8 @@ func objectSchema(properties map[string]any, required ...string) map[string]any 
 
 func workflowDefinitionSchema() map[string]any {
 	node := objectSchema(map[string]any{
-		"id": workflowIDSchema(),
-		"capability": map[string]any{"type": "string", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$"},
+		"id":                 workflowIDSchema(),
+		"capability":         map[string]any{"type": "string", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$"},
 		"capability_version": workflowVersionSchema(),
 		"input":              map[string]any{"type": "object"},
 		"depends_on":         map[string]any{"type": "array", "maxItems": 1000, "uniqueItems": true, "items": workflowIDSchema()},
