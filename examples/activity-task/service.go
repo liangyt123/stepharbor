@@ -70,12 +70,10 @@ func openActivity(ctx context.Context, path string) (*activityService, error) {
 	if err != nil {
 		return fail(err)
 	}
-	handle, err := stepharbor.Bind(app, plan)
-	if err == nil {
-		err = app.Start(ctx)
-	}
+	handle, err := demoruntime.BindAndStart(ctx, app, func(app *stepharbor.App) (*stepharbor.Handle[task, string], error) {
+		return stepharbor.Bind(app, plan)
+	})
 	if err != nil {
-		_ = app.Close()
 		return fail(err)
 	}
 	return &activityService{db: db, app: app, handle: handle, closeDB: closeDB}, nil

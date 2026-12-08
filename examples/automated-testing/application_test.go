@@ -33,7 +33,7 @@ func TestApplicationReleaseGate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ReleaseGate(report) != tc.approved {
+			if releaseGate(report) != tc.approved {
 				t.Fatalf("unexpected release decision: %+v", report)
 			}
 			if tc.approved {

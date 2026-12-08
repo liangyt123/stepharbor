@@ -112,9 +112,9 @@ type matrixKey struct{ Stage, Environment, ID string }
 func keyFor(c MatrixCase) matrixKey      { return matrixKey{c.Stage, c.Environment, c.Case.ID} }
 func resultKey(r MatrixResult) matrixKey { return matrixKey{r.Stage, r.Environment, r.CaseID} }
 
-// MatrixStrategy shares the ordinary Search runtime. An exhausted candidate
+// matrixStrategy shares the ordinary Search runtime. An exhausted candidate
 // budget or timed-out join is never a release authorization.
-func MatrixStrategy() search.Strategy[Pipeline, MatrixCase, MatrixResult] {
+func matrixStrategy() search.Strategy[Pipeline, MatrixCase, MatrixResult] {
 	return search.Strategy[Pipeline, MatrixCase, MatrixResult]{
 		Generate: func(_ context.Context, p Pipeline, limit int) ([]MatrixCase, error) {
 			if err := validatePipeline(p); err != nil {
@@ -203,16 +203,16 @@ func MatrixStrategy() search.Strategy[Pipeline, MatrixCase, MatrixResult] {
 	}
 }
 
-// ReleaseGate also checks the outer search outcome. A search can terminate
+// releaseGate also checks the outer search outcome. A search can terminate
 // without invoking Update (timeout, exhausted budget or no candidates).
-func ReleaseGate(r search.State[Pipeline, MatrixCase]) bool {
+func releaseGate(r search.State[Pipeline, MatrixCase]) bool {
 	return r.Status == search.Converged && r.Data.Done && r.Data.ReleaseAllowed && r.Data.StageIndex == len(r.Data.Stages) && len(r.Pending) == 0
 }
 
-// MatrixChild connects an allowlisted remote test runner to durable
+// matrixChild connects an allowlisted remote test runner to durable
 // waits. The caller supplies an immutable revision and absolute deadline
 // before enqueue; job IDs are unique across independent pipeline runs.
-func MatrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan[MatrixCase, MatrixResult], error) {
+func matrixChild(runner executor.Executor, blobs artifact.Store) (*workflow.Plan[MatrixCase, MatrixResult], error) {
 	if runner == nil || blobs == nil {
 		return nil, errors.New("autotest: missing runner configuration")
 	}

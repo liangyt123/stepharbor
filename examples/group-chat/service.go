@@ -56,12 +56,10 @@ func openChat(ctx context.Context, path string, count int) (*chatService, error)
 	if err != nil {
 		return fail(err)
 	}
-	handle, err := bindChat(app, store)
-	if err == nil {
-		err = app.Start(ctx)
-	}
+	handle, err := demoruntime.BindAndStart(ctx, app, func(app *stepharbor.App) (*stepharbor.Handle[fanout, stepharbor.FanOutResult[fanout]], error) {
+		return bindChat(app, store)
+	})
 	if err != nil {
-		_ = app.Close()
 		return fail(err)
 	}
 	return &chatService{store: store, app: app, handle: handle, closeDB: closeDB, members: count}, nil

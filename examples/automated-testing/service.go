@@ -97,7 +97,7 @@ func openTesting(ctx context.Context, dir string) (*testingService, error) {
 	if err != nil {
 		return failRunner(err)
 	}
-	child, err := MatrixChild(client, blobs)
+	child, err := matrixChild(client, blobs)
 	if err != nil {
 		return failRunner(err)
 	}
@@ -110,12 +110,10 @@ func openTesting(ctx context.Context, dir string) (*testingService, error) {
 		_ = app.Close()
 		return failRunner(err)
 	}
-	handle, err := stepharbor.BindDAG(app, "test-graph", "1", dag.Limits{MaxNodes: 1000, MaxParallel: 64}, graph)
-	if err == nil {
-		err = app.Start(ctx)
-	}
+	handle, err := demoruntime.BindAndStart(ctx, app, func(app *stepharbor.App) (*stepharbor.GraphHandle[matrixNode, matrixNodeResult], error) {
+		return stepharbor.BindDAG(app, "test-graph", "1", dag.Limits{MaxNodes: 1000, MaxParallel: 64}, graph)
+	})
 	if err != nil {
-		_ = app.Close()
 		return failRunner(err)
 	}
 	return &testingService{db: db, app: app, handle: handle, closeDB: closeDB, closeRunner: closeRunner}, nil

@@ -71,7 +71,7 @@ func (s *testingService) routes() http.Handler {
 			return
 		}
 		report := matrixGraphReport(p, result)
-		httpkit.WriteJSON(w, 200, map[string]any{"state": "done", "approved": ReleaseGate(report), "report": report})
+		httpkit.WriteJSON(w, 200, map[string]any{"state": "done", "approved": releaseGate(report), "report": report})
 	})
 	return mux
 }
