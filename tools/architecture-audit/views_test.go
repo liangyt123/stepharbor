@@ -1,9 +1,21 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestEnsureOutputDirectory(t *testing.T) {
+	prefix := filepath.Join(t.TempDir(), "nested", "report")
+	if err := ensureOutputDirectory(prefix); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Dir(prefix)); err != nil || !info.IsDir() {
+		t.Fatalf("output directory was not created: info=%v err=%v", info, err)
+	}
+}
 
 func TestArchitectureOverviewUsesCurrentPackageEdges(t *testing.T) {
 	packages := []Package{
