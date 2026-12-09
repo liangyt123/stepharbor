@@ -147,7 +147,13 @@ const assert = require("node:assert/strict");
         await page.goto(base+"/"+reference);
         const core = require("../../src/capabilities.json").core;
         assert.deepEqual(await page.locator("#core-capabilities h3").allTextContents(), core.map(e => e.package === "." ? "stepharbor" : e.package));
-        await click(page.locator('main a[href="reference-application'+(home === "zh.html" ? "-zh" : "")+'.html"]'));
+        const application = home === "zh.html" ? "reference-application-zh.html" : "reference-application.html";
+        // Touch navigation can expose the new DOM before its CSS finishes loading.
+        // Wait for the destination's load event before measuring computed styles.
+        await Promise.all([
+          page.waitForURL("**/"+application, {waitUntil:"load"}),
+          click(page.locator('main a[href="'+application+'"]'))
+        ]);
         assert((await page.locator(".reference-source").textContent()).includes("stepharbor.BindDAG"));
         const referenceLayout = await page.evaluate(() => {
           const pre = document.querySelector("pre.reference-source");
@@ -172,11 +178,15 @@ const assert = require("node:assert/strict");
         if (process.env.STEPHARBOR_REQUIRE_ARCHITECTURE === "1") {
           await page.goto(base+"/"+home);
           const index = home === "zh.html" ? "architectures-zh.html" : "architectures.html";
-          await click(page.locator('a[href="'+index+'"]'));
-          await page.waitForURL("**/"+index);
+          await Promise.all([
+            page.waitForURL("**/"+index, {waitUntil:"load"}),
+            click(page.locator('a[href="'+index+'"]'))
+          ]);
           assert.equal(await page.locator('main li a[href$=".html"]').count(), expectedExamples.length);
-          await click(page.locator('a[href="architecture-math-discovery.html"]'));
-          await page.waitForURL("**/architecture-math-discovery.html");
+          await Promise.all([
+            page.waitForURL("**/architecture-math-discovery.html", {waitUntil:"load"}),
+            click(page.locator('a[href="architecture-math-discovery.html"]'))
+          ]);
           assert(await page.locator("section svg").first().isVisible(), "construction diagram not visible");
           assert(await page.locator("section details").first().isVisible());
           assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "Generated architecture overflows viewport");
