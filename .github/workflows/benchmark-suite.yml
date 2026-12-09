@@ -71,7 +71,7 @@ jobs:
 
   baseline:
     name: Repeated performance baseline
-    if: github.event_name == 'workflow_dispatch' && inputs.full
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full)
     needs: smoke
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -104,35 +104,35 @@ jobs:
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=(01|04|08|12|24)/workload=noop$'
           STEPHARBOR_BENCHTIME: 2000x
-          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-memory
         run: bash scripts/run-benchmarks.sh
       - name: Single-task no-op scaling (PostgreSQL)
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/postgres/workers=(01|04|08|12|24)/workload=noop$'
           STEPHARBOR_BENCHTIME: 2000x
-          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-postgres
         run: bash scripts/run-benchmarks.sh
       - name: CPU and timer-I/O workload scaling (Memory)
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=12/workload=(cpu|io)$'
           STEPHARBOR_BENCHTIME: 2000x
-          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-cpu-io
         run: bash scripts/run-benchmarks.sh
       - name: Three-stage workflow
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkWorkflow$'
           STEPHARBOR_BENCHTIME: 500x
-          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/workflow
         run: bash scripts/run-benchmarks.sh
       - name: Batch lifecycle
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkBatch$'
           STEPHARBOR_BENCHTIME: 5x
-          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/batch
         run: bash scripts/run-benchmarks.sh
       - name: Static and dynamic DAG
