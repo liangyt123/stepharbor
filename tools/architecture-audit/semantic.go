@@ -490,6 +490,49 @@ func semanticDAGConstructions(s sourceFile, decl *ast.FuncDecl) []semanticSiteSp
 	return result
 }
 
+// semanticDefaults records framework-owned normalization assignments separately
+// from application-supplied configuration literals. The allowlist is explicit:
+// arbitrary assignments are never re-labelled as framework defaults.
+func semanticDefaults(s sourceFile, decl *ast.FuncDecl) []semanticSiteSpan {
+	fn, ok := s.info.Defs[decl.Name].(*types.Func)
+	if !ok || decl.Body == nil {
+		return nil
+	}
+	builder := graphBuilder{}
+	identity := builder.functionID(fn)
+	kind := ""
+	switch {
+	case strings.HasSuffix(identity, "/src/worker.applyWorkerDefaults"),
+		strings.HasSuffix(identity, "/src/worker.normalizePersistenceConfig"),
+		strings.HasSuffix(identity, "/src/workflow.validateSpecHeader"),
+		strings.HasSuffix(identity, "/src/batch.ProcessorConfig.WithDefaults"):
+		kind = "framework-default"
+	case strings.HasSuffix(identity, "/src/scheduler.ResourceConfig.Normalized"):
+		kind = "framework-normalization"
+	default:
+		return nil
+	}
+	var result []semanticSiteSpan
+	ast.Inspect(decl.Body, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok || len(assign.Lhs) == 0 || len(assign.Rhs) == 0 {
+			return true
+		}
+		site := SemanticSite{Kind: kind, Identity: identity}
+		for i, lhs := range assign.Lhs {
+			rhs := assign.Rhs[min(i, len(assign.Rhs)-1)]
+			site.Fields = append(site.Fields,
+				semanticValue(s, "Target", lhs),
+				semanticValue(s, "Value", rhs))
+		}
+		result = append(result, semanticSiteSpan{
+			site: site, span: semanticSpan{assign.Pos(), assign.End()},
+		})
+		return true
+	})
+	return result
+}
+
 func semanticAudit(sources []sourceFile) []SemanticSite {
 	var result []SemanticSite
 	spans := make(map[semanticSpan]int)
@@ -525,13 +568,15 @@ func semanticAudit(sources []sourceFile) []SemanticSite {
 		for _, raw := range s.file.Decls {
 			if decl, ok := raw.(*ast.FuncDecl); ok && decl.Body != nil {
 				id, _, _ := functionIdentity(s, decl)
-				for _, item := range semanticDAGConstructions(s, decl) {
-					p := s.fset.PositionFor(item.span.start, false)
-					end := s.fset.PositionFor(item.span.end, false)
-					item.site.Owner, item.site.File, item.site.Line, item.site.Column = id, s.rel, p.Line, p.Column
-					item.site.ID = fmt.Sprintf("%s:%d:%d-%d:%d", s.rel, p.Line, p.Column, end.Line, end.Column)
-					spans[item.span] = len(result)
-					result = append(result, item.site)
+				for _, items := range [][]semanticSiteSpan{semanticDAGConstructions(s, decl), semanticDefaults(s, decl)} {
+					for _, item := range items {
+						p := s.fset.PositionFor(item.span.start, false)
+						end := s.fset.PositionFor(item.span.end, false)
+						item.site.Owner, item.site.File, item.site.Line, item.site.Column = id, s.rel, p.Line, p.Column
+						item.site.ID = fmt.Sprintf("%s:%d:%d-%d:%d", s.rel, p.Line, p.Column, end.Line, end.Column)
+						spans[item.span] = len(result)
+						result = append(result, item.site)
+					}
 				}
 				walk(id, decl.Body, closureIDs(id, s.rel, decl.Body))
 			}
