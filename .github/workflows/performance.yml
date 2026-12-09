@@ -59,8 +59,10 @@ jobs:
       STEPHARBOR_POSTGRES_TEST_DSN: ${{ matrix.backend == 'postgres' && 'postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable' || '' }}
       STEPHARBOR_MYSQL_TEST_DSN: ${{ matrix.backend == 'mysql' && 'root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -69,7 +71,7 @@ jobs:
         env:
           STEPHARBOR_PROFILE_BACKEND: ${{ matrix.backend }}
         run: bash scripts/profile-scenarios.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: business-scenario-profiles-${{ matrix.backend }}
@@ -92,8 +94,10 @@ jobs:
       CGO_ENABLED: 1
       STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -112,7 +116,7 @@ jobs:
           go test -v -count=1 -run '^TestRedisWorkflowLoad$' -timeout=3m -cpuprofile=cpu.pprof -memprofile=heap.pprof -mutexprofile=mutex.pprof -blockprofile=block.pprof ./plugins/storage/redis | tee load.txt
           grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
           cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: benchmark

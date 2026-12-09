@@ -21,10 +21,11 @@ jobs:
     env:
       CGO_ENABLED: 1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -122,6 +123,10 @@ jobs:
   consumer:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: ${{ github.event_name == 'pull_request' && fromJSON('["candidate","baseline"]') || fromJSON('["candidate"]') }}
     services:
       redis:
         image: redis:7.4
@@ -151,11 +156,30 @@ jobs:
       STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
       STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
+      - name: Select consumer fixtures
+        shell: bash
+        env:
+          FIXTURE: ${{ matrix.fixture }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE"
+          if [[ "$FIXTURE" == baseline ]]; then
+            [[ "$PR_BASE" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$PR_BASE" HEAD
+            root=$(mktemp -d "$RUNNER_TEMP/consumer-baseline.XXXXXX")
+            git archive "$PR_BASE" -- testdata/downstream testdata/downstream-memory testdata/downstream-redis testdata/downstream-sql | tar -x -C "$root"
+            echo "Checking unchanged consumer fixtures from $PR_BASE against the candidate"
+          fi
+          printf 'FIXTURE_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
       - name: Build candidate consumer CLI
         env:
           CGO_ENABLED: "0"
@@ -166,7 +190,7 @@ jobs:
           set -euo pipefail
           dir=$(mktemp -d)
           trap 'rm -rf "$dir"' EXIT
-          cp testdata/downstream/*.go testdata/downstream/config.yaml "$dir/"
+          cp "$FIXTURE_ROOT"/testdata/downstream/*.go "$FIXTURE_ROOT/testdata/downstream/config.yaml" "$dir/"
           cd "$dir"
           go mod init example.com/consumer
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -186,6 +210,7 @@ jobs:
             echo "SQLite consumer imports an unused storage backend"
             exit 1
           fi
+          go test -mod=readonly -count=1 -timeout=3m ./...
           "$RUNNER_TEMP/stepharbor-consumer" check
           APP_CONFIG=config.yaml APP_WORKERS=3 go run -mod=readonly . | grep -Fx 'Result: 42'
           go list -m github.com/liangyt123/stepharbor
@@ -198,7 +223,7 @@ jobs:
           set -euo pipefail
           dir=$(mktemp -d)
           trap 'rm -rf "$dir"' EXIT
-          cp testdata/downstream-memory/main.go "$dir/"
+          cp "$FIXTURE_ROOT/testdata/downstream-memory/main.go" "$dir/"
           cd "$dir"
           go mod init example.com/memory-consumer
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -230,7 +255,7 @@ jobs:
           trap 'rm -rf "$dir"' EXIT
           for backend in redis sql; do
             mkdir "$dir/$backend"
-            cp "$GITHUB_WORKSPACE/testdata/downstream-$backend/main.go" "$dir/$backend/"
+            cp "$FIXTURE_ROOT/testdata/downstream-$backend/main.go" "$dir/$backend/"
             (
               cd "$dir/$backend"
               go mod init "example.com/$backend-consumer"
@@ -259,14 +284,17 @@ jobs:
             )
           done
       - name: Verify shared tree cancellation and recovery against real backends
+        if: matrix.fixture == 'candidate'
         run: go test -count=1 -timeout=3m -run '^TestTreeCancellationIntegration$' ./plugins/storage/orchestration
 
   cache-check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -304,8 +332,10 @@ jobs:
     env:
       CGO_ENABLED: 1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -379,8 +409,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -432,8 +464,10 @@ jobs:
       STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
       STEPHARBOR_MYSQL_TEST_DSN: root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -462,7 +496,7 @@ jobs:
           set -o pipefail
           go test -v -count=1 -timeout=3m -run '^Test(SQLScopeCancellationLoad|SQLChildCompletionBatch|RedisChildCompletionBatch|ReleaseTerminalGroup|BudgetConcurrentReservations)$' ./plugins/storage/orchestration ./plugins/budget/contract | tee orchestration-load.txt
           grep 'SCENARIO_REPORT ' orchestration-load.txt >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: orchestration-load
@@ -472,7 +506,7 @@ jobs:
             orchestration-load.txt
       - name: Coverage summary (core tests)
         run: go tool cover -func=coverage.out >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: coverage
@@ -523,8 +557,10 @@ jobs:
       STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
       STEPHARBOR_MYSQL_TEST_DSN: root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -581,8 +617,10 @@ jobs:
       STEPHARBOR_POSTGRES_TEST_DSN: ${{ matrix.backend == 'postgres' && 'postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable' || '' }}
       STEPHARBOR_MYSQL_TEST_DSN: ${{ matrix.backend == 'mysql' && 'root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -601,7 +639,7 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
         run: go test -race -count=1 -timeout=4m -run "^Test(VoiceRoomSQL|ActivitySQL|PostmatchSQL|AgentHarness)Scenario$/^${BACKEND}$" ./examples/...
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: example-scenario-load-${{ matrix.backend }}
@@ -627,8 +665,10 @@ jobs:
       CGO_ENABLED: 1
       STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -642,7 +682,7 @@ jobs:
           go test -v -count=1 -run '^TestRedisWorkflowLoad$/^(100|5000)$' -timeout=3m ./plugins/storage/redis | tee load.txt
           grep 'LOAD_REPORT ' load.txt | sed 's/^.*LOAD_REPORT //' > load.jsonl
           cat load.jsonl >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: redis-load
