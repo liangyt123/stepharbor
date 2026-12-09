@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strings"
 
-	sqliteDriver "gorm.io/driver/sqlite"
+	sqliteDriver "github.com/libtnb/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -27,8 +27,15 @@ func Storage(path string) stepharbor.Storage {
 	})
 }
 
+func openSQLiteDB(dsn string) (*gorm.DB, error) {
+	return gorm.Open(sqliteDriver.Open(dsn), &gorm.Config{
+		TranslateError: true,
+		Logger:         logger.Default.LogMode(logger.Silent),
+	})
+}
+
 func openOwnedSQLite(ctx context.Context, dsn string) (stepharbor.StorageAdapter, error) {
-	db, err := gorm.Open(sqliteDriver.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := openSQLiteDB(dsn)
 	if err != nil {
 		return stepharbor.StorageAdapter{}, err
 	}

@@ -7,7 +7,7 @@ For an independent application, choose exactly one storage factory and the recor
 | Backend | Factory | Connection ownership |
 | --- | --- | --- |
 | Memory | memory.Storage() | Private process-local transaction domain, lost on close or restart |
-| SQLite | sqlite.Storage(path) | Application owns file connection; CGO required |
+| SQLite | sqlite.Storage(path) | Application owns file connection; pure Go, no CGO or system SQLite required |
 | SQL | orchestration.Storage(gormqueue.Store, prefix) | Caller owns GORM connection and selects dialect driver |
 | Redis | redisqueue.Storage(redisqueue.Store) | Caller owns standalone Redis client; dedicated prefix, persistence and noeviction |
 
