@@ -382,9 +382,10 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 					site.Nodes[i].Callback = identity
 					site.Nodes[i].Fields = append(site.Nodes[i].Fields, fields...)
 					site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
-						Name: "Run", Identity: identity,
+						Name:       "Run",
+						Identity:   identity,
 						Expression: semanticValue(s, "Run", handler).Expression,
-						Fields: fields,
+						Fields:     fields,
 					})
 				}
 			}
