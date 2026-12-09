@@ -1,6 +1,10 @@
 package main
 
 import (
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
 	"strings"
 	"testing"
 )
@@ -21,6 +25,23 @@ func hasSemanticLink(links []SemanticLink, role, identity string) bool {
 		}
 	}
 	return false
+}
+
+func TestSemanticDurationDisplay(t *testing.T) {
+	pkg := types.NewPackage("time", "time")
+	duration := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "Duration", nil), types.Typ[types.Int64], nil)
+	expr := &ast.BasicLit{Kind: token.INT, Value: "120000000000"}
+	s := sourceFile{fset: token.NewFileSet(), info: &types.Info{Types: map[ast.Expr]types.TypeAndValue{
+		expr: {Type: duration, Value: constant.MakeInt64(120000000000)},
+	}}}
+	got := semanticValue(s, "Timeout", expr)
+	if got.Display != "2m0s" || got.Constant != "120000000000" || !got.Known {
+		t.Fatalf("duration: %+v", got)
+	}
+	s.info.Types[expr] = types.TypeAndValue{Type: types.Typ[types.Int64], Value: constant.MakeInt64(120000000000)}
+	if got := semanticValue(s, "Count", expr); got.Display != "" || got.Constant != "120000000000" {
+		t.Fatalf("ordinary integer: %+v", got)
+	}
 }
 
 func TestSemanticArchitectureOracle(t *testing.T) {

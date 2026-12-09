@@ -62,6 +62,17 @@ def fixture(construction):
 
 
 class RenderTest(unittest.TestCase):
+    def test_duration_display_preserves_exact_constant(self):
+        field = {"Name": "Async.Timeout", "Known": True, "Truncated": False,
+                 "Constant": "120000000000", "Display": "2m0s", "Expression": "2*time.Minute"}
+        self.assertEqual(GEN["semantic_field"]({"Fields": [field]}, "Async.Timeout"), "2m0s")
+        table = GEN["semantic_field_table"]([field])
+        self.assertIn("Async.Timeout: 2m0s", table)
+        self.assertIn("120000000000", table)
+        integer = dict(field, Name="Count")
+        del integer["Display"]
+        self.assertEqual(GEN["semantic_field"]({"Fields": [integer]}, "Count"), "120000000000")
+
     def test_async_callbacks_appear_in_primary_graph(self):
         data = fixture(True)
         node = data["semantics"][0]["Nodes"][1]

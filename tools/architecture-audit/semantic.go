@@ -9,6 +9,7 @@ import (
 	"go/types"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // SemanticSite records typed declarations and calls, not runtime observations.
@@ -27,6 +28,7 @@ type SemanticSite struct {
 type SemanticField struct {
 	Name, Expression, Constant string
 	Known, Truncated           bool
+	Display                    string `json:",omitempty"`
 }
 
 type SemanticNode struct {
@@ -75,6 +77,11 @@ func semanticValue(s sourceFile, name string, expr ast.Expr) SemanticField {
 	if v := s.info.Types[expr].Value; v != nil {
 		f.Known = true
 		f.Constant = v.ExactString()
+		if semanticType(s.info.TypeOf(expr)) == "time.Duration" {
+			if ns, ok := constant.Int64Val(v); ok {
+				f.Display = time.Duration(ns).String()
+			}
+		}
 		if v.Kind() == constant.String {
 			f.Constant = constant.StringVal(v)
 		}

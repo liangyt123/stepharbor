@@ -232,7 +232,7 @@ def recommendation(rule):
 def semantic_field(site, name, default="unknown"):
     for field in site.get("Fields") or []:
         if field["Name"] == name:
-            return field["Constant"] if field["Known"] else field["Expression"] + (" …" if field["Truncated"] else "")
+            return (field.get("Display") or field["Constant"]) if field["Known"] else field["Expression"] + (" …" if field["Truncated"] else "")
     return default
 
 
@@ -354,7 +354,9 @@ def semantic_field_table(fields):
     for field in fields:
         value = esc(field["Expression"]) + (" … [truncated]" if field["Truncated"] else "")
         constant = ("<p>Compiler constant: <code>" + esc(field["Constant"]) + "</code></p>") if field["Known"] else ""
-        preview = field["Constant"] if field["Known"] else field["Expression"].split("\n", 1)[0]
+        if field.get("Display"):
+            constant = "<p>Duration: <code>" + esc(field["Display"]) + "</code></p>" + constant
+        preview = (field.get("Display") or field["Constant"]) if field["Known"] else field["Expression"].split("\n", 1)[0]
         if len(preview) > 96:
             preview = preview[:96] + " …"
         rows.append("<details><summary>" + esc(field["Name"] + ": " + preview) + "</summary>" + constant +
