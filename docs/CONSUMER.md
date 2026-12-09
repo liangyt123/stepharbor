@@ -210,6 +210,22 @@ To discard an uncommitted upgrade, inspect the diff and use ordinary Git
 restore for the two files yourself. CLI installation, CI, Skill and durable
 data are separate; no automatic binary or data rollback is attempted.
 
+### Verify the pinned Skill
+
+Run `stepharbor check --skill` after initialization, dependency upgrades or
+guidance edits. It resolves the current independent module offline, rejects
+replace directives, and compares every regular file and relative filename in
+the installed Skill against the cached selected module. Missing, extra,
+modified or symlinked files fail; no file is overwritten. Equal trees from
+different versions are valid because the guidance is byte-identical. This
+does not authenticate a compromised local cache; verify the module and its
+trusted checksum separately. Ordinary `stepharbor check` also checks guidance
+when its directory or AGENTS.md navigation exists. Library-only consumers
+without installed guidance remain supported; use `check --skill` as an
+explicit mandatory CI step if your team requires guidance even when both
+navigation and the directory have been removed. Staged-format hooks remain
+fast and unchanged. Resolve failures with init or an explicitly reviewed sync.
+
 ### Synchronize the installed Skill
 
 After a reviewed Go module upgrade, use the exact previously installed

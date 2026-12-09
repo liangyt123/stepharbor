@@ -33,6 +33,8 @@ or publish private code without authorization.
    If source is not cached, use the documented `stepharbor env setup`
    after checking the pin and network policy. Use the actual selected version,
    not main; an authorized workspace uses its actual local checkout.
+   Run `stepharbor check --skill` once after initialization or a pin/guidance change.
+   If it fails, resolve the version or local edits explicitly; never auto-overwrite.
    Reuse the resolved version and verified signatures on subsequent turns
    unless the module, requirement or relevant contract changes.
 2. Choose a public entry point from the table below. Open only its section

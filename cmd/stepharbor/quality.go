@@ -15,11 +15,11 @@ import (
 	"strings"
 )
 
-const qualityUsage = `Usage: stepharbor check [--staged | --race]
+const qualityUsage = `Usage: stepharbor check [--staged | --race | --skill]
        stepharbor hooks install|status|uninstall
        stepharbor ci init --ref FULL_COMMIT_SHA [--cgo] [--race]
        stepharbor ci run [--race]
-check validates the current Go module; --staged checks only added or changed Go files in the Git index. No automatic formatting or staging.`
+check validates the current Go module and installed guidance; --skill checks only the pinned Skill offline; --staged checks only added or changed Go files in the Git index. No automatic formatting or staging.`
 const consumerHook = "#!/bin/sh\n# StepHarbor consumer hook\nexec stepharbor check --staged\n"
 
 func gitOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
@@ -131,10 +131,11 @@ func quality(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	staged := flags.Bool("staged", false, "check Git index")
 	race := flags.Bool("race", false, "run race-enabled tests")
+	skill := flags.Bool("skill", false, "require exact pinned Skill; offline only")
 	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		fmt.Println(qualityUsage)
 		return nil
-	} else if err != nil || flags.NArg() != 0 || *staged && *race {
+	} else if err != nil || flags.NArg() != 0 || (*staged && (*race || *skill) || *race && *skill) {
 		return errors.New(qualityUsage)
 	}
 	if *staged {
@@ -148,9 +149,29 @@ func quality(ctx context.Context, args []string) error {
 		}
 		return stagedFormat(ctx, root, formatter)
 	}
+	if *skill {
+		raw, err := inspectGo(ctx, "", "env", "GOMOD")
+		if err != nil {
+			return errors.New("cannot resolve project module offline")
+		}
+		path := strings.TrimSpace(string(raw))
+		if !filepath.IsAbs(path) || filepath.Base(path) != "go.mod" {
+			return errors.New("run from an independent Go module")
+		}
+		return checkPinnedSkill(ctx, filepath.Dir(path))
+	}
 	root, err := projectRoot(ctx)
 	if err != nil {
 		return err
+	}
+	expected, err := skillExpected(root)
+	if err != nil {
+		return err
+	}
+	if expected {
+		if err := checkPinnedSkill(ctx, root); err != nil {
+			return err
+		}
 	}
 	formatter, err := formatterPath(ctx, root)
 	if err != nil {
