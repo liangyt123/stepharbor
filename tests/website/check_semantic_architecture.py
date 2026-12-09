@@ -132,7 +132,7 @@ def check_case(name, report):
     if name == 'auto-optimizer':
         # L3 contract: preserve the actual two-level optimizer, its child
         # workflow, candidate budget, ranking, and isolated persistence path.
-        extra += 9
+        extra += 12
         workflows = [s for s in sites if s['Kind'] == 'workflow']
         def workflow_named(name):
             return next((s for s in workflows if fields(s).get('Name') == name and
@@ -210,6 +210,15 @@ def check_case(name, report):
         if not any(any(f['Name'] == 'RecordCodec' for f in s.get('Fields') or [])
                    for s in app_configs):
             missing.append('application record codec configuration')
+        recovery_defaults = [s for s in sites if s['Kind'] == 'framework-default' and
+                            s['Identity'] == MODULE + '/src/recovery.Policy.Normalized']
+        recovery_values = {(f['Name'], f['Expression']) for s in recovery_defaults
+                           for f in s.get('Fields') or []}
+        for target, expected in (('p.MaxAttempts', '3'), ('p.BaseDelay', 'time.Second'),
+                                 ('p.MaxDelay', 'time.Minute')):
+            if not any(name == 'Target' and value == target for name, value in recovery_values) or not any(
+                    name == 'Value' and expected in value for name, value in recovery_values):
+                missing.append('framework recovery default ' + target + '=' + expected)
     if name == 'data-driven-workflow':
         extra += 2
         binding = next((s for s in sites if s['Kind'] == 'definition-binding'), None)
