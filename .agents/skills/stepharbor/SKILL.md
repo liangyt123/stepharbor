@@ -86,6 +86,14 @@ Read the generated `.overview.mmd`, `.callflow.mmd`, `.md` and `.json` before pr
 
 Treat complexity, fan-out, overlap, forwarding and unresolved dispatch as review evidence, not automatic refactoring instructions. Recommend optimization only with source locations and a concrete maintainability or correctness reason; preserve business semantics and validate the change with scenario tests.
 
+### Dynamic topology rules
+
+- Use a declared Flow when the stage order and branches are known before execution; use FanOut for one bounded batch, Tree for recursive child work, Search for bounded iterative candidate evaluation, and DAG when nodes have multi-parent dependencies or the graph must be extended.
+- For an incrementally built DAG, create it open, append only schema-validated nodes with stable IDs and valid dependencies, enforce MaxNodes/MaxParallel and domain budgets, then Seal when planning is complete. Dependencies must refer to existing nodes or earlier nodes in the same append batch; do not rely on implicit ordering or arbitrary model-generated code.
+- Treat LLM/planner output as an untrusted structured proposal. Deterministically validate node kinds, input schemas, dependency references, duplicate IDs, budgets, and terminal conditions before admission. Reject invalid or over-budget topology; do not silently repair business meaning.
+- Persist the accepted topology and the planner/version/context identity needed to explain it. On retry or recovery, resume the accepted plan rather than asking a model to invent a different graph for the same durable run. External side effects still require stable idempotency keys and reconciliation.
+- Test partial failure, blocked descendants, duplicate append, restart before/after Seal, and the exact join/termination policy. A source call-flow diagram cannot prove the runtime-generated topology is correct.
+
 ## Escalate only on evidence
 
 If no entry point fits, use `stepharbor search QUERY` once for the pinned
