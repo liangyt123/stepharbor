@@ -36,8 +36,15 @@ SubmitConfirmed, InspectConfirmed and CancelConfirmed perform exactly one explic
 
 ## Bounded local container execution (experimental)
 
-NewDocker selects an absolute Docker CLI and local Unix socket, a prebuilt
-immutable local image ID (sha256), and a fixed operator-owned entrypoint.
+NewDocker selects an absolute Docker CLI path, a local daemon endpoint, a
+prebuilt immutable local image ID (sha256), and a fixed operator-owned Linux
+container entrypoint. On Unix use `/var/run/docker.sock` (the original path
+form) or `unix:///var/run/docker.sock`. On Windows use a local named pipe,
+for example `npipe:////./pipe/dockerDesktopLinuxEngine` or
+`npipe:////./pipe/docker_engine`. TCP, SSH, remote named pipes and implicit
+Docker contexts are rejected. The entrypoint is a Linux container path (such
+as `/bin/sh`), not a Windows host path. Named-pipe reachability and required
+Linux isolation support are checked by Run before container creation.
 Run accepts bounded stdin; it creates no durable execution record and is
 only for short repeatable operations. It checks Linux resource support and
 builtin seccomp, rejects image-declared volumes, and requires no network,
@@ -58,7 +65,32 @@ The generic isolation probe is independent of Harness and upstream plugins:
 bash plugins/executor/run-sandbox-smoke.sh
 ```
 
-It uses only the minimal runtime image in `testdata/Dockerfile`.
+On Windows with Docker Desktop in Linux-container mode, run the same probe
+from the repository root in PowerShell. This requires a trusted local daemon
+with all of the existing isolation features enabled:
+
+```powershell
+$env:STEPHARBOR_SANDBOX_ENDPOINT = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+$iid = Join-Path $env:TEMP ('stepharbor-image-' + [guid]::NewGuid())
+docker --host $env:STEPHARBOR_SANDBOX_ENDPOINT build --iidfile $iid -f plugins/executor/testdata/Dockerfile plugins/executor/testdata
+if ($LASTEXITCODE -ne 0) { throw 'Docker build failed' }
+$env:STEPHARBOR_SANDBOX_IMAGE = (Get-Content $iid -Raw).Trim()
+Remove-Item $iid
+go test -count=1 -timeout=3m -v -run '^TestDockerIsolation
+DeepSeek owns its separate integration fixture and test.
+
+NewDockerWithLimits accepts an operator-selected bounded resource profile
+(memory 64–16384 MiB, CPUs 1–8, PIDs 16–512, tmpfs 1–256 MiB, positive
+timeout up to five minutes). NewDocker retains its original defaults.
+Isolation policy is invariant; model-controlled Docker flags remain forbidden.
+Native Lean uses the same runner for independent candidate and replay
+containers. DockerExitError carries bounded start/attach diagnostics; its
+exit code alone does not establish container or mathematical result status.
+ ./plugins/executor
+```
+
+The Windows host still runs Linux containers; native Windows containers are
+not supported. The probe uses only the minimal runtime image in `testdata/Dockerfile`.
 DeepSeek owns its separate integration fixture and test.
 
 NewDockerWithLimits accepts an operator-selected bounded resource profile

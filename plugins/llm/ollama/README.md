@@ -4,12 +4,15 @@
 Go result using the existing `src/httpkit.JSONClient`. It enforces response
 size, timeout, no redirects, unknown-field rejection and a single embedded
 JSON value. The caller supplies the endpoint, model, prompt and model-specific
-options, then validates domain constraints. Transport errors are returned
+options, then validates domain constraints. `Config.Endpoint` must be the
+full generation URL, for example `http://127.0.0.1:11434/api/generate`.
+The URL is used as supplied; a host-only URL does not automatically gain
+`/api/generate`. Custom full generation URLs remain supported. Transport errors are returned
 without retries. No new model downloads or external services are introduced.
 
 ```go
 result, err := ollama.GenerateJSON[MyOutput](ctx,
-    ollama.Config{Endpoint: endpoint, Timeout: time.Minute},
+    ollama.Config{Endpoint: "http://127.0.0.1:11434/api/generate", Timeout: time.Minute},
     map[string]any{"model": model, "prompt": prompt})
 ```
 
