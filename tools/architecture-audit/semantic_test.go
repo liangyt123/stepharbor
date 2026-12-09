@@ -140,7 +140,7 @@ func main() {
 			EventKey:func(){}, Timeout:30,
 		}},
 	}})
-	engineworkflow.Flow(nil,"flow","1",func(){},engineworkflow.Do("alpha",func(){}),engineworkflow.Do("beta",func(){}))
+	engineworkflow.Flow(nil,"flow","1",func(){},engineworkflow.Do("alpha",func(){ if first == "first" {} }),engineworkflow.Do("beta",func(){}))
 	_ = search.Limits{MaxRounds:2,MaxCandidates:5}
 	stage := 0
 	_ = search.Strategy{
@@ -249,6 +249,21 @@ func main() {
 		if site.Kind == "recovery" && site.Identity == frameworkModule+"/src/recovery.Policy.Decide" {
 			if len(site.Fields) != 3 || !site.Fields[0].Known || site.Fields[0].Constant != "1" {
 				t.Fatalf("missing typed recovery decision inputs: %+v", site)
+			}
+		}
+		if site.Kind == "workflow" && site.Identity == frameworkModule+"/src/workflow.Flow" {
+			for _, node := range site.Nodes {
+				if node.Name != "alpha" {
+					continue
+				}
+				callbacks := map[string]SemanticCallback{}
+				for _, callback := range node.Callbacks {
+					callbacks[callback.Name] = callback
+				}
+				if callbacks["Run"].Identity == "" ||
+					!containsSemanticField(callbacks["Run"].Fields, "ControlFlow") {
+					t.Fatalf("missing Flow stage callback control flow: %+v", node)
+				}
 			}
 		}
 		if site.Kind == "workflow" && site.Identity == frameworkModule+"/src/workflow.Spec" {
