@@ -62,6 +62,30 @@ def fixture(construction):
 
 
 class RenderTest(unittest.TestCase):
+    def test_async_callbacks_appear_in_primary_graph(self):
+        data = fixture(True)
+        node = data["semantics"][0]["Nodes"][1]
+        node["Callbacks"] = [
+            {"Name": "OnEvent", "Flow": [
+                {"Kind": "if", "Text": "approved", "Then": [
+                    {"Kind": "return", "Text": 'return "approved"'}]},
+                {"Kind": "return", "Text": 'return "rejected"'}]},
+            {"Name": "OnTimeout", "Flow": [
+                {"Kind": "return", "Text": 'return "timed out"'}]},
+        ]
+        captured = []
+        def capture(labels, edges):
+            captured.append((labels, edges))
+            return "dot"
+        with patch.dict(GEN["semantic_views"].__globals__, {"dot_graph": capture}):
+            GEN["semantic_views"](data)
+        labels, edges = captured[0]
+        self.assertIn(("1", "stage-1-callback-0-entry", "OnEvent handler", False), edges)
+        self.assertIn(("1", "stage-1-callback-1-entry", "OnTimeout handler", False), edges)
+        self.assertIn('return "approved"', labels.values())
+        self.assertIn('return "rejected"', labels.values())
+        self.assertIn('return "timed out"', labels.values())
+
     def test_branch_ownership_in_actual_dot(self):
         captured = {}
         def capture(labels, edges):

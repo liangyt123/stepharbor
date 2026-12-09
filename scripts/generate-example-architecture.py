@@ -406,15 +406,15 @@ def site_origin_html(site, indices):
     return "<p>Possible source origins (bounded, context-insensitive):</p><ul>" + "".join(rows) + "</ul>"
 
 
-def structured_flow_dot(rows, title="Entry"):
+def structured_flow_graph(rows, title="Entry", prefix=""):
     """Render lexical Go control flow without reconstructing branches from flat fields."""
-    labels, edges = {"entry": title}, []
+    labels, edges = {prefix + "entry": title}, []
     serial = 0
 
     def add(label):
         nonlocal serial
         serial += 1
-        key = "flow-" + str(serial)
+        key = prefix + "flow-" + str(serial)
         labels[key] = label
         return key
 
@@ -443,10 +443,14 @@ def structured_flow_dot(rows, title="Entry"):
                 tails = [(key, "")]
         return tails
 
-    tails = block(rows, [("entry", "")])
+    tails = block(rows, [(prefix + "entry", "")])
     if tails:
         connect(tails, add("End of source block"))
-    return dot_graph(labels, edges)
+    return labels, edges
+
+
+def structured_flow_dot(rows, title="Entry"):
+    return dot_graph(*structured_flow_graph(rows, title))
 
 
 def semantic_views(data):
@@ -473,7 +477,26 @@ def semantic_views(data):
                 start = nodes[0]["Name"]
             if start in ids:
                 labels[ids[start]] += "\nentry"
-            note = "Declared workflow stages and permitted transitions; not a runtime trace."
+            # Attach callback-local branches to their actual declared stage. A
+            # return from a callback is not automatically a workflow transition.
+            for i, node in enumerate(nodes):
+                stage = str(i)
+                for j, callback in enumerate(node.get("Callbacks") or []):
+                    name = callback["Name"]
+                    if name not in ("Start", "OnEvent", "OnTimeout", "Run"):
+                        continue
+                    if not callback.get("Flow"):
+                        continue
+                    prefix = "stage-" + stage + "-callback-" + str(j) + "-"
+                    title_cb = name
+                    if name == "OnTimeout":
+                        title_cb += "\n" + semantic_field(node, "Async.Timeout", "timeout duration unresolved")
+                    cb_labels, cb_edges = structured_flow_graph(callback["Flow"], title_cb, prefix)
+                    labels.update(cb_labels)
+                    edges.extend(cb_edges)
+                    edges.append((stage, prefix + "entry", name + " handler", False))
+            note = ("Declared workflow stages, permitted transitions and callback-local branches. "
+                    "Callback edges denote handler dispatch, not a runtime trace.")
             if site["Partial"]:
                 note += " Some stage names or edges are dynamic/unresolved."
             graphs.append((index, title, note, dot_graph(labels, edges)))
