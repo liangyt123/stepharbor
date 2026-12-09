@@ -66,6 +66,12 @@ func candidateGo(ctx context.Context, root string, args ...string) *exec.Cmd {
 // Resolve with Go's own module solver in an alternate modfile; never run
 // business tests or change the installed CLI, Skill, workflows, or data.
 func changeModule(ctx context.Context, root, version, rollback string, preview bool) error {
+	requested := version
+	if rollback == "" {
+		if err := validateUpgradeTarget(version, preview); err != nil {
+			return err
+		}
+	}
 	before, prefix, err := cleanModuleSnapshot(ctx, root)
 	if err != nil {
 		return err
@@ -118,6 +124,17 @@ func changeModule(ctx context.Context, root, version, rollback string, preview b
 				return err
 			}
 		}
+		if floatingUpdateTarget(version) {
+			raw, err := candidateGo(ctx, root, "list", flag, "-mod=readonly", "-m", "-json", frameworkModule+"@"+version).Output()
+			if err != nil {
+				return fmt.Errorf("resolve upgrade reference %s: %w", version, err)
+			}
+			resolved, err := decodeProjectModule(raw)
+			if err != nil || !validUpdateTarget(resolved.Version) {
+				return errors.New("reference did not resolve to a supported fixed stable release or Go pseudo-version")
+			}
+			version = resolved.Version
+		}
 		cmd := candidateGo(ctx, root, "get", flag, frameworkModule+"@"+version)
 		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -146,6 +163,8 @@ func changeModule(ctx context.Context, root, version, rollback string, preview b
 		if err != nil || !bytes.Equal(latest.data[0], before.data[0]) || !bytes.Equal(latest.data[1], before.data[1]) || latest.mode != before.mode {
 			return errors.New("module files changed while preparing preview")
 		}
+		report["requested_target"] = requested
+		report["apply_command"] = "stepharbor update --apply --to " + m.Version
 		return writeUpgradePreview(report)
 	}
 	for i, path := range candidate {
@@ -191,8 +210,11 @@ func moduleUpdate(ctx context.Context, args []string) error {
 	version, rollback := "", ""
 	switch args[0] {
 	case "--apply", "--preview":
-		if args[1] != "--to" || !validUpdateTarget(args[2]) {
-			return errors.New("upgrade requires an explicit stable release or exact Go pseudo-version")
+		if args[1] != "--to" {
+			return errors.New(updateUsage)
+		}
+		if err := validateUpgradeTarget(args[2], args[0] == "--preview"); err != nil {
+			return err
 		}
 		version = args[2]
 	case "--rollback":

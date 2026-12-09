@@ -22,7 +22,7 @@ const updateUsage = `Usage: stepharbor outdated [--offline]
        stepharbor update --preview --to VERSION
        stepharbor update --apply --to VERSION
        stepharbor update --rollback --ref FULL_COMMIT_SHA
-VERSION is an explicit stable v0/v1 release or exact Go pseudo-version. Checks report stable releases, not the newest commit. Preview resolves and verifies temporary module files and may populate the Go cache; it does not install or replace project files. Apply and rollback modify only clean committed go.mod/go.sum.`
+VERSION is an explicit stable v0/v1 release or exact Go pseudo-version. Preview also accepts main or latest, resolves it once via Go, and reports a fixed apply command. Apply never accepts moving references. Checks report stable releases, not the newest commit. Preview resolves and verifies temporary module files and may populate the Go cache; it does not install or replace project files. Apply and rollback modify only clean committed go.mod/go.sum.`
 
 var stableRelease = regexp.MustCompile(`^v[01]\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
@@ -184,7 +184,7 @@ func updateCommand(ctx context.Context, args []string) error {
 	offline := flags.Bool("offline", false, "use cached release metadata only")
 	check := flags.Bool("check", false, "check the latest stable release")
 	preview := flags.Bool("preview", false, "resolve an upgrade using temporary module files")
-	to := flags.String("to", "", "explicit stable release or exact Go pseudo-version")
+	to := flags.String("to", "", "stable release, exact Go pseudo-version, main or latest (preview only)")
 	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		fmt.Println(updateUsage)
 		return nil

@@ -54,6 +54,9 @@ func TestModuleUpdateAndRollback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	versions := filepath.Join(proxy, filepath.FromSlash(frameworkModule), "@v")
+	write(filepath.Join(versions, "main.info"), []byte(fmt.Sprintf(`{"Version":%q,"Time":"2026-01-01T00:00:00Z"}`, target)))
+	write(filepath.Join(versions, "list"), []byte("v0.1.0\nv0.2.0\n"))
 	// Use a file proxy on all platforms, including Windows drive letters.
 	proxyPath := filepath.ToSlash(proxy)
 	if !strings.HasPrefix(proxyPath, "/") {
@@ -104,7 +107,17 @@ func TestModuleUpdateAndRollback(t *testing.T) {
 	if _, _, err := cleanModuleSnapshot(ctx, root); err != nil {
 		t.Fatal("failed candidate modified original files", err)
 	}
-	for _, version := range []string{"v0.2.0", target} {
+	for _, tc := range []struct {
+		requested, resolved string
+		noStable            bool
+	}{
+		{"v0.2.0", "v0.2.0", false}, {target, target, false}, {"main", target, false}, {"latest", "v0.2.0", false}, {"latest", target, true},
+	} {
+		if tc.noStable {
+			write(filepath.Join(versions, "list"), nil)
+			write(filepath.Join(filepath.Dir(versions), "@latest"), []byte(fmt.Sprintf(`{"Version":%q,"Time":"2026-01-01T00:00:00Z"}`, target)))
+		}
+		version := tc.requested
 		out, err := os.CreateTemp(t.TempDir(), "preview-*")
 		if err != nil {
 			t.Fatal(err)
@@ -125,6 +138,8 @@ func TestModuleUpdateAndRollback(t *testing.T) {
 		}
 		var report struct {
 			Target             string            `json:"target"`
+			RequestedTarget    string            `json:"requested_target"`
+			ApplyCommand       string            `json:"apply_command"`
 			TargetVerified     bool              `json:"target_verified"`
 			DependencyChanges  []selectionChange `json:"dependency_changes"`
 			Skill              skillImpact       `json:"skill"`
@@ -134,13 +149,20 @@ func TestModuleUpdateAndRollback(t *testing.T) {
 		if err := json.Unmarshal(raw, &report); err != nil {
 			t.Fatal(err, string(raw))
 		}
-		if report.Target != version || !report.TargetVerified || report.APICompatibility != "not_checked" || len(report.ModuleFilesChanged) != 2 || report.Skill.Installed != "sync_required" || len(report.Skill.Changed) != 1 || len(report.DependencyChanges) != 1 || report.DependencyChanges[0].After == nil || report.DependencyChanges[0].After.Version != version {
+		if report.Target != tc.resolved || report.RequestedTarget != version || report.ApplyCommand != "stepharbor update --apply --to "+tc.resolved || !report.TargetVerified || report.APICompatibility != "not_checked" || len(report.ModuleFilesChanged) != 2 || report.Skill.Installed != "sync_required" || len(report.Skill.Changed) != 1 || len(report.DependencyChanges) != 1 || report.DependencyChanges[0].After == nil || report.DependencyChanges[0].After.Version != tc.resolved {
 			t.Fatalf("unexpected preview: %s", raw)
 		}
 		if git("status", "--porcelain") != "" {
 			t.Fatal("preview modified project files")
 		}
 	}
+	// Moving references are preview-only, even if they were previously resolved.
+	for _, ref := range []string{"main", "latest"} {
+		if err := changeModule(ctx, root, ref, "", false); err == nil {
+			t.Fatalf("apply accepted floating reference %s", ref)
+		}
+	}
+	write(filepath.Join(versions, "main.info"), []byte(`{"Version":"v0.2.0","Time":"2026-01-01T00:00:00Z"}`))
 	if err := changeModule(ctx, root, target, "", false); err != nil {
 		t.Fatal(err)
 	}

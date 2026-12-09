@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,20 @@ func validUpdateTarget(version string) bool {
 	}
 	_, err := time.Parse("20060102150405", version[len(version)-27:len(version)-13])
 	return err == nil
+}
+
+func floatingUpdateTarget(version string) bool {
+	return version == "main" || version == "latest"
+}
+
+func validateUpgradeTarget(version string, preview bool) error {
+	if validUpdateTarget(version) || preview && floatingUpdateTarget(version) {
+		return nil
+	}
+	if floatingUpdateTarget(version) {
+		return fmt.Errorf("apply requires a fixed version; run stepharbor update --preview --to %s and use its apply_command", version)
+	}
+	return errors.New("upgrade requires an explicit stable release or exact Go pseudo-version; preview also accepts main or latest")
 }
 
 type moduleSelection struct {

@@ -140,8 +140,19 @@ stepharbor update --rollback --ref FULL_COMMIT_SHA
 
 
 preview 和 apply 都接受 Go 选定的准确伪版本，例如
-`v0.0.0-20261208151628-c6ceb0260304`（仅示例，不代表推荐升级）。拒绝 main/latest
-等浮动引用和检查时间戳。默认 update --check 仍只检查稳定 Release。
+`v0.0.0-20261208151628-c6ceb0260304`（仅示例，不代表推荐升级）。
+preview 也接受 main 或 latest，通过 Go 配置的代理/网络策略解析一次，并输出
+requested_target、准确 target 和 apply_command。审阅后执行报告中的固定升级命令；
+apply 不接受浮动引用。Go 的 latest 优先稳定版本，无发布时可能返回伪版本。
+代理元数据可能滞后，不保证是查询瞬间 GitHub 上的最新提交。
+不支持的解析版本（如普通预发布标签）和检查时间戳仍拒绝。
+默认 update --check 仍只检查稳定 Release。
+
+```sh
+stepharbor update --preview --to main
+stepharbor update --preview --to latest
+# 审阅其中一份报告后，执行报告中的固定 apply_command。
+```
 preview 与 apply 一样要求已提交的模块文件，使用 Go 的网络和缓存配置。
 预览 stdout 输出 schema 2 JSON，求解诊断写入 stderr。报告实际选中的模块依赖变更、
 变化的模块文件名、已缓存的 Skill 文件差异及本地 Skill 状态；缓存源码缺失则为 unknown。

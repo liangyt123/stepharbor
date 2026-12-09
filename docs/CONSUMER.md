@@ -216,8 +216,21 @@ data are separate; no automatic binary or data rollback is attempted.
 
 Both preview and apply accept the exact pseudo-version selected by Go, for example
 `v0.0.0-20261208151628-c6ceb0260304` (an example, not a recommendation to upgrade).
-Moving references such as main/latest and check timestamps are rejected. Stable
-release checks remain stable-only. Preview requires committed module files, just
+Preview also accepts `main` or `latest` and resolves the reference once using
+the configured Go module proxy/network policy. The JSON report contains
+`requested_target`, the exact selected `target`, and `apply_command`.
+Review the fixed target and execute that command; apply rejects moving refs.
+Go's latest query prefers stable releases and may resolve a pseudo-version
+when there is no release. Proxy metadata can be stale; neither query guarantees
+the newest GitHub commit at the instant of execution. Unsupported resolved
+versions (such as ordinary prerelease tags) and check timestamps are rejected.
+Stable release checks remain stable-only.
+
+```sh
+stepharbor update --preview --to main
+stepharbor update --preview --to latest
+# After reviewing one report, execute its fixed apply_command.
+``` Preview requires committed module files, just
 like apply, uses the configured Go network/cache policy, and produces schema 2
 JSON on stdout; solver diagnostics go to stderr. The report includes the selected
 module graph changes, affected module filenames, cached Skill file changes and
