@@ -1,0 +1,55 @@
+name: API compatibility
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Full SHA of the supported baseline commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  public-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BASELINE: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+      CGO_ENABLED: "1"
+      GOWORK: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          # The pinned checker requires Go 1.26; normal build CI retains go.mod.
+          go-version: '1.26.x'
+          cache: false
+      - name: Install pinned Go API checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/api-tools"
+          GOBIN="$RUNNER_TEMP/api-tools" go install golang.org/x/exp/cmd/apidiff@v0.0.0-20261005173118-76772065c9b0
+      - name: Verify checker and compare public API
+        shell: bash
+        run: bash scripts/check-api-compat.sh "$BASELINE" "$RUNNER_TEMP/api-tools/apidiff" "$RUNNER_TEMP/api-report"
+      - name: Generate upgrade impact inventory
+        if: always()
+        shell: bash
+        run: |
+          python3 -m unittest discover -s scripts -p test_upgrade_impact.py
+          mkdir -p "$RUNNER_TEMP/api-report"
+          python3 scripts/upgrade_impact.py "$BASELINE" HEAD > "$RUNNER_TEMP/api-report/impact.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: upgrade-impact
+          path: ${{ runner.temp }}/api-report/
+          if-no-files-found: error
+          retention-days: 14
