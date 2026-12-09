@@ -18,6 +18,17 @@ def fixture(construction):
     callee = MODULE + ".BindDAG"
     call = {"From": caller, "To": callee, "File": path, "Line": 5, "Column": 1}
     return {
+        "semantics": [{
+            "Kind": "workflow", "Identity": MODULE + "/src/workflow.Spec",
+            "Owner": caller, "File": path, "Line": 5, "Column": 1,
+            "Partial": False, "Fields": [
+                {"Name": "Name", "Known": True, "Constant": "trial", "Expression": '"trial"', "Truncated": False},
+                {"Name": "Version", "Known": True, "Constant": "1", "Expression": '"1"', "Truncated": False},
+            ], "Nodes": [
+                {"Name": "first", "Kind": "Step", "Next": ["second"], "NextKnown": True, "Handler": "return x + 1"},
+                {"Name": "second", "Kind": "Step", "Next": [], "NextKnown": True, "Handler": "return x * 2"},
+            ],
+        }],
         "example": "demo", "module": MODULE, "build": {"GOOS": "linux"},
         "packages": [],
         "imports": [{"From": MODULE + "/examples/demo", "To": MODULE, "File": path, "Line": 2}],
@@ -46,6 +57,11 @@ class RenderTest(unittest.TestCase):
                     self.assertEqual(json.loads(files["architecture.json"]), data)
                     page = files["architecture.html"].decode()
                     self.assertTrue(page.endswith("</body></html>\n"))
+                    self.assertIn('id="semantic-0"', page)
+                    self.assertIn("trial@1", page)
+                    self.assertIn("Declared Next: second", page)
+                    self.assertIn("return x * 2", page)
+                    self.assertIn("Cache: no explicit typed cache", page)
                     self.assertIn('id="callflow"', page)
                     self.assertIn('id="overview"', page)
                     if construction:

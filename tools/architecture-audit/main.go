@@ -46,6 +46,7 @@ type Report struct {
 	Module        string
 	Structure     StructureReport
 	Mechanisms    MechanismReport
+	Semantics     []SemanticSite
 	Review        []ReviewFinding
 	Build         BuildConfig
 	Packages      []Package
@@ -299,6 +300,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 
 	if includeFunctionGraph {
 		report.Mechanisms = mechanismAudit(module, sources)
+		report.Semantics = semanticAudit(sources)
 		report.FunctionGraph, err = buildFunctionGraph(module, sources, report.Mechanisms)
 		if err != nil {
 			return report, err

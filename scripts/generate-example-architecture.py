@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -101,7 +102,23 @@ def scoped_report(report, root, name):
     for edge in calls:
         if edge["To"] in CONSTRUCTION:
             sites.append({"call": edge, "meaning": CONSTRUCTION[edge["To"]], "source": evidence(root, edge)})
+    # Include statically reached shared example helpers, not the whole framework.
+    helper_prefix = report["Module"] + "/examples/internal/"
+    reached = {edge["To"] for edge in calls if edge["To"].startswith(helper_prefix)}
+    helper_calls = {}
+    for edge in seq(graph, "Calls"):
+        if edge["From"].startswith(helper_prefix):
+            helper_calls.setdefault(edge["From"], []).append(edge["To"])
+    pending = sorted(reached)
+    while pending:
+        for target in helper_calls.get(pending.pop(), []):
+            if target.startswith(helper_prefix) and target not in reached:
+                reached.add(target)
+                pending.append(target)
+    semantics = [site for site in seq(report, "Semantics")
+                 if scope(site) or site["Owner"] in reached]
     return {
+        "semantics": semantics,
         "example": name, "module": report["Module"], "build": report["Build"],
         "packages": [p for p in seq(report, "Packages") if p["Name"] == package or p["Name"].startswith(package + "/")],
         "imports": [x for x in seq(report, "Edges") if scope(x)],
@@ -194,6 +211,103 @@ def recommendation(rule):
         return "Check external entry points, callbacks and tests before removing anything."
     return "Inspect the cited source and add a scenario test before changing the orchestration contract."
 
+def semantic_field(site, name, default="unknown"):
+    for field in site.get("Fields") or []:
+        if field["Name"] == name:
+            return field["Constant"] if field["Known"] else field["Expression"] + (" …" if field["Truncated"] else "")
+    return default
+
+
+def semantic_caption(site):
+    return f'{site["File"]}:{site["Line"]}:{site["Column"]} — {site["Owner"]}'
+
+
+def semantic_field_table(fields):
+    if not fields:
+        return ""
+    rows = []
+    for field in fields:
+        value = esc(field["Expression"]) + (" … [truncated]" if field["Truncated"] else "")
+        constant = ("<p>Compiler constant: <code>" + esc(field["Constant"]) + "</code></p>") if field["Known"] else ""
+        rows.append("<details><summary>" + esc(field["Name"]) + "</summary>" + constant +
+                    "<pre>" + value + "</pre></details>")
+    return "".join(rows)
+
+
+def semantic_views(data):
+    """Render only edges declared in typed Go IR or documented search contracts."""
+    graphs = []
+    for index, site in enumerate(data.get("semantics") or []):
+        if site["Kind"] == "workflow":
+            nodes = site.get("Nodes") or []
+            if not nodes:
+                continue
+            title = semantic_field(site, "Name") + "@" + semantic_field(site, "Version")
+            labels = {str(i): node["Name"] + "\n" + node["Kind"] for i, node in enumerate(nodes)}
+            ids = {node["Name"]: str(i) for i, node in enumerate(nodes)}
+            edges = [(str(i), ids[target], "declared Next", False)
+                     for i, node in enumerate(nodes) for target in node.get("Next") or [] if target in ids]
+            start = semantic_field(site, "Start", "")
+            if not start and site["Identity"].endswith(".Flow"):
+                start = nodes[0]["Name"]
+            if start in ids:
+                labels[ids[start]] += "\nentry"
+            note = "Declared workflow stages and permitted transitions; not a runtime trace."
+            if site["Partial"]:
+                note += " Some stage names or edges are dynamic/unresolved."
+            graphs.append((index, title, note, dot_graph(labels, edges)))
+        elif site["Kind"] == "search-binding":
+            title = semantic_field(site, "Name") + "@" + semantic_field(site, "Version")
+            labels = {"check": "Stop / limits.Next", "generate": "Strategy.Generate",
+                      "child": "Child evaluation\n" + semantic_field(site, "Child"),
+                      "join": "Join results", "update": "Strategy.Update", "finish": "Finish"}
+            edges = [("check", "generate", "budget permits", False), ("check", "finish", "stop / limit", False),
+                     ("generate", "child", "nonempty candidates", False), ("generate", "finish", "no candidates", False),
+                     ("child", "join", "receipts", False), ("join", "update", "joined", False),
+                     ("join", "finish", "timeout", False), ("update", "check", "next round if configured", True),
+                     ("update", "finish", "single round if configured", True)]
+            note = "Search framework contract (src/search/search.go); child and strategy arguments are source expressions, not resolved runtime instances."
+            graphs.append((index, title, note, dot_graph(labels, edges)))
+    return graphs
+
+
+def render_semantics(data):
+    sites = data.get("semantics") or []
+    graphs = {i: (title, note, dot) for i, title, note, dot in semantic_views(data)}
+    if not sites:
+        return ('<section><h2>Business declarations / 业务编排声明</h2>'
+                '<p>No recognized typed declarations; business topology is unresolved.</p></section>')
+    parts = ['<section><h2>Business declarations / 业务编排声明</h2>',
+             '<p>Typed source declarations, callbacks, permitted edges and configuration evidence. '
+             'Separate declarations are not asserted to belong to the same runtime instance. '
+             'Symbolic expressions and unresolved dynamic topology remain explicit.</p>']
+    for i, site in enumerate(sites):
+        if i in graphs:
+            title, note, dot = graphs[i]
+            parts.extend(['<h3>' + esc(title) + '</h3><p>' + esc(note) + '</p><p><code>' +
+                          esc(semantic_caption(site)) + '</code></p>', svg(dot, "semantic-" + str(i))])
+            for node in site.get("Nodes") or []:
+                targets = ", ".join(node.get("Next") or []) if node["NextKnown"] else "unknown / dynamic"
+                parts.append('<details><summary>' + esc(node["Name"] + " — " + node["Kind"]) +
+                             '</summary><p>Declared Next: ' + esc(targets or "none") + '</p><pre>' +
+                             esc(node["Handler"]) + '</pre>' + semantic_field_table(node.get("Fields")) + '</details>')
+    parts.append('<h3>Components and configuration / 组件与参数</h3>')
+    for kind in sorted({site["Kind"] for site in sites}):
+        items = [site for site in sites if site["Kind"] == kind]
+        parts.append('<details><summary>' + esc(kind) + ' (' + str(len(items)) + ' source observations)</summary>')
+        for site in items:
+            label = site["Identity"].removeprefix(data["module"] + "/").removeprefix(data["module"] + ".")
+            parts.append('<details><summary>' + esc(label + " — " + site["File"] + ":" + str(site["Line"])) +
+                         '</summary><p><code>' + esc(semantic_caption(site)) + '</code></p>' +
+                         semantic_field_table(site.get("Fields")) + '</details>')
+        parts.append('</details>')
+    if not any(site["Kind"] == "cache" for site in sites):
+        parts.append('<p>Cache: no explicit typed cache call or configuration observed in this scope. '
+                     'Framework defaults, indirect dispatch and external providers are not established.</p>')
+    parts.append('</section>')
+    return "".join(parts)
+
+
 def render(data):
     overview, flow, omitted = make_views(data)
     construction, omitted_groups, omitted_links = construction_view(data)
@@ -233,7 +347,8 @@ def render(data):
         'section{border-top:1px solid #cbd5e1;padding:16px 0}svg{max-width:100%;height:auto}pre,code{white-space:pre-wrap;overflow-wrap:anywhere}'
         'summary{cursor:pointer;overflow-wrap:anywhere}li{overflow-wrap:anywhere}details{margin:8px 0}</style></head><body>'
         '<h1>' + esc(title) + '</h1><p>' + esc(intro) + '</p><p>Build: <code>' + esc(json.dumps(data["build"], sort_keys=True)) + '</code></p>'
-        '<section><h2>Orchestration construction / 编排构建过程</h2>' + primary +
+        render_semantics(data) +
+        '<section><h2>Construction API sites / 构建 API 调用位置</h2>' + primary +
         '<p>Typed API call sites below identify how code declares, submits or extends work. Expand a group for caller and source evidence. '
         'The actual generated nodes and dependencies require inspecting planner inputs and results; no runtime data is collected.</p>' +
         ("".join(rows) or "<p>No recognized typed construction calls; inspect the source and unresolved calls.</p>") + '</section>' +
@@ -247,6 +362,13 @@ def render(data):
     for site in sites:
         e = site["call"]
         md.append(f'- {e["To"]} — {e["File"]}:{e["Line"]}: {site["meaning"]}')
+    md += ["", "## Typed business declarations and configuration"]
+    for site in data.get("semantics") or []:
+        md.append(f'- {site["Kind"]}: {site["Identity"]} — {semantic_caption(site)}')
+        for node in site.get("Nodes") or []:
+            md.append(f'  - {node["Name"]}: {node["Kind"]}, Next={node["Next"] if node["NextKnown"] else "unknown"}')
+        for field in site.get("Fields") or []:
+            md.append("  - " + field["Name"] + ": " + field["Expression"].replace("\n", " ") + (" …" if field["Truncated"] else ""))
     md += ["", "## Review candidates", "Warnings require human review; they are not proof of business errors."]
     for row in data["findings"] + data["review"]:
         md.append(f'- {row["Rule"]}: {row["File"]}:{row["Line"]} — {row["Evidence"]}')
@@ -273,6 +395,10 @@ def main():
     parser.add_argument("--report", type=Path, help="existing typed audit JSON (CI reuse)")
     parser.add_argument("--output-root", type=Path, default=ROOT / "examples")
     args = parser.parse_args()
+    if shutil.which("dot") is None:
+        parser.error("Graphviz dot is required (Ubuntu/WSL: sudo apt install graphviz)")
+    if not args.report and shutil.which("go") is None:
+        parser.error("Go toolchain is required when --report is not supplied")
     names = example_names(ROOT)
     if args.example:
         if args.example not in names:
