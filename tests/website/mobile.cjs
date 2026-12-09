@@ -150,6 +150,18 @@ const assert = require("node:assert/strict");
         await click(page.locator('main a[href="reference-application'+(home === "zh.html" ? "-zh" : "")+'.html"]'));
         assert((await page.locator(".reference-source").textContent()).includes("stepharbor.BindDAG"));
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "Reference docs overflow viewport");
+        if (process.env.STEPHARBOR_REQUIRE_ARCHITECTURE === "1") {
+          await page.goto(base+"/"+home);
+          const index = home === "zh.html" ? "architectures-zh.html" : "architectures.html";
+          await click(page.locator('a[href="'+index+'"]'));
+          await page.waitForURL("**/"+index);
+          assert.equal(await page.locator('main li a[href$=".html"]').count(), expectedExamples.length);
+          await click(page.locator('a[href="architecture-math-discovery.html"]'));
+          await page.waitForURL("**/architecture-math-discovery.html");
+          assert(await page.locator("section svg").first().isVisible(), "construction diagram not visible");
+          assert(await page.locator("section details").first().isVisible());
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "Generated architecture overflows viewport");
+        }
         assert.deepEqual(errors, []);
         console.log(home,profile.viewport.width,"PASS");
         await page.close();

@@ -1,5 +1,7 @@
 # AI Agent Harness
 
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example agent-harness`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 [简体中文](README.zh-CN.md) · [Examples](../README.md) · [Harness plugin](../../plugins/harness/README.md)
 
 ## Start here: one command
@@ -50,16 +52,6 @@ Signal, Await and Close. No direct queue or worker operation remains.
 
 ## How it works
 
-```mermaid
-flowchart TD
-  A[Model] --> B{Action}
-  B -->|Lookup| D[Tool]
-  B -->|Publish| C[Durable approval]
-  C -->|Approved| D
-  C -->|Denied or timeout| E[Stop]
-  D --> A
-  B -->|Answer or limit| E
-```
 
 The reusable harness owns the action policy, bounded logical turns and
 approval waits. The example supplies a deterministic mock model and

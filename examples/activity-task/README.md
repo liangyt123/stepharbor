@@ -1,5 +1,7 @@
 # Activity points service
 
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example activity-task`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 [简体中文](README.zh-CN.md)
 
 Start a persistent local HTTP service. Startup initializes SQLite, the launch-week activity and Lin/Sam demo participants without submitting jobs. Progress and job admission are atomic; a qualifying participant earns 100 points once using the existing grouped SQL effect. Client-supplied progress is trusted demo input, not production activity tracking.

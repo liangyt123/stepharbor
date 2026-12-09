@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Generate example-local architecture reports from one typed Go source audit."""
+import argparse
+from collections import Counter
+import html
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = "github.com/liangyt123/stepharbor"
+NODE_LIMIT = 14
+EDGE_LIMIT = 24
+
+# Match compiler-resolved identities, not arbitrary method names.
+CONSTRUCTION = {
+    MODULE + "." + name: desc for name, desc in {
+        "Bind": "Register a typed workflow plan.",
+        "BindTask": "Register a task.",
+        "BindTree": "Register recursive child work.",
+        "BindSearch": "Register iterative candidate search.",
+        "BindDAG": "Register a graph node executor; this alone does not create a graph.",
+        "RunTask": "Run a one-shot task.",
+        "RunFlow": "Run a declared workflow.",
+        "RunTree": "Run recursive child work.",
+        "RunSearch": "Run bounded candidate search.",
+        "FanOut": "Submit a bounded parallel batch and collect results.",
+        "GraphHandle.Create": "Create an open graph from supplied nodes.",
+        "GraphHandle.Append": "Append supplied nodes and their dependencies to an open graph.",
+        "GraphHandle.Seal": "Close graph admission; no further append is allowed.",
+        "GraphHandle.Submit": "Submit a sealed graph from supplied nodes.",
+        "GraphHandle.Run": "Submit a sealed graph and await its result.",
+        "GraphHandle.Await": "Wait for the sealed graph to finish.",
+        "Handle.Submit": "Submit a registered task or workflow.",
+        "Handle.Await": "Wait for a registered execution.",
+    }.items()
+}
+CONSTRUCTION.update({
+    MODULE + "/src/workflow." + name: desc for name, desc in {
+        "Flow": "Build a declared typed stage plan.",
+        "Build": "Validate and build a declared workflow specification.",
+        "Do": "Declare a stage callback.",
+        "Transform": "Declare a state transformation.",
+        "Compute": "Declare a computation stage.",
+        "Await": "Declare an asynchronous stage.",
+        "GoTo": "Choose a declared next stage.",
+        "Wait": "Return a wait outcome.",
+        "Complete": "Return a terminal outcome.",
+    }.items()
+})
+
+def example_names(root):
+    index = (root / "examples/README.md").read_text(encoding="utf-8")
+    names = re.findall(r"^\| \[[^\]]+\]\(([a-z0-9-]+)/README\.md\) \|", index, re.M)
+    if not names or len(set(names)) != len(names):
+        raise ValueError("invalid example index")
+    for name in names:
+        for filename in ("README.md", "README.zh-CN.md"):
+            readme = root / "examples" / name / filename
+            if not readme.is_file():
+                raise ValueError("missing example guide: " + str(readme))
+            if re.search(r"^\s*```mermaid\b", readme.read_text(encoding="utf-8"), re.M):
+                raise ValueError("manual Mermaid diagram in example guide: " + str(readme))
+    return sorted(names)
+
+def seq(obj, key):
+    return obj.get(key) or []
+
+def esc(value):
+    return html.escape(str(value), quote=True)
+
+def edge_key(edge):
+    return (edge["From"], edge["To"], edge["File"], edge["Line"], edge.get("Column", 0))
+
+def evidence(root, edge):
+    path = edge["File"]
+    source = (root / path).resolve()
+    if ROOT == source or root not in source.parents:
+        raise ValueError("source evidence outside checkout: " + path)
+    lines = source.read_text(encoding="utf-8").splitlines()
+    line = edge["Line"]
+    if not 1 <= line <= len(lines):
+        raise ValueError("invalid source evidence: " + path)
+    return "\n".join(f"{i+1}: {lines[i]}" for i in range(max(0, line-3), min(len(lines), line+2)))
+
+def scoped_report(report, root, name):
+    prefix = "examples/" + name + "/"
+    package = report["Module"] + "/examples/" + name
+    def scope(row):
+        return row.get("File", "").startswith(prefix)
+    graph = report["FunctionGraph"]
+    functions = [n for n in seq(graph, "Functions") if n["Package"] == package or n["Package"].startswith(package + "/")]
+    if not functions:
+        raise ValueError("no typed source functions for " + name)
+    calls = sorted((x for x in seq(graph, "Calls") if scope(x)), key=edge_key)
+    candidates = sorted((x for x in seq(graph, "Candidates") if scope(x)), key=edge_key)
+    sites = []
+    for edge in calls:
+        if edge["To"] in CONSTRUCTION:
+            sites.append({"call": edge, "meaning": CONSTRUCTION[edge["To"]], "source": evidence(root, edge)})
+    return {
+        "example": name, "module": report["Module"], "build": report["Build"],
+        "packages": [p for p in seq(report, "Packages") if p["Name"] == package or p["Name"].startswith(package + "/")],
+        "imports": [x for x in seq(report, "Edges") if scope(x)],
+        "functions": functions, "calls": calls, "candidates": candidates,
+        "unresolved": [x for x in seq(graph, "Unresolved") if scope(x)],
+        "findings": [x for x in seq(report, "Findings") if scope(x)],
+        "review": [x for x in seq(report, "Review") if scope(x)],
+        "construction": sites,
+    }
+
+def dot_graph(labels, edges):
+    # Graphviz receives data as quoted plain text; no HTML labels or URLs.
+    ids = {name: "n" + str(i) for i, name in enumerate(sorted(labels))}
+    def q(s):
+        return json.dumps(str(s), ensure_ascii=False)
+    lines = ["digraph G {", 'graph [rankdir=TB, bgcolor="transparent"];',
+             'node [shape=box, style="rounded,filled", fillcolor="#eaf2fc", color="#58718e", fontname="sans-serif", fontsize=11];',
+             'edge [color="#65758a", fontname="sans-serif", fontsize=9];']
+    lines.extend(f"{ids[n]} [label={q(labels[n])}];" for n in sorted(labels))
+    for a, b, label, possible in edges:
+        style = "dashed" if possible else "solid"
+        lines.append(f"{ids[a]} -> {ids[b]} [label={q(label)}, style={style}];")
+    return "\n".join(lines + ["}"]) + "\n"
+
+def svg(dot, prefix):
+    raw = subprocess.check_output(["dot", "-Tsvg"], input=dot.encode("utf-8"), timeout=30).decode("utf-8")
+    raw = raw[raw.index("<svg"):]
+    return re.sub(r'\bid="([^"]+)"', lambda m: 'id="' + prefix + "-" + m[1] + '"', raw)
+
+def make_views(data):
+    # Example boundary: only directly imported in-repository packages.
+    module = data["module"]
+    name = data["example"]
+    deps = Counter(x["To"] for x in data["imports"] if not x["To"].startswith(module + "/examples/" + name + "/") and x["To"] != module + "/examples/" + name)
+    top = sorted(deps, key=lambda key: (-deps[key], key))[:NODE_LIMIT-1]
+    labels = {"example": name}
+    labels.update({key: key.removeprefix(module + "/") if key != module else "StepHarbor facade" for key in top})
+    overview = dot_graph(labels, [("example", key, str(deps[key]) + " imports", False) for key in top])
+    # File-level calls: a compact source navigation view, not a business DAG.
+    files = {n["ID"]: n["Locations"][0]["File"] for n in data["functions"] if n.get("Locations")}
+    counts = Counter(files.values())
+    pairs = Counter()
+    for key, possible in (("calls", False), ("candidates", True)):
+        for e in data[key]:
+            a, b = files.get(e["From"]), files.get(e["To"])
+            if a and b and a != b:
+                pairs[a, b, possible] += 1
+    scores = Counter()
+    for (a, b, _), count in pairs.items():
+        scores[a] += count
+        scores[b] += count
+    for site in data["construction"]:
+        scores[site["call"]["File"]] += 10000
+    for f in counts:
+        if f.endswith("/main.go"):
+            scores[f] += 1000000
+    chosen = sorted(counts, key=lambda f: (-scores[f], f))[:NODE_LIMIT]
+    selected = set(chosen)
+    relevant = sorted((p for p in pairs if p[0] in selected and p[1] in selected), key=lambda p: (-pairs[p], p))
+    labels = {f: f.removeprefix("examples/" + name + "/") + "\n" + str(counts[f]) + " functions" for f in chosen}
+    flow = dot_graph(labels, [(a, b, str(pairs[a,b,p]) + (" possible" if p else " typed"), p) for a,b,p in relevant[:EDGE_LIMIT]])
+    return overview, flow, (len(deps)-len(top), len(counts)-len(chosen), len(pairs)-min(len(relevant), EDGE_LIMIT))
+
+def construction_view(data):
+    # Group typed call sites by the real caller file and API identity. This
+    # depicts construction responsibilities, not ordering or task dependencies.
+    sites = data["construction"]
+    if not sites:
+        return None, 0, 0
+    counts = Counter((s["call"]["File"], s["call"]["To"]) for s in sites)
+    file_counts = Counter()
+    api_counts = Counter()
+    for (file, api), count in counts.items():
+        file_counts[file] += count
+        api_counts[api] += count
+    top_files = sorted(file_counts, key=lambda f: (-file_counts[f], f))[:7]
+    top_apis = sorted(api_counts, key=lambda a: (-api_counts[a], a))[:7]
+    labels = {"file:" + f: f.removeprefix("examples/" + data["example"] + "/") for f in top_files}
+    labels.update({"api:" + a: a.removeprefix(data["module"] + ".").removeprefix(data["module"] + "/src/") for a in top_apis})
+    pairs = sorted((p for p in counts if p[0] in top_files and p[1] in top_apis), key=lambda p: (-counts[p], p))
+    edges = [("file:" + f, "api:" + a, str(counts[f, a]) + " sites", False) for f,a in pairs[:EDGE_LIMIT]]
+    return dot_graph(labels, edges), len(file_counts)+len(api_counts)-len(labels), len(counts)-min(len(pairs), EDGE_LIMIT)
+
+def recommendation(rule):
+    if "complexity" in rule or "nesting" in rule or "lines" in rule:
+        return "Review whether domain decisions, plan construction and execution can be separated without changing failure semantics."
+    if "forward" in rule or "overlap" in rule:
+        return "Check whether the wrapper enforces a distinct contract; consolidate only after behavior-equivalence tests."
+    if "unreached" in rule or "reference" in rule:
+        return "Check external entry points, callbacks and tests before removing anything."
+    return "Inspect the cited source and add a scenario test before changing the orchestration contract."
+
+def render(data):
+    overview, flow, omitted = make_views(data)
+    construction, omitted_groups, omitted_links = construction_view(data)
+    name = data["example"]
+    title = name + " — source architecture / 源码架构"
+    intro = ("Generated from the active Go build: package imports and compiler-resolved calls. "
+             "This is not an observed runtime trace or a complete business DAG. Model/data-dependent nodes, "
+             "branch feasibility, join conditions and execution order are not inferred.")
+    limits = f"Overview: {omitted[0]} dependencies omitted. Call view: {omitted[1]} files and {omitted[2]} edges omitted. Full scoped evidence is in architecture.json."
+    sites = data["construction"]
+    groups = {}
+    for site in sites:
+        e = site["call"]
+        groups.setdefault(e["To"], []).append(site)
+    rows = []
+    for api, entries in sorted(groups.items()):
+        label = api.removeprefix(data["module"] + ".").removeprefix(data["module"] + "/src/")
+        details = []
+        for site in entries:
+            e = site["call"]
+            details.append("<details><summary>" + esc(e["File"] + ":" + str(e["Line"])) +
+                           "</summary><p>Caller: <code>" + esc(e["From"]) + "</code></p><pre>" + esc(site["source"]) + "</pre></details>")
+        rows.append("<details><summary>" + esc(label) + " (" + str(len(entries)) + " sites)</summary><p>" +
+                    esc(entries[0]["meaning"]) + "</p>" + "".join(details) + "</details>")
+    primary = ("<p>Arrows identify which source files call construction APIs, not execution order. " +
+               f"{omitted_groups} groups and {omitted_links} relationships omitted from the compact view.</p>" +
+               svg(construction, "construction")) if construction else (
+               "<p>No recognized typed construction calls. The fallback view shows imports, not a business workflow.</p>" +
+               svg(overview, "overview"))
+    review = []
+    for row in data["findings"] + data["review"]:
+        review.append("<li>" + esc(f'{row["Rule"]}: {row["File"]}:{row["Line"]} — {row["Symbol"]}: {row["Evidence"]}') +
+                      "<p>" + esc(recommendation(row["Rule"])) + "</p></li>")
+    doc = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>' + esc(title) + '</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:1100px;margin:auto;padding:20px;color:#182437}'
+        'section{border-top:1px solid #cbd5e1;padding:16px 0}svg{max-width:100%;height:auto}pre,code{white-space:pre-wrap;overflow-wrap:anywhere}'
+        'summary{cursor:pointer;overflow-wrap:anywhere}li{overflow-wrap:anywhere}details{margin:8px 0}</style></head><body>'
+        '<h1>' + esc(title) + '</h1><p>' + esc(intro) + '</p><p>Build: <code>' + esc(json.dumps(data["build"], sort_keys=True)) + '</code></p>'
+        '<section><h2>Orchestration construction / 编排构建过程</h2>' + primary +
+        '<p>Typed API call sites below identify how code declares, submits or extends work. Expand a group for caller and source evidence. '
+        'The actual generated nodes and dependencies require inspecting planner inputs and results; no runtime data is collected.</p>' +
+        ("".join(rows) or "<p>No recognized typed construction calls; inspect the source and unresolved calls.</p>") + '</section>'
+        ('<section><details><summary>Example dependencies / 示例依赖</summary><p>Arrows mean imports, not execution order.</p>' + svg(overview, "overview") + '</details></section>' if construction else '') +
+        '<section><details><summary>Source call graph / 源码调用图</summary><p>' + esc(limits) + '</p><p>Dashed edges are possible interface dispatch.</p>' + svg(flow, "callflow") + '</details></section>'
+        '<section><h2>Review candidates / 优化审查</h2><p>Complexity and structural warnings are not proof of bugs. Prefer separating planning from validation and execution only where evidence supports it; preserve failure, identity and recovery semantics.</p>'
+        '<p>' + str(len(review)) + ' findings; ' + str(len(data["unresolved"])) + ' unresolved call sites.</p><details><summary>Source evidence</summary><ul>' +
+        "".join(review[:40]) + '</ul></details><p>All findings and call sites are in architecture.json.</p></section></body></html>\n'
+    )
+    md = ["# " + title, "", intro, "", limits, "", "Open architecture.html for rendered graphs.", "", "## Construction sites"]
+    for site in sites:
+        e = site["call"]
+        md.append(f'- {e["To"]} — {e["File"]}:{e["Line"]}: {site["meaning"]}')
+    md += ["", "## Review candidates", "Warnings require human review; they are not proof of business errors."]
+    for row in data["findings"] + data["review"]:
+        md.append(f'- {row["Rule"]}: {row["File"]}:{row["Line"]} — {row["Evidence"]}')
+    outputs = {"architecture.html": doc.encode("utf-8"), "architecture.md": ("\n".join(md)+"\n").encode("utf-8"),
+               "architecture.json": (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2)+"\n").encode("utf-8"),
+               "architecture.overview.dot": overview.encode("utf-8"), "architecture.callflow.dot": flow.encode("utf-8")}
+    # Always write this output; a fallback is explicit in HTML when no API
+    # was recognized. No stale file remains from an earlier generation.
+    outputs["architecture.construction.dot"] = (construction or overview).encode("utf-8")
+    return outputs
+
+def generate(report, root, output, names):
+    for name in names:
+        files = render(scoped_report(report, root, name))
+        folder = output / name / "architecture"
+        folder.mkdir(parents=True, exist_ok=True)
+        for filename, data in sorted(files.items()):
+            (folder / filename).write_bytes(data)
+        print("Generated " + str(folder / "architecture.html"))
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--example", help="one indexed example; default all")
+    parser.add_argument("--report", type=Path, help="existing typed audit JSON (CI reuse)")
+    parser.add_argument("--output-root", type=Path, default=ROOT / "examples")
+    args = parser.parse_args()
+    names = example_names(ROOT)
+    if args.example:
+        if args.example not in names:
+            parser.error("unknown indexed example")
+        names = [args.example]
+    if args.report:
+        generate(json.loads(args.report.read_text(encoding="utf-8")), ROOT, args.output_root, names)
+    else:
+        with tempfile.TemporaryDirectory() as temp:
+            prefix = Path(temp) / "audit"
+            env = dict(os.environ)
+            # The repository's x/tools importer must match the compiler export format.
+            baseline = re.search(r"^go ([0-9.]+)$", (ROOT / "go.mod").read_text(), re.M)[1]
+            env.setdefault("GOTOOLCHAIN", "go" + baseline)
+            subprocess.run(["go", "run", "./tools/architecture-audit", "-root", ".", "-output", str(prefix)], cwd=ROOT, env=env, check=True)
+            generate(json.loads(prefix.with_suffix(".json").read_text(encoding="utf-8")), ROOT, args.output_root, names)
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,7 @@
 # Group chat service
 
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example group-chat`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 [简体中文](README.zh-CN.md)
 
 Run a local HTTP service with a static 10,000-member demo group. SQLite stores shared message bodies, membership, jobs and unique notification intents. Startup creates tables and seeds membership only when empty; it does not send messages. An existing database must retain its original membership size.

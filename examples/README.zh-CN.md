@@ -2,7 +2,9 @@
 
 [English](README.md)
 
-21 个可执行示例，分别验证通用计算模式。各示例提供运行方式、架构图、预期结果与能力边界。
+21 个可执行示例，分别验证通用计算模式。各示例提供运行方式、预期结果与能力边界。架构文档从当前源码自动生成，不手工维护 README 图。
+
+在仓库根目录运行 `python3 scripts/generate-example-architecture.py`（需 Go、Python 3.9+、Graphviz `dot`），打开 `examples/<name>/architecture/architecture.html`；仅生成数学研究示例时增加 `--example math-discovery`。Self-CI 比较独立生成的报告，官网发布同一批生成文档。报告是本地构建产物，不提交手工绘制图。
 
 | 示例 | 计算范式 | 运行入口 |
 |---|---|---|

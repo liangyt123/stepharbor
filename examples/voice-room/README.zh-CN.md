@@ -10,18 +10,8 @@
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["推荐房间"]
-  N1["兼容配对"]
-  N2["原子预留座位与入队"]
-  N3["等待双方加入"]
-  N4["会话结束与积分"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-```
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example voice-room`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 
 **复用模块：** matching, workflow, queue/gorm, HTTP callbacks.
 

@@ -1,5 +1,7 @@
 # 自动化测试服务
 
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example automated-testing`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 [English](README.md)
 
 启动本地常驻测试平台，初始化 standard、transient、regression、outage 四种测试套件，不主动运行测试。AUTOTEST_DIR 指定工作流数据库与证据目录。

@@ -20,18 +20,8 @@ go run ./examples/deep-research
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["根问题"]
-  N1["拆分子问题"]
-  N2["递归生成叶子"]
-  N3["各层汇聚"]
-  N4["根报告"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-```
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example deep-research`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 
 **复用模块：** workflow, orchestration, ChildStore.
 

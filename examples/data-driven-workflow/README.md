@@ -1,5 +1,7 @@
 # Data-driven workflow service
 
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example data-driven-workflow`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 [简体中文](README.zh-CN.md)
 
 This example is a small application that exposes one generic, durable DAG

@@ -1,5 +1,7 @@
 # Payment service
 
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example payment`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 [简体中文](README.zh-CN.md)
 
 Start the local fake-money service. Startup creates separate merchant and simulated channel databases; no charges or refunds are initiated automatically. PAYMENT_DIR selects persistent storage.

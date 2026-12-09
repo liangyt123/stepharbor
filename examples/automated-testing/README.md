@@ -1,5 +1,7 @@
 # Automated testing service
 
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example automated-testing`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 [简体中文](README.zh-CN.md)
 
 Start a local persistent test platform. Startup seeds four suite definitions (standard, transient, regression, outage), not test runs. AUTOTEST_DIR selects the workflow database and evidence directory.

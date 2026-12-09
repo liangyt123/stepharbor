@@ -74,10 +74,10 @@ func architectureOverviewMermaid(module string, packages []Package, edges []Edge
 		if !fromOK || !toOK || from == to {
 			continue
 		}
-		key := pair{from, to}
+		key := pair{edge.From, edge.To}
 		if !seen[key] {
 			seen[key] = true
-			counts[key]++
+			counts[pair{from, to}]++
 		}
 	}
 	var deps []layerDependency

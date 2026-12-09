@@ -10,15 +10,8 @@ Recommend rooms, reserve a mutually compatible pair and two seats atomically, wa
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Recommend] --> B[Match partner]
-  B --> C[Reserve and enqueue]
-  C --> D[Wait for joins]
-  D -->|Both joined| E[Active]
-  D -->|Cancel or timeout| F[Release]
-  E -->|Leave| G[Release and award]
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example voice-room`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** matching, workflow, queue/gorm, HTTP callbacks.
 

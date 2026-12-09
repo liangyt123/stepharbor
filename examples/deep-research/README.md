@@ -20,21 +20,8 @@ In the recursive-tree regression scenario, a bounded root creates two recursive 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Root] --> B[Subquestion A]
-  A --> C[Subquestion B]
-  B --> D[Leaf A1]
-  B --> E[Leaf A2]
-  C --> F[Leaf B1]
-  C --> G[Leaf B2]
-  D --> H[Join A]
-  E --> H
-  F --> I[Join B]
-  G --> I
-  H --> J[Root report]
-  I --> J
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example deep-research`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** workflow, orchestration, ChildStore.
 

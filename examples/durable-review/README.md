@@ -10,13 +10,8 @@ A worker starts an asynchronous review, persists its callback key and deadline, 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Enqueue] --> B[Start review]
-  B --> C[Durable wait]
-  C -->|Callback| D[Approved or rejected]
-  C -->|Deadline| E[Timed out]
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example durable-review`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** workflow.Async, queue.Events, httpkit, worker.
 

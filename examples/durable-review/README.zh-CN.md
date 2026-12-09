@@ -10,18 +10,8 @@ Worker 提交异步审批，持久化回调 key 与截止时间，重启后继�
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["入队"]
-  N1["发起审批"]
-  N2["持久等待"]
-  N3["回调或超时"]
-  N4["结果"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-```
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example durable-review`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 
 **复用模块：** workflow.Async, queue.Events, httpkit, worker.
 

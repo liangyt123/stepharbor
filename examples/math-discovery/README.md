@@ -4,13 +4,7 @@ The single StepHarbor mathematical research example uses the native DAG, Iterati
 
 ## Source-derived architecture and workflow inspection
 
-From the repository root, generate a focused view before changing the example's orchestration:
-
-```sh
-go run ./tools/architecture-audit -root . -focus examples/math-discovery -max-workflow-nodes 24 -output ./stepharbor-reports/math-discovery
-```
-
-This writes a compact package-layer overview, a bounded source call-flow diagram grouped by Go file, a Markdown explanation and full JSON evidence. It is re-derived from the selected Go build each time; no runtime monitoring is enabled. The call-flow is a static navigation map, not the actual business DAG or a guarantee of runtime order. Model- or input-dependent topology is not knowable from source alone.
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example math-discovery`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
 
 ### How to read the Math Discovery shape
 

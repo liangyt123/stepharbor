@@ -10,14 +10,8 @@ A typed graph normalizes a name and chooses a declared branch. RunFlow executes 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Input] --> B[Normalize]
-  B -->|Nonempty| C[Greet]
-  B -->|Empty| D[Default]
-  C --> E[Result]
-  D --> E
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example quickstart`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** workflow.
 

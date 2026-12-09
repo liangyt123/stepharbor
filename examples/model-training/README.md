@@ -1,5 +1,7 @@
 # Model training service
 
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example model-training`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 [简体中文](README.zh-CN.md)
 
 Start a local persistent service with four seeded model configurations and an estimated 8 GiB resource budget. No training runs are submitted at startup. TRAINING_DIR selects the database and artifact directory.

@@ -20,19 +20,8 @@ go run ./examples/multi-agent
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["发布草案"]
-  N1["并行正确性与风险审核"]
-  N2["汇聚反馈"]
-  N3["修订"]
-  N4["共识或上限"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 -->|继续| N0
-```
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example multi-agent`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 
 **复用模块：** search, orchestration, workflow.
 

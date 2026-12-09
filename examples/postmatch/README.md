@@ -10,16 +10,8 @@ Normalize and moderate a post, understand content, recall and rerank personas, g
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Normalize] --> B[Moderate]
-  B -->|Accepted| C[Understand]
-  B -->|Rejected or timeout| G[Finish]
-  C --> D[Match]
-  D --> E[Decide]
-  E --> F[Act]
-  F --> G
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example postmatch`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** workflow, matching, retrieval, rank, similarity, cache, operation, queue.
 

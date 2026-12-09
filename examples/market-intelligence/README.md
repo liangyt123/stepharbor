@@ -20,14 +20,8 @@ Map point-in-time news to company exposures, evaluate direct transmission, oppos
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Event and cutoff] --> B[Retrieval and matching]
-  B --> C[Mechanism]
-  C --> D[Counterevidence]
-  D --> E[Pricing context]
-  E --> F[Report]
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example market-intelligence`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** retrieval, matching, rank, search, orchestration.
 

@@ -20,19 +20,8 @@ go run ./examples/auto-optimizer
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["候选配置"]
-  N1["独立工作流负载"]
-  N2["校验全部结果"]
-  N3["实测吞吐排序"]
-  N4["下一轮或最优配置"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 -->|继续| N0
-```
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example auto-optimizer`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 
 **复用模块：** workflow, worker, search, rank.
 

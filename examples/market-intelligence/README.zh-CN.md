@@ -20,20 +20,8 @@ go run ./examples/market-intelligence
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["决策时点新闻"]
-  N1["产业链与公司召回"]
-  N2["影响机制"]
-  N3["反证"]
-  N4["预期差"]
-  N5["报告"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 --> N5
-```
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example market-intelligence`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 
 **复用模块：** retrieval, matching, rank, search, orchestration.
 

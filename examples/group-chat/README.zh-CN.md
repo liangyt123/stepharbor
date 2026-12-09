@@ -1,5 +1,7 @@
 # 群聊消息服务
 
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example group-chat`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 [English](README.md)
 
 启动本地 HTTP 服务，默认初始化 10,000 人静态演示群。SQLite 保存共享消息、成员、任务与唯一投递意图。启动创建表并在成员为空时初始化，不自动发送消息；已有数据库保留原成员规模。

@@ -20,18 +20,8 @@ go run ./examples/streaming-etl
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["有界输入"]
-  N1["持久队列"]
-  N2["批量操作"]
-  N3["清洗与转换"]
-  N4["结果与背压"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-```
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example streaming-etl`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 
 **复用模块：** workflow, operation, batch, resource.
 

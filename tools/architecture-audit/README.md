@@ -153,3 +153,7 @@ site and call chain. Async/defer/external/unknown effects are opaque; recursion,
 loop backedges and depth/work/path budgets limit exploration and are counted
 as incomplete entries. This is bounded static path evidence, not an actual
 runtime trace, proof of feasibility, or proof of safe removal.
+
+## Example-local reports and website
+
+Run `python3 scripts/generate-example-architecture.py` (Python 3.9+, Graphviz dot) from the repository root. It performs one typed audit for all indexed examples, scopes evidence by example, and writes self-contained HTML, Markdown, JSON and DOT views to `examples/<name>/architecture/`. Use `--example math-discovery` to render one; `--report` reuses an existing audit JSON in CI. HTML opens with a bounded typed construction map (source file → resolved API), groups the construction sites with expandable source evidence, and folds import and source-call graphs into optional views. Review candidates carry rule-specific suggestions. Example README files must not contain hand-maintained Mermaid diagrams; the generator checks both languages. It does not claim to recover dynamic runtime topology or prove business correctness. Self-CI renders both independently generated audit reports and recursively compares outputs. The website workflow generates every report before its verification and publishes the validated build on main.

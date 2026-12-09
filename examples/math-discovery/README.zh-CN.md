@@ -23,13 +23,7 @@ python3 examples/math-discovery/scripts/verify_real.py --output examples/math-di
 
 ## 源码架构与工作流检查
 
-修改编排前，先在仓库根目录生成聚焦分析：
-
-```sh
-go run ./tools/architecture-audit -root . -focus examples/math-discovery -max-workflow-nodes 24 -output ./stepharbor-reports/math-discovery
-```
-
-它会输出精简包分层总览、按 Go 文件聚合的有界源码调用流图、Markdown 说明和完整 JSON 证据。每次都从所选 Go 构建重新分析，不启用运行时监控。调用流图用于源码导航，不等于真实业务 DAG，也不保证运行顺序。依赖模型输出或输入数据产生的拓扑无法仅靠静态源码准确还原。
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example math-discovery`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
 
 ### 如何理解 Math Discovery 的复杂度
 

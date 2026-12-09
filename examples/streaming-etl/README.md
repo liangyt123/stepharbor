@@ -20,14 +20,8 @@ A bounded source window feeds a persistent workflow and batched typed Operation.
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Bounded source] --> B[Durable queue]
-  B --> C[Batch operation]
-  C --> D[Validate and transform]
-  D --> E[Result sink]
-  E -->|Admission window| A
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example streaming-etl`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** workflow, operation, batch, resource.
 

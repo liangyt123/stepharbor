@@ -10,20 +10,8 @@
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["规范化"]
-  N1["异步审核"]
-  N2["理解内容"]
-  N3["召回精排"]
-  N4["决策与互动"]
-  N5["完成"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 --> N5
-```
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example postmatch`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 
 **复用模块：** workflow, matching, retrieval, rank, similarity, cache, operation, queue.
 

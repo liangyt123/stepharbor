@@ -1,5 +1,7 @@
 # 支付服务
 
+**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example payment`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+
 [English](README.md)
 
 启动本地模拟支付服务。初始化独立的商户与模拟渠道数据库，不主动扣款或退款。PAYMENT_DIR 指定持久化目录。

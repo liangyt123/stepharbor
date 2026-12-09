@@ -20,15 +20,8 @@ Run five sequential real SQLite workflow trials in two search rounds; compare Au
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Config candidates] --> B[Isolated trial]
-  B --> C[Validate results]
-  C --> D[Rank throughput]
-  D --> E{Round limit}
-  E -->|Continue| A
-  E -->|Stop| F[Observed winner]
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example auto-optimizer`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** workflow, worker, search, rank.
 

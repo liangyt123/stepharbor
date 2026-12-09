@@ -20,15 +20,8 @@ Two deterministic review roles independently evaluate a release draft, return fe
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Draft] --> B[Correctness reviewer]
-  A --> C[Risk reviewer]
-  B --> D[Join and consensus]
-  C --> D
-  D -->|Revise| A
-  D -->|Approved or limit| E[Outcome]
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example multi-agent`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** search, orchestration, workflow.
 

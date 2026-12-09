@@ -29,6 +29,7 @@ func TestArchitectureOverviewUsesCurrentPackageEdges(t *testing.T) {
 	edges := []Edge{
 		{From: "example.com/app", To: "example.com/app/src/workflow"},
 		{From: "example.com/app", To: "example.com/app/src/workflow", File: "a.go", Line: 9},
+		{From: "example.com/app", To: "example.com/app/src/worker"},
 		{From: "example.com/app/src/worker", To: "example.com/app/plugins/storage"},
 		{From: "example.com/app/examples/demo", To: "example.com/app"},
 	}
@@ -38,7 +39,7 @@ func TestArchitectureOverviewUsesCurrentPackageEdges(t *testing.T) {
 		"Core runtime (2 packages)",
 		"Optional plugins (1 packages)",
 		"Business examples (1 packages)",
-		"root -->|\"1 package pairs\"| core",
+		"root -->|\"2 package pairs\"| core",
 		"core -->|\"1 package pairs\"| plugins",
 		"examples -->|\"1 package pairs\"| root",
 	} {

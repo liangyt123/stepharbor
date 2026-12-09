@@ -20,16 +20,8 @@ One-round parallel experiments and a four-round adaptive search integrate Rank, 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Generate hypotheses] --> B[Spawn experiments]
-  B --> C[Reserve budget]
-  C --> D[Executor and Artifact]
-  D --> E[Settle and Join]
-  E --> F{Verified}
-  F -->|No| A
-  F -->|Yes| G[Report]
-```
+**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example scientific-discovery`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+
 
 **Reusable packages:** search, orchestration, rank, budget, executor, artifact.
 
