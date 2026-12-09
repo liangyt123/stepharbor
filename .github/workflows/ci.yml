@@ -28,10 +28,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Diagnose module graph
+      - name: Verify pure-Go SQLite imports and module metadata
         run: |
+          if git grep -nE '"(gorm.io/driver/sqlite|github.com/mattn/go-sqlite3)"' -- '*.go'; then
+            echo "Legacy SQLite driver imports remain"
+            exit 1
+          fi
           go mod tidy
-          git diff -- go.mod go.sum
+          git diff --exit-code -- go.mod go.sum
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
