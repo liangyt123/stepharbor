@@ -190,7 +190,7 @@ def check_case(name, report):
                 if owner in reachable:
                     continue
                 reachable.add(owner)
-                pending.extend(call_edges.get(owner, ()) - reachable)
+                pending.extend(call_edges.get(owner, set()) - reachable)
             rank_calls = [s for s in sites if s['Kind'] == 'rank' and
                           s['Identity'] == MODULE + '/src/rank.TopK' and s['Owner'] in reachable]
             if not rank_calls or not any(any(f['Name'] == 'arg2' and f['Known'] and f['Constant'] == '1'
