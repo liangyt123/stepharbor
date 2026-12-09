@@ -98,8 +98,8 @@ func semanticField(lit *ast.CompositeLit, key string) ast.Expr {
 }
 
 func semanticStrings(s sourceFile, expr ast.Expr) ([]string, bool) {
-	if expr == nil {
-		return nil, true // omitted Next has no declared edges
+	if expr == nil || s.info.Types[expr].IsNil() {
+		return nil, true // omitted or explicit nil Next has no declared edges
 	}
 	lit, ok := ast.Unparen(expr).(*ast.CompositeLit)
 	if !ok {
@@ -159,9 +159,12 @@ func specNodes(s sourceFile, lit *ast.CompositeLit) ([]SemanticNode, bool) {
 			}
 		case *ast.CallExpr:
 			id := semanticID(s, step)
-			if (id == frameworkModule+"/src/workflow.OperationStep" || id == frameworkModule+"/src/workflow.CallStep") && len(step.Args) > 1 {
-				node.Next, node.NextKnown = semanticStrings(s, step.Args[0])
-				node.Kind = strings.TrimPrefix(id, frameworkModule+"/src/workflow.")
+			switch id {
+			case frameworkModule + "/src/workflow.OperationStep", frameworkModule + "/src/workflow.CallStep", frameworkModule + "/plugins/matching.WorkflowStep":
+				if len(step.Args) > 1 {
+					node.Next, node.NextKnown = semanticStrings(s, step.Args[0])
+					node.Kind = id[strings.LastIndex(id, ".")+1:]
+				}
 			}
 			node.Handler = semanticValue(s, "handler", step).Expression
 		default:
@@ -223,7 +226,8 @@ func semanticLiteral(s sourceFile, lit *ast.CompositeLit) (SemanticSite, bool) {
 		kind = "search-strategy"
 	case frameworkModule + "/src/dag.Node":
 		kind = "dag-node"
-	case frameworkModule + "/src/search.Limits", frameworkModule + "/src/dag.Limits",
+	case frameworkModule + "/plugins/harness.Config", frameworkModule + "/plugins/workflow.Capability",
+		frameworkModule + "/plugins/retrieval.ScanConfig", frameworkModule + "/src/search.Limits", frameworkModule + "/src/dag.Limits",
 		frameworkModule + ".Config", frameworkModule + "/src/worker.Config",
 		frameworkModule + "/src/operation.Config", frameworkModule + "/src/batch.ProcessorConfig",
 		frameworkModule + "/src/scheduler.ResourceConfig":
@@ -266,6 +270,18 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 		kind, names = "application", []string{"Context", "Config"}
 	case frameworkModule + ".BindTask":
 		kind, names = "task-binding", []string{"App", "Name", "Version", "Handler"}
+	case frameworkModule + ".RunTask":
+		kind, names = "task-binding", []string{"Context", "Config", "Name", "Version", "ID", "Input", "Handler"}
+	case frameworkModule + ".FanOut":
+		kind, names = "fanout-binding", []string{"App", "Name", "Version", "MaxItems", "Timeout", "Split", "Child", "Collect"}
+	case frameworkModule + ".BindTree":
+		kind, names = "tree-binding", []string{"App", "Builder"}
+	case frameworkModule + ".RunTree":
+		kind, names = "tree-binding", []string{"Context", "Config", "Builder", "ID", "Input"}
+	case frameworkModule + "/plugins/harness.Build":
+		kind, names = "harness-binding", []string{"Config"}
+	case frameworkModule + "/plugins/workflow.BindDAG":
+		kind, names = "definition-binding", []string{"App", "Codec", "Name", "Version", "Limits", "Registry"}
 	case "net/http.ServeMux.Handle", "net/http.ServeMux.HandleFunc":
 		kind, names = "http-route", []string{"Pattern", "Handler"}
 	default:
@@ -274,6 +290,16 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 			kind = "cache"
 		case strings.HasPrefix(id, frameworkModule+"/plugins/storage/") || id == "github.com/libtnb/sqlite.Open" || id == "gorm.io/gorm.Open":
 			kind = "storage"
+		case strings.HasPrefix(id, frameworkModule+"/plugins/matching."):
+			kind = "matching"
+		case strings.HasPrefix(id, frameworkModule+"/plugins/retrieval."):
+			kind = "retrieval"
+		case strings.HasPrefix(id, frameworkModule+"/plugins/workflow."):
+			kind = "definition-operation"
+		case strings.HasPrefix(id, frameworkModule+"/plugins/search."):
+			kind = "search-operation"
+		case strings.HasPrefix(id, frameworkModule+"/src/resource."):
+			kind = "resource"
 		case strings.HasPrefix(id, frameworkModule+"/src/rank."):
 			kind = "rank"
 		case strings.HasPrefix(id, frameworkModule+"/src/operation."):

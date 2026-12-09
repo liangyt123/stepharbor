@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Independently specified semantic regression floor, not an equivalence score."""
+import argparse
+import json
+from pathlib import Path
+
+MODULE = 'github.com/liangyt123/stepharbor'
+# The expected facts are derived from the original example descriptions (before
+# PR 55) and their current Go contracts. They are not generated from audit output.
+# Known gaps are explicit; they must never be interpreted as passed assertions.
+CASES = {
+    'activity-task': (('activity-task', 'check-progress', 'award-points'),
+                      ['.Bind', '/src/workflow.GroupedEffectOption'],
+                      'Progress eligibility, atomic award and duplicate handling'),
+    'agent-harness': (None, ['/plugins/harness.Build', '.Handle.Signal'],
+                      'Model/tool/approval loop and stop/limit branches inside plugin'),
+    'auto-optimizer': (('trial', 'first', 'second'),
+                       ['.BindSearch', '/src/rank.TopK', '/src/workflow.Plan.NewWorker'],
+                       'Isolated trial workload, result validation and strategy convergence'),
+    'automated-testing': (('matrix-graph-node', 'run', None),
+                          ['.BindDAG', '.GraphHandle.Submit', '/plugins/executor.SubmitConfirmed'],
+                          'Generated matrix dependencies and release/failure gates'),
+    'data-driven-workflow': (None, ['/plugins/workflow.BindDAG', '/plugins/workflow.Registry.Register', '/src/service.RegisterGraph'],
+                             'Input JSON topology and capability resolution'),
+    'deep-research': (('research-graph-node', 'validate', None),
+                      ['.BindDAG', '.GraphHandle.Submit'],
+                      'Recursive topology generation, shared context and separate tree example'),
+    'durable-review': (('review', 'review', None),
+                       ['/src/workflow.Await', '/src/httpkit.EventHandler', '/src/workflow.Plan.LoadResult'],
+                       'Approval/rejection/timeout branches and restart behavior'),
+    'group-chat': (('chat-shard', 'deliver', None), ['.FanOut', '/src/workflow.GroupedEffectOption'],
+                   'Shard selection, ordered history and idempotent notification intents'),
+    'market-intelligence': (('market-evaluation', 'evaluate', None),
+                            ['.BindSearch', '/plugins/retrieval.Strategy.TopK', '/plugins/matching.Matcher.Match'],
+                            'Cutoff, retrieval, mechanism, counterevidence and pricing report'),
+    'math-discovery': (('math-temp-explore-node', 'investigate', None),
+                       ['.BindDAG', '/plugins/search.IterationPlan', '/plugins/cache.Reader.Use', '/plugins/lean.Native.Run'],
+                       'External-model DAG expansion, proof evidence and optional provider paths'),
+    'model-training': (('training', 'train', None),
+                       ['/src/resource.Budget.Acquire', '/src/workflow.Await', '.Handle.Signal'],
+                       'Resource admission, external execution receipt and release'),
+    'multi-agent': (('agent-role', 'review', None), ['.BindSearch', '/src/workflow.Build'],
+                    'Independent role evaluations, consensus and revision condition'),
+    'payment': (('payment', 'validate', 'charge'), ['.Handle.Signal', '/src/workflow.GroupedEffectOption'],
+                'Separate merchant/channel effects, reconciliation and refund outcomes'),
+    'postmatch': (('postmatch', 'normalize', 'moderate'),
+                  ['/plugins/matching.WorkflowStep', '/plugins/cache/vectors.VersionedVectors', '/src/workflow.OperationStep'],
+                  'Moderation outcome branches and component ownership'),
+    'quickstart': (('greeting', 'normalize', 'default'), ['.RunFlow', '/src/workflow.GoTo', '/src/workflow.Complete'],
+                   'Branch predicates and result semantics, including empty input'),
+    'room-recommendation': (None, ['/plugins/retrieval.NewStrategy', '/plugins/matching.Matcher.Match', '/src/rank.Select'],
+                            'Retrieval and live-status reranking pipeline without durable workflow'),
+    'scientific-discovery': (('research-evaluation', 'execute', None),
+                             ['.BindSearch', '.BindDAG', '/plugins/budget/sql.NewSQL', '/plugins/executor.SubmitConfirmed'],
+                             'Budget reservation/settlement, experiment verification and convergence'),
+    'self-ci': (('self-ci-check', 'execute', None), ['.RunSearch', '/src/workflow.Build'],
+                'Concrete allowlisted commands, joined exit status and release gate'),
+    'streaming-etl': (('etl', 'clean', None), ['/src/operation.New', '/src/workflow.OperationStep', '/src/resource.NewBudget'],
+                      'Batch operation, admission window and result sink'),
+    'voice-matching': (None, ['/plugins/matching.New', '/plugins/matching.Matcher.Match', '/src/rank.Select'],
+                       'Mutual language compatibility and blocking-list predicates'),
+    'voice-room': (('voice-room', 'wait-for-join', None),
+                   ['/plugins/storage/gorm.Store.Transact', '/src/workflow.Plan.NewWorker', '/src/workflow.EffectOption'],
+                   'Reservation, joins, activation, release, awards and timeout/cancellation'),
+}
+
+# Extra semantic requirements: typed API calls alone are insufficient.
+PROJECTION = {
+    'agent-harness': ('harness-binding', '/plugins/harness.Build'),
+    'data-driven-workflow': ('definition-binding', '/plugins/workflow.BindDAG'),
+    'group-chat': ('fanout-binding', '.FanOut'),
+    'room-recommendation': ('retrieval', '/plugins/retrieval.NewStrategy'),
+    'voice-matching': ('matching', '/plugins/matching.New'),
+    'math-discovery': ('search-operation', '/plugins/search.IterationPlan'),
+    'model-training': ('resource', '/src/resource.Budget.Acquire'),
+    'quickstart': ('task-binding', '.RunTask'),
+}
+
+
+def fields(site):
+    return {f['Name']: f['Constant'] for f in site.get('Fields') or [] if f['Known']}
+
+
+def validate_sites(sites):
+    ids = {s['ID']: s for s in sites}
+    if len(ids) != len(sites) or not all(ids):
+        raise ValueError('missing or duplicate semantic site identity')
+    if any(s['Line'] <= 0 or s['Column'] <= 0 or not s['Owner'] for s in sites):
+        raise ValueError('invalid source evidence')
+    for site in sites:
+        for link in site.get('Links') or []:
+            if link['Target'] in ids:
+                target = ids[link['Target']]
+                if any(link[k] != target[k] for k in ('Identity', 'File', 'Line', 'Column')):
+                    raise ValueError('inconsistent semantic link')
+    return ids
+
+
+def check_case(name, report):
+    if report.get('example') != name or report.get('module') != MODULE:
+        raise ValueError(f'{name}: wrong report identity')
+    plan, expected_calls, gap = CASES[name]
+    sites = report.get('semantics') or []
+    validate_sites(sites)
+    calls = {c['To'] for c in report['calls'] if c.get('Confidence') == 'typed'}
+    missing = sorted(MODULE + call for call in expected_calls if MODULE + call not in calls)
+    matching = []
+    if plan:
+        workflow, start, target = plan
+        matching = [s for s in sites if s['Kind'] == 'workflow' and fields(s).get('Name') == workflow]
+        if not any(any(n['Name'] == start and (target is None or
+                        (n['NextKnown'] and target in (n['Next'] or []))) for n in s.get('Nodes') or []) for s in matching):
+            missing.append(f'workflow {workflow}: {start}' + (f' -> {target}' if target else ''))
+    extra = 0
+    if name in PROJECTION:
+        extra += 1
+        kind, identity = PROJECTION[name]
+        if not any(s['Kind'] == kind and s['Identity'] == MODULE + identity for s in sites):
+            missing.append(f'projected {kind}: {identity}')
+    if name in ('postmatch', 'streaming-etl'):
+        extra += 1
+        node, expected = ('match', ['decide']) if name == 'postmatch' else ('clean', [])
+        if not any(n['Name'] == node and n['NextKnown'] and (n['Next'] or []) == expected
+                   for s in matching for n in s.get('Nodes') or []):
+            missing.append(f'known Next for {node}: {expected}')
+    return {'example': name, 'required_facts': len(expected_calls) + int(plan is not None) + extra,
+            'missing': missing, 'partial_sites': sum(bool(s['Partial']) for s in sites),
+            'unresolved_semantics': gap, 'equivalence_verified': not gap and not missing}
+
+
+def evaluate(folder):
+    paths = {p.parent.parent.name: p for p in folder.glob('*/architecture/architecture.json')}
+    if set(paths) != set(CASES):
+        raise ValueError(f'example oracle mismatch: missing={sorted(set(CASES)-set(paths))}, extra={sorted(set(paths)-set(CASES))}')
+    return [check_case(name, json.loads(paths[name].read_text(encoding='utf-8'))) for name in sorted(CASES)]
+
+
+def check_consumer(report):
+    # Actual independent memory fixture (GOWORK=off, CGO=0), not a fake API.
+    if report.get('Module') != 'example.com/memory-consumer':
+        raise ValueError('not the independent memory consumer report')
+    sites = report.get('Semantics') or []
+    ids = validate_sites(sites)
+    runs = [s for s in sites if s['Kind'] == 'task-binding' and s['Identity'] == MODULE + '.RunTask'
+            and fields(s).get('Name') == 'double' and fields(s).get('Version') == '1']
+    if len(runs) != 1:
+        raise ValueError('expected exactly one typed double@1 declaration')
+    configs = [ids[link['Target']] for link in runs[0].get('Links') or []
+               if link['Role'] == 'Config' and link['Target'] in ids]
+    if not any(c['Identity'] == MODULE + '.Config' and any(
+            link['Role'] == 'Storage' and link['Target'] in ids and
+            ids[link['Target']]['Identity'] == MODULE + '/plugins/storage/memory.Storage'
+            for link in c.get('Links') or []) for c in configs):
+        raise ValueError('missing RunTask -> Config -> native memory storage origin')
+    if any(s['Kind'] == 'storage' and s['Identity'] != MODULE + '/plugins/storage/memory.Storage' for s in sites):
+        raise ValueError('unexpected storage component in independent memory consumer')
+    print('Independent memory consumer: typed double@1 -> Config -> memory.Storage verified')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('folder', type=Path, nargs='?', help='root containing example architecture directories')
+    parser.add_argument('--consumer-report', type=Path, help='independent memory consumer audit JSON')
+    parser.add_argument('--require-equivalence', action='store_true', help='fail if documented semantic coverage gaps remain')
+    args = parser.parse_args()
+    if bool(args.folder) == bool(args.consumer_report):
+        parser.error('specify exactly one folder or --consumer-report')
+    if args.consumer_report:
+        if args.require_equivalence:
+            parser.error('--require-equivalence applies to the example suite')
+        check_consumer(json.loads(args.consumer_report.read_text(encoding='utf-8')))
+        return 0
+    results = evaluate(args.folder)
+    for row in results:
+        print(json.dumps(row, ensure_ascii=False, sort_keys=True))
+    missing = sum(len(row['missing']) for row in results)
+    unresolved = sum(not row['equivalence_verified'] for row in results)
+    print(f'{len(results)} examples, {sum(row["required_facts"] for row in results)} required facts, {missing} missing; {unresolved} examples without verified equivalence')
+    return int(bool(missing) or (args.require_equivalence and bool(unresolved)))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

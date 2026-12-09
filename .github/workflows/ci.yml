@@ -270,6 +270,11 @@ jobs:
           ./memory-consumer > result.txt
           printf 'Result: 42\nResult: 44\n' > expected.txt
           cmp expected.txt result.txt
+          # Run the same typed audit against the actual independent consumer.
+          # PRs verify candidate source integration; main verifies the remote pin.
+          (cd "$GITHUB_WORKSPACE" && go build -o "$RUNNER_TEMP/consumer-architecture-audit" ./tools/architecture-audit)
+          "$RUNNER_TEMP/consumer-architecture-audit" -root "$dir" -output "$RUNNER_TEMP/memory-consumer-architecture"
+          python3 "$GITHUB_WORKSPACE/tests/website/check_semantic_architecture.py" --consumer-report "$RUNNER_TEMP/memory-consumer-architecture.json"
 
       - name: Verify isolated Redis and PostgreSQL consumers without CGO
         shell: bash
