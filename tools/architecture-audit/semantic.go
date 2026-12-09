@@ -237,7 +237,7 @@ func semanticLiteral(s sourceFile, lit *ast.CompositeLit) (SemanticSite, bool) {
 		frameworkModule + "/plugins/retrieval.ScanConfig", frameworkModule + "/src/search.Limits", frameworkModule + "/src/dag.Limits",
 		frameworkModule + ".Config", frameworkModule + "/src/worker.Config",
 		frameworkModule + "/src/operation.Config", frameworkModule + "/src/batch.ProcessorConfig",
-		frameworkModule + "/src/scheduler.ResourceConfig":
+		frameworkModule + "/src/scheduler.ResourceConfig", frameworkModule + "/src/recovery.Policy":
 		kind = "configuration"
 	default:
 		switch {
@@ -300,6 +300,8 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 		kind = "service-registry"
 	case frameworkModule + "/src/service.RegisterGraph":
 		kind, names = "dynamic-dag-service", []string{"Registry", "Descriptor", "Handle", "Validate"}
+	case frameworkModule + "/src/recovery.Policy.Decide":
+		kind, names = "recovery", []string{"Attempt", "Cause", "Now"}
 	case "net/http.ServeMux.Handle", "net/http.ServeMux.HandleFunc":
 		kind, names = "http-route", []string{"Pattern", "Handler"}
 	default:
@@ -516,7 +518,8 @@ func semanticDefaults(s sourceFile, decl *ast.FuncDecl) []semanticSiteSpan {
 	case strings.HasSuffix(identity, "/src/worker.applyWorkerDefaults"),
 		strings.HasSuffix(identity, "/src/worker.normalizePersistenceConfig"),
 		strings.HasSuffix(identity, "/src/workflow.validateSpecHeader"),
-		strings.HasSuffix(identity, "/src/batch.ProcessorConfig.WithDefaults"):
+		strings.HasSuffix(identity, "/src/batch.ProcessorConfig.WithDefaults"),
+		strings.HasSuffix(identity, "/src/recovery.Policy.Normalized"):
 		kind = "framework-default"
 	case strings.HasSuffix(identity, "/src/scheduler.ResourceConfig.Normalized"):
 		kind = "framework-normalization"
