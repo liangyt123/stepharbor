@@ -21,6 +21,17 @@ const assert = require("node:assert/strict");
         const errors = [];
         page.on("pageerror", err => errors.push(err.message));
         await page.goto(base+"/"+home);
+        const hero = page.locator(".product-hero");
+        assert.equal(await hero.locator("h1").count(), 1);
+        assert.equal(await hero.locator("a.primary").getAttribute("href"), docs+"#consumer");
+        assert.equal(await page.locator("#reuse-cycle li").count(), 4);
+        assert(await page.evaluate(() => {
+          const hero = document.querySelector(".product-hero");
+          const board = document.querySelector(".reuse-board");
+          const root = document.documentElement;
+          const rect = board.getBoundingClientRect();
+          return hero.scrollWidth <= hero.clientWidth+1 && rect.left >= -1 && rect.right <= root.clientWidth+1;
+        }), "Product hero overflows viewport");
         const start = page.locator("#pg-start");
         const click = async locator => profile.hasTouch ? locator.tap() : locator.click();
         await click(page.locator(".hero a[href='#playground']"));
