@@ -28,6 +28,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Verify pure-Go SQLite imports and module metadata
+        run: |
+          if git grep -nE '^[[:space:]]*(import[[:space:]]+)?([[:alnum:]_.]+[[:space:]]+)?"(gorm[.]io/driver/sqlite|github[.]com/mattn/go-sqlite3)"' -- '*.go'; then
+            echo "Legacy SQLite driver imports remain"
+            exit 1
+          fi
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -90,6 +98,22 @@ jobs:
         env:
           TZ: Asia/Shanghai
         run: go test -short -count=1 -timeout=2m ./plugins/storage/gorm ./plugins/executor/sqlledger
+
+      - name: Pure-Go SQLite tests without CGO
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 -timeout=3m ./plugins/storage/sqlite ./plugins/knowledge/sqlite ./examples/payment
+
+      - name: Windows SQLite cross-build without CGO
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/storage-sqlite.test.exe" ./plugins/storage/sqlite
+          go test -c -o "$RUNNER_TEMP/knowledge-sqlite.test.exe" ./plugins/knowledge/sqlite
 
       - name: Agent harness local demo (approval and denial)
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
@@ -162,6 +186,8 @@ jobs:
         run: go build -o "$RUNNER_TEMP/stepharbor-consumer" ./cmd/stepharbor
       - name: Verify independent consumer
         shell: bash
+        env:
+          CGO_ENABLED: "0"
         run: |
           set -euo pipefail
           dir=$(mktemp -d)
@@ -182,7 +208,7 @@ jobs:
           fi
           test "$(go env GOWORK)" = off
           deps="$(go list -mod=readonly -deps .)"
-          if printf '%s\n' "$deps" | grep -E '^(github.com/redis/go-redis/|gorm.io/driver/(postgres|mysql)(/|$)|github.com/liangyt123/stepharbor/plugins/storage/(application|preset|memory|redis)(/|$))'; then
+          if printf '%s\n' "$deps" | grep -E '^(runtime/cgo|github.com/mattn/go-sqlite3|gorm.io/driver/(sqlite|postgres|mysql)(/|$)|github.com/redis/go-redis/|github.com/liangyt123/stepharbor/plugins/storage/(application|preset|memory|redis)(/|$))'; then
             echo "SQLite consumer imports an unused storage backend"
             exit 1
           fi

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mattn/go-sqlite3"
+	moderncsqlite "modernc.org/sqlite"
 )
 
 // Wrap the real SQLite driver to hold the asynchronous database/sql rollback
@@ -20,7 +20,7 @@ type rollbackConnector struct {
 	release chan struct{}
 }
 
-func (c rollbackConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
+func (c rollbackConnector) Driver() driver.Driver { return &moderncsqlite.Driver{} }
 
 func (c rollbackConnector) Connect(context.Context) (driver.Conn, error) {
 	conn, err := c.Driver().Open(c.path)
@@ -58,7 +58,7 @@ func TestOwnedSQLiteCloseWaitsForRollback(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c := rollbackConnector{
-		path:    filepath.Join(t.TempDir(), "rollback.db") + "?_journal_mode=WAL",
+		path:    filepath.Join(t.TempDir(), "rollback.db") + "?_pragma=journal_mode(WAL)",
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
