@@ -26,6 +26,19 @@ func hasSemanticLink(links []SemanticLink, role, identity string) bool {
 func TestSemanticArchitectureOracle(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module "+frameworkModule+"\n\ngo 1.23.0\n")
+	writeFixture(t, root, "src/worker/defaults.go", `package worker
+import "time"
+type Config struct { Timeout time.Duration }
+func applyWorkerDefaults(cfg *Config) {
+	if cfg.Timeout == 0 { cfg.Timeout = 20 * time.Second }
+}
+`)
+	writeFixture(t, root, "src/workflow/defaults.go", `package workflow
+type Config struct { MaxInlineSteps int }
+func validateSpecHeader(cfg *Config) {
+	if cfg.MaxInlineSteps == 0 { cfg.MaxInlineSteps = 8 }
+}
+`)
 	writeFixture(t, root, "src/workflow/workflow.go", `package workflow
 type Step struct { Next []string; Run func() }
 type Spec struct { Name, Version, Start string; Steps map[string]Step }
@@ -126,7 +139,23 @@ func main() {
 		t.Fatal(err)
 	}
 	seen := map[string]int{}
+	defaults := map[string]bool{}
 	for _, site := range report.Semantics {
+		if site.Kind == "framework-default" {
+			target, value := "", ""
+			for _, field := range site.Fields {
+				if field.Name == "Target" { target = field.Expression }
+				if field.Name == "Value" { value = field.Expression }
+			}
+			if strings.Contains(site.Identity, "src/worker.applyWorkerDefaults") &&
+				target == "cfg.Timeout" && strings.Contains(value, "20") {
+				defaults["worker-timeout"] = true
+			}
+			if strings.Contains(site.Identity, "src/workflow.validateSpecHeader") &&
+				target == "cfg.MaxInlineSteps" && strings.Contains(value, "8") {
+				defaults["workflow-inline-steps"] = true
+			}
+		}
 		if site.File != "examples/demo/main.go" {
 			continue
 		}
@@ -197,6 +226,9 @@ func main() {
 		if site.Kind == "configuration" && (len(site.Fields) != 2 || !site.Fields[0].Known || site.Fields[0].Constant != "2") {
 			t.Fatalf("missing constant configuration: %+v", site)
 		}
+	}
+	if !defaults["worker-timeout"] || !defaults["workflow-inline-steps"] {
+		t.Fatalf("missing framework-owned default provenance: %+v", defaults)
 	}
 	for kind, want := range map[string]int{"workflow": 2, "configuration": 1, "search-strategy": 1, "cache": 2, "dag-batch": 1, "dag-node": 2,
 		"capability-registry": 1, "capability-registration": 1, "definition-binding": 1,
