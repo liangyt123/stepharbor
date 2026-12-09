@@ -117,8 +117,25 @@ def scoped_report(report, root, name):
                 pending.append(target)
     semantics = [site for site in seq(report, "Semantics")
                  if scope(site) or site["Owner"] in reached]
+    has_workflow = any(site["Kind"] in {"workflow", "search-binding", "search-strategy",
+                                        "dag-construction", "dag-batch"} for site in semantics)
+    framework_defaults = []
+    if has_workflow:
+        framework_defaults = [
+            site for site in seq(report, "Semantics")
+            if site["Kind"] in {"framework-default", "framework-normalization", "recovery"}
+            and site["Identity"] in {
+                report["Module"] + "/src/worker.applyWorkerDefaults",
+                report["Module"] + "/src/worker.normalizePersistenceConfig",
+                report["Module"] + "/src/workflow.validateSpecHeader",
+                report["Module"] + "/src/recovery.Policy.Normalized",
+                report["Module"] + "/src/recovery.Policy.Decide",
+            }
+        ]
+        semantics.extend(framework_defaults)
     return {
         "semantics": semantics,
+        "framework_defaults": framework_defaults,
         "semantic_calls": calls + [edge for edge in seq(graph, "Calls") if edge["From"] in reached],
         "example": name, "module": report["Module"], "build": report["Build"],
         "packages": [p for p in seq(report, "Packages") if p["Name"] == package or p["Name"].startswith(package + "/")],
