@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,6 +18,14 @@ type layerDependency struct {
 	From  string
 	To    string
 	Count int
+}
+
+func ensureOutputDirectory(prefix string) error {
+	dir := filepath.Dir(prefix)
+	if dir == "." || dir == "" {
+		return nil
+	}
+	return os.MkdirAll(dir, 0755)
 }
 
 func packageLayer(module, pkg string) (string, string) {
