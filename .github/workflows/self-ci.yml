@@ -28,6 +28,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Fast architecture renderer regression tests
+        run: python3 -W error::SyntaxWarning tests/website/test_example_architecture.py
       - name: Architecture audit
         shell: bash
         env:

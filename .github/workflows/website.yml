@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: Fast architecture renderer regression tests
+        run: python3 -W error::SyntaxWarning tests/website/test_example_architecture.py
       - name: Install browser test tools
         run: |
           npm install --prefix "$RUNNER_TEMP/website-browser" --no-audit --no-fund playwright@1.58.2

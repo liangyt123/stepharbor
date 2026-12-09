@@ -236,7 +236,7 @@ def render(data):
         '<section><h2>Orchestration construction / 编排构建过程</h2>' + primary +
         '<p>Typed API call sites below identify how code declares, submits or extends work. Expand a group for caller and source evidence. '
         'The actual generated nodes and dependencies require inspecting planner inputs and results; no runtime data is collected.</p>' +
-        ("".join(rows) or "<p>No recognized typed construction calls; inspect the source and unresolved calls.</p>") + '</section>'
+        ("".join(rows) or "<p>No recognized typed construction calls; inspect the source and unresolved calls.</p>") + '</section>' +
         ('<section><details><summary>Example dependencies / 示例依赖</summary><p>Arrows mean imports, not execution order.</p>' + svg(overview, "overview") + '</details></section>' if construction else '') +
         '<section><details><summary>Source call graph / 源码调用图</summary><p>' + esc(limits) + '</p><p>Dashed edges are possible interface dispatch.</p>' + svg(flow, "callflow") + '</details></section>'
         '<section><h2>Review candidates / 优化审查</h2><p>Complexity and structural warnings are not proof of bugs. Prefer separating planning from validation and execution only where evidence supports it; preserve failure, identity and recovery semantics.</p>'
