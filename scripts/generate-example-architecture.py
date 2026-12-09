@@ -240,9 +240,116 @@ def semantic_caption(site):
     return f'{site["File"]}:{site["Line"]}:{site["Column"]} — {site["Owner"]}'
 
 
+def logic_summary_html(fields):
+    """Translate source predicates and mutations into a concise, non-executing explanation."""
+    rows = []
+    for field in fields or []:
+        name = field.get("Name", "")
+        expression = field.get("Expression", "")
+        if not expression:
+            continue
+        if name == "ControlFlow" or name.endswith(".ControlFlow"):
+            if expression.startswith("if "):
+                label = "条件分支"
+                explanation = "仅在该条件成立时进入分支"
+            elif expression.startswith("range "):
+                label = "集合遍历"
+                explanation = "对集合中的元素逐项执行"
+            elif expression.startswith("for "):
+                label = "循环条件"
+                explanation = "按循环条件重复执行"
+            elif expression.startswith("switch "):
+                label = "多路分支"
+                explanation = "根据表达式选择匹配分支"
+            else:
+                label = "控制流"
+                explanation = "源码中存在该控制结构"
+        elif name == "RecursiveClosureCall":
+            label = "递归/闭包扩展"
+            explanation = "继续调用构图函数；展开规模由参数和运行时输入决定"
+        elif name == "StateMutation" or name.endswith(".StateMutation"):
+            label = "状态更新"
+            explanation = "该语句改变局部状态"
+        elif name == "Return" or name.endswith(".Return"):
+            label = "返回表达式"
+            explanation = "该表达式参与函数返回结果"
+        elif name.endswith(".Cleanup"):
+            label = "退出清理"
+            explanation = "函数退出时执行延迟清理"
+        elif name.endswith(".Value"):
+            label = "中间值"
+            explanation = "该表达式产生后续逻辑使用的值"
+        else:
+            continue
+        rows.append("<li><strong>" + esc(label) + "：</strong>" + esc(explanation) +
+                    " <code>" + esc(expression) + "</code></li>")
+    if not rows:
+        return ""
+    return ('<div class="logic-summary"><p><strong>Logic summary / 逻辑摘要</strong></p><ul>' +
+            "".join(rows) +
+            '</ul><p>These are source-level rules, not claims that a branch ran.</p></div>')
+
+
+def dynamic_dag_logic_html(site):
+    """Explain dynamic node generation without fabricating a concrete runtime graph."""
+    fields = site.get("Fields") or []
+    params = [field for field in fields if field.get("Name", "").startswith("Parameter[")]
+    controls = [field for field in fields if field.get("Name") in
+                ("ControlFlow", "RecursiveClosureCall")]
+    rows = [
+        "<li><strong>构图函数：</strong><code>" + esc(site.get("Identity", "unknown")) + "</code></li>",
+    ]
+    return_type = next((field for field in fields if field.get("Name") == "ReturnType"), None)
+    if return_type:
+        rows.append("<li><strong>输出：</strong>返回 <code>" + esc(return_type.get("Expression", "")) +
+                    "</code>；节点集合在函数执行时组装。</li>")
+    for field in params:
+        rows.append("<li><strong>输入参数：</strong><code>" + esc(field.get("Expression", "")) + "</code></li>")
+    accumulator = next((field for field in fields if field.get("Name") == "Accumulator"), None)
+    if accumulator:
+        rows.append("<li><strong>节点集合：</strong>追加到 <code>" +
+                    esc(accumulator.get("Expression", "")) + "</code>。</li>")
+    for node in site.get("Nodes") or []:
+        if node.get("Kind") == "Dynamic DAG node source":
+            rows.append("<li><strong>动态节点来源：</strong><code>" + esc(node.get("Name", "")) +
+                        "</code>；节点内容由该表达式提供。</li>")
+            continue
+        node_fields = {field.get("Name"): field for field in node.get("Fields") or []}
+        node_id = node_fields.get("ID")
+        if node_id:
+            if node_id.get("Known"):
+                rows.append("<li><strong>节点 ID：</strong>固定为 <code>" +
+                            esc(node_id.get("Constant", "")) + "</code>。</li>")
+            else:
+                rows.append("<li><strong>节点 ID：</strong>由表达式 <code>" +
+                            esc(node_id.get("Expression", "")) + "</code> 动态计算。</li>")
+        dependency = node_fields.get("DependsOn")
+        if node.get("NextKnown"):
+            parents = ", ".join(node.get("Next") or []) or "无声明依赖"
+            rows.append("<li><strong>依赖关系：</strong>静态可确定为 <code>" + esc(parents) + "</code>。</li>")
+        elif dependency:
+            rows.append("<li><strong>依赖关系：</strong>由表达式 <code>" +
+                        esc(dependency.get("Expression", "")) +
+                        "</code> 动态计算；不绘制未经证明的固定边。</li>")
+        input_field = node_fields.get("Input")
+        if input_field:
+            rows.append("<li><strong>节点输入：</strong><code>" +
+                        esc(input_field.get("Expression", "")) + "</code>。</li>")
+    logic = logic_summary_html(controls)
+    if logic:
+        rows.append("<li><strong>分支与递归规则：</strong>" + logic + "</li>")
+    if not controls and not params and not site.get("Nodes"):
+        rows.append("<li>未识别到可解释的构图规则；请根据下方源码位置人工检查。</li>")
+    return ('<section class="dynamic-logic"><h4>Dynamic construction logic / 动态构图逻辑</h4>' +
+            '<p>动态拓扑不展开成猜测的节点和连线；以下列出源码能确认的输入、条件、递归和节点表达式。</p><ul>' +
+            "".join(rows) +
+            '</ul><p>Flowchart edges are emitted only when source declarations make them statically explicit.</p></section>')
+
+
 def semantic_field_table(fields):
     if not fields:
         return ""
+    summary = logic_summary_html(fields)
     rows = []
     for field in fields:
         value = esc(field["Expression"]) + (" … [truncated]" if field["Truncated"] else "")
@@ -252,7 +359,7 @@ def semantic_field_table(fields):
             preview = preview[:96] + " …"
         rows.append("<details><summary>" + esc(field["Name"] + ": " + preview) + "</summary>" + constant +
                     "<pre>" + value + "</pre></details>")
-    return "".join(rows)
+    return summary + "".join(rows)
 
 
 def semantic_targets(site, sites, role):
@@ -379,7 +486,8 @@ def render_semantics(data):
                 parts.append('<h3>Search strategy callbacks</h3><p><code>' + esc(semantic_caption(site)) + '</code></p>')
             parts.append(site_origin_html(site, indices))
             if site["Kind"] == "dag-construction":
-                parts.append('<h4>Builder parameters and control flow</h4>' + semantic_field_table(site.get("Fields")))
+                parts.append(dynamic_dag_logic_html(site))
+                parts.append('<h4>Builder source evidence</h4>' + semantic_field_table(site.get("Fields")))
             for node in site.get("Nodes") or []:
                 targets = ", ".join(node.get("Next") or []) if node["NextKnown"] else "unknown / dynamic"
                 edge_label = "DependsOn expression: " if site["Kind"] == "dag-construction" else ("DependsOn: " if site["Kind"] == "dag-batch" else "Declared Next: ")
