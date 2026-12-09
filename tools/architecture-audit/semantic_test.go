@@ -206,9 +206,13 @@ func main() {
 		}
 		if site.Kind == "workflow" && site.Identity == frameworkModule+"/src/workflow.Spec" {
 			for _, node := range site.Nodes {
-				if node.Name != "second" { continue }
+				if node.Name != "second" {
+					continue
+				}
 				callbacks := map[string]SemanticCallback{}
-				for _, callback := range node.Callbacks { callbacks[callback.Name] = callback }
+				for _, callback := range node.Callbacks {
+					callbacks[callback.Name] = callback
+				}
 				if callbacks["OnTimeout"].Identity == "" ||
 					!containsSemanticField(callbacks["OnTimeout"].Fields, "ControlFlow") ||
 					len(callbacks) != 4 {
