@@ -217,7 +217,7 @@ func runConcurrent(b *testing.B, producers int, run func(uint64) error) runResul
 				}
 
 				var sampleStart time.Time
-				if sequence%16 == 0 {
+				if b.N <= 100 || sequence%4 == 0 {
 					sampleStart = time.Now()
 				}
 				if err := run(sequence); err != nil {
@@ -253,7 +253,7 @@ func reportLatency(b *testing.B, samples []time.Duration) {
 	if len(samples) == 0 {
 		return
 	}
-	if len(samples) < 100 {
+	if len(samples) < 1000 {
 		b.ReportMetric(float64(len(samples)), "latency-samples")
 		return
 	}
