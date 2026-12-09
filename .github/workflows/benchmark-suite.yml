@@ -45,9 +45,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+      redis:
+        image: redis:7.4.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       CGO_ENABLED: 1
       STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -56,6 +66,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Configure Redis AOF durability
+        shell: bash
+        run: |
+          set -euo pipefail
+          container="$(docker ps --filter 'ancestor=redis:7.4.2-alpine' --format '{{.ID}}' | head -n1)"
+          test -n "$container"
+          docker exec "$container" redis-cli CONFIG SET appendfsync always
+          docker exec "$container" redis-cli CONFIG SET maxmemory-policy noeviction
+          docker exec "$container" redis-cli CONFIG SET appendonly yes
+          for attempt in $(seq 1 30); do
+            persistence="$(docker exec "$container" redis-cli INFO persistence | tr -d '\r')"
+            if grep -q '^aof_enabled:1$' <<< "$persistence" && grep -q '^aof_rewrite_in_progress:0$' <<< "$persistence"; then
+              break
+            fi
+            sleep 1
+          done
+          grep -q '^aof_enabled:1$' <<< "$persistence"
+          grep -q '^aof_rewrite_in_progress:0$' <<< "$persistence"
+          docker exec "$container" redis-cli CONFIG GET appendfsync maxmemory-policy
       - name: Run every benchmark case once
         shell: bash
         run: |
@@ -95,9 +124,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+      redis:
+        image: redis:7.4.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       CGO_ENABLED: 1
       STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -106,6 +145,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Configure Redis AOF durability
+        shell: bash
+        run: |
+          set -euo pipefail
+          container="$(docker ps --filter 'ancestor=redis:7.4.2-alpine' --format '{{.ID}}' | head -n1)"
+          test -n "$container"
+          docker exec "$container" redis-cli CONFIG SET appendfsync always
+          docker exec "$container" redis-cli CONFIG SET maxmemory-policy noeviction
+          docker exec "$container" redis-cli CONFIG SET appendonly yes
+          for attempt in $(seq 1 30); do
+            persistence="$(docker exec "$container" redis-cli INFO persistence | tr -d '\r')"
+            if grep -q '^aof_enabled:1$' <<< "$persistence" && grep -q '^aof_rewrite_in_progress:0$' <<< "$persistence"; then
+              break
+            fi
+            sleep 1
+          done
+          grep -q '^aof_enabled:1$' <<< "$persistence"
+          grep -q '^aof_rewrite_in_progress:0$' <<< "$persistence"
+          docker exec "$container" redis-cli CONFIG GET appendfsync maxmemory-policy
       - name: Single-task no-op scaling (Memory)
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=(01|04|08|12|24)/workload=noop$'
@@ -176,9 +234,19 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+      redis:
+        image: redis:7.4.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       CGO_ENABLED: 1
       STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
       STEPHARBOR_PROFILE_BENCHTIME: 2000x
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -188,6 +256,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Configure Redis AOF durability
+        shell: bash
+        run: |
+          set -euo pipefail
+          container="$(docker ps --filter 'ancestor=redis:7.4.2-alpine' --format '{{.ID}}' | head -n1)"
+          test -n "$container"
+          docker exec "$container" redis-cli CONFIG SET appendfsync always
+          docker exec "$container" redis-cli CONFIG SET maxmemory-policy noeviction
+          docker exec "$container" redis-cli CONFIG SET appendonly yes
+          for attempt in $(seq 1 30); do
+            persistence="$(docker exec "$container" redis-cli INFO persistence | tr -d '\r')"
+            if grep -q '^aof_enabled:1$' <<< "$persistence" && grep -q '^aof_rewrite_in_progress:0$' <<< "$persistence"; then
+              break
+            fi
+            sleep 1
+          done
+          grep -q '^aof_enabled:1$' <<< "$persistence"
+          grep -q '^aof_rewrite_in_progress:0$' <<< "$persistence"
+          docker exec "$container" redis-cli CONFIG GET appendfsync maxmemory-policy
       - name: Memory no-op profiles
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=12/workload=noop$'
