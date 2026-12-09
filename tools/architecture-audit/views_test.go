@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -53,11 +54,11 @@ func TestArchitectureOverviewUsesCurrentPackageEdges(t *testing.T) {
 func TestCallFlowMermaidFocusLimitAndDeterminism(t *testing.T) {
 	graph := FunctionGraph{
 		Functions: []FunctionNode{
-			{ID: "main", Package: "example.com/app/examples/math", Name: "main", Locations: []FunctionLocation{{File: "examples/math/main.go", Line: 10}}},
-			{ID: "cli", Package: "example.com/app/examples/math", Name: "cli", Locations: []FunctionLocation{{File: "examples/math/main.go", Line: 20}}},
-			{ID: "research", Package: "example.com/app/examples/math", Name: "research", Locations: []FunctionLocation{{File: "examples/math/research.go", Line: 30}}},
-			{ID: "proof", Package: "example.com/app/examples/math", Name: "proof", Locations: []FunctionLocation{{File: "examples/math/proof.go", Line: 40}}},
-			{ID: "outside", Package: "example.com/app/examples/other", Name: "outside", Locations: []FunctionLocation{{File: "examples/other/main.go", Line: 5}}},
+			{ID: "main", Package: "example.com/app/examples/math", Name: "main", Kind: "function", Locations: []FunctionLocation{{File: "examples/math/main.go", Line: 10}}},
+			{ID: "cli", Package: "example.com/app/examples/math", Name: "cli", Kind: "function", Locations: []FunctionLocation{{File: "examples/math/main.go", Line: 20}}},
+			{ID: "research", Package: "example.com/app/examples/math", Name: "research", Kind: "function", Locations: []FunctionLocation{{File: "examples/math/research.go", Line: 30}}},
+			{ID: "proof", Package: "example.com/app/examples/math", Name: "proof", Kind: "function", Locations: []FunctionLocation{{File: "examples/math/proof.go", Line: 40}}},
+			{ID: "outside", Package: "example.com/app/examples/other", Name: "outside", Kind: "function", Locations: []FunctionLocation{{File: "examples/other/main.go", Line: 5}}},
 		},
 		Calls: []CallEdge{
 			{From: "main", To: "cli"},
@@ -76,11 +77,35 @@ func TestCallFlowMermaidFocusLimitAndDeterminism(t *testing.T) {
 	if strings.Contains(first, "examples/other") {
 		t.Fatalf("focus leaked another package into diagram:\n%s", first)
 	}
-	if !strings.Contains(first, "1 source files omitted") {
+	if !strings.Contains(first, "Bounded view: 1 source files and 0 file edges omitted") {
 		t.Fatalf("expected omitted file count:\n%s", first)
 	}
 	if !strings.Contains(first, "typed calls") {
 		t.Fatalf("expected typed call edge:\n%s", first)
+	}
+}
+
+func TestCallFlowMermaidBoundsEdges(t *testing.T) {
+	graph := FunctionGraph{}
+	for i := 0; i < 8; i++ {
+		graph.Functions = append(graph.Functions, FunctionNode{
+			ID: fmt.Sprintf("f%d", i), Package: "example.com/app/examples/demo",
+			Name: fmt.Sprintf("f%d", i), Kind: "function",
+			Locations: []FunctionLocation{{File: fmt.Sprintf("examples/demo/f%d.go", i), Line: 1}},
+		})
+	}
+	for from := 0; from < 8; from++ {
+		for to := 0; to < 8; to++ {
+			if from != to {
+				graph.Calls = append(graph.Calls, CallEdge{
+					From: fmt.Sprintf("f%d", from), To: fmt.Sprintf("f%d", to),
+				})
+			}
+		}
+	}
+	got := callFlowMermaid("example.com/app", "examples/demo", graph, 16)
+	if !strings.Contains(got, "0 source files and 8 file edges omitted") {
+		t.Fatalf("expected the edge budget to be reported:\n%s", got)
 	}
 }
 
