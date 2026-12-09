@@ -1,0 +1,67 @@
+name: Persistence upgrade
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Full SHA of the supported baseline commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOWORK: "off"
+      BASELINE: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build independent baseline and candidate consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BASELINE" HEAD
+          module=github.com/liangyt123/stepharbor
+          root="$RUNNER_TEMP/persistence-upgrade"
+          mkdir -p "$root/old" "$root/new"
+          cp testdata/downstream-upgrade/main.go "$root/old/"
+          cp testdata/downstream-upgrade/main.go "$root/new/"
+          (
+            cd "$root/old"
+            export CGO_ENABLED=1
+            go mod init example.com/upgrade-consumer
+            go get "$module@$BASELINE"
+            go mod tidy
+            test -z "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' "$module")"
+            go list -m "$module"
+            go build -mod=readonly -o "$root/writer" .
+          )
+          (
+            cd "$root/new"
+            export CGO_ENABLED=0
+            go mod init example.com/upgrade-consumer
+            go mod edit -require="$module@v0.0.0"
+            go mod edit -replace="$module=$GITHUB_WORKSPACE"
+            go mod tidy
+            go build -mod=readonly -o "$root/reader" .
+          )
+          printf 'Baseline: %s\nCandidate: %s\n' "$BASELINE" "$(git rev-parse HEAD)"
+      - name: Verify durable state across framework versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/persistence-upgrade"
+          "$root/writer" seed "$root/state.db" "$root/key" | grep -Fx 'Seeded: completed and pending'
+          "$root/reader" resume "$root/state.db" "$root/key" | grep -Fx 'Upgrade: completed=42 pending=42 new=44'
