@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/format"
@@ -18,6 +19,8 @@ type SemanticSite struct {
 	Fields                      []SemanticField
 	Nodes                       []SemanticNode
 	Partial                     bool
+	Links                       []SemanticLink
+	ID                          string
 }
 
 type SemanticField struct {
@@ -31,6 +34,7 @@ type SemanticNode struct {
 	Next                []string
 	NextKnown           bool
 	Fields              []SemanticField
+	Callback            string
 }
 
 func semanticType(t types.Type) string {
@@ -206,6 +210,11 @@ func flowNodes(s sourceFile, call *ast.CallExpr) ([]SemanticNode, bool) {
 
 func semanticLiteral(s sourceFile, lit *ast.CompositeLit) (SemanticSite, bool) {
 	id := semanticType(s.info.TypeOf(lit))
+	if typ := s.info.TypeOf(lit); typ != nil {
+		if slice, ok := typ.Underlying().(*types.Slice); ok && semanticType(slice.Elem()) == frameworkModule+"/src/dag.Node" {
+			return semanticDAGBatch(s, lit), true
+		}
+	}
 	kind := ""
 	switch id {
 	case frameworkModule + "/src/workflow.Spec":
@@ -241,12 +250,20 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 	switch id {
 	case frameworkModule + "/src/workflow.Flow":
 		kind, names = "workflow", []string{"Codec", "Name", "Version", "Result"}
+	case frameworkModule + ".Bind":
+		kind, names = "workflow-binding", []string{"App", "Plan"}
+	case frameworkModule + ".RunFlow":
+		kind, names = "workflow-binding", []string{"Context", "Config", "Plan", "ID", "Input"}
+	case frameworkModule + ".RunSearch":
+		kind, names = "search-binding", []string{"Context", "Config", "Name", "Version", "Limits", "Strategy", "Child", "ID", "Input"}
 	case frameworkModule + ".BindSearch":
 		kind, names = "search-binding", []string{"App", "Name", "Version", "Limits", "Strategy", "Child"}
 	case frameworkModule + "/src/search.Build":
 		kind, names = "search-binding", []string{"Name", "Version", "Limits", "Strategy", "Child", "Backend"}
 	case frameworkModule + ".BindDAG":
 		kind, names = "dag-binding", []string{"App", "Name", "Version", "Limits", "Child"}
+	case frameworkModule + ".Open":
+		kind, names = "application", []string{"Context", "Config"}
 	case frameworkModule + ".BindTask":
 		kind, names = "task-binding", []string{"App", "Name", "Version", "Handler"}
 	case "net/http.ServeMux.Handle", "net/http.ServeMux.HandleFunc":
@@ -265,6 +282,10 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 			kind = "batch"
 		case strings.HasPrefix(id, frameworkModule+".GraphHandle."):
 			kind = "dag-operation"
+			switch strings.TrimPrefix(id, frameworkModule+".GraphHandle.") {
+			case "Run", "Submit", "Create", "Append":
+				names = []string{"Context", "ID", "Nodes"}
+			}
 		case id == frameworkModule+"/src/workflow.Plan.NewWorker" || id == frameworkModule+"/src/worker.New":
 			kind = "worker"
 		}
@@ -290,6 +311,7 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 // additional package loading, application execution, or plugin initialization.
 func semanticAudit(sources []sourceFile) []SemanticSite {
 	var result []SemanticSite
+	spans := make(map[semanticSpan]int)
 	for _, s := range sources {
 		if s.generated || s.info == nil {
 			continue
@@ -310,7 +332,10 @@ func semanticAudit(sources []sourceFile) []SemanticSite {
 				}
 				if ok {
 					p := s.fset.PositionFor(n.Pos(), false)
+					end := s.fset.PositionFor(n.End(), false)
 					site.Owner, site.File, site.Line, site.Column = owner, s.rel, p.Line, p.Column
+					site.ID = fmt.Sprintf("%s:%d:%d-%d:%d", s.rel, p.Line, p.Column, end.Line, end.Column)
+					spans[semanticSpan{n.Pos(), n.End()}] = len(result)
 					result = append(result, site)
 				}
 				return true
@@ -323,5 +348,6 @@ func semanticAudit(sources []sourceFile) []SemanticSite {
 			}
 		}
 	}
+	semanticEnrich(sources, result, spans)
 	return result
 }

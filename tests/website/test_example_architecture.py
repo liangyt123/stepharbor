@@ -59,6 +59,7 @@ class RenderTest(unittest.TestCase):
                     self.assertTrue(page.endswith("</body></html>\n"))
                     self.assertIn('id="semantic-0"', page)
                     self.assertIn("trial@1", page)
+                    self.assertIn('id="site-0"', page)
                     self.assertIn("Declared Next: second", page)
                     self.assertIn("return x * 2", page)
                     self.assertIn("Cache: no explicit typed cache", page)

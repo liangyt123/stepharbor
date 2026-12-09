@@ -119,6 +119,7 @@ def scoped_report(report, root, name):
                  if scope(site) or site["Owner"] in reached]
     return {
         "semantics": semantics,
+        "semantic_calls": calls + [edge for edge in seq(graph, "Calls") if edge["From"] in reached],
         "example": name, "module": report["Module"], "build": report["Build"],
         "packages": [p for p in seq(report, "Packages") if p["Name"] == package or p["Name"].startswith(package + "/")],
         "imports": [x for x in seq(report, "Edges") if scope(x)],
@@ -229,21 +230,74 @@ def semantic_field_table(fields):
     for field in fields:
         value = esc(field["Expression"]) + (" … [truncated]" if field["Truncated"] else "")
         constant = ("<p>Compiler constant: <code>" + esc(field["Constant"]) + "</code></p>") if field["Known"] else ""
-        rows.append("<details><summary>" + esc(field["Name"]) + "</summary>" + constant +
+        preview = field["Constant"] if field["Known"] else field["Expression"].split("\n", 1)[0]
+        if len(preview) > 96:
+            preview = preview[:96] + " …"
+        rows.append("<details><summary>" + esc(field["Name"] + ": " + preview) + "</summary>" + constant +
                     "<pre>" + value + "</pre></details>")
     return "".join(rows)
+
+
+def semantic_targets(site, sites, role):
+    by_id = {s.get("ID"): s for s in sites if s.get("ID")}
+    return [by_id[link["Target"]] for link in site.get("Links") or []
+            if link["Role"] == role and link["Target"] in by_id]
+
+
+def semantic_plan_title(site):
+    return semantic_field(site, "Name") + "@" + semantic_field(site, "Version")
+
+
+def component_evidence(data, callback):
+    if not callback:
+        return []
+    # Only direct typed calls within the example and its selected helpers.
+    sites = data.get("semantics") or []
+    owners = {s["Owner"] for s in sites}
+    calls = {}
+    for edge in data.get("semantic_calls") or data.get("calls") or []:
+        calls.setdefault(edge["From"], []).append(edge["To"])
+    pending, seen = [callback], set()
+    while pending and len(seen) < 256:
+        owner = pending.pop()
+        if owner in seen:
+            continue
+        seen.add(owner)
+        pending.extend(target for target in calls.get(owner, [])
+                       if target in owners or target in calls)
+    return [(i, s) for i, s in enumerate(sites)
+            if s["Owner"] in seen and s["Kind"] in
+            {"cache", "rank", "storage", "worker", "operation", "batch", "configuration"}]
+
+
+def site_origin_html(site, indices):
+    rows = []
+    for link in site.get("Links") or []:
+        text = esc(link["Role"] + " → " + link["Identity"] + " — " + link["File"] + ":" + str(link["Line"]))
+        if link["Target"] in indices:
+            text = '<a href="#site-' + str(indices[link["Target"]]) + '">' + text + '</a>'
+        rows.append("<li>" + text + "</li>")
+    if not rows:
+        return ""
+    return "<p>Possible source origins (bounded, context-insensitive):</p><ul>" + "".join(rows) + "</ul>"
 
 
 def semantic_views(data):
     """Render only edges declared in typed Go IR or documented search contracts."""
     graphs = []
-    for index, site in enumerate(data.get("semantics") or []):
+    sites = data.get("semantics") or []
+    for index, site in enumerate(sites):
         if site["Kind"] == "workflow":
             nodes = site.get("Nodes") or []
             if not nodes:
                 continue
             title = semantic_field(site, "Name") + "@" + semantic_field(site, "Version")
-            labels = {str(i): node["Name"] + "\n" + node["Kind"] for i, node in enumerate(nodes)}
+            labels = {}
+            for i, node in enumerate(nodes):
+                components = sorted({s["Kind"] for _, s in component_evidence(data, node.get("Callback"))})
+                labels[str(i)] = node["Name"] + "\n" + node["Kind"]
+                if components:
+                    labels[str(i)] += "\n" + ", ".join(components[:5])
             ids = {node["Name"]: str(i) for i, node in enumerate(nodes)}
             edges = [(str(i), ids[target], "declared Next", False)
                      for i, node in enumerate(nodes) for target in node.get("Next") or [] if target in ids]
@@ -256,17 +310,33 @@ def semantic_views(data):
             if site["Partial"]:
                 note += " Some stage names or edges are dynamic/unresolved."
             graphs.append((index, title, note, dot_graph(labels, edges)))
+        elif site["Kind"] == "dag-batch":
+            nodes = site.get("Nodes") or []
+            if not nodes:
+                continue
+            labels = {str(i): n["Name"] for i, n in enumerate(nodes)}
+            ids = {n["Name"]: str(i) for i, n in enumerate(nodes)}
+            edges = [(ids[parent], str(i), "DependsOn", False)
+                     for i, node in enumerate(nodes) for parent in node.get("Next") or [] if parent in ids]
+            note = "Declared DAG slice only; other nodes may be appended, returned or generated dynamically. Not a complete submitted graph."
+            graphs.append((index, "DAG node declarations", note, dot_graph(labels, edges)))
         elif site["Kind"] == "search-binding":
-            title = semantic_field(site, "Name") + "@" + semantic_field(site, "Version")
-            labels = {"check": "Stop / limits.Next", "generate": "Strategy.Generate",
-                      "child": "Child evaluation\n" + semantic_field(site, "Child"),
+            title = semantic_plan_title(site)
+            children = sorted({semantic_plan_title(s) for s in semantic_targets(site, sites, "Child")
+                               if s["Kind"] == "workflow"})
+            child_label = ", ".join(children[:3]) or semantic_field(site, "Child")[:96]
+            limits = semantic_targets(site, sites, "Limits")
+            budget = "; ".join(sorted({", ".join(f["Name"] + "=" + f["Expression"]
+                                for f in s.get("Fields") or [] if f["Known"]) for s in limits}))
+            labels = {"check": "Stop / limits.Next" + ("\n" + budget[:160] if budget else ""), "generate": "Strategy.Generate",
+                      "child": "Child evaluation\n" + child_label,
                       "join": "Join results", "update": "Strategy.Update", "finish": "Finish"}
             edges = [("check", "generate", "budget permits", False), ("check", "finish", "stop / limit", False),
                      ("generate", "child", "nonempty candidates", False), ("generate", "finish", "no candidates", False),
                      ("child", "join", "receipts", False), ("join", "update", "joined", False),
                      ("join", "finish", "timeout", False), ("update", "check", "next round if configured", True),
                      ("update", "finish", "single round if configured", True)]
-            note = "Search framework contract (src/search/search.go); child and strategy arguments are source expressions, not resolved runtime instances."
+            note = "Search framework contract (src/search/search.go); linked child and limits are possible typed source origins, not observed runtime instances."
             graphs.append((index, title, note, dot_graph(labels, edges)))
     return graphs
 
@@ -274,32 +344,44 @@ def semantic_views(data):
 def render_semantics(data):
     sites = data.get("semantics") or []
     graphs = {i: (title, note, dot) for i, title, note, dot in semantic_views(data)}
+    indices = {s["ID"]: i for i, s in enumerate(sites) if s.get("ID")}
     if not sites:
         return ('<section><h2>Business declarations / 业务编排声明</h2>'
                 '<p>No recognized typed declarations; business topology is unresolved.</p></section>')
     parts = ['<section><h2>Business declarations / 业务编排声明</h2>',
              '<p>Typed source declarations, callbacks, permitted edges and configuration evidence. '
-             'Separate declarations are not asserted to belong to the same runtime instance. '
+             'Links identify possible source origins, not guaranteed runtime instances. '
              'Symbolic expressions and unresolved dynamic topology remain explicit.</p>']
     for i, site in enumerate(sites):
         if i in graphs:
             title, note, dot = graphs[i]
             parts.extend(['<h3>' + esc(title) + '</h3><p>' + esc(note) + '</p><p><code>' +
                           esc(semantic_caption(site)) + '</code></p>', svg(dot, "semantic-" + str(i))])
+        if i in graphs or site["Kind"] == "search-strategy":
+            if site["Kind"] == "search-strategy":
+                parts.append('<h3>Search strategy callbacks</h3><p><code>' + esc(semantic_caption(site)) + '</code></p>')
+            parts.append(site_origin_html(site, indices))
             for node in site.get("Nodes") or []:
                 targets = ", ".join(node.get("Next") or []) if node["NextKnown"] else "unknown / dynamic"
+                edge_label = "DependsOn: " if site["Kind"] == "dag-batch" else "Declared Next: "
+                body = "" if site["Kind"] == "search-strategy" else "<p>" + edge_label + esc(targets or "none") + "</p>"
+                component_rows = ['<li><a href="#site-' + str(j) + '">' + esc(component["Identity"] + " — " +
+                                  component["File"] + ":" + str(component["Line"])) + '</a></li>'
+                                  for j, component in component_evidence(data, node.get("Callback"))]
+                if component_rows:
+                    body += '<p>Component calls/configuration in callback source reachability:</p><ul>' + "".join(component_rows) + '</ul>'
                 parts.append('<details><summary>' + esc(node["Name"] + " — " + node["Kind"]) +
-                             '</summary><p>Declared Next: ' + esc(targets or "none") + '</p><pre>' +
-                             esc(node["Handler"]) + '</pre>' + semantic_field_table(node.get("Fields")) + '</details>')
+                             '</summary>' + body + '<pre>' + esc(node["Handler"]) + '</pre>' +
+                             semantic_field_table(node.get("Fields")) + '</details>')
     parts.append('<h3>Components and configuration / 组件与参数</h3>')
     for kind in sorted({site["Kind"] for site in sites}):
-        items = [site for site in sites if site["Kind"] == kind]
+        items = [(i, site) for i, site in enumerate(sites) if site["Kind"] == kind]
         parts.append('<details><summary>' + esc(kind) + ' (' + str(len(items)) + ' source observations)</summary>')
-        for site in items:
+        for i, site in items:
             label = site["Identity"].removeprefix(data["module"] + "/").removeprefix(data["module"] + ".")
-            parts.append('<details><summary>' + esc(label + " — " + site["File"] + ":" + str(site["Line"])) +
+            parts.append('<details id="site-' + str(i) + '"><summary>' + esc(label + " — " + site["File"] + ":" + str(site["Line"])) +
                          '</summary><p><code>' + esc(semantic_caption(site)) + '</code></p>' +
-                         semantic_field_table(site.get("Fields")) + '</details>')
+                         site_origin_html(site, indices) + semantic_field_table(site.get("Fields")) + '</details>')
         parts.append('</details>')
     if not any(site["Kind"] == "cache" for site in sites):
         parts.append('<p>Cache: no explicit typed cache call or configuration observed in this scope. '
