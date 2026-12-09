@@ -406,6 +406,49 @@ def site_origin_html(site, indices):
     return "<p>Possible source origins (bounded, context-insensitive):</p><ul>" + "".join(rows) + "</ul>"
 
 
+def structured_flow_dot(rows, title="Entry"):
+    """Render lexical Go control flow without reconstructing branches from flat fields."""
+    labels, edges = {"entry": title}, []
+    serial = 0
+
+    def add(label):
+        nonlocal serial
+        serial += 1
+        key = "flow-" + str(serial)
+        labels[key] = label
+        return key
+
+    def connect(tails, target):
+        for source, label in tails:
+            edges.append((source, target, label, False))
+
+    def block(items, tails):
+        for row in items or []:
+            if not tails:
+                break
+            kind, text = row["Kind"], row["Text"]
+            text = text if len(text) <= 180 else text[:177] + " …"
+            prefix = {"if": "if ", "opaque": "Unresolved: ", "rule": "Dynamic rule: "}.get(kind, "")
+            key = add(prefix + text + ("\nline " + str(row["Line"]) if row.get("Line") else ""))
+            connect(tails, key)
+            if kind in ("return", "opaque"):
+                tails = []
+            elif kind == "if":
+                tails = (block(row.get("Then"), [(key, "true")]) +
+                         block(row.get("Else"), [(key, "false")]))
+            elif kind == "rule":
+                block(row.get("Then"), [(key, "body rule")])
+                tails = [(key, "possible continuation")]
+            else:
+                tails = [(key, "")]
+        return tails
+
+    tails = block(rows, [("entry", "")])
+    if tails:
+        connect(tails, add("End of source block"))
+    return dot_graph(labels, edges)
+
+
 def semantic_views(data):
     """Render only edges declared in typed Go IR or documented search contracts."""
     graphs = []
@@ -477,6 +520,12 @@ def render_semantics(data):
              'Links identify possible source origins, not guaranteed runtime instances. '
              'Symbolic expressions and unresolved dynamic topology remain explicit.</p>']
     for i, site in enumerate(sites):
+        if site["Kind"] == "function-flow":
+            if site.get("Flow"):
+                parts.append('<details><summary>Function flow — ' + esc(site["Identity"].removeprefix(data["module"] + "/")) +
+                             '</summary><p><code>' + esc(semantic_caption(site)) + '</code></p>' +
+                             svg(structured_flow_dot(site["Flow"]), "function-" + str(i)) + '</details>')
+            continue
         if i in graphs:
             title, note, dot = graphs[i]
             parts.extend(['<h3>' + esc(title) + '</h3><p>' + esc(note) + '</p><p><code>' +
@@ -488,7 +537,7 @@ def render_semantics(data):
             if site["Kind"] == "dag-construction":
                 parts.append(dynamic_dag_logic_html(site))
                 parts.append('<h4>Builder source evidence</h4>' + semantic_field_table(site.get("Fields")))
-            for node in site.get("Nodes") or []:
+            for node_index, node in enumerate(site.get("Nodes") or []):
                 targets = ", ".join(node.get("Next") or []) if node["NextKnown"] else "unknown / dynamic"
                 edge_label = "DependsOn expression: " if site["Kind"] == "dag-construction" else ("DependsOn: " if site["Kind"] == "dag-batch" else "Declared Next: ")
                 body = "" if site["Kind"] == "search-strategy" else "<p>" + edge_label + esc(targets or "none") + "</p>"
@@ -497,7 +546,7 @@ def render_semantics(data):
                                   for j, component in component_evidence(data, node.get("Callback"))]
                 if component_rows:
                     body += '<p>Component calls/configuration in callback source reachability:</p><ul>' + "".join(component_rows) + '</ul>'
-                for callback in node.get("Callbacks") or []:
+                for callback_index, callback in enumerate(node.get("Callbacks") or []):
                     callback_components = component_evidence(data, callback.get("Identity"))
                     callback_rows = ['<li><a href="#site-' + str(j) + '">' + esc(component["Identity"] + " — " +
                                      component["File"] + ":" + str(component["Line"])) + '</a></li>'
@@ -507,6 +556,9 @@ def render_semantics(data):
                         (callback.get("Identity") or "unresolved")) + '</summary>' +
                         '<pre>' + esc(callback.get("Expression") or "") + '</pre>' +
                         semantic_field_table(callback.get("Fields")) +
+                        (svg(structured_flow_dot(callback["Flow"], callback["Name"]),
+                             "callback-" + str(i) + "-" + str(node_index) + "-" + str(callback_index))
+                         if callback.get("Flow") else "") +
                         (('<p>Reachable components:</p><ul>' + "".join(callback_rows) + '</ul>')
                          if callback_rows else '') + '</details>'
                     )
