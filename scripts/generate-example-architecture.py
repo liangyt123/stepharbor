@@ -377,8 +377,14 @@ def render_semantics(data):
                     callback_rows = ['<li><a href="#site-' + str(j) + '">' + esc(component["Identity"] + " — " +
                                      component["File"] + ":" + str(component["Line"])) + '</a></li>'
                                      for j, component in callback_components]
-                    body += '<details><summary>' + esc(callback["Name"] + " callback — " +
-                             (callback.get("Identity") or "unresolved")) + '</summary>' +                              '<pre>' + esc(callback.get("Expression") or "") + '</pre>' +                              semantic_field_table(callback.get("Fields")) +                              (('<p>Reachable components:</p><ul>' + "".join(callback_rows) + '</ul>') if callback_rows else '') + '</details>'
+                    body += (
+                        '<details><summary>' + esc(callback["Name"] + " callback — " +
+                        (callback.get("Identity") or "unresolved")) + '</summary>' +
+                        '<pre>' + esc(callback.get("Expression") or "") + '</pre>' +
+                        semantic_field_table(callback.get("Fields")) +
+                        (('<p>Reachable components:</p><ul>' + "".join(callback_rows) + '</ul>')
+                         if callback_rows else '') + '</details>'
+                    )
                 parts.append('<details><summary>' + esc(node["Name"] + " — " + node["Kind"]) +
                              '</summary>' + body + '<pre>' + esc(node["Handler"]) + '</pre>' +
                              semantic_field_table(node.get("Fields")) + '</details>')
