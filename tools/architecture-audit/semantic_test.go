@@ -26,6 +26,20 @@ func hasSemanticLink(links []SemanticLink, role, identity string) bool {
 func TestSemanticArchitectureOracle(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module "+frameworkModule+"\n\ngo 1.23.0\n")
+	writeFixture(t, root, "src/recovery/policy.go", `package recovery
+import "time"
+type Policy struct { MaxAttempts int; BaseDelay, MaxDelay time.Duration }
+func (p Policy) Normalized() Policy {
+	if p.MaxAttempts == 0 { p.MaxAttempts = 3 }
+	if p.BaseDelay == 0 { p.BaseDelay = time.Second }
+	if p.MaxDelay == 0 { p.MaxDelay = time.Minute }
+	return p
+}
+func (p Policy) Decide(attempt int, cause error, now time.Time) bool {
+	if cause == nil || attempt >= p.MaxAttempts { return true }
+	return false
+}
+`)
 	writeFixture(t, root, "src/worker/defaults.go", `package worker
 import "time"
 type Config struct { Timeout time.Duration }
@@ -92,7 +106,9 @@ import (
 	engineworkflow "github.com/liangyt123/stepharbor/src/workflow"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/dag"
+	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/plugins/cache"
+	"time"
 )
 type Fake struct { Name string }
 func registerCapability(r *workflow.Registry, c workflow.Capability) error { return r.Register(c) }
@@ -128,6 +144,8 @@ func main() {
 		Update:func(){ stage++ },
 		Stop:func(){ if stage == 2 {} },
 	}
+	policy := recovery.Policy{}
+	_ = policy.Decide(1, nil, time.Now())
 	cache.BindReader().Get("key")
 	_ = []dag.Node{{ID:"parent"}, {ID:"child", DependsOn:[]string{"parent"}}}
 	_ = Fake{Name:"not a workflow"}
@@ -164,6 +182,17 @@ func main() {
 			if strings.Contains(site.Identity, "src/workflow.validateSpecHeader") &&
 				target == "cfg.MaxInlineSteps" && strings.Contains(value, "8") {
 				defaults["workflow-inline-steps"] = true
+			}
+			if strings.Contains(site.Identity, "src/recovery.Policy.Normalized") {
+				if target == "p.MaxAttempts" && strings.Contains(value, "3") {
+					defaults["recovery-attempts"] = true
+				}
+				if target == "p.BaseDelay" && strings.Contains(value, "time.Second") {
+					defaults["recovery-base-delay"] = true
+				}
+				if target == "p.MaxDelay" && strings.Contains(value, "time.Minute") {
+					defaults["recovery-max-delay"] = true
+				}
 			}
 		}
 		if site.File != "examples/demo/main.go" {
@@ -202,6 +231,11 @@ func main() {
 			if !hasSemanticLink(site.Links, "Descriptor", frameworkModule+"/src/service/wire.Descriptor") ||
 				!hasSemanticLink(site.Links, "Handle", frameworkModule+"/plugins/workflow.BindDAG") {
 				t.Fatalf("missing dynamic graph service provenance: %+v", site)
+			}
+		}
+		if site.Kind == "recovery" && site.Identity == frameworkModule+"/src/recovery.Policy.Decide" {
+			if len(site.Fields) != 3 || !site.Fields[0].Known || site.Fields[0].Constant != "1" {
+				t.Fatalf("missing typed recovery decision inputs: %+v", site)
 			}
 		}
 		if site.Kind == "workflow" && site.Identity == frameworkModule+"/src/workflow.Spec" {
@@ -263,7 +297,8 @@ func main() {
 			}
 		}
 	}
-	if !defaults["worker-timeout"] || !defaults["workflow-inline-steps"] {
+	if !defaults["worker-timeout"] || !defaults["workflow-inline-steps"] ||
+		!defaults["recovery-attempts"] || !defaults["recovery-base-delay"] || !defaults["recovery-max-delay"] {
 		t.Fatalf("missing framework-owned default provenance: %+v", defaults)
 	}
 	if seen["configuration"] < 3 || seen["dag-node"] < 2 {
@@ -271,7 +306,7 @@ func main() {
 	}
 	for kind, want := range map[string]int{"workflow": 2, "search-strategy": 1, "cache": 2, "dag-batch": 1,
 		"capability-registry": 1, "capability-registration": 1, "definition-binding": 1,
-		"service-registry": 1, "dynamic-dag-service": 1, "dag-construction": 2} {
+		"service-registry": 1, "dynamic-dag-service": 1, "dag-construction": 2, "recovery": 1} {
 		if seen[kind] != want {
 			t.Errorf("%s: got %d want %d", kind, seen[kind], want)
 		}
