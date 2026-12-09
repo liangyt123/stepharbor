@@ -361,6 +361,12 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 	idleDelay := w.cfg.Scheduling.PollMin
 	idle := false
 	probe, _ := w.cfg.Store.(queue.ReadyProbe)
+	readySignal := w.readySignal
+	if source, ok := w.cfg.Store.(queue.RoutedReadySource); ok && w.cfg.Notifier == nil {
+		var release func()
+		readySignal, release = source.SubscribeReady(w.cfg.Kind, w.cfg.Version)
+		defer release()
+	}
 
 	for ctx.Err() == nil {
 		inFlight = drainFinished(finished, inFlight)
@@ -379,7 +385,7 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 			continue
 		}
 
-		ready := w.readySignal()
+		ready := readySignal()
 		limit := min(w.cfg.Scheduling.ClaimBatch, w.cfg.Concurrency-inFlight)
 		jobs, err := w.claimJobs(ctx, idle, ready, limit, probe)
 		if err != nil {

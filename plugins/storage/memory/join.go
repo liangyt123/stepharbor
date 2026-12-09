@@ -266,6 +266,10 @@ func (w joinWorker) Fail(ctx context.Context, job queue.Job, cause error) error 
 
 func (w joinWorker) ReadySignal() <-chan struct{} { return w.join.base.ReadySignal() }
 
+func (w joinWorker) SubscribeReady(kind, version string) (func() <-chan struct{}, func()) {
+	return w.join.base.SubscribeReady(kind, version)
+}
+
 var (
 	_ orchestration.DecisionReader = (*JoinStore)(nil)
 	_ orchestration.ReceiptReader  = (*JoinStore)(nil)

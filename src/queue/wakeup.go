@@ -46,6 +46,12 @@ type ReadySource interface {
 	ReadySignal() <-chan struct{}
 }
 
+// RoutedReadySource supplies local wakeup hints for a worker's claim route.
+// Call signal before each claim and release once when the worker exits.
+type RoutedReadySource interface {
+	SubscribeReady(kind, version string) (signal func() <-chan struct{}, release func())
+}
+
 // ResultSource optionally exposes targeted local result notifications. The
 // subscription must be installed before LoadResult and released on every exit.
 type ResultSource interface {

@@ -35,6 +35,7 @@ type Store struct {
 	db     *memdb.MemDB
 	writer chan struct{}
 	wake   queue.Wakeup
+	ready  readyRoutes
 }
 
 func New() (*Store, error) {
@@ -90,8 +91,20 @@ type transaction struct {
 	inner   *memdb.Txn
 	owner   *Store
 	live    bool
-	notify  bool
+	ready   *record
+	more    map[readyRoute]struct{}
 	results []string
+}
+
+func (tx *transaction) noteReady(r *record) {
+	if tx.ready == nil {
+		tx.ready = r
+	} else if r.Kind != tx.ready.Kind || r.Version != tx.ready.Version {
+		if tx.more == nil {
+			tx.more = make(map[readyRoute]struct{})
+		}
+		tx.more[readyRoute{r.Kind, r.Version}] = struct{}{}
+	}
 }
 
 func (s *Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
@@ -119,7 +132,8 @@ func (s *Store) Transact(ctx context.Context, fn func(queue.Transaction) error) 
 	for _, id := range tx.results {
 		s.wake.NotifyResult(id)
 	}
-	if tx.notify {
+	if tx.ready != nil {
+		s.ready.notify(readyRoute{tx.ready.Kind, tx.ready.Version}, tx.more)
 		s.wake.Notify()
 	}
 	return nil
@@ -147,7 +161,13 @@ func put(tx *transaction, r record) error {
 	if r.State == queue.JobReady || r.State == queue.JobRunning {
 		r.ActiveKind = r.Kind
 	}
-	return tx.inner.Insert("jobs", &r)
+	if err := tx.inner.Insert("jobs", &r); err != nil {
+		return err
+	}
+	if r.State == queue.JobReady {
+		tx.noteReady(&r)
+	}
+	return nil
 }
 func cloneJob(j queue.Job) queue.Job  { j.Payload = slices.Clone(j.Payload); return j }
 func leaseValid(d time.Duration) bool { return d >= time.Millisecond && d <= 24*time.Hour }
@@ -177,7 +197,6 @@ func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job)
 	j = cloneJob(j)
 	j.ReadyAt = j.ReadyAt.UTC()
 	j.Attempt, j.Fence, j.LeaseUntil, j.WaitKey, j.WaitUntil = 0, 0, time.Time{}, "", time.Time{}
-	tx.notify = true
 	return put(tx, record{Job: j, State: queue.JobReady})
 }
 func (s *Store) EnqueueBatch(ctx context.Context, raw queue.Transaction, jobs []queue.Job) error {
@@ -291,7 +310,6 @@ func (s *Store) ReleaseUnstarted(ctx context.Context, j queue.Job) error {
 		r.LeaseUntil = time.Time{}
 		r.Fence++
 		r.Attempt--
-		tx.notify = true
 		return put(tx, r)
 	})
 }
@@ -335,15 +353,12 @@ func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, leas
 				r.Attempt = 1
 				r.Fence++
 				r.LeaseUntil = now.Add(lease)
-			} else {
-				tx.notify = true
 			}
 		case t.Wait != nil:
 			r.WaitKey = t.Wait.Key
 			r.WaitUntil = t.Wait.Deadline.UTC()
 			r.ReadyAt = r.WaitUntil
 			r.Fence++
-			tx.notify = true
 			event, err := tx.inner.First("events", "id", eventID(j.ID, r.WaitKey))
 			if err != nil {
 				return err
@@ -384,7 +399,6 @@ func (s *Store) Retry(ctx context.Context, j queue.Job, at time.Time, cause erro
 		r.ReadyAt = at.UTC()
 		r.LeaseUntil = time.Time{}
 		r.LastError = cause.Error()
-		tx.notify = true
 		return put(tx, r)
 	})
 }
@@ -457,7 +471,6 @@ func (s *Store) EmitEvent(ctx context.Context, raw queue.Transaction, id, key st
 	}
 	if r.State == queue.JobReady && r.WaitKey == key {
 		r.ReadyAt = now
-		tx.notify = true
 		return put(tx, r)
 	}
 	return nil
@@ -555,7 +568,6 @@ func (s *Store) ReplayFailed(ctx context.Context, kind, version, id string, at t
 		r.LastError = ""
 		r.WaitKey = ""
 		r.WaitUntil = time.Time{}
-		tx.notify = true
 		return put(tx, r)
 	})
 }

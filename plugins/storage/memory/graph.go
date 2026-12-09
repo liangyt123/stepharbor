@@ -451,6 +451,10 @@ func (w graphWorker) Fail(ctx context.Context, job queue.Job, cause error) error
 
 func (w graphWorker) ReadySignal() <-chan struct{} { return w.graph.base.ReadySignal() }
 
+func (w graphWorker) SubscribeReady(kind, version string) (func() <-chan struct{}, func()) {
+	return w.graph.base.SubscribeReady(kind, version)
+}
+
 // ReleaseUnstarted and Advance cannot commit terminal transitions.
 func (w graphWorker) ReleaseUnstarted(ctx context.Context, job queue.Job) error {
 	return w.graph.base.ReleaseUnstarted(ctx, job)
