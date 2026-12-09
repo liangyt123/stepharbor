@@ -214,6 +214,46 @@ func callbackIdentity(s sourceFile, expr ast.Expr, ids map[*ast.FuncLit]string) 
 	return ""
 }
 
+// semanticCallbackFields preserves callback-local control flow and state
+// transitions. It is source evidence only; it does not claim branch feasibility.
+func semanticCallbackFields(s sourceFile, expr ast.Expr) []SemanticField {
+	lit, ok := ast.Unparen(expr).(*ast.FuncLit)
+	if !ok || lit.Body == nil {
+		return nil
+	}
+	var fields []SemanticField
+	appendField := func(name string, node ast.Node) {
+		if node == nil {
+			return
+		}
+		fields = append(fields, SemanticField{
+			Name: name, Expression: semanticValue(s, name, node.(ast.Expr)).Expression,
+		})
+	}
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.IfStmt:
+			fields = append(fields, SemanticField{Name: "ControlFlow", Expression: "if " + semanticValue(s, "Condition", x.Cond).Expression})
+		case *ast.ForStmt:
+			fields = append(fields, SemanticField{Name: "ControlFlow", Expression: "for " + semanticValue(s, "Condition", x.Cond).Expression})
+		case *ast.RangeStmt:
+			fields = append(fields, SemanticField{Name: "ControlFlow", Expression: "range " + semanticValue(s, "Range", x.X).Expression})
+		case *ast.SwitchStmt:
+			fields = append(fields, SemanticField{Name: "ControlFlow", Expression: "switch " + semanticValue(s, "Tag", x.Tag).Expression})
+		case *ast.IncDecStmt:
+			fields = append(fields, SemanticField{Name: "StateMutation", Expression: semanticValue(s, "Mutation", x).Expression})
+		case *ast.AssignStmt:
+			fields = append(fields, SemanticField{Name: "StateMutation", Expression: semanticValue(s, "Mutation", x).Expression})
+		case *ast.ReturnStmt:
+			for _, result := range x.Results {
+				fields = append(fields, semanticValue(s, "Return", result))
+			}
+		}
+		return true
+	})
+	return fields
+}
+
 func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids map[*ast.FuncLit]string) {
 	link := func(role string, expr ast.Expr) {
 		site.Links = append(site.Links, o.links(role, originValue{s, expr, 0})...)
@@ -253,7 +293,8 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 				if handler := semanticField(x, name); handler != nil {
 					site.Nodes = append(site.Nodes, SemanticNode{Name: name, Kind: "Search callback",
 						Line:    s.fset.PositionFor(handler.Pos(), false).Line,
-						Handler: semanticValue(s, name, handler).Expression, Callback: callbackIdentity(s, handler, ids)})
+						Handler: semanticValue(s, name, handler).Expression, Callback: callbackIdentity(s, handler, ids),
+						Fields: semanticCallbackFields(s, handler)})
 				}
 			}
 		}
