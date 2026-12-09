@@ -132,7 +132,7 @@ def check_case(name, report):
     if name == 'auto-optimizer':
         # L3 contract: preserve the actual two-level optimizer, its child
         # workflow, candidate budget, ranking, and isolated persistence path.
-        extra += 12
+        extra += 13
         workflows = [s for s in sites if s['Kind'] == 'workflow']
         def workflow_named(name):
             return next((s for s in workflows if fields(s).get('Name') == name and
@@ -160,7 +160,7 @@ def check_case(name, report):
                 if field not in limit_fields or expected not in limit_fields[field]:
                     missing.append(f'optimizer limit {field}={expected}')
         strategy = next((s for s in sites if s['Kind'] == 'search-strategy' and
-                         s['Identity'] == MODULE + '/src/search.Strategy'), None)
+                         s['Identity'] == MODULE + '/src/search.Strategy' and s.get('Nodes')), None)
         callbacks = {n['Name']: n.get('Callback') for n in (strategy or {}).get('Nodes') or []}
         if not all(callbacks.get(name) for name in ('Generate', 'Update', 'Stop')):
             missing.append('Generate/Update/Stop strategy callback identities')
@@ -210,6 +210,12 @@ def check_case(name, report):
         if not any(any(f['Name'] == 'RecordCodec' for f in s.get('Fields') or [])
                    for s in app_configs):
             missing.append('application record codec configuration')
+        worker_defaults = [s for s in sites if s['Kind'] == 'framework-default' and
+                           s['Identity'] == MODULE + '/src/worker.applyWorkerDefaults']
+        if not any(any(f['Name'] == 'Target' and f['Expression'] == 'cfg.Timeout' for f in s.get('Fields') or []) and
+                   any(f['Name'] == 'Value' and '20' in f['Expression'] and 'time.Second' in f['Expression']
+                       for f in s.get('Fields') or []) for s in worker_defaults):
+            missing.append('framework worker timeout default cfg.Timeout=20s')
         recovery_defaults = [s for s in sites if s['Kind'] == 'framework-default' and
                             s['Identity'] == MODULE + '/src/recovery.Policy.Normalized']
         recovery_values = {(f['Name'], f['Expression']) for s in recovery_defaults
