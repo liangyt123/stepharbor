@@ -39,7 +39,7 @@ type Strategy struct { Generate, Update, Stop func() }
 type Node struct { ID string; Input int; DependsOn []string }
 type Limits struct { MaxNodes, MaxParallel int }
 `)
-	writeFixture(t, root, "src/api.go", `package stepharbor
+	writeFixture(t, root, "api.go", `package stepharbor
 import "github.com/liangyt123/stepharbor/src/dag"
 type GraphHandle struct{}
 func (*GraphHandle) Submit(_ any, _ string, _ []dag.Node) {}
