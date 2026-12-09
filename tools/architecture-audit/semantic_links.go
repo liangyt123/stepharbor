@@ -24,12 +24,18 @@ type originValue struct {
 	index  int
 }
 
+type functionSource struct {
+	source sourceFile
+	decl   *ast.FuncDecl
+}
+
 type originIndex struct {
-	values  map[types.Object][]originValue
-	params  map[types.Object][]originValue
-	returns map[*types.Func]map[int][]originValue
-	sites   map[semanticSpan]int
-	result  []SemanticSite
+	values    map[types.Object][]originValue
+	params    map[types.Object][]originValue
+	returns   map[*types.Func]map[int][]originValue
+	functions map[*types.Func]functionSource
+	sites     map[semanticSpan]int
+	result    []SemanticSite
 }
 
 func originObject(s sourceFile, expr ast.Expr) types.Object {
@@ -106,6 +112,7 @@ func (o *originIndex) indexSource(s sourceFile) {
 		if !ok {
 			continue
 		}
+		o.functions[fn.Origin()] = functionSource{source: s, decl: d}
 		rows := make(map[int][]originValue)
 		ast.Inspect(d.Body, func(n ast.Node) bool {
 			switch x := n.(type) {
@@ -425,8 +432,9 @@ func semanticEnrich(sources []sourceFile, result []SemanticSite, spans map[seman
 	o := originIndex{
 		values:  make(map[types.Object][]originValue),
 		params:  make(map[types.Object][]originValue),
-		returns: make(map[*types.Func]map[int][]originValue),
-		sites:   spans,
+		returns:   make(map[*types.Func]map[int][]originValue),
+		functions: make(map[*types.Func]functionSource),
+		sites:     spans,
 		result:  result,
 	}
 	for _, s := range sources {
