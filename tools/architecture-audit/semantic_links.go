@@ -56,6 +56,7 @@ func (o *originIndex) assignments(s sourceFile, lhs, rhs []ast.Expr) {
 			o.values[obj] = append(o.values[obj], originValue{s, rhs[0], i})
 		}
 	}
+	semanticRegistryLinks(result)
 }
 
 func (o *originIndex) indexSource(s sourceFile) {
@@ -225,11 +226,11 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 				break
 			}
 			switch field.Name {
-			case "Child", "Strategy", "Limits", "Plan", "Config", "App", "Nodes":
+			case "Child", "Strategy", "Limits", "Plan", "Config", "App", "Nodes", "Registry", "Capability", "Descriptor", "Handle":
 				link(field.Name, x.Args[i])
 			}
 		}
-		if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok && (site.Kind == "cache" || site.Kind == "worker" || site.Kind == "dag-operation") {
+		if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok && (site.Kind == "cache" || site.Kind == "worker" || site.Kind == "dag-operation" || site.Kind == "capability-registration") {
 			link("Receiver", sel.X)
 		}
 		if site.Identity == frameworkModule+"/src/workflow.Flow" && len(x.Args) >= 4 {
@@ -276,6 +277,33 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 						site.Nodes[i].Callback = callbackIdentity(s, semanticField(step, "Run"), ids)
 					}
 				}
+			}
+		}
+	}
+}
+
+func semanticRegistryLinks(result []SemanticSite) {
+	registrations := map[string][]SemanticLink{}
+	for _, site := range result {
+		if site.Kind != "capability-registration" {
+			continue
+		}
+		for _, link := range site.Links {
+			if link.Role == "Receiver" {
+				registrations[link.Target] = append(registrations[link.Target], SemanticLink{
+					Role: "RegisteredCapability", Target: site.ID, Identity: site.Identity,
+					File: site.File, Line: site.Line, Column: site.Column,
+				})
+			}
+		}
+	}
+	for i := range result {
+		if result[i].Kind != "definition-binding" {
+			continue
+		}
+		for _, link := range result[i].Links {
+			if link.Role == "Registry" {
+				result[i].Links = append(result[i].Links, registrations[link.Target]...)
 			}
 		}
 	}

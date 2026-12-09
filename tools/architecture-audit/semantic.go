@@ -227,6 +227,7 @@ func semanticLiteral(s sourceFile, lit *ast.CompositeLit) (SemanticSite, bool) {
 	case frameworkModule + "/src/dag.Node":
 		kind = "dag-node"
 	case frameworkModule + "/plugins/harness.Config", frameworkModule + "/plugins/workflow.Capability",
+		frameworkModule + "/src/service/wire.Descriptor",
 		frameworkModule + "/plugins/retrieval.ScanConfig", frameworkModule + "/src/search.Limits", frameworkModule + "/src/dag.Limits",
 		frameworkModule + ".Config", frameworkModule + "/src/worker.Config",
 		frameworkModule + "/src/operation.Config", frameworkModule + "/src/batch.ProcessorConfig",
@@ -282,6 +283,14 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 		kind, names = "harness-binding", []string{"Config"}
 	case frameworkModule + "/plugins/workflow.BindDAG":
 		kind, names = "definition-binding", []string{"App", "Codec", "Name", "Version", "Limits", "Registry"}
+	case frameworkModule + "/plugins/workflow.NewRegistry":
+		kind = "capability-registry"
+	case frameworkModule + "/plugins/workflow.Registry.Register":
+		kind, names = "capability-registration", []string{"Capability"}
+	case frameworkModule + "/src/service.NewRegistry":
+		kind = "service-registry"
+	case frameworkModule + "/src/service.RegisterGraph":
+		kind, names = "dynamic-dag-service", []string{"Registry", "Descriptor", "Handle", "Validate"}
 	case "net/http.ServeMux.Handle", "net/http.ServeMux.HandleFunc":
 		kind, names = "http-route", []string{"Pattern", "Handler"}
 	default:
@@ -335,6 +344,136 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 
 // Reuse the selected build's compiler types and closure identities. No
 // additional package loading, application execution, or plugin initialization.
+type semanticSiteSpan struct {
+	site SemanticSite
+	span semanticSpan
+}
+
+func semanticDAGNodeSlice(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	t = types.Unalias(t)
+	slice, ok := t.Underlying().(*types.Slice)
+	return ok && semanticType(slice.Elem()) == frameworkModule+"/src/dag.Node"
+}
+
+func semanticNodeTemplate(s sourceFile, expr ast.Expr) (SemanticNode, bool) {
+	if expr == nil || semanticType(s.info.TypeOf(expr)) != frameworkModule+"/src/dag.Node" {
+		return SemanticNode{}, false
+	}
+	node := SemanticNode{Kind: "DAG node template"}
+	lit, ok := ast.Unparen(expr).(*ast.CompositeLit)
+	if !ok {
+		node.Name = semanticValue(s, "Node", expr).Expression
+		node.Handler = node.Name
+		return node, true
+	}
+	node.Fields = semanticFields(s, lit)
+	id := semanticValue(s, "ID", semanticField(lit, "ID"))
+	node.Name = id.Expression
+	if id.Known {
+		node.Name = id.Constant
+	}
+	node.Next, node.NextKnown = semanticStrings(s, semanticField(lit, "DependsOn"))
+	node.Handler = semanticValue(s, "Input", semanticField(lit, "Input")).Expression
+	return node, true
+}
+
+// Describe source-level DAG construction rules without inventing concrete
+// runtime nodes. Each site is a typed append into []dag.Node; its ID and
+// DependsOn expressions, parameters and enclosing control flow remain visible.
+func semanticDAGConstructions(s sourceFile, decl *ast.FuncDecl) []semanticSiteSpan {
+	fn, ok := s.info.Defs[decl.Name].(*types.Func)
+	if !ok || decl.Body == nil {
+		return nil
+	}
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Results().Len() == 0 || !semanticDAGNodeSlice(sig.Results().At(0).Type()) {
+		return nil
+	}
+	identity := graphBuilder{}.functionID(fn)
+	qualifier := func(p *types.Package) string { return p.Path() }
+	var parameters []SemanticField
+	for i := 0; i < sig.Params().Len(); i++ {
+		param := sig.Params().At(i)
+		parameters = append(parameters, SemanticField{
+			Name: "Parameter[" + strconv.Itoa(i) + "]",
+			Expression: param.Name() + " " + types.TypeString(param.Type(), qualifier),
+		})
+	}
+	var controls []SemanticField
+	recursiveVars := map[types.Object]bool{}
+	ast.Inspect(decl.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.ValueSpec:
+			for i, value := range x.Values {
+				if _, ok := ast.Unparen(value).(*ast.FuncLit); ok && i < len(x.Names) {
+					if obj := s.info.Defs[x.Names[i]]; obj != nil {
+						recursiveVars[obj] = true
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			for i, value := range x.Rhs {
+				if _, ok := ast.Unparen(value).(*ast.FuncLit); ok && i < len(x.Lhs) {
+					if obj := originObject(s, x.Lhs[i]); obj != nil {
+						recursiveVars[obj] = true
+					}
+				}
+			}
+		case *ast.RangeStmt:
+			controls = append(controls, SemanticField{Name: "ControlFlow", Expression: "range " + semanticValue(s, "Range", x.X).Expression})
+		case *ast.IfStmt:
+			controls = append(controls, SemanticField{Name: "ControlFlow", Expression: "if " + semanticValue(s, "Condition", x.Cond).Expression})
+		case *ast.ForStmt:
+			controls = append(controls, SemanticField{Name: "ControlFlow", Expression: "for " + semanticValue(s, "Condition", x.Cond).Expression})
+		case *ast.SwitchStmt:
+			controls = append(controls, SemanticField{Name: "ControlFlow", Expression: "switch " + semanticValue(s, "Tag", x.Tag).Expression})
+		}
+		return true
+	})
+	var recursiveCalls []SemanticField
+	var result []semanticSiteSpan
+	ast.Inspect(decl.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && recursiveVars[s.info.Uses[id]] {
+			recursiveCalls = append(recursiveCalls, SemanticField{Name: "RecursiveClosureCall", Expression: semanticValue(s, "Call", call).Expression})
+		}
+		id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+		if !ok || id.Name != "append" || len(call.Args) < 2 || !semanticDAGNodeSlice(s.info.TypeOf(call.Args[0])) {
+			return true
+		}
+		site := SemanticSite{Kind: "dag-construction", Identity: identity, Partial: call.Ellipsis.IsValid()}
+		site.Fields = append(site.Fields,
+			SemanticField{Name: "Builder", Expression: identity},
+			SemanticField{Name: "ReturnType", Expression: types.TypeString(sig.Results().At(0).Type(), qualifier)},
+			SemanticField{Name: "Accumulator", Expression: semanticValue(s, "Accumulator", call.Args[0]).Expression})
+		site.Fields = append(site.Fields, parameters...)
+		site.Fields = append(site.Fields, controls...)
+		site.Fields = append(site.Fields, recursiveCalls...)
+		for _, value := range call.Args[1:] {
+			node, valid := semanticNodeTemplate(s, value)
+			if !valid {
+				site.Partial = true
+				site.Nodes = append(site.Nodes, SemanticNode{
+					Name: semanticValue(s, "DynamicNodeSource", value).Expression,
+					Kind: "Dynamic DAG node source", Handler: semanticValue(s, "Expression", value).Expression,
+				})
+				continue
+			}
+			site.Partial = site.Partial || !node.NextKnown || node.Name == ""
+			site.Nodes = append(site.Nodes, node)
+		}
+		result = append(result, semanticSiteSpan{site: site, span: semanticSpan{call.Pos(), call.End()}})
+		return true
+	})
+	return result
+}
+
 func semanticAudit(sources []sourceFile) []SemanticSite {
 	var result []SemanticSite
 	spans := make(map[semanticSpan]int)
@@ -370,6 +509,14 @@ func semanticAudit(sources []sourceFile) []SemanticSite {
 		for _, raw := range s.file.Decls {
 			if decl, ok := raw.(*ast.FuncDecl); ok && decl.Body != nil {
 				id, _, _ := functionIdentity(s, decl)
+				for _, item := range semanticDAGConstructions(s, decl) {
+					p := s.fset.PositionFor(item.span.start, false)
+					end := s.fset.PositionFor(item.span.end, false)
+					item.site.Owner, item.site.File, item.site.Line, item.site.Column = id, s.rel, p.Line, p.Column
+					item.site.ID = fmt.Sprintf("%s:%d:%d-%d:%d", s.rel, p.Line, p.Column, end.Line, end.Column)
+					spans[item.span] = len(result)
+					result = append(result, item.site)
+				}
 				walk(id, decl.Body, closureIDs(id, s.rel, decl.Body))
 			}
 		}

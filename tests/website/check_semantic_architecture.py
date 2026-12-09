@@ -72,8 +72,11 @@ PROJECTION = {
     'room-recommendation': ('retrieval', '/plugins/retrieval.NewStrategy'),
     'voice-matching': ('matching', '/plugins/matching.New'),
     'math-discovery': ('search-operation', '/plugins/search.IterationPlan'),
+    'data-driven-workflow': ('dynamic-dag-service', '/src/service.RegisterGraph'),
     'model-training': ('resource', '/src/resource.Budget.Acquire'),
     'quickstart': ('task-binding', '.RunTask'),
+    'automated-testing': ('dag-construction', '/examples/automated-testing.matrixGraph'),
+    'deep-research': ('dag-construction', '/examples/deep-research.researchGraph'),
 }
 
 
@@ -117,6 +120,23 @@ def check_case(name, report):
         kind, identity = PROJECTION[name]
         if not any(s['Kind'] == kind and s['Identity'] == MODULE + identity for s in sites):
             missing.append(f'projected {kind}: {identity}')
+    if name in ('automated-testing', 'deep-research'):
+        builder = PROJECTION[name][1]
+        constructions = [s for s in sites if s['Kind'] == 'dag-construction' and s['Identity'].endswith(builder)]
+        if not constructions or not any(any(f['Name'] == 'ControlFlow' for f in s.get('Fields') or []) for s in constructions):
+            missing.append(f'dynamic DAG construction evidence: {builder}')
+        else:
+            submit = next((s for s in sites if s['Kind'] == 'dag-operation' and s['Identity'].endswith('.GraphHandle.Submit')), None)
+            if not submit or not any(link['Role'] == 'Nodes' and link['Target'] in {c['ID'] for c in constructions}
+                                     for link in submit.get('Links') or []):
+                missing.append(f'GraphHandle.Submit Nodes -> {builder} source link')
+    if name == 'data-driven-workflow':
+        registration = next((s for s in sites if s['Kind'] == 'capability-registration'), None)
+        service = next((s for s in sites if s['Kind'] == 'dynamic-dag-service'), None)
+        if not registration or not any(link['Role'] == 'Capability' for link in registration.get('Links') or []):
+            missing.append('typed capability registration')
+        if not service or not any(link['Role'] == 'Descriptor' for link in service.get('Links') or []):
+            missing.append('dynamic DAG service descriptor')
     if name in ('postmatch', 'streaming-etl'):
         extra += 1
         node, expected = ('match', ['decide']) if name == 'postmatch' else ('clean', [])

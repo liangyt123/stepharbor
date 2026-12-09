@@ -310,6 +310,19 @@ def semantic_views(data):
             if site["Partial"]:
                 note += " Some stage names or edges are dynamic/unresolved."
             graphs.append((index, title, note, dot_graph(labels, edges)))
+        elif site["Kind"] == "dag-construction":
+            nodes = site.get("Nodes") or []
+            if not nodes:
+                continue
+            labels = {}
+            for i, node in enumerate(nodes):
+                details = [node["Name"]]
+                for field in node.get("Fields") or []:
+                    if field["Name"] in ("ID", "DependsOn"):
+                        details.append(field["Name"] + ": " + field["Expression"])
+                labels[str(i)] = "Dynamic node template\n" + "\n".join(details)
+            note = "Source-level append templates and builder control flow. Node count, IDs and dependency values depend on runtime inputs; this is not the submitted graph."
+            graphs.append((index, "Dynamic DAG construction · " + site["Identity"].split(".")[-1], note, dot_graph(labels, [])))
         elif site["Kind"] == "dag-batch":
             nodes = site.get("Nodes") or []
             if not nodes:
@@ -357,13 +370,13 @@ def render_semantics(data):
             title, note, dot = graphs[i]
             parts.extend(['<h3>' + esc(title) + '</h3><p>' + esc(note) + '</p><p><code>' +
                           esc(semantic_caption(site)) + '</code></p>', svg(dot, "semantic-" + str(i))])
-        if i in graphs or site["Kind"] == "search-strategy":
+        if i in graphs or site["Kind"] in ("search-strategy", "dag-construction"):
             if site["Kind"] == "search-strategy":
                 parts.append('<h3>Search strategy callbacks</h3><p><code>' + esc(semantic_caption(site)) + '</code></p>')
             parts.append(site_origin_html(site, indices))
             for node in site.get("Nodes") or []:
                 targets = ", ".join(node.get("Next") or []) if node["NextKnown"] else "unknown / dynamic"
-                edge_label = "DependsOn: " if site["Kind"] == "dag-batch" else "Declared Next: "
+                edge_label = "DependsOn expression: " if site["Kind"] == "dag-construction" else ("DependsOn: " if site["Kind"] == "dag-batch" else "Declared Next: ")
                 body = "" if site["Kind"] == "search-strategy" else "<p>" + edge_label + esc(targets or "none") + "</p>"
                 component_rows = ['<li><a href="#site-' + str(j) + '">' + esc(component["Identity"] + " — " +
                                   component["File"] + ":" + str(component["Line"])) + '</a></li>'

@@ -2,6 +2,24 @@ package main
 
 import "testing"
 
+func containsSemanticField(fields []SemanticField, name string) bool {
+	for _, field := range fields {
+		if field.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSemanticLink(links []SemanticLink, role, identity string) bool {
+	for _, link := range links {
+		if link.Role == role && link.Identity == identity {
+			return true
+		}
+	}
+	return false
+}
+
 func TestSemanticArchitectureOracle(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "go.mod", "module "+frameworkModule+"\n\ngo 1.23.0\n")
@@ -18,7 +36,26 @@ type Limits struct { MaxRounds, MaxCandidates int }
 type Strategy struct { Generate, Update, Stop func() }
 `)
 	writeFixture(t, root, "src/dag/dag.go", `package dag
-type Node struct { ID string; DependsOn []string }
+type Node struct { ID string; Input int; DependsOn []string }
+`)
+	writeFixture(t, root, "src/api.go", `package stepharbor
+import "github.com/liangyt123/stepharbor/src/dag"
+type GraphHandle struct{}
+func (*GraphHandle) Submit(_ any, _ string, _ []dag.Node) {}
+`)
+	writeFixture(t, root, "plugins/workflow/registry.go", `package workflow
+import "github.com/liangyt123/stepharbor/src/dag"
+type Capability struct { Name, Version, Description string; InputSchema []byte; Validate, Execute func() }
+type Registry struct{}
+func NewRegistry() *Registry { return &Registry{} }
+func (*Registry) Register(Capability) error { return nil }
+func BindDAG(_ any, _ any, _, _ string, _ dag.Limits, _ *Registry) (any, error) { return nil, nil }
+`)
+	writeFixture(t, root, "src/service/registry.go", `package service
+type Descriptor struct { Name, Description string; InputSchema []byte; MaxNodes, MaxParallel int }
+type Registry struct{}
+func NewRegistry() *Registry { return &Registry{} }
+func RegisterGraph(_ *Registry, _ Descriptor, _ any, _ any) error { return nil }
 `)
 	writeFixture(t, root, "plugins/cache/cache.go", `package cache
 type Reader struct{}
@@ -27,12 +64,28 @@ func (*Reader) Get(k string) {}
 `)
 	writeFixture(t, root, "examples/demo/main.go", `package main
 import (
+	"github.com/liangyt123/stepharbor"
+	"github.com/liangyt123/stepharbor/plugins/workflow"
+	"github.com/liangyt123/stepharbor/src/service"
 	"github.com/liangyt123/stepharbor/src/workflow"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/plugins/cache"
 )
 type Fake struct { Name string }
+func buildGraph(depth int) []dag.Node {
+	nodes := []dag.Node{{ID:"context"}}
+	var add func(string, int)
+	add = func(path string, remaining int) {
+		deps := []string{"context"}
+		if remaining > 0 {
+			add(path+"a", remaining-1)
+		}
+		nodes = append(nodes, dag.Node{ID:path, Input:remaining, DependsOn:deps})
+	}
+	add("q", depth)
+	return nodes
+}
 func main() {
 	const first = "first"
 	workflow.Build(workflow.Spec{Name:"trial",Version:"1",Start:first,Steps:map[string]workflow.Step{
@@ -45,6 +98,13 @@ func main() {
 	cache.BindReader().Get("key")
 	_ = []dag.Node{{ID:"parent"}, {ID:"child", DependsOn:[]string{"parent"}}}
 	_ = Fake{Name:"not a workflow"}
+	h := &stepharbor.GraphHandle{}
+	h.Submit(nil, "run", buildGraph(2))
+	capabilities := workflow.NewRegistry()
+	_ = capabilities.Register(workflow.Capability{Name:"math.add", Version:"1", InputSchema:[]byte("{}")})
+	binding, _ := workflow.BindDAG(nil, nil, "workflow-runtime", "1", dag.Limits{MaxNodes:64, MaxParallel:8}, capabilities)
+	registry := service.NewRegistry()
+	_ = service.RegisterGraph(registry, service.Descriptor{Name:"workflow-runtime", InputSchema:[]byte("{}"), MaxNodes:64, MaxParallel:8}, binding, nil)
 }
 `)
 	report, err := scan(root, Limits{Complexity: 15, Lines: 100, Nesting: 4}, false, true)
@@ -62,6 +122,31 @@ func main() {
 				t.Fatalf("missing cache receiver provenance: %+v", site)
 			}
 		}
+		if site.Kind == "dag-construction" {
+			if site.Identity != frameworkModule+"/examples/demo.buildGraph" || len(site.Nodes) != 1 ||
+				site.Nodes[0].Name != "path" || site.Nodes[0].NextKnown ||
+				!containsSemanticField(site.Fields, "ControlFlow") ||
+				!containsSemanticField(site.Fields, "RecursiveClosureCall") {
+				t.Fatalf("missing dynamic DAG construction rule: %+v", site)
+			}
+		}
+		if site.Kind == "dag-operation" && site.Identity == frameworkModule+".GraphHandle.Submit" {
+			if !hasSemanticLink(site.Links, "Nodes", frameworkModule+"/examples/demo.buildGraph") {
+				t.Fatalf("missing submit-to-dynamic-builder source link: %+v", site)
+			}
+		}
+		if site.Kind == "capability-registration" && site.Identity == frameworkModule+"/plugins/workflow.Registry.Register" {
+			if !hasSemanticLink(site.Links, "Capability", frameworkModule+"/plugins/workflow.Capability") ||
+				!hasSemanticLink(site.Links, "Receiver", frameworkModule+"/plugins/workflow.NewRegistry") {
+				t.Fatalf("missing capability registry provenance: %+v", site)
+			}
+		}
+		if site.Kind == "dynamic-dag-service" && site.Identity == frameworkModule+"/src/service.RegisterGraph" {
+			if !hasSemanticLink(site.Links, "Descriptor", frameworkModule+"/src/service/wire.Descriptor") ||
+				!hasSemanticLink(site.Links, "Handle", frameworkModule+"/plugins/workflow.BindDAG") {
+				t.Fatalf("missing dynamic graph service provenance: %+v", site)
+			}
+		}
 		if site.Kind == "dag-batch" {
 			if site.Partial || len(site.Nodes) != 2 || site.Nodes[1].Name != "child" || !site.Nodes[1].NextKnown || len(site.Nodes[1].Next) != 1 || site.Nodes[1].Next[0] != "parent" {
 				t.Fatalf("missing DAG parent edge: %+v", site)
@@ -76,7 +161,9 @@ func main() {
 			t.Fatalf("missing constant configuration: %+v", site)
 		}
 	}
-	for kind, want := range map[string]int{"workflow": 2, "configuration": 1, "search-strategy": 1, "cache": 2, "dag-batch": 1, "dag-node": 2} {
+	for kind, want := range map[string]int{"workflow": 2, "configuration": 1, "search-strategy": 1, "cache": 2, "dag-batch": 1, "dag-node": 2, "dag-construction": 1,
+		"capability-registry": 1, "capability-registration": 1, "definition-binding": 1,
+		"service-registry": 1, "dynamic-dag-service": 1} {
 		if seen[kind] != want {
 			t.Errorf("%s: got %d want %d", kind, seen[kind], want)
 		}
