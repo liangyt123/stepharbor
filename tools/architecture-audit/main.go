@@ -43,6 +43,7 @@ type Package struct {
 }
 
 type Report struct {
+	Module        string
 	Structure     StructureReport
 	Mechanisms    MechanismReport
 	Review        []ReviewFinding
@@ -148,6 +149,7 @@ func scan(root string, limits Limits, boundary, includeFunctionGraph bool) (Repo
 	}
 
 	report.Build = build
+	report.Module = module
 	packages := map[string]*Package{}
 	imports := map[string]map[string]bool{}
 
@@ -610,6 +612,8 @@ func main() {
 	root := flag.String("root", ".", "module root")
 	base := flag.String("base", "", "baseline checkout directory")
 	out := flag.String("output", "architecture-report", "report filename prefix")
+	focus := flag.String("focus", "", "package path to render a focused source call-flow diagram")
+	maxWorkflowNodes := flag.Int("max-workflow-nodes", 24, "maximum source files in the focused call-flow diagram (1..64)")
 	gate := flag.Bool("gate", false, "fail on new hard violations")
 	boundary := flag.Bool("core-plugin-boundary", false, "forbid root/src/internal imports of plugins")
 	limits := Limits{}
@@ -639,7 +643,13 @@ func main() {
 		err = os.WriteFile(*out+".json", append(raw, '\n'), 0644)
 	}
 	if err == nil {
-		err = os.WriteFile(*out+".md", []byte(markdown(report)), 0644)
+		err = os.WriteFile(*out+".overview.mmd", []byte(architectureOverviewMermaid(report.Module, report.Packages, report.Edges)), 0644)
+	}
+	if err == nil && strings.TrimSpace(*focus) != "" {
+		err = os.WriteFile(*out+".callflow.mmd", []byte(callFlowMermaid(report.Module, *focus, report.FunctionGraph, *maxWorkflowNodes)), 0644)
+	}
+	if err == nil {
+		err = os.WriteFile(*out+".md", []byte(architectureMarkdown(report, *focus, *maxWorkflowNodes)), 0644)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
