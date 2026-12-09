@@ -160,7 +160,12 @@ func (o *originIndex) links(role string, start originValue) []SemanticLink {
 		seen[key] = true
 		if site, ok := o.sites[semanticSpan{expr.Pos(), expr.End()}]; ok && v.index == 0 {
 			found[site] = true
-			continue
+			// Keep traversing direct calls after recording the call site: the
+			// callee's return expression may contain the declaration that
+			// actually supplies this value (e.g. Limits or a dynamic DAG builder).
+			if _, isCall := expr.(*ast.CallExpr); !isCall {
+				continue
+			}
 		}
 		switch x := expr.(type) {
 		case *ast.Ident:
