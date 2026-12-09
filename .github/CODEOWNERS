@@ -1,0 +1,4 @@
+# Single maintainer today. Add independent trusted maintainers before
+# requiring code-owner approval for the owner's own pull requests.
+# Covers all source, tests, dependency manifests, agent guidance and CI.
+* @liangyt123

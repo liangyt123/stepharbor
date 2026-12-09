@@ -63,10 +63,11 @@ jobs:
       STEPHARBOR_MYSQL_TEST_DSN: ${{ matrix.backend == 'mysql' && 'root:step@tcp(127.0.0.1:3306)/stepharbor?parseTime=true' || '' }}
       GOMAXPROCS: 2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -79,7 +80,7 @@ jobs:
         if: always()
         shell: bash
         run: python3 scripts/persistence-sustained-summary.py sustained-results >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: persistence-sustained-${{ matrix.backend }}
