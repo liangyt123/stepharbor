@@ -193,6 +193,16 @@ func run(ctx context.Context, dir string, checks []check, runner func(context.Co
 	return nil
 }
 
+// artifactDirectory keeps Self-CI diagnostics under GitHub's uploadable
+// runner temp directory while retaining a portable local fallback.
+func artifactDirectory() (string, error) {
+	root := os.Getenv("RUNNER_TEMP")
+	if root == "" {
+		root = os.TempDir()
+	}
+	return os.MkdirTemp(root, "stepharbor-self-ci-")
+}
+
 func main() {
 	target := flag.String("target", "go", "check matrix: go, website, review-plan or review")
 	base := flag.String("base", "HEAD", "review base; compare with the current staged tree")
@@ -223,7 +233,7 @@ func main() {
 		log.Fatal(err)
 	}
 	// Create an isolated directory for this run's local state.
-	dir, err := os.MkdirTemp("", "stepharbor-self-ci-")
+	dir, err := artifactDirectory()
 	if err != nil {
 		log.Fatal(err)
 	}
