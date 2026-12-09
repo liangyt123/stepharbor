@@ -252,7 +252,7 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 			for _, name := range []string{"Generate", "Update", "Stop"} {
 				if handler := semanticField(x, name); handler != nil {
 					site.Nodes = append(site.Nodes, SemanticNode{Name: name, Kind: "Search callback",
-						Line: s.fset.PositionFor(handler.Pos(), false).Line,
+						Line:    s.fset.PositionFor(handler.Pos(), false).Line,
 						Handler: semanticValue(s, name, handler).Expression, Callback: callbackIdentity(s, handler, ids)})
 				}
 			}
