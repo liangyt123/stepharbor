@@ -567,6 +567,7 @@ func semanticAudit(sources []sourceFile) []SemanticSite {
 				case *ast.FuncLit:
 					if strings.HasPrefix(s.rel, "examples/") && !strings.HasSuffix(s.rel, "_test.go") {
 						p := s.fset.PositionFor(x.Pos(), false)
+						spans[semanticSpan{x.Pos(), x.End()}] = len(result)
 						result = append(result, SemanticSite{
 							Kind: "function-flow", Identity: ids[x], Owner: ids[x], File: s.rel,
 							Line: p.Line, Column: p.Column,

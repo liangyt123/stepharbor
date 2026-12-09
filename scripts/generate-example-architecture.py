@@ -453,6 +453,45 @@ def structured_flow_dot(rows, title="Entry"):
     return dot_graph(*structured_flow_graph(rows, title))
 
 
+def business_relationship_view(data):
+    """Cross-function and plan relationships are evidence links, not execution edges."""
+    sites = data.get("semantics") or []
+    by_id = {s["ID"]: s for s in sites if s.get("ID")}
+    flows = {s["Identity"]: s for s in sites if s["Kind"] == "function-flow"}
+    labels, edges = {}, set()
+
+    def add(site):
+        key = site.get("ID") or site["Identity"]
+        if site["Kind"] in ("workflow", "search-binding", "dag-binding", "definition-binding"):
+            title = semantic_plan_title(site)
+        else:
+            title = site["Identity"].removeprefix(data["module"] + "/").removeprefix(data["module"] + ".")
+            if len(title) > 110:
+                title = title[-110:]
+        labels[key] = title
+        return key
+
+    for site in sites:
+        for link in site.get("Links") or []:
+            target = by_id.get(link["Target"])
+            if not target or target["Kind"] not in ("workflow", "function-flow", "search-strategy", "dag-construction", "definition-binding", "dag-binding"):
+                continue
+            if link["Role"] not in ("Child", "Plan", "Strategy", "Nodes", "Builder", "Handle", "CallbackArgument"):
+                continue
+            source = flows.get(site["Owner"], site) if link["Role"] == "CallbackArgument" else site
+            edges.add((add(source), add(target), link["Role"] + " origin", True))
+    for edge in data.get("semantic_calls") or data.get("calls") or []:
+        a, b = flows.get(edge["From"]), flows.get(edge["To"])
+        if a and b and a != b:
+            edges.add((add(a), add(b), "typed call", True))
+    if not edges:
+        return ""
+    # Deterministic bounded overview; full relationships remain in JSON.
+    chosen = sorted(edges)[:48]
+    ids = {key for a, b, _, _ in chosen for key in (a, b)}
+    return dot_graph({k: labels[k] for k in ids}, chosen)
+
+
 def semantic_views(data):
     """Render only edges declared in typed Go IR or documented search contracts."""
     graphs = []
@@ -548,6 +587,11 @@ def render_semantics(data):
         title, note, dot = graphs[i]
         parts.extend(['<h3>' + esc(title) + '</h3><p>' + esc(note) + '</p><p><code>' +
                       esc(semantic_caption(site)) + '</code></p>', svg(dot, "semantic-" + str(i))])
+    relationships = business_relationship_view(data)
+    if relationships:
+        parts.extend(['<h3>Business relationships / 业务子流程关联</h3>',
+                      '<p>Dashed edges are typed source calls or possible value origins, not execution order. Up to 48 relationships; full evidence in JSON.</p>',
+                      svg(relationships, "business-relationships")])
     parts.append('<h3>Source-level business flows / 业务控制流</h3>')
     for i, site in enumerate(sites):
         if site["Kind"] == "function-flow":

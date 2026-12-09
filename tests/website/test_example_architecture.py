@@ -86,6 +86,21 @@ class RenderTest(unittest.TestCase):
         self.assertIn('return "rejected"', labels.values())
         self.assertIn('return "timed out"', labels.values())
 
+    def test_business_relationships_preserve_callback_origins(self):
+        data = fixture(True)
+        callback = {"ID": "closure", "Kind": "function-flow", "Identity": "callback", "Owner": "callback"}
+        caller = {"ID": "caller", "Kind": "function-flow", "Identity": "recommend", "Owner": "recommend"}
+        call = {"ID": "call", "Kind": "matching", "Identity": "NewRanker", "Owner": "recommend",
+                "Links": [{"Role": "CallbackArgument", "Target": "closure"}]}
+        data["semantics"].extend([caller, callback, call])
+        captured = {}
+        def capture(labels, edges):
+            captured.update(labels=labels, edges=edges)
+            return "dot"
+        with patch.dict(GEN["business_relationship_view"].__globals__, {"dot_graph": capture}):
+            GEN["business_relationship_view"](data)
+        self.assertIn(("caller", "closure", "CallbackArgument origin", True), captured["edges"])
+
     def test_termination_has_no_fallthrough(self):
         labels, edges = GEN["structured_flow_graph"]([
             {"Kind": "if", "Text": "err != nil", "Then": [

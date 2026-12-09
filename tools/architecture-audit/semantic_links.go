@@ -356,6 +356,21 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 	}
 	switch x := n.(type) {
 	case *ast.CallExpr:
+		for _, arg := range x.Args {
+			if t := s.info.TypeOf(arg); t == nil {
+				continue
+			} else if _, ok := t.Underlying().(*types.Signature); !ok {
+				continue
+			}
+			for _, candidate := range o.links("CallbackArgument", originValue{s, arg, 0}) {
+				for _, target := range o.result {
+					if target.ID == candidate.Target && target.Kind == "function-flow" {
+						site.Links = append(site.Links, candidate)
+						break
+					}
+				}
+			}
+		}
 		if site.Kind == "example-call" && strings.Contains(site.Owner, "<func-literal#") {
 			if fn := mechanismCallee(s.info, x); fn != nil {
 				if callee, ok := o.functions[fn.Origin()]; ok && callee.decl.Body != nil {
