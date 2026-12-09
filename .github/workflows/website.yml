@@ -1,10 +1,10 @@
 name: Website
 on:
   pull_request:
-    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'scripts/preview-website.py', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'src/capabilities.json', 'docs/**', '.agents/skills/stepharbor/**', 'examples/quickstart/**', 'scripts/build-website.py', 'scripts/preview-website.py', '.github/workflows/website.yml']
   push:
     branches: [main]
-    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'scripts/preview-website.py', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'src/capabilities.json', 'docs/**', '.agents/skills/stepharbor/**', 'examples/quickstart/**', 'scripts/build-website.py', 'scripts/preview-website.py', '.github/workflows/website.yml']
   workflow_dispatch:
 
 permissions:
@@ -73,11 +73,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - name: Publish authoritative plugin catalog
-        run: cp plugins/catalog.json website/plugin-catalog.json
+      - name: Generate the authoritative public website
+        run: python3 scripts/build-website.py --output "$RUNNER_TEMP/stepharbor-pages"
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: website
+          path: ${{ runner.temp }}/stepharbor-pages
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/deploy-pages@v4
         id: deployment
