@@ -59,12 +59,12 @@ require (
 	go.uber.org/mock v0.5.0 // indirect
 	golang.org/x/arch v0.20.0 // indirect
 	golang.org/x/crypto v0.40.0 // indirect
-	golang.org/x/mod v0.25.0 // indirect
+	golang.org/x/mod v0.37.0 // indirect
 	golang.org/x/net v0.42.0 // indirect
-	golang.org/x/sync v0.16.0 // indirect
+	golang.org/x/sync v0.21.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.39.0 // indirect
-	golang.org/x/tools v0.34.0
+	golang.org/x/tools v0.47.0
 	google.golang.org/protobuf v1.36.9 // indirect
 	modernc.org/cc/v4 v4.29.1 // indirect
 	modernc.org/ccgo/v4 v4.34.6 // indirect
