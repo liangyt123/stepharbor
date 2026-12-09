@@ -35,6 +35,12 @@ type SemanticNode struct {
 	NextKnown           bool
 	Fields              []SemanticField
 	Callback            string
+	Callbacks           []SemanticCallback
+}
+
+type SemanticCallback struct {
+	Name, Identity, Expression string
+	Fields                     []SemanticField
 }
 
 func semanticType(t types.Type) string {
