@@ -26,6 +26,7 @@ type originValue struct {
 
 type originIndex struct {
 	values  map[types.Object][]originValue
+	params  map[types.Object][]originValue
 	returns map[*types.Func]map[int][]originValue
 	sites   map[semanticSpan]int
 	result  []SemanticSite
@@ -71,6 +72,28 @@ func (o *originIndex) indexSource(s sourceFile) {
 				lhs = append(lhs, name)
 			}
 			o.assignments(s, lhs, x.Values)
+		case *ast.CallExpr:
+			fn := mechanismCallee(s.info, x)
+			if fn == nil {
+				break
+			}
+			sig, ok := fn.Type().(*types.Signature)
+			if !ok {
+				break
+			}
+			for i, arg := range x.Args {
+				if sig.Params().Len() == 0 {
+					break
+				}
+				paramIndex := i
+				if sig.Variadic() && paramIndex >= sig.Params().Len()-1 {
+					paramIndex = sig.Params().Len() - 1
+				}
+				if paramIndex < sig.Params().Len() {
+					param := sig.Params().At(paramIndex)
+					o.params[param] = append(o.params[param], originValue{s, arg, 0})
+				}
+			}
 		}
 		return true
 	})
@@ -133,7 +156,9 @@ func (o *originIndex) links(role string, start originValue) []SemanticLink {
 		}
 		switch x := expr.(type) {
 		case *ast.Ident:
-			pending = append(pending, o.values[originObject(v.source, x)]...)
+			obj := originObject(v.source, x)
+			pending = append(pending, o.values[obj]...)
+			pending = append(pending, o.params[obj]...)
 		case *ast.CallExpr:
 			if semanticID(v.source, x) == frameworkModule+"/src/workflow.Build" && len(x.Args) == 1 && v.index == 0 {
 				pending = append(pending, originValue{v.source, x.Args[0], 0})
@@ -368,7 +393,8 @@ func semanticRegistryLinks(result []SemanticSite) {
 
 func semanticEnrich(sources []sourceFile, result []SemanticSite, spans map[semanticSpan]int) {
 	o := originIndex{
-		values: make(map[types.Object][]originValue), returns: make(map[*types.Func]map[int][]originValue),
+		values: make(map[types.Object][]originValue), params: make(map[types.Object][]originValue),
+		returns: make(map[*types.Func]map[int][]originValue),
 		sites: spans, result: result,
 	}
 	for _, s := range sources {
