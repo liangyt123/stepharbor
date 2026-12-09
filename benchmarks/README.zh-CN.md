@@ -76,6 +76,36 @@ STEPHARBOR_BENCH_REGEX='BenchmarkSingleTask/memory/workers=12/workload=noop' \
 
 首次冒烟测试可对 DAG 使用 `-benchtime=1x`，对 Batch 使用 `-benchtime=10x`。不要给所有工作负载设置相同迭代次数：128 项批次和 500 节点图的成本远高于单个 no-op 任务。
 
+## 大规模 DAG 实验
+
+`benchmarks/dagscale` 用压缩稀疏行（CSR）表示邻接关系，用整数记录剩余依赖。
+节点执行空任务，测试规模为 1 万、10 万和 100 万。
+
+```bash
+GOMAXPROCS=4 go test -run '^$' -bench . -benchmem -benchtime=1x ./benchmarks/dagscale
+GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkDAG$/^memory$' -benchmem \
+  -benchtime=1x ./benchmarks/step
+```
+
+| 基准 | 计时范围 |
+| --- | --- |
+| `BenchmarkGraphBuild` | 生成确定性的边并构建邻接表和依赖计数。 |
+| `BenchmarkDependencyRelease` | 按拓扑序遍历已完成节点并更新直接下游。计时前恢复计数。 |
+| `BenchmarkReadyScheduling` | 初始化工作计数，每轮放行并完成最多 64 个节点，然后释放依赖。覆盖单 FIFO 和轮转的 16 个 FIFO 队列。 |
+
+拓扑包括链式、扇出、扇入、分层（每节点 2 个父节点）、较密分层（16 个父节点）、
+固定种子的稀疏随机图、跨分区图和多独立运行。多独立运行按整条 1,000 节点链分配，
+以保留工作流边界。调度基准记录节点数、边数、跨队列边、单位任务的关键路径长度、
+峰值就绪数、峰值在途数和模拟轮数。
+
+模拟在单进程内同步推进，每批任务立即完成。队列数量用于研究任务划分。计时范围
+覆盖进程内调度逻辑。真实 Worker、持久化、跨机器传输和故障恢复需要独立实验。
+百万节点属于模拟规模。真实的静态图和动态 Append/Seal 仍通过上述 StepHarbor
+Memory benchmark 在现有图容量限制内验证。
+
+邻接采用 CSR，依赖释放采用拓扑调度的 ready/done 思路。
+[SciPy CSR](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csr_matrix.html) · [CPython graphlib](https://docs.python.org/3/library/graphlib.html)
+
 ## Profile 采集协议
 
 `scripts/profile-benchmarks.sh` 只构建一次基准测试二进制，并在独立进程中分别采集：

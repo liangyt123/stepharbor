@@ -97,6 +97,40 @@ For an initial smoke run, use `-benchtime=1x` for DAG and `-benchtime=10x`
 for batch. Do not use the same iteration count for all workloads: a 128-item
 batch and a 500-node graph are much more expensive than a single no-op task.
 
+## Large DAG experiments
+
+`benchmarks/dagscale` uses compressed sparse row (CSR) adjacency, integer
+dependency counters and a topological ready queue. It runs with synthetic,
+zero-work nodes at 10,000, 100,000 and 1,000,000 nodes.
+
+```bash
+GOMAXPROCS=4 go test -run '^$' -bench . -benchmem -benchtime=1x ./benchmarks/dagscale
+GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkDAG$/^memory$' -benchmem \
+  -benchtime=1x ./benchmarks/step
+```
+
+| Benchmark | Timed work |
+| --- | --- |
+| `BenchmarkGraphBuild` | Generate deterministic edges and build adjacency and counters. |
+| `BenchmarkDependencyRelease` | Visit completed nodes in topological order and update their direct dependants. Restore counters outside the timer. |
+| `BenchmarkReadyScheduling` | Initialize the working counters, dispatch and complete batches of up to 64 nodes, and release dependencies. Compare one FIFO with 16 FIFO queues served round-robin. |
+
+Chain, fan-out, fan-in, layered (two parents), denser layered (16 parents),
+seeded sparse random, cross-partition and independent-run fixtures exercise
+different edge and ready-set pressure. The independent-run case places whole
+1,000-node chains on a queue. Scheduling reports edge and node counts,
+cross-queue edges, the unit-work critical path, peak ready and in-flight
+nodes, and simulated rounds.
+
+The simulator uses one process and synchronous rounds with immediate
+completion. The queue counts model placement. The timings exclude workers,
+storage, data transport and failures. Node counts here apply to the simulator.
+Use the StepHarbor Memory benchmark above for actual static and dynamic
+Append/Seal execution within its existing graph limit.
+
+The compact adjacency follows the CSR layout, and dependency release follows
+the ready/done protocol of a topological scheduler. [SciPy CSR](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csr_matrix.html) · [CPython graphlib](https://docs.python.org/3/library/graphlib.html)
+
 ## Profile protocol
 
 `scripts/profile-benchmarks.sh` builds the benchmark test binary once and
