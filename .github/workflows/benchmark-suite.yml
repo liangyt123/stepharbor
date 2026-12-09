@@ -152,7 +152,7 @@ jobs:
 
   profile:
     name: Separate-process profiles
-    if: github.event_name == 'workflow_dispatch' && inputs.profile
+    if: (github.event_name == 'workflow_dispatch' && inputs.profile) || github.event_name == 'pull_request'
     needs: smoke
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -192,6 +192,17 @@ jobs:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/postgres/workers=12/workload=noop$'
           STEPHARBOR_PROFILE_OUTPUT: benchmark-results/profile-postgres
         run: bash scripts/profile-benchmarks.sh
+      - name: Publish profile summaries
+        if: always()
+        shell: bash
+        run: |
+          for file in benchmark-results/profile-*/cpu-top.txt benchmark-results/profile-*/heap-alloc-top.txt benchmark-results/profile-*/heap-inuse-top.txt benchmark-results/profile-*/mutex-top.txt benchmark-results/profile-*/block-top.txt; do
+            [[ -s "$file" ]] || continue
+            {
+              echo "### $file"
+              cat "$file"
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
