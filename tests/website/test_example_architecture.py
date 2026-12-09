@@ -26,7 +26,11 @@ def fixture(construction):
                 {"Name": "Version", "Known": True, "Constant": "1", "Expression": '"1"', "Truncated": False},
             ], "Nodes": [
                 {"Name": "first", "Kind": "Step", "Next": ["second"], "NextKnown": True, "Handler": "return x + 1"},
-                {"Name": "second", "Kind": "Step", "Next": [], "NextKnown": True, "Handler": "return x * 2"},
+                {"Name": "second", "Kind": "Async", "Next": [], "NextKnown": True, "Handler": "&workflow.Async{...}",
+                 "Callbacks": [{"Name": "OnTimeout", "Identity": caller + ".timeout",
+                                "Expression": "func() { recover() }",
+                                "Fields": [{"Name": "ControlFlow", "Expression": "if timedOut", "Known": False,
+                                            "Constant": "", "Truncated": False}]}]},
             ],
         }],
         "example": "demo", "module": MODULE, "build": {"GOOS": "linux"},
@@ -61,7 +65,8 @@ class RenderTest(unittest.TestCase):
                     self.assertIn("trial@1", page)
                     self.assertIn('id="site-0"', page)
                     self.assertIn("Declared Next: second", page)
-                    self.assertIn("return x * 2", page)
+                    self.assertIn("OnTimeout callback", page)
+                    self.assertIn("func() { recover() }", page)
                     self.assertIn("Cache: no explicit typed cache", page)
                     self.assertIn('id="callflow"', page)
                     self.assertIn('id="overview"', page)
