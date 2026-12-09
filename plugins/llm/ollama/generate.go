@@ -12,6 +12,8 @@ import (
 )
 
 type Config struct {
+	// Endpoint is the full generation URL, e.g. http://127.0.0.1:11434/api/generate.
+	// GenerateJSON uses it as supplied; it does not append a path.
 	Endpoint           string
 	Timeout            time.Duration
 	MaxResponseBytes   int64

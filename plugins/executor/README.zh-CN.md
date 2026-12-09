@@ -14,9 +14,10 @@ SubmitConfirmed、InspectConfirmed、CancelConfirmed 各执行一次明确的远
 
 ## 实验性本地容器隔离
 
-NewDocker 使用操作者配置的本地 Docker Unix socket、固定镜像 ID 和入口，Run 仅传入有界 stdin。禁网、只读根目录、独立临时目录、非 root、去除 capabilities、no-new-privileges、seccomp、CPU/内存/PID 限额。拒绝镜像声明的卷，不挂载宿主目录、不自动拉取镜像、不降级。超时后独立请求删除容器，清理不确定时返回错误及容器名称；宿主崩溃仍需人工核对。只适合经过审核的短时可重复工具，不提供持久外部效果账本或任意代码安全保证。
+NewDocker 使用操作者配置的绝对 Docker CLI 路径、本地 daemon 端点、固定镜像 ID 和 Linux 容器入口。Unix 支持原有 `/var/run/docker.sock` 路径及 `unix:///var/run/docker.sock` URL；Windows 支持本地 `npipe:////./pipe/dockerDesktopLinuxEngine` 或 `npipe:////./pipe/docker_engine`。拒绝 TCP、SSH、远程命名管道与隐式 Docker context。入口须为 Linux 容器路径（如 `/bin/sh`），不是 Windows 宿主路径。Run 在创建容器前检查 daemon 是否可达及 Linux 隔离支持，仅传入有界 stdin。禁网、只读根目录、独立临时目录、非 root、去除 capabilities、no-new-privileges、seccomp、CPU/内存/PID 限额。拒绝镜像声明的卷，不挂载宿主目录、不自动拉取镜像、不降级。超时后独立请求删除容器，清理不确定时返回错误及容器名称；宿主崩溃仍需人工核对。只适合经过审核的短时可重复工具，不提供持久外部效果账本或任意代码安全保证。
 
 通用容器隔离测试独立运行：`bash plugins/executor/run-sandbox-smoke.sh`。
+Windows Docker Desktop 必须使用 Linux 容器模式；不支持 Windows 原生容器。真实 Windows 隔离验证请使用[英文指南中的 PowerShell 命令](README.md#bounded-local-container-execution-experimental)。
 测试镜像位于 `testdata/Dockerfile`，不安装 Harness 或 DeepSeek 依赖。
 DeepSeek 插件集成由其自身测试负责。
 

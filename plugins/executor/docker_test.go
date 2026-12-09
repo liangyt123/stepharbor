@@ -3,8 +3,11 @@ package executor_test
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +25,46 @@ func TestDockerRejectsInvalid(t *testing.T) {
 	}
 }
 
+func TestDockerLocalEndpoints(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := "sha256:" + strings.Repeat("a", 64)
+	for _, endpoint := range []string{"", "relative.sock", "tcp://127.0.0.1:2375", "ssh://localhost", "npipe:////remote/pipe/docker_engine", "npipe:////./pipe/../docker_engine", "npipe:////./pipe/docker_engine?x=1", "unix://remote/socket"} {
+		if _, err := executor.NewDocker(binary, endpoint, image, "/bin/sh"); err == nil {
+			t.Errorf("accepted invalid endpoint %q", endpoint)
+		}
+	}
+	pipe := "npipe:////./pipe/dockerDesktopLinuxEngine"
+	if runtime.GOOS == "windows" {
+		if _, err := executor.NewDocker(binary, pipe, image, "/bin/sh"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := executor.NewDocker(binary, pipe, image, "C:/bin/sh"); err == nil {
+			t.Fatal("accepted host-style container entrypoint")
+		}
+		return
+	}
+	if _, err := executor.NewDocker(binary, pipe, image, "/bin/sh"); err == nil {
+		t.Fatal("accepted Windows pipe on Unix")
+	}
+	socket := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	for _, endpoint := range []string{socket, "unix://" + socket} {
+		if _, err := executor.NewDocker(binary, endpoint, image, "/bin/sh"); err != nil {
+			t.Errorf("local endpoint %q: %v", endpoint, err)
+		}
+	}
+	if _, err := executor.NewDocker(binary, binary, image, "/bin/sh"); err == nil {
+		t.Fatal("accepted regular file as socket")
+	}
+}
+
 func TestDockerIsolation(t *testing.T) {
 	image := os.Getenv("STEPHARBOR_SANDBOX_IMAGE")
 	if image == "" {
@@ -31,11 +74,17 @@ func TestDockerIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const socket = "/var/run/docker.sock"
+	endpoint := os.Getenv("STEPHARBOR_SANDBOX_ENDPOINT")
+	if endpoint == "" {
+		endpoint = "unix:///var/run/docker.sock"
+		if runtime.GOOS == "windows" {
+			endpoint = "npipe:////./pipe/dockerDesktopLinuxEngine"
+		}
+	}
 	t.Setenv("STEPHARBOR_SANDBOX_SECRET", "not-forwarded")
 	makeRunner := func(code string) *executor.Docker {
 		t.Helper()
-		d, err := executor.NewDocker(binary, socket, image, "/usr/local/bin/node", "-e", code)
+		d, err := executor.NewDocker(binary, endpoint, image, "/usr/local/bin/node", "-e", code)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +92,7 @@ func TestDockerIsolation(t *testing.T) {
 	}
 	list := func() string {
 		t.Helper()
-		out, err := exec.Command(binary, "--host", "unix://"+socket, "container", "ls", "-aq", "--filter", "label=stepharbor.sandbox=true").Output()
+		out, err := exec.Command(binary, "--host", endpoint, "container", "ls", "-aq", "--filter", "label=stepharbor.sandbox=true").Output()
 		if err != nil {
 			t.Fatal(err)
 		}

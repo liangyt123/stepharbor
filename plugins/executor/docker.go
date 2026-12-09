@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -19,14 +21,15 @@ import (
 const containerLimit = 65536
 
 var imageID = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+var localPipe = regexp.MustCompile(`^npipe:////\./pipe/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 // Docker is a short, synchronous, network-disabled container boundary for a
 // trusted, locally prepared image and fixed entrypoint. Only stdin varies
 // per invocation. It is not a durable Executor or an arbitrary-code sandbox.
 type Docker struct {
-	binary, socket, image, entrypoint string
-	args                              []string
-	limits                            DockerLimits
+	binary, endpoint, image, entrypoint string
+	args                                []string
+	limits                              DockerLimits
 }
 
 // DockerLimits is operator-owned and immutable after construction. It never
@@ -40,26 +43,48 @@ func (l DockerLimits) valid() bool {
 	return l.MemoryMiB >= 64 && l.MemoryMiB <= 16384 && l.CPUs >= 1 && l.CPUs <= 8 && l.PIDs >= 16 && l.PIDs <= 512 && l.TmpMiB >= 1 && l.TmpMiB <= 256 && l.Timeout > 0 && l.Timeout <= 5*time.Minute
 }
 
-// NewDocker preserves the small default profile.
-func NewDocker(binary, socket, image, entrypoint string, args ...string) (*Docker, error) {
-	return NewDockerWithLimits(binary, socket, image, DockerLimits{MemoryMiB: 256, CPUs: 1, PIDs: 64, TmpMiB: 16, Timeout: 30 * time.Second}, entrypoint, args...)
+// NewDocker preserves the small default profile. Endpoint accepts an absolute
+// Unix socket path, unix:///absolute/path, or a local Windows npipe URL.
+func NewDocker(binary, endpoint, image, entrypoint string, args ...string) (*Docker, error) {
+	return NewDockerWithLimits(binary, endpoint, image, DockerLimits{MemoryMiB: 256, CPUs: 1, PIDs: 64, TmpMiB: 16, Timeout: 30 * time.Second}, entrypoint, args...)
 }
 
 // NewDockerWithLimits selects an operator-controlled local daemon, image and limits.
 // It never pulls an image or accepts Docker flags from an invocation.
-func NewDockerWithLimits(binary, socket, image string, limits DockerLimits, entrypoint string, args ...string) (*Docker, error) {
-	if !limits.valid() || !filepath.IsAbs(binary) || !filepath.IsAbs(socket) || !filepath.IsAbs(entrypoint) || !imageID.MatchString(image) {
+func NewDockerWithLimits(binary, endpoint, image string, limits DockerLimits, entrypoint string, args ...string) (*Docker, error) {
+	if !limits.valid() || !filepath.IsAbs(binary) || !path.IsAbs(entrypoint) || !imageID.MatchString(image) {
 		return nil, ErrInvalid
 	}
 	info, err := os.Stat(binary)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, errors.New("executor: Docker CLI unavailable")
 	}
-	info, err = os.Stat(socket)
-	if err != nil || info.Mode()&os.ModeSocket == 0 {
-		return nil, errors.New("executor: local Docker socket unavailable")
+	host, err := localDockerHost(endpoint)
+	if err != nil {
+		return nil, err
 	}
-	return &Docker{binary: binary, socket: socket, image: image, entrypoint: entrypoint, args: append([]string(nil), args...), limits: limits}, nil
+	return &Docker{binary: binary, endpoint: host, image: image, entrypoint: entrypoint, args: append([]string(nil), args...), limits: limits}, nil
+}
+
+// localDockerHost never allows TCP, SSH, remote pipes or implicit contexts.
+func localDockerHost(endpoint string) (string, error) {
+	if runtime.GOOS == "windows" {
+		if !localPipe.MatchString(endpoint) {
+			return "", ErrInvalid
+		}
+		// Named pipes are not Unix socket files. Run checks daemon reachability
+		// and Linux isolation support before creating a container.
+		return endpoint, nil
+	}
+	socket := strings.TrimPrefix(endpoint, "unix://")
+	if !filepath.IsAbs(socket) || strings.ContainsAny(socket, "?#\x00\r\n") {
+		return "", ErrInvalid
+	}
+	info, err := os.Stat(socket)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return "", errors.New("executor: local Docker socket unavailable")
+	}
+	return "unix://" + socket, nil
 }
 
 // Run executes one bounded read-only operation. Cancellation kills the CLI
@@ -156,7 +181,7 @@ func (e *DockerExitError) Error() string {
 }
 
 func (d *Docker) command(ctx context.Context, config string, input []byte, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, d.binary, append([]string{"--config", config, "--host", "unix://" + d.socket}, args...)...)
+	cmd := exec.CommandContext(ctx, d.binary, append([]string{"--config", config, "--host", d.endpoint}, args...)...)
 	cmd.Env = []string{"HOME=" + config}
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.WaitDelay = time.Second
