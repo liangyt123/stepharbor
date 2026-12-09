@@ -55,8 +55,9 @@ func New() (*Store, error) {
 			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
 		}},
 		"dag_nodes": {Name: "dag_nodes", Indexes: map[string]*memdb.IndexSchema{
-			"id":  {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"run": {Name: "run", Indexer: &memdb.StringFieldIndex{Field: "RunID"}},
+			"id":    {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"run":   {Name: "run", Indexer: &memdb.StringFieldIndex{Field: "RunID"}},
+			"ready": {Name: "ready", Unique: true, AllowMissing: true, Indexer: &graphReadyIndex{}},
 		}},
 		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
 			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},

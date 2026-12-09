@@ -109,3 +109,61 @@ func TestGraphCancellationFencesWorker(t *testing.T) {
 		t.Fatal(snap, err)
 	}
 }
+
+func TestGraphAdmitsReadyNodesInPositionOrder(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	worker := graph.WorkerStore()
+	for _, run := range []string{"run-other", "run"} {
+		spec := model.GraphSpec{ID: run, MaxNodes: 3, MaxParallel: 1}
+		if err := graph.Create(ctx, spec, []model.NodeSpec{
+			graphSpecNode(run, "root"),
+			graphSpecNode(run, "z-child", "root"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := graph.Append(ctx, run, []model.NodeSpec{graphSpecNode(run, "a-child")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// After the root completes, the newly ready child precedes the
+	// already-ready appended node because it has the earlier position.
+	jobs, err := worker.Claim(ctx, "graph.run", "1", 2, time.Minute)
+	if err != nil || len(jobs) != 2 {
+		t.Fatal(jobs, err)
+	}
+	for _, job := range jobs {
+		if job.ID == model.JobID("run", "root") {
+			if err := worker.Apply(ctx, job, queue.Transition{Complete: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	next, err := worker.Claim(ctx, "graph.run", "1", 2, time.Minute)
+	if err != nil || len(next) != 1 || next[0].ID != model.JobID("run", "z-child") {
+		t.Fatal(next, err)
+	}
+	if err := worker.Apply(ctx, next[0], queue.Transition{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	next, err = worker.Claim(ctx, "graph.run", "1", 2, time.Minute)
+	if err != nil || len(next) != 1 || next[0].ID != model.JobID("run", "a-child") {
+		t.Fatal(next, err)
+	}
+	if err := worker.Apply(ctx, next[0], queue.Transition{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	next, err = worker.Claim(ctx, "graph.run", "1", 2, time.Minute)
+	if err != nil || len(next) != 0 {
+		t.Fatal(next, err)
+	}
+	snap, err := graph.Snapshot(ctx, "run-other")
+	if err != nil || snap.InFlight != 1 || snap.Terminal != 0 || snap.Nodes[2].Status != model.Pending {
+		t.Fatal(snap, err)
+	}
+}

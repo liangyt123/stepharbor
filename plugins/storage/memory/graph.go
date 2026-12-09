@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sort"
@@ -36,6 +37,28 @@ type graphNode struct {
 type graphEdge struct {
 	ID, ParentID, ChildID string
 	Position              int
+}
+
+// graphReadyIndex orders eligible nodes by graph and admission position.
+// memdb updates index membership with the node in the same transaction.
+type graphReadyIndex struct {
+	memdb.StringFieldIndex
+}
+
+func (idx graphReadyIndex) FromObject(raw any) (bool, []byte, error) {
+	node := raw.(*graphNode)
+	if node.Status != model.Pending || node.Remaining != 0 {
+		return false, nil, nil
+	}
+	key := make([]byte, len(node.RunID)+1+8)
+	copy(key, node.RunID)
+	binary.BigEndian.PutUint64(key[len(node.RunID)+1:], uint64(node.Position))
+	return true, key, nil
+}
+
+func (idx graphReadyIndex) PrefixFromArgs(args ...any) ([]byte, error) {
+	// Keep the terminator so a lookup for "run" excludes "run-other".
+	return idx.FromArgs(args...)
 }
 
 var _ model.Store = (*GraphStore)(nil)
@@ -176,17 +199,16 @@ func (s *GraphStore) dispatch(ctx context.Context, tx *transaction, run *graphRu
 		return errors.New("dag memory: invalid graph counters")
 	}
 	if run.InFlight < run.MaxParallel {
-		nodes, err := graphNodes(tx.inner, run.ID)
+		ready, err := tx.inner.Get("dag_nodes", "ready_prefix", run.ID)
 		if err != nil {
 			return err
 		}
-		for _, node := range nodes {
-			if run.InFlight == run.MaxParallel {
+		for run.InFlight < run.MaxParallel {
+			raw := ready.Next()
+			if raw == nil {
 				break
 			}
-			if node.Status != model.Pending || node.Remaining != 0 {
-				continue
-			}
+			node := *raw.(*graphNode)
 			if err := s.base.Enqueue(ctx, tx, node.Job); err != nil {
 				return err
 			}
