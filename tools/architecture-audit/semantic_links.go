@@ -256,6 +256,11 @@ func semanticCallbackFields(s sourceFile, expr ast.Expr) []SemanticField {
 	}
 	var fields []SemanticField
 	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		// Nested closures are independent callbacks; do not attribute their
+		// branches or mutations to the enclosing callback.
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
 		switch x := n.(type) {
 		case *ast.IfStmt:
 			fields = append(fields, SemanticField{Name: "ControlFlow", Expression: "if " + semanticValue(s, "Condition", x.Cond).Expression})
@@ -371,7 +376,16 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 					break
 				}
 				if stage, ok := ast.Unparen(x.Args[i+4]).(*ast.CallExpr); ok && len(stage.Args) > 1 {
-					site.Nodes[i].Callback = callbackIdentity(s, stage.Args[1], ids)
+					handler := stage.Args[1]
+					identity := callbackIdentity(s, handler, ids)
+					fields := semanticCallbackFields(s, handler)
+					site.Nodes[i].Callback = identity
+					site.Nodes[i].Fields = append(site.Nodes[i].Fields, fields...)
+					site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
+						Name: "Run", Identity: identity,
+						Expression: semanticValue(s, "Run", handler).Expression,
+						Fields: fields,
+					})
 				}
 			}
 		}
