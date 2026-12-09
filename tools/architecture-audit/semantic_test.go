@@ -144,8 +144,12 @@ func main() {
 		if site.Kind == "framework-default" {
 			target, value := "", ""
 			for _, field := range site.Fields {
-				if field.Name == "Target" { target = field.Expression }
-				if field.Name == "Value" { value = field.Expression }
+				if field.Name == "Target" {
+					target = field.Expression
+				}
+				if field.Name == "Value" {
+					value = field.Expression
+				}
 			}
 			if strings.Contains(site.Identity, "src/worker.applyWorkerDefaults") &&
 				target == "cfg.Timeout" && strings.Contains(value, "20") {
