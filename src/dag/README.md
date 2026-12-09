@@ -62,8 +62,9 @@ lists and per-run ready/position sorted sets inside the existing queue
 Lua script. Staged opaque input payloads are moved into the existing
 queue when admitted. The queue owns canonical output values. SQL batches
 successful dependency updates and ready-node admission within the graph
-transaction. Redis batches graph metadata and fetches canonical parent results
-in bounded requests, preserving the declared parent order.
+transaction. Redis batches graph metadata and fetches canonical results in
+bounded requests for parent hydration and graph result reads. Parent order
+follows the graph declaration.
 
 Terminal accounting, dependency release, in-flight permit refill and
 downstream enqueue commit atomically with the fenced queue transition.

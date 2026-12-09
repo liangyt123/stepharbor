@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/hashicorp/go-memdb"
 	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/rank"
 )
 
 type record struct {
@@ -193,6 +193,13 @@ func (s *Store) SubscribeResult(id string) (<-chan struct{}, func()) {
 	return s.wake.SubscribeResult(id)
 }
 
+func claimBefore(a, b *record) bool {
+	if a.ReadyAt.Equal(b.ReadyAt) {
+		return a.ID < b.ID
+	}
+	return a.ReadyAt.Before(b.ReadyAt)
+}
+
 func (s *Store) Claim(ctx context.Context, kind, version string, limit int, lease time.Duration) ([]queue.Job, error) {
 	if kind == "" || version == "" || limit < 1 || limit > 1000 || !leaseValid(lease) {
 		return nil, errors.New("queue memory: invalid claim")
@@ -209,20 +216,28 @@ func (s *Store) Claim(ctx context.Context, kind, version string, limit int, leas
 		if err != nil {
 			return err
 		}
-		var ready []record
+		// Keep small claims bounded while scanning. For large claims sort
+		// pointers once instead of repeatedly inserting into a long list.
+		const streamingClaimLimit = 32
+		var ready []*record
 		for v := it.Next(); v != nil; v = it.Next() {
 			r := v.(*record)
 			if r.Version == version && ((r.State == queue.JobReady && !r.ReadyAt.After(now)) || (r.State == queue.JobRunning && !r.LeaseUntil.After(now))) {
-				ready = append(ready, *r)
+				if limit <= streamingClaimLimit {
+					ready = rank.InsertTopK(ready, r, limit, claimBefore)
+				} else {
+					ready = append(ready, r)
+				}
 			}
 		}
-		sort.Slice(ready, func(i, j int) bool {
-			if ready[i].ReadyAt.Equal(ready[j].ReadyAt) {
-				return ready[i].ID < ready[j].ID
-			}
-			return ready[i].ReadyAt.Before(ready[j].ReadyAt)
-		})
-		for _, r := range ready[:min(limit, len(ready))] {
+		if limit > streamingClaimLimit {
+			ready = rank.TopK(ready, limit, claimBefore)
+		}
+		if len(ready) > 0 {
+			jobs = make([]queue.Job, 0, len(ready))
+		}
+		for _, candidate := range ready {
+			r := *candidate
 			r.State = queue.JobRunning
 			r.Fence++
 			r.Attempt++

@@ -154,16 +154,16 @@ func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.Par
 	return out, err
 }
 
-// LoadParentResults reads canonical DAG parent results in caller order.
+// LoadGraphResults reads canonical DAG node results in caller order.
 // Decode each bounded batch before fetching the next one.
-func (s *GraphStore) LoadParentResults(ctx context.Context, ids []string, decode func(int, []byte) error) error {
+func (s *GraphStore) LoadGraphResults(ctx context.Context, ids []string, decode func(int, []byte) error) error {
 	const resultsPerRequest = 16
 	if decode == nil {
 		return errors.New("dag redis: result decoder is required")
 	}
 	for _, id := range ids {
 		if !validText(id, 128) || !strings.HasPrefix(id, "dag:") {
-			return errors.New("dag redis: invalid parent job ID")
+			return errors.New("dag redis: invalid graph job ID")
 		}
 	}
 	offset := 0

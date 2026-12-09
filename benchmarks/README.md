@@ -113,7 +113,7 @@ GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkDAG$/^memory$' -benchmem \
 | --- | --- |
 | `BenchmarkGraphBuild` | Generate deterministic edges and build adjacency and counters. |
 | `BenchmarkDependencyRelease` | Visit completed nodes in topological order and update their direct dependants. Restore counters outside the timer. |
-| `BenchmarkReadyScheduling` | Initialize the working counters, dispatch and complete batches of up to 64 nodes, and release dependencies. Compare one FIFO with 16 FIFO queues served round-robin. |
+| `BenchmarkReadyScheduling` | Initialize the working counters, dispatch and complete batches of up to 64 nodes, and release dependencies. Compare one FIFO with 16 FIFO queues served round-robin. A bitset skips empty queues. |
 
 Chain, fan-out, fan-in, layered (two parents), denser layered (16 parents),
 seeded sparse random, cross-partition and independent-run fixtures exercise

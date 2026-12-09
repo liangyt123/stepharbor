@@ -14,7 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-func TestDAGParentResultBatches(t *testing.T) {
+func TestDAGResultBatches(t *testing.T) {
 	addr := os.Getenv("STEPHARBOR_REDIS_TEST_ADDR")
 	if addr == "" {
 		t.Skip("requires Redis")
@@ -41,7 +41,7 @@ func TestDAGParentResultBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := 0
-	err = store.LoadParentResults(ctx, ids, func(i int, raw []byte) error {
+	err = store.LoadGraphResults(ctx, ids, func(i int, raw []byte) error {
 		if i != seen || string(raw) != strconv.Itoa(i) {
 			t.Fatalf("parent index=%d value=%q, want index and value %d", i, raw, seen)
 		}
@@ -54,7 +54,7 @@ func TestDAGParentResultBatches(t *testing.T) {
 	if err := client.HDel(ctx, key, ids[len(ids)-1]).Err(); err != nil {
 		t.Fatal(err)
 	}
-	err = store.LoadParentResults(ctx, ids, func(int, []byte) error { return nil })
+	err = store.LoadGraphResults(ctx, ids, func(int, []byte) error { return nil })
 	if !errors.Is(err, queue.ErrResultPending) || !errors.Is(err, ErrResultMissing) {
 		t.Fatalf("missing parent result: %v", err)
 	}

@@ -2,6 +2,7 @@ package dagscale
 
 import (
 	"fmt"
+	"math/bits"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -144,9 +145,12 @@ func (g graph) schedule(partitions, width uint32) scheduleStats {
 	stats := scheduleStats{}
 	queues := make([]readyQueue, partitions)
 	remaining := slices.Clone(g.incoming)
-	var ready, nextPartition uint32
+	// One bit per queue. The simulator uses one or sixteen queues.
+	var ready, nextPartition, nonempty uint32
 	push := func(node uint32) {
-		queues[node/width].push(node)
+		partition := node / width
+		queues[partition].push(node)
+		nonempty |= 1 << partition
 		ready++
 		stats.peakReady = max(stats.peakReady, ready)
 	}
@@ -162,11 +166,20 @@ func (g graph) schedule(partitions, width uint32) scheduleStats {
 		stats.peakInFlight = max(stats.peakInFlight, count)
 		stats.rounds++
 		for i := range count {
-			for queues[nextPartition].empty() {
-				nextPartition = (nextPartition + 1) % partitions
+			partition := nextPartition
+			if queues[partition].empty() {
+				// Preserve round-robin order while skipping empty queues.
+				available := nonempty & (^uint32(0) << nextPartition)
+				if available == 0 {
+					available = nonempty
+				}
+				partition = uint32(bits.TrailingZeros32(available))
 			}
-			batch[i] = queues[nextPartition].pop()
-			nextPartition = (nextPartition + 1) % partitions
+			batch[i] = queues[partition].pop()
+			if queues[partition].empty() {
+				nonempty &^= 1 << partition
+			}
+			nextPartition = (partition + 1) % partitions
 		}
 		ready -= count
 		for _, node := range batch[:count] {

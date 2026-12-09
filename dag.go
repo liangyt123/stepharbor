@@ -22,6 +22,10 @@ type GraphHandle[Q, R any] struct {
 	limits dag.Limits
 }
 
+type graphResultBatchReader interface {
+	LoadGraphResults(context.Context, []string, func(int, []byte) error) error
+}
+
 // BindDAG registers one existing workflow plan as the graph node executor.
 // Dependencies are hydrated at a separate durable entry step, using the
 // ordinary result store. Register before App.Start.
@@ -38,9 +42,7 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 	if err != nil {
 		return nil, err
 	}
-	batchReader, _ := store.(interface {
-		LoadParentResults(context.Context, []string, func(int, []byte) error) error
-	})
+	batchReader, _ := store.(graphResultBatchReader)
 	p, err := child.WithEntry(name, version, "dag-parents", func(ctx context.Context, info workflow.StepContext, task dag.Task[Q, R]) (workflow.Outcome[dag.Task[Q, R]], error) {
 		refs, err := store.Parents(ctx, info.Subject, task.ID)
 		if err != nil {
@@ -54,7 +56,7 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 				task.Parents[i].ID = ref.ID
 			}
 			decode := child.RecordCodec().Unmarshal
-			if err := batchReader.LoadParentResults(ctx, ids, func(i int, raw []byte) error {
+			if err := batchReader.LoadGraphResults(ctx, ids, func(i int, raw []byte) error {
 				return decode(raw, &task.Parents[i].Value)
 			}); err != nil {
 				return workflow.Outcome[dag.Task[Q, R]]{}, err
@@ -205,6 +207,29 @@ func (h *GraphHandle[Q, R]) PartialResult(ctx context.Context, id string) (dag.R
 }
 
 func (h *GraphHandle[Q, R]) loadResults(ctx context.Context, snapshot dag.GraphSnapshot) (dag.Result[R], error) {
+	if reader, ok := h.store.(graphResultBatchReader); ok && len(snapshot.Nodes) > 1 {
+		jobIDs := make([]string, 0, len(snapshot.Nodes))
+		nodeIDs := make([]string, 0, len(snapshot.Nodes))
+		for _, node := range snapshot.Nodes {
+			if node.Status == dag.Succeeded {
+				jobIDs = append(jobIDs, node.JobID)
+				nodeIDs = append(nodeIDs, node.ID)
+			}
+		}
+		values := make(map[string]R, len(jobIDs))
+		decode := h.plan.RecordCodec().Unmarshal
+		if err := reader.LoadGraphResults(ctx, jobIDs, func(i int, raw []byte) error {
+			var value R
+			if err := decode(raw, &value); err != nil {
+				return err
+			}
+			values[nodeIDs[i]] = value
+			return nil
+		}); err != nil {
+			return dag.Result[R]{}, err
+		}
+		return dag.Result[R]{GraphSnapshot: snapshot, Values: values}, nil
+	}
 	result := dag.Result[R]{GraphSnapshot: snapshot, Values: make(map[string]R)}
 	for _, node := range snapshot.Nodes {
 		if node.Status == dag.Succeeded {

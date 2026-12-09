@@ -91,7 +91,7 @@ GOMAXPROCS=4 go test -run '^$' -bench '^BenchmarkDAG$/^memory$' -benchmem \
 | --- | --- |
 | `BenchmarkGraphBuild` | 生成确定性的边并构建邻接表和依赖计数。 |
 | `BenchmarkDependencyRelease` | 按拓扑序遍历已完成节点并更新直接下游。计时前恢复计数。 |
-| `BenchmarkReadyScheduling` | 初始化工作计数，每轮放行并完成最多 64 个节点，然后释放依赖。覆盖单 FIFO 和轮转的 16 个 FIFO 队列。 |
+| `BenchmarkReadyScheduling` | 初始化工作计数，每轮放行并完成最多 64 个节点，然后释放依赖。覆盖单 FIFO 和轮转的 16 个 FIFO 队列，用位集合跳过空队列。 |
 
 拓扑包括链式、扇出、扇入、分层（每节点 2 个父节点）、较密分层（16 个父节点）、
 固定种子的稀疏随机图、跨分区图和多独立运行。多独立运行按整条 1,000 节点链分配，
