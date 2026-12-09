@@ -67,7 +67,6 @@ type Capability struct { Name, Version, Description string; InputSchema []byte; 
 type Registry struct{}
 func NewRegistry() *Registry { return &Registry{} }
 func (*Registry) Register(Capability) error { return nil }
-func RegisterCapability(r *Registry, c Capability) error { return r.Register(c) }
 func BindDAG(_ any, _ any, _, _ string, _ dag.Limits, _ *Registry) (any, error) { return nil, nil }
 `)
 	writeFixture(t, root, "src/service/wire/descriptor.go", `package wire
@@ -96,6 +95,7 @@ import (
 	"github.com/liangyt123/stepharbor/plugins/cache"
 )
 type Fake struct { Name string }
+func registerCapability(r *workflow.Registry, c workflow.Capability) error { return r.Register(c) }
 func buildGraph(depth int) []dag.Node {
 	nodes := make([]dag.Node, 0, depth+2)
 	nodes = append(nodes, dag.Node{ID:"context"})
@@ -134,7 +134,7 @@ func main() {
 	h := &stepharbor.GraphHandle{}
 	h.Submit(nil, "run", buildGraph(2))
 	capabilities := workflow.NewRegistry()
-	_ = workflow.RegisterCapability(capabilities, workflow.Capability{Name:"math.add", Version:"1", InputSchema:[]byte("{}")})
+	_ = registerCapability(capabilities, workflow.Capability{Name:"math.add", Version:"1", InputSchema:[]byte("{}")})
 	binding, _ := workflow.BindDAG(nil, nil, "workflow-runtime", "1", dag.Limits{MaxNodes:64, MaxParallel:8}, capabilities)
 	registry := service.NewRegistry()
 	_ = service.RegisterGraph(registry, service.Descriptor{Name:"workflow-runtime", InputSchema:[]byte("{}"), MaxNodes:64, MaxParallel:8}, binding, nil)
