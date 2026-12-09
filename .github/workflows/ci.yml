@@ -28,6 +28,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Diagnose module graph
+        run: |
+          go mod tidy
+          git diff -- go.mod go.sum
       - name: Go formatting
         run: |
           unformatted="$(gofmt -l .)"
