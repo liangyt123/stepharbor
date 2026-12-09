@@ -392,13 +392,14 @@ func semanticDAGConstructions(s sourceFile, decl *ast.FuncDecl) []semanticSiteSp
 	if !ok || sig.Results().Len() == 0 || !semanticDAGNodeSlice(sig.Results().At(0).Type()) {
 		return nil
 	}
-	identity := graphBuilder{}.functionID(fn)
+	builder := graphBuilder{}
+	identity := builder.functionID(fn)
 	qualifier := func(p *types.Package) string { return p.Path() }
 	var parameters []SemanticField
 	for i := 0; i < sig.Params().Len(); i++ {
 		param := sig.Params().At(i)
 		parameters = append(parameters, SemanticField{
-			Name: "Parameter[" + strconv.Itoa(i) + "]",
+			Name:       "Parameter[" + strconv.Itoa(i) + "]",
 			Expression: param.Name() + " " + types.TypeString(param.Type(), qualifier),
 		})
 	}
