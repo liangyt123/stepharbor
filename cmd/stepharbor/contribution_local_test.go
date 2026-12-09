@@ -71,7 +71,7 @@ func TestLocalContributionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := prepareContribution(ctx, "docker-npipe", bytes.NewReader(raw), &out); err != nil {
+	if err := prepareContribution(ctx, bytes.NewReader(raw), &out); err != nil {
 		t.Fatal(err)
 	}
 	var saved struct {
@@ -88,13 +88,17 @@ func TestLocalContributionLifecycle(t *testing.T) {
 	if err != nil || stored.FrameworkVersion != "v0.1.0" || stored.validate() != nil {
 		t.Fatal(stored, err)
 	}
-	if err := prepareContribution(ctx, "docker-npipe", bytes.NewReader(raw), &out); err == nil {
-		t.Fatal("proposal overwritten")
+	out.Reset()
+	if err := prepareContribution(ctx, bytes.NewReader(raw), &out); err != nil {
+		t.Fatal("same content should reuse proposal", err)
 	}
-	if err := prepareContribution(ctx, "../outside", bytes.NewReader(raw), &out); err == nil {
-		t.Fatal("path traversal accepted")
+	var repeated struct {
+		Path string `json:"path"`
 	}
-	if err := prepareContribution(ctx, "invalid", strings.NewReader(`{"unknown":true}`), &out); err == nil {
+	if err := json.Unmarshal(out.Bytes(), &repeated); err != nil || repeated.Path != saved.Path {
+		t.Fatal(repeated, err)
+	}
+	if err := prepareContribution(ctx, strings.NewReader(`{"unknown":true}`), &out); err == nil {
 		t.Fatal("invalid JSON accepted")
 	}
 	p.FrameworkVersion = "v0.0.1"
@@ -102,7 +106,7 @@ func TestLocalContributionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareContribution(ctx, "stale", bytes.NewReader(stale), &out); err == nil {
+	if err := prepareContribution(ctx, bytes.NewReader(stale), &out); err == nil {
 		t.Fatal("stale version accepted")
 	}
 	paths, err := localContributions(ctx)

@@ -506,7 +506,7 @@ proposal is a local draft, not proof of a verified defect or consent to publish:
 
 ```sh
 stepharbor help contribute
-stepharbor contribute prepare docker-npipe < /path/to/agent-proposal.json
+stepharbor contribute prepare < /path/to/agent-proposal.json
 stepharbor contribute list
 stepharbor contribute preview PROPOSAL_PATH
 ```
@@ -516,15 +516,15 @@ gap, reuse_case, ownership, disposition, reproduction, acceptance); schema
 and framework_version may be omitted. The CLI resolves the pinned module,
 rejects a conflicting supplied version, validates and saves the proposal
 exclusively under the current worktree Git metadata directory
-`stepharbor/contributions/proposal-ID.json`. It returns JSON containing the
-absolute path and framework version. Use that path with existing check,
+`stepharbor/contributions/proposal-ID.json`. The ID is the normalized proposal digest; identical inputs reuse the draft.
+It returns JSON containing the absolute path and framework version. Use that path with existing check,
 preview, issue, pr-preview and pr commands. `contribute list` returns local
 paths as JSON, not remote status. Files are not tracked or automatically
 uploaded. On Windows PowerShell use an agent-written UTF-8 file and pipe its
 content to stdin (configure UTF-8 native command encoding as needed).
 Do not store secrets in proposals; keep local reports and evidence separate.
-A draft cannot be overwritten by prepare; edit an existing draft deliberately
-and regenerate its preview digest, or select a new ID.
+A draft cannot be overwritten by prepare; submit revised content to generate a
+new content ID, or deliberately edit a draft and regenerate its preview digest.
 
 The installed pre-commit hook still runs `check --staged`. After successful
 format checking, a generic stderr reminder appears if local proposals exist.
@@ -532,6 +532,43 @@ It does not run an audit, a model, a network request or publish any content.
 Custom hooks can continue to call the same command. The normal consumer CI
 remains the deterministic build/test gate; semantic discovery happens in the
 external agent, not on every commit.
+
+Before any public contribution, the repository owner must explicitly grant
+the allowed proposal kind in the downstream Git repository (default: none).
+For example, allow only framework bug reports:
+
+```sh
+git config --local --add stepharbor.contributionAllow bug
+git config --local --add stepharbor.contributionDeny private.example.test
+```
+
+Other supported kinds are capability, rule and documentation. These are local
+operator settings, not agent-written permissions; the agent must not grant
+itself permission or change deny markers. Remove all grants with
+`git config --local --unset-all stepharbor.contributionAllow`.
+The CLI checks grants and possible credentials or configured literal private
+markers before Issue or Draft PR submission. Explicit authorization for the
+exact reviewed content is still required. It never prints matched secrets.
+
+Before pushing any public code, from the consumer worktree run:
+
+```sh
+stepharbor contribute patch-check /path/to/separate/stepharbor REVIEWED_BASE_SHA
+```
+
+This checks a clean, separate framework worktree's bounded linear committed
+history (including intermediate patches, commit messages and author identities)
+against common credential patterns and configured deny markers. It rejects
+unsupported binary, symlink, submodule or merge changes. Verify the base is
+the trusted public upstream commit and review all commits, licensing, source
+provenance, private identifiers, business logic and synthetic tests before
+authorizing a push of that exact head. A public push already discloses code;
+a later PR review is too late to prevent that disclosure. The local check is
+not proof of semantic privacy and does not enforce other Git/gh clients,
+restrict the agent's OS permissions, or automatically verify remote patch
+history. Organizations needing enforceable isolation must restrict credentials,
+network egress and write access separately. No original private source, report,
+customer data or confidential algorithm may be copied to a public contribution.
 
 When authorized, the agent submits the reviewed Issue or draft PR with the
 existing commands below. It records the upstream reference and the workaround

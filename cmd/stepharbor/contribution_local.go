@@ -8,11 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
-
-var contributionID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,79}$`)
 
 // Use the worktree's Git metadata directory, never a tracked business path.
 func contributionDirectory(ctx context.Context, create bool) (string, error) {
@@ -40,10 +37,7 @@ func contributionDirectory(ctx context.Context, create bool) (string, error) {
 	return root, nil
 }
 
-func prepareContribution(ctx context.Context, id string, in io.Reader, out io.Writer) error {
-	if !contributionID.MatchString(id) {
-		return errors.New("contribution ID must contain 1-80 lowercase letters, digits or hyphens and start with a letter or digit")
-	}
+func prepareContribution(ctx context.Context, in io.Reader, out io.Writer) error {
 	p, err := decodeProposal(in)
 	if err != nil {
 		return err
@@ -66,6 +60,7 @@ func prepareContribution(ctx context.Context, id string, in io.Reader, out io.Wr
 	if err != nil {
 		return err
 	}
+	id := p.digest()
 	path := filepath.Join(dir, "proposal-"+id+".json")
 	raw, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -75,6 +70,13 @@ func prepareContribution(ctx context.Context, id string, in io.Reader, out io.Wr
 		return errors.New("normalized proposal exceeds size limit")
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		prior, err := loadProposal(path)
+		if err != nil || prior != p {
+			return errors.New("existing proposal differs from its content ID; preserve and inspect it")
+		}
+		return json.NewEncoder(out).Encode(map[string]string{"id": id, "path": path, "framework_version": m.Version})
+	}
 	if err != nil {
 		return err
 	}
@@ -100,7 +102,7 @@ func localContributions(ctx context.Context) ([]string, error) {
 	}
 	for _, e := range entries {
 		id := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "proposal-"), ".json")
-		if e.Type().IsRegular() && e.Name() == "proposal-"+id+".json" && contributionID.MatchString(id) {
+		if e.Type().IsRegular() && e.Name() == "proposal-"+id+".json" && reviewSHA.MatchString(id) {
 			paths = append(paths, filepath.Join(dir, e.Name()))
 		}
 	}

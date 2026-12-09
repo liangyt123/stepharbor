@@ -20,16 +20,20 @@ const contributionRepo = "github.com/" + upstream
 const contributionLimit = 32 << 10
 const contributionUsage = `Usage: stepharbor harvest FILE
        stepharbor harvest scan REPORT.json
-       stepharbor contribute prepare ID < AGENT_PROPOSAL.json
+       stepharbor contribute prepare < AGENT_PROPOSAL.json
        stepharbor contribute list
+       stepharbor contribute patch-check FRAMEWORK_DIR BASE_SHA
        stepharbor contribute init|check|preview FILE
        stepharbor contribute issue FILE --reviewed SHA256
        stepharbor contribute pr-preview FILE OWNER:BRANCH
        stepharbor contribute pr FILE OWNER:BRANCH --reviewed SHA256
        stepharbor contribute status issue|pr NUMBER
-prepare accepts agent-written JSON, fills the pinned version and schema, and saves a private local proposal.
+prepare accepts agent-written JSON, fills the pinned version and schema, and saves a private local proposal with a content-derived ID.
 list locates local proposals. init is an optional blank template.
-Use preview or pr-preview before explicitly authorized publication with gh. No automatic upload.`
+Publication is disabled unless the repository owner explicitly configures allowed kinds:
+  git config --local --add stepharbor.contributionAllow bug
+Optional literal deny markers: git config --local --add stepharbor.contributionDeny MARKER
+Use patch-check before pushing a separate framework branch, and preview or pr-preview before authorized publication. Checks are advisory evidence, not proof of privacy. No automatic upload.`
 
 type proposal struct {
 	Schema           int    `json:"schema"`
@@ -141,8 +145,11 @@ func contribution(ctx context.Context, args []string) error {
 	if args[1] == "list" && len(args) == 2 {
 		return listContributions(ctx, os.Stdout)
 	}
-	if args[1] == "prepare" && len(args) == 3 {
-		return prepareContribution(ctx, args[2], os.Stdin, os.Stdout)
+	if args[1] == "prepare" && len(args) == 2 {
+		return prepareContribution(ctx, os.Stdin, os.Stdout)
+	}
+	if args[1] == "patch-check" && len(args) == 4 {
+		return checkContributionPatch(ctx, args[2], args[3], os.Stdout)
 	}
 	if len(args) < 3 {
 		return errors.New(contributionUsage)
@@ -183,6 +190,9 @@ func contribution(ctx context.Context, args []string) error {
 		fmt.Printf("Public issue destination: %s\nTitle: %s\n\n%s\nReview digest: %s\n", contributionRepo, p.Title, p.body(), p.digest())
 	case "issue":
 		if err := reviewProposal(p, args[4]); err != nil {
+			return err
+		}
+		if err := authorizeContribution(ctx, p); err != nil {
 			return err
 		}
 		// The reviewed title and body are the only application data passed to gh.

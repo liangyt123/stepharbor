@@ -104,8 +104,13 @@ func contributionRemote(ctx context.Context, args []string, call githubCall, out
 	if err != nil {
 		return err
 	}
-	if args[0] == "pr" && !reviewSHA.MatchString(args[4]) {
-		return errors.New("review digest required; run pr-preview first")
+	if args[0] == "pr" {
+		if !reviewSHA.MatchString(args[4]) {
+			return errors.New("review digest required; run pr-preview first")
+		}
+		if err := authorizeContribution(ctx, p); err != nil {
+			return err
+		}
 	}
 	// Only inspect the explicitly named remote repository; never inspect or push
 	// the current business checkout. An ordinary fork retains the upstream name.

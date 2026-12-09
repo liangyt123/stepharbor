@@ -11,6 +11,8 @@ import (
 )
 
 func TestContributionRemoteReview(t *testing.T) {
+	root := contributionTestRepo(t)
+	contributionTestCWD(t, root)
 	path := filepath.Join(t.TempDir(), "proposal.json")
 	raw, err := json.Marshal(validProposal())
 	if err != nil {
@@ -53,6 +55,10 @@ func TestContributionRemoteReview(t *testing.T) {
 		t.Fatal(out.String(), err)
 	}
 	args := []string{"pr", path, "example:feat/generic", "--reviewed", digest}
+	if err := contributionRemote(ctx, args, call, &out); err == nil || posts != 0 {
+		t.Fatal("default policy allowed PR")
+	}
+	contributionGit(t, root, "config", "--local", "--add", "stepharbor.contributionAllow", "rule")
 	sha = strings.Repeat("b", 40)
 	if err := contributionRemote(ctx, args, call, &out); err == nil || posts != 0 {
 		t.Fatal("stale head accepted")

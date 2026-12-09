@@ -320,7 +320,7 @@ audit 与 harvest scan。静态候选只是提示；即使不存在重复函数�
 
 ```sh
 stepharbor help contribute
-stepharbor contribute prepare docker-npipe < /path/to/agent-proposal.json
+stepharbor contribute prepare < /path/to/agent-proposal.json
 stepharbor contribute list
 stepharbor contribute preview PROPOSAL_PATH
 ```
@@ -328,18 +328,46 @@ stepharbor contribute preview PROPOSAL_PATH
 输入仍使用现有 proposal 字段（kind、title、closest_contract、gap、reuse_case、
 ownership、disposition、reproduction、acceptance）；schema 与 framework_version
 可省略。CLI 自动解析固定模块版本、拒绝冲突版本、校验并独占写入当前 worktree
-的 Git 元数据目录 `stepharbor/contributions/proposal-ID.json`，返回包含绝对路径
+的 Git 元数据目录 `stepharbor/contributions/proposal-ID.json`；ID 根据规范化提案内容自动生成，重复内容复用已有草稿，返回包含绝对路径
 及框架版本的 JSON。后续 check、preview、issue、pr-preview、pr 使用该路径。
 `contribute list` 返回本地路径 JSON，不查询远端状态。文件不进入业务 Git
 提交，不自动上传。PowerShell 下可使用 Agent 写好的 UTF-8 文件，将内容通过
 管道传入标准输入（必要时配置原生命令 UTF-8 编码）。
 不要在提案中保存凭证；私有报告和证据应单独保管。prepare 不覆盖已有草稿，
-修改草稿后重新预览并获取校验值，或者选择新 ID。
+修改草稿后重新预览并获取校验值，或者重新 prepare 修订内容自动生成新 ID。
 
 已安装的 pre-commit 仍执行 `check --staged`；格式检查通过且存在本地草稿时，
 仅向 stderr 输出通用提醒。不调用模型、不执行审计、不联网、不上传。
 自定义 Hook 仍可直接调用同一命令。下游 CI 继续执行确定性构建和测试，语义
 发现由外部 Agent 在开发阶段完成，而非每次提交强制运行。
+
+公开贡献默认禁止。下游仓库所有者必须明确允许提案类型，例如仅允许框架 Bug：
+
+```sh
+git config --local --add stepharbor.contributionAllow bug
+git config --local --add stepharbor.contributionDeny private.example.test
+```
+
+其他允许类型为 capability、rule、documentation。配置由团队所有者控制，
+Agent 不得自行授予权限或修改拒绝标识。可通过
+`git config --local --unset-all stepharbor.contributionAllow` 撤销全部授权。
+Issue / Draft PR 提交前检查类型权限、常见凭证与团队配置的私有字符串；
+仍需明确授权准确的已审阅内容，不输出匹配到的敏感值。
+
+在任何公开代码推送之前，从下游工作区执行：
+
+```sh
+stepharbor contribute patch-check /path/to/separate/stepharbor REVIEWED_BASE_SHA
+```
+
+命令检查干净、独立框架工作区的有界线性提交历史，包括中间补丁、提交消息与
+作者身份，检测常见凭证与团队指定私有字符串；拒绝二进制、符号链接、子模块和
+合并提交等不支持的变更。所有者须验证 base 为可信公开上游提交，审阅完整历史、
+代码来源、许可证、私有标识、业务逻辑及合成测试，再授权推送准确的 head。
+公开 push 本身就会披露代码，不能等创建 PR 后才检查。
+此本地检查不是语义隐私证明，不约束其他 Git/gh 客户端，不隔离 Agent 的系统权限，
+也不自动验证远端补丁历史。企业强制隔离仍需单独控制凭证、网络出口和写权限。
+禁止复制私有源代码、内部报告、客户数据和保密算法到公开贡献。
 
 得到明确公开授权后，AI 使用下文现有 Issue / Draft PR 命令提交经审阅的内容。
 将上游引用和绕过实现的退出条件记录到团队现有维护记录或 retirement ledger，
