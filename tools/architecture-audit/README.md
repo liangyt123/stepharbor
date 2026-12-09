@@ -9,7 +9,7 @@ Independent Go source audit tool. Run from a module:
 Every audit now writes three complementary outputs:
 
 - `REPORT.overview.mmd`: a compact layer diagram derived from the active Go package import graph. Packages are collapsed into repository layers; arrows point from importer to dependency.
-- `REPORT.callflow.mmd`: written when `-focus` is set. It groups Go-type-resolved cross-file calls in the selected package scope. Interface contract candidates are dashed. The default node cap is 24 files (`-max-workflow-nodes`, clamped to 1..64).
+- `REPORT.callflow.mmd`: written when `-focus` is set. It groups Go-type-resolved cross-file calls in the selected package scope. Interface contract candidates are dashed. The default node cap is 24 files (`-max-workflow-nodes`, clamped to 1..64), and the call-flow edge cap is 48. Node labels include up to three function names from that file. Parent directories for the output prefix are created automatically.
 - `REPORT.md` and `REPORT.json`: the explanation and full source evidence, including package edges, function calls, unresolved sites, SSA possibilities and review findings.
 
 Example for the Math Discovery example:
