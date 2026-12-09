@@ -114,7 +114,7 @@ func main() {
 	const first = "first"
 	engineworkflow.Build(engineworkflow.Spec{Name:"trial",Version:"1",Start:first,Steps:map[string]engineworkflow.Step{
 		first:{Next:[]string{"second"},Run:func(){}},
-		"second":{Async:&workflow.Async{
+		"second":{Async:&engineworkflow.Async{
 			Start:func(){}, OnEvent:func(){},
 			OnTimeout:func(){ if first == "second" {} },
 			EventKey:func(){}, Timeout:30,
