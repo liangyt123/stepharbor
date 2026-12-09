@@ -4,7 +4,7 @@ set -euo pipefail
 repo="$(git rev-parse --show-toplevel)"
 cd "$repo"
 
-bench="${STEPHARBOR_BENCH_REGEX:-'^BenchmarkSingleTask$/memory/workers=12/workload=noop$'}"
+bench="${STEPHARBOR_BENCH_REGEX:-^BenchmarkSingleTask$/memory/workers=12/workload=noop$}"
 benchtime="${STEPHARBOR_PROFILE_BENCHTIME:-10000x}"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 if [[ -n "${STEPHARBOR_PROFILE_OUTPUT:-}" ]]; then
