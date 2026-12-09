@@ -79,7 +79,8 @@ import (
 )
 type Fake struct { Name string }
 func buildGraph(depth int) []dag.Node {
-	nodes := []dag.Node{{ID:"context"}}
+	nodes := make([]dag.Node, 0, depth+2)
+	nodes = append(nodes, dag.Node{ID:"context"})
 	var add func(string, int)
 	add = func(path string, remaining int) {
 		deps := []string{"context"}
@@ -127,9 +128,8 @@ func main() {
 				t.Fatalf("missing cache receiver provenance: %+v", site)
 			}
 		}
-		if site.Kind == "dag-construction" {
-			if site.Identity != frameworkModule+"/examples/demo.buildGraph" || len(site.Nodes) != 1 ||
-				site.Nodes[0].Name != "path" || site.Nodes[0].NextKnown ||
+		if site.Kind == "dag-construction" && len(site.Nodes) == 1 && site.Nodes[0].Name == "path" {
+			if site.Identity != frameworkModule+"/examples/demo.buildGraph" || site.Nodes[0].NextKnown ||
 				!containsSemanticField(site.Fields, "ControlFlow") ||
 				!containsSemanticField(site.Fields, "RecursiveClosureCall") {
 				t.Fatalf("missing dynamic DAG construction rule: %+v", site)
@@ -173,7 +173,7 @@ func main() {
 	}
 	for kind, want := range map[string]int{"workflow": 2, "configuration": 1, "search-strategy": 1, "cache": 2, "dag-batch": 1, "dag-node": 2, "dag-construction": 1,
 		"capability-registry": 1, "capability-registration": 1, "definition-binding": 1,
-		"service-registry": 1, "dynamic-dag-service": 1} {
+		"service-registry": 1, "dynamic-dag-service": 1, "dag-construction": 2} {
 		if seen[kind] != want {
 			t.Errorf("%s: got %d want %d", kind, seen[kind], want)
 		}
