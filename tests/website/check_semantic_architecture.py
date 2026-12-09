@@ -269,7 +269,7 @@ def check_case(name, report):
             missing.append(f'known Next for {node}: {expected}')
     return {'example': name, 'required_facts': len(expected_calls) + int(plan is not None) + extra,
             'missing': missing, 'partial_sites': sum(bool(s['Partial']) for s in sites),
-            'unresolved_semantics': gap, 'equivalence_verified': not gap and not missing}
+            'dynamic_behavior_scope': gap, 'flow_contract_verified': not missing}
 
 
 def evaluate(folder):
@@ -318,9 +318,9 @@ def main():
     for row in results:
         print(json.dumps(row, ensure_ascii=False, sort_keys=True))
     missing = sum(len(row['missing']) for row in results)
-    unresolved = sum(not row['equivalence_verified'] for row in results)
-    print(f'{len(results)} examples, {sum(row["required_facts"] for row in results)} required facts, {missing} missing; {unresolved} examples without verified equivalence')
-    return int(bool(missing) or (args.require_equivalence and bool(unresolved)))
+    dynamic = sum(bool(row['dynamic_behavior_scope']) for row in results)
+    print(f'{len(results)} examples, {sum(row["required_facts"] for row in results)} required facts, {missing} missing; {dynamic} examples with documented dynamic behavior')
+    return int(bool(missing) or (args.require_equivalence and bool(dynamic)))
 
 
 if __name__ == '__main__':
