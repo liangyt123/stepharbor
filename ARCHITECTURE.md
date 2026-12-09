@@ -4,70 +4,11 @@
 
 [README](README.md) · [Guide](GUIDE.md) · [Examples](examples/README.md)
 
-## Layers
+## Source-derived architecture views
 
-```mermaid
-flowchart TB
-  subgraph APP["Applications"]
-    A["Recommendation"]
-    B["Research, agents, testing"]
-    C["ETL and services"]
-  end
-  subgraph COMP["Composition"]
-    M["matching"]
-    R["retrieval"]
-    S["search"]
-    DG["dag"]
-    O["orchestration"]
-    M --> R
-    S --> O
-  end
-  subgraph RUN["Shared runtime"]
-    W["workflow.Spec and Plan"]
-    WK["worker + recovery"]
-    P["Auto / Latency / Throughput"]
-    SC["scheduler + resource"]
-    OP["operation + batch"]
-    ALG["rank + similarity"]
-    M --> ALG
-    R --> ALG
-    W --> DIRECT["Plan.Run · Direct"]
-    W --> WK --> P
-    WK --> SC
-    W -. optional .-> OP
-    OP --> SC
-  end
-  subgraph DATA["Queued state storage"]
-    Q["queue.Store"]
-    GS["dag.Store"]
-    GS --> SQL
-    GS --> RED
-    SQL["queue/gorm"]
-    SQL --> MEM["Memory · SQLite"]
-    SQL --> DISK["SQLite / PostgreSQL / MySQL"]
-    RED["queue/redis"]
-    Q --> SQL
-    Q --> RED
-  end
-  A --> M
-  B --> FACADE["stepharbor Application API"]
-  C --> FACADE
-  FACADE --> DG
-  DG --> W
-  DG --> GS
-  FACADE --> S
-  FACADE --> W
-  FACADE -.-> L["engine + lifecycle"]
-  L -.-> WK
-  M --> W
-  S --> W
-  O --> Q
-  P --> Q
-  B -.-> BU["budget"]
-  B -.-> EX["executor"]
-  B -.-> AR["artifact"]
-  A -.-> CA["cache"]
-```
+The repository's current package/layer graph is generated from the active Go source, not maintained as a Mermaid drawing in this document. Run `go run ./tools/architecture-audit -root . -output ./stepharbor-reports/architecture` to create the layer overview, or add `-focus examples/math-discovery` for a bounded source call-flow view. The generated report records the selected build profile and source evidence. See [the audit guide](tools/architecture-audit/README.md).
+
+The table below is a responsibility guide, not a dependency graph. The remaining Mermaid diagrams in this document describe execution contracts and are intentionally explanatory; they are not claims of a source-derived current call graph.
 
 | Package | Responsibility |
 |---|---|
