@@ -212,11 +212,18 @@ func manageHook(ctx context.Context, action string) error {
 			return err
 		}
 	}
-	raw, err := gitOutput(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit")
+	raw, err := gitOutput(ctx, root, "rev-parse", "--git-path", "hooks/pre-commit")
 	if err != nil {
 		return err
 	}
 	path := strings.TrimSpace(string(raw))
+	if path == "" {
+		return errors.New("Git returned an empty hook path")
+	}
+	// Git reports relative paths from the command directory, not the caller.
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
 	return manageHookFile(path, action)
 }
 
