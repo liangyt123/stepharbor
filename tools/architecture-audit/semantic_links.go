@@ -392,8 +392,8 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 									site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
 										Name: name, Identity: callbackIdentity(s, fn, ids),
 										Expression: semanticValue(s, name, fn).Expression,
-										Fields: semanticCallbackFields(s, fn),
-										Flow: semanticCallbackFlow(s, fn),
+										Fields:     semanticCallbackFields(s, fn),
+										Flow:       semanticCallbackFlow(s, fn),
 									})
 								}
 							}
@@ -475,8 +475,8 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 								site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
 									Name: name, Identity: callbackIdentity(s, handler, ids),
 									Expression: semanticValue(s, name, handler).Expression,
-									Fields: semanticCallbackFields(s, handler),
-									Flow: semanticCallbackFlow(s, handler),
+									Fields:     semanticCallbackFields(s, handler),
+									Flow:       semanticCallbackFlow(s, handler),
 								})
 							}
 						}

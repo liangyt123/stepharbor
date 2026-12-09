@@ -56,10 +56,10 @@ func semanticFlow(s sourceFile, body *ast.BlockStmt) []SemanticFlow {
 			case *ast.ReturnStmt:
 				row.Kind, row.Text = "return", flowText(s, x)
 			case *ast.ForStmt:
-				row.Kind, row.Text = "rule", "for " + flowText(s, x.Init) + "; " + flowText(s, x.Cond) + "; " + flowText(s, x.Post)
+				row.Kind, row.Text = "rule", "for "+flowText(s, x.Init)+"; "+flowText(s, x.Cond)+"; "+flowText(s, x.Post)
 				row.Then = block(x.Body.List)
 			case *ast.RangeStmt:
-				row.Kind, row.Text = "rule", "range " + flowText(s, x.X)
+				row.Kind, row.Text = "rule", "range "+flowText(s, x.X)
 				row.Then = block(x.Body.List)
 			case *ast.BlockStmt:
 				out = append(out, block(x.List)...)

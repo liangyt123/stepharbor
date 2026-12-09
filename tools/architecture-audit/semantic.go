@@ -601,7 +601,7 @@ func semanticAudit(sources []sourceFile) []SemanticSite {
 					result = append(result, SemanticSite{
 						Kind: "function-flow", Identity: id, Owner: id, File: s.rel,
 						Line: p.Line, Column: p.Column,
-						ID: fmt.Sprintf("flow:%s:%d:%d", s.rel, p.Line, p.Column),
+						ID:   fmt.Sprintf("flow:%s:%d:%d", s.rel, p.Line, p.Column),
 						Flow: semanticFlow(s, decl.Body),
 					})
 				}
