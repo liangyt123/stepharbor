@@ -51,6 +51,39 @@ def static():
             assert evidence['example'] == name and evidence['functions']
             for kind in ('calls', 'candidates', 'findings', 'review', 'imports', 'unresolved'):
                 assert all(row['File'].startswith(f'examples/{name}/') for row in evidence[kind]), (name, kind)
+            if name == 'auto-optimizer':
+                sites = evidence['semantics']
+                plans = {next(f['Constant'] for f in s['Fields'] if f['Name'] == 'Name' and f['Known']): s
+                         for s in sites if s['Kind'] == 'workflow' and any(f['Name'] == 'Name' and f['Known'] for f in s['Fields'])}
+                assert {'measure', 'trial'} <= set(plans), plans.keys()
+                assert {n['Name'] for n in plans['measure']['Nodes']} == {'run'}
+                trial = {n['Name']: n for n in plans['trial']['Nodes']}
+                assert trial['first']['Next'] == ['second'] and trial['first']['NextKnown']
+                assert {'first', 'second'} == set(trial)
+                assert any(s['Kind'] == 'search-binding' and any(f['Name'] == 'Name' and f['Constant'] == 'optimize' for f in s['Fields']) for s in sites)
+                assert any(s['Kind'] == 'configuration' and any(f['Name'] == 'MaxCandidates' and f['Constant'] == '5' for f in s['Fields']) for s in sites)
+                assert any(s['Kind'] == 'rank' for s in sites)
+                binding = next(s for s in sites if s['Kind'] == 'search-binding' and any(
+                    f['Name'] == 'Name' and f['Constant'] == 'optimize' for f in s['Fields']))
+                links = {(link['Role'], link['Target']) for link in binding['Links']}
+                assert ('Child', plans['measure']['ID']) in links, binding
+                assert any(role == 'Strategy' for role, _ in links), binding
+                assert any(role == 'Limits' for role, _ in links), binding
+                assert any(s['Kind'] == 'search-strategy' and any(
+                    n['Name'] == 'Update' and n['Callback'] for n in s['Nodes'] or []) for s in sites)
+                assert any(s['Kind'] == 'storage' and s['Identity'] == 'github.com/libtnb/sqlite.Open' for s in sites)
+            if name == 'quickstart':
+                sites = evidence['semantics']
+                plan = next(s for s in sites if s['Kind'] == 'workflow' and any(
+                    f['Name'] == 'Name' and f['Constant'] == 'greeting' for f in s['Fields']))
+                nodes = {n['Name']: n for n in plan['Nodes']}
+                assert set(nodes['normalize']['Next']) == {'greet', 'default'}
+                assert any(s['Kind'] == 'workflow-binding' and any(
+                    link['Role'] == 'Plan' and link['Target'] == plan['ID'] for link in s['Links'] or []) for s in sites)
+            if name == 'deep-research':
+                sites = evidence['semantics']
+                assert any(s['Kind'] == 'dag-batch' and any(n['Name'] == 'context' for n in s['Nodes'] or []) for s in sites)
+                assert any(s['Kind'] == 'dag-node' and any(f['Name'] == 'ID' and not f['Known'] for f in s['Fields']) for s in sites)
             if name in ('quickstart', 'math-discovery'):
                 assert evidence['construction'], f'missing typed construction evidence: {name}'
             for site in evidence['construction']:

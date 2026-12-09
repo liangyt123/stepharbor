@@ -59,6 +59,7 @@ jobs:
           python3 scripts/generate-example-architecture.py --report architecture-report.json --output-root "$RUNNER_TEMP/example-architecture"
           python3 scripts/generate-example-architecture.py --report "$RUNNER_TEMP/architecture-repeat.json" --output-root "$RUNNER_TEMP/example-architecture-repeat"
           diff -r "$RUNNER_TEMP/example-architecture" "$RUNNER_TEMP/example-architecture-repeat"
+          python3 -W error::SyntaxWarning tests/website/check_semantic_architecture.py "$RUNNER_TEMP/example-architecture" | tee "$RUNNER_TEMP/semantic-oracle.txt"
           echo "All indexed example architecture documents are byte-for-byte reproducible"
       - name: Run real checks using StepHarbor
         shell: bash
@@ -86,6 +87,7 @@ jobs:
             architecture-report.json
             architecture-report.overview.mmd
             ${{ runner.temp }}/example-architecture
+            ${{ runner.temp }}/semantic-oracle.txt
             architecture-audit-timing.txt
             ${{ runner.temp }}/stepharbor-self-ci-*
 
