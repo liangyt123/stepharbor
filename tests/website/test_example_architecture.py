@@ -32,6 +32,24 @@ def fixture(construction):
                                 "Fields": [{"Name": "ControlFlow", "Expression": "if timedOut", "Known": False,
                                             "Constant": "", "Truncated": False}]}]},
             ],
+        }, {
+            "Kind": "dag-construction", "Identity": MODULE + "/examples/demo.buildGraph",
+            "Owner": caller, "File": path, "Line": 12, "Column": 1,
+            "Partial": True, "Fields": [
+                {"Name": "ReturnType", "Expression": "[]dag.Node", "Known": False, "Constant": "", "Truncated": False},
+                {"Name": "Parameter[0]", "Expression": "depth int", "Known": False, "Constant": "", "Truncated": False},
+                {"Name": "Accumulator", "Expression": "nodes", "Known": False, "Constant": "", "Truncated": False},
+                {"Name": "ControlFlow", "Expression": "if remaining > 0", "Known": False, "Constant": "", "Truncated": False},
+                {"Name": "RecursiveClosureCall", "Expression": "add(path + \"a\", remaining - 1)", "Known": False, "Constant": "", "Truncated": False},
+            ],
+            "Nodes": [{
+                "Name": "path", "Kind": "DAG node template", "Next": [], "NextKnown": False,
+                "Handler": "remaining", "Fields": [
+                    {"Name": "ID", "Expression": "path", "Known": False, "Constant": "", "Truncated": False},
+                    {"Name": "DependsOn", "Expression": "deps", "Known": False, "Constant": "", "Truncated": False},
+                    {"Name": "Input", "Expression": "remaining", "Known": False, "Constant": "", "Truncated": False},
+                ],
+            }],
         }],
         "example": "demo", "module": MODULE, "build": {"GOOS": "linux"},
         "packages": [],
@@ -67,6 +85,11 @@ class RenderTest(unittest.TestCase):
                     self.assertIn("Declared Next: second", page)
                     self.assertIn("OnTimeout callback", page)
                     self.assertIn("func() { recover() }", page)
+                    self.assertIn("Dynamic construction logic / 动态构图逻辑", page)
+                    self.assertIn("if remaining &gt; 0", page)
+                    self.assertIn("add(path + &quot;a&quot;, remaining - 1)", page)
+                    self.assertIn("依赖关系", page)
+                    self.assertIn("不绘制未经证明的固定边", page)
                     self.assertIn("Cache: no explicit typed cache", page)
                     self.assertIn('id="callflow"', page)
                     self.assertIn('id="overview"', page)
