@@ -1,6 +1,8 @@
 # 数据驱动工作流服务
 
-**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example data-driven-workflow`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-data-driven-workflow.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example data-driven-workflow`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
 
 这是一个最小独立应用：应用注册可信 Go 能力处理器，工作流定义只保存为 JSON 数据，并引用已经注册的能力名称和版本。运行时仍然使用 StepHarbor 原有的持久化 DAG，不会再引入一套调度器。
 

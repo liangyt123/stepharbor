@@ -20,7 +20,9 @@ One-round parallel experiments and a four-round adaptive search integrate Rank, 
 
 ## Architecture
 
-**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example scientific-discovery`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-scientific-discovery.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example scientific-discovery`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
 
 
 **Reusable packages:** search, orchestration, rank, budget, executor, artifact.

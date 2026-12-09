@@ -58,6 +58,11 @@ def static():
             for readme in ('README.md', 'README.zh-CN.md'):
                 raw = (folder.parent / readme).read_text(encoding='utf-8')
                 assert 'generate-example-architecture.py' in raw
+                online = f'https://liangyt123.github.io/stepharbor/architecture-{name}.html'
+                assert re.search(r'\[[^\]\n]+\]\(' + re.escape(online) + r'\)', raw), (name, readme, 'missing clickable online architecture preview')
+                index = (ROOT / 'examples' / readme).read_text(encoding='utf-8')
+                assert re.search(r'\[[^\]\n]+\]\(' + re.escape(online) + r'\)', index), (name, readme, 'missing index preview link')
+                assert f'architecture-{name}.html' in files, (name, 'online preview target missing from site')
                 assert not re.search(r'^\s*```mermaid\b', raw, re.M), (name, readme)
             assert f'architecture-{name}.html'.encode() in files['architectures.html']
             assert f'architecture-{name}.html'.encode() in files['architectures-zh.html']

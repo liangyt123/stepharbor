@@ -1,6 +1,8 @@
 # 群聊消息服务
 
-**自动生成架构文档：** 在仓库根目录执行 `python3 scripts/generate-example-architecture.py --example group-chat`，打开本示例的 `architecture/architecture.html`。官网示例架构入口发布相同生成结果；不再维护手工图。
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-group-chat.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example group-chat`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
 
 [English](README.md)
 

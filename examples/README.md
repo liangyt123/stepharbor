@@ -6,29 +6,31 @@ Twenty-one executable examples demonstrate distinct computation patterns. Each i
 
 Run `python3 scripts/generate-example-architecture.py` from the repository root (Go toolchain, Python 3.9+, Graphviz `dot` required). Open `examples/<name>/architecture/architecture.html`; use `--example math-discovery` for one example. Self-CI compares independently generated reports and the website publishes the same generated documents. Reports are local build outputs, not checked-in drawings.
 
-| Example | Pattern | Entry point |
-|---|---|---|
-| [Quickstart](quickstart/README.md) | Typed branches | `go run ./examples/quickstart` |
-| [Room recommendation](room-recommendation/README.md) | Recall and rerank | `go run ./examples/room-recommendation` |
-| [Voice matching](voice-matching/README.md) | Mutual matching | `go run ./examples/voice-matching` |
-| [Activity task](activity-task/README.md) | Transactional awards | `go run ./examples/activity-task` |
-| [Agent harness](agent-harness/README.md) | Tool loop and approval | `bash examples/agent-harness/demo.sh` |
-| [Durable review](durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` |
-| [Postmatch](postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` |
-| [Voice room](voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` |
-| [Scientific discovery](scientific-discovery/README.md) | Adaptive Search + evidence DAG | `go run ./examples/scientific-discovery` |
-| [Mathematical research](math-discovery/README.md) | User-topic DAG + bounded arithmetic checks | `python3 examples/math-discovery/scripts/deploy.py explore math-001 --topic "Fermat"` |
-| [Market intelligence](market-intelligence/README.md) | Point-in-time evidence | `go run ./examples/market-intelligence` |
-| [Auto optimizer](auto-optimizer/README.md) | Measured configuration search | `go run ./examples/auto-optimizer` |
-| [Deep research](deep-research/README.md) | Shared evidence DAG; recursive tree scenarios | `go run ./examples/deep-research` |
-| [Streaming ETL](streaming-etl/README.md) | Batching and backpressure | `go run ./examples/streaming-etl` |
-| [Multi-agent](multi-agent/README.md) | Review and revision | `go run ./examples/multi-agent` |
-| [Model training](model-training/README.md) | Async resource admission | `go run ./examples/model-training` |
-| [Automated testing](automated-testing/README.md) | DAG test matrix and release gates | `go run ./examples/automated-testing` |
-| [Self-CI](self-ci/README.md) | Real engineering check orchestration | `go run ./examples/self-ci` |
-| [Payment workflow](payment/README.md) | Async settlement, reconciliation and refunds | `go run ./examples/payment` |
-| [Group chat](group-chat/README.md) | Sharded fan-out and offline history | `go run ./examples/group-chat` |
-| [Data-driven workflow](data-driven-workflow/README.md) | Versioned definitions compiled into registered DAG capabilities | `go run ./examples/data-driven-workflow` |
+**[Browse all generated example architectures](https://liangyt123.github.io/stepharbor/architectures.html)** — open the latest successfully deployed main build directly, without installing tools.
+
+| Example | Pattern | Entry point | Architecture preview |
+|---|---|---|---|
+| [Quickstart](quickstart/README.md) | Typed branches | `go run ./examples/quickstart` | [View](https://liangyt123.github.io/stepharbor/architecture-quickstart.html) |
+| [Room recommendation](room-recommendation/README.md) | Recall and rerank | `go run ./examples/room-recommendation` | [View](https://liangyt123.github.io/stepharbor/architecture-room-recommendation.html) |
+| [Voice matching](voice-matching/README.md) | Mutual matching | `go run ./examples/voice-matching` | [View](https://liangyt123.github.io/stepharbor/architecture-voice-matching.html) |
+| [Activity task](activity-task/README.md) | Transactional awards | `go run ./examples/activity-task` | [View](https://liangyt123.github.io/stepharbor/architecture-activity-task.html) |
+| [Agent harness](agent-harness/README.md) | Tool loop and approval | `bash examples/agent-harness/demo.sh` | [View](https://liangyt123.github.io/stepharbor/architecture-agent-harness.html) |
+| [Durable review](durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` | [View](https://liangyt123.github.io/stepharbor/architecture-durable-review.html) |
+| [Postmatch](postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` | [View](https://liangyt123.github.io/stepharbor/architecture-postmatch.html) |
+| [Voice room](voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` | [View](https://liangyt123.github.io/stepharbor/architecture-voice-room.html) |
+| [Scientific discovery](scientific-discovery/README.md) | Adaptive Search + evidence DAG | `go run ./examples/scientific-discovery` | [View](https://liangyt123.github.io/stepharbor/architecture-scientific-discovery.html) |
+| [Mathematical research](math-discovery/README.md) | User-topic DAG + bounded arithmetic checks | `python3 examples/math-discovery/scripts/deploy.py explore math-001 --topic "Fermat"` | [View](https://liangyt123.github.io/stepharbor/architecture-math-discovery.html) |
+| [Market intelligence](market-intelligence/README.md) | Point-in-time evidence | `go run ./examples/market-intelligence` | [View](https://liangyt123.github.io/stepharbor/architecture-market-intelligence.html) |
+| [Auto optimizer](auto-optimizer/README.md) | Measured configuration search | `go run ./examples/auto-optimizer` | [View](https://liangyt123.github.io/stepharbor/architecture-auto-optimizer.html) |
+| [Deep research](deep-research/README.md) | Shared evidence DAG; recursive tree scenarios | `go run ./examples/deep-research` | [View](https://liangyt123.github.io/stepharbor/architecture-deep-research.html) |
+| [Streaming ETL](streaming-etl/README.md) | Batching and backpressure | `go run ./examples/streaming-etl` | [View](https://liangyt123.github.io/stepharbor/architecture-streaming-etl.html) |
+| [Multi-agent](multi-agent/README.md) | Review and revision | `go run ./examples/multi-agent` | [View](https://liangyt123.github.io/stepharbor/architecture-multi-agent.html) |
+| [Model training](model-training/README.md) | Async resource admission | `go run ./examples/model-training` | [View](https://liangyt123.github.io/stepharbor/architecture-model-training.html) |
+| [Automated testing](automated-testing/README.md) | DAG test matrix and release gates | `go run ./examples/automated-testing` | [View](https://liangyt123.github.io/stepharbor/architecture-automated-testing.html) |
+| [Self-CI](self-ci/README.md) | Real engineering check orchestration | `go run ./examples/self-ci` | [View](https://liangyt123.github.io/stepharbor/architecture-self-ci.html) |
+| [Payment workflow](payment/README.md) | Async settlement, reconciliation and refunds | `go run ./examples/payment` | [View](https://liangyt123.github.io/stepharbor/architecture-payment.html) |
+| [Group chat](group-chat/README.md) | Sharded fan-out and offline history | `go run ./examples/group-chat` | [View](https://liangyt123.github.io/stepharbor/architecture-group-chat.html) |
+| [Data-driven workflow](data-driven-workflow/README.md) | Versioned definitions compiled into registered DAG capabilities | `go run ./examples/data-driven-workflow` | [View](https://liangyt123.github.io/stepharbor/architecture-data-driven-workflow.html) |
 
 `internal/exampletest` is shared example-test glue built on the repository's `internal/scenariotest`; it is neither an application nor a public API. Use disposable test databases only. `internal/demoruntime` is shared local SQLite and worker assembly for runnable examples; it is not a second execution engine or a public API.
 

@@ -4,7 +4,9 @@ The single StepHarbor mathematical research example uses the native DAG, Iterati
 
 ## Source-derived architecture and workflow inspection
 
-**Generated architecture:** From the repository root run `python3 scripts/generate-example-architecture.py --example math-discovery`, then open this example's `architecture/architecture.html`. The website's example architecture index publishes the generated report; no hand-maintained diagram.
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-math-discovery.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example math-discovery`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
 
 ### How to read the Math Discovery shape
 
