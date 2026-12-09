@@ -234,6 +234,34 @@ func (s *GraphStore) Seal(ctx context.Context, id string) error {
 	})
 }
 
+// AwaitGraph waits for a sealed graph to finish using memdb's commit watch.
+// It checks counters on each notification and materializes nodes only at completion.
+func (s *GraphStore) AwaitGraph(ctx context.Context, id string) (model.GraphSnapshot, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return model.GraphSnapshot{}, err
+		}
+		tx := s.base.db.Txn(false)
+		changed, value, err := tx.FirstWatch("dag_runs", "id", id)
+		tx.Abort()
+		if err != nil {
+			return model.GraphSnapshot{}, err
+		}
+		if value == nil {
+			return model.GraphSnapshot{}, model.ErrGraphAbsent
+		}
+		run := value.(*graphRun)
+		if run.Sealed && run.Terminal == run.Count {
+			return s.Snapshot(ctx, id)
+		}
+		select {
+		case <-ctx.Done():
+			return model.GraphSnapshot{}, ctx.Err()
+		case <-changed:
+		}
+	}
+}
+
 func (s *GraphStore) Snapshot(ctx context.Context, id string) (model.GraphSnapshot, error) {
 	var snapshot model.GraphSnapshot
 	if err := ctx.Err(); err != nil {

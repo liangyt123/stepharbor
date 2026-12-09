@@ -167,3 +167,44 @@ func TestGraphAdmitsReadyNodesInPositionOrder(t *testing.T) {
 		t.Fatal(snap, err)
 	}
 }
+
+func TestAwaitGraphWaitsForSeal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	if _, err := graph.AwaitGraph(ctx, "run"); !errors.Is(err, model.ErrGraphAbsent) {
+		t.Fatalf("missing graph: %v", err)
+	}
+	spec := model.GraphSpec{ID: "run", MaxNodes: 1, MaxParallel: 1}
+	if err := graph.Create(ctx, spec, []model.NodeSpec{graphSpecNode("run", "a")}); err != nil {
+		t.Fatal(err)
+	}
+	worker := graph.WorkerStore()
+	jobs, err := worker.Claim(ctx, "graph.run", "1", 1, time.Minute)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal(jobs, err)
+	}
+	if err := worker.Apply(ctx, jobs[0], queue.Transition{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	waitCtx, stopWaiting := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer stopWaiting()
+	if _, err := graph.AwaitGraph(waitCtx, "run"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unsealed graph: %v", err)
+	}
+
+	sealed := make(chan error, 1)
+	go func() { sealed <- graph.Seal(ctx, "run") }()
+	snapshot, err := graph.AwaitGraph(ctx, "run")
+	if sealErr := <-sealed; sealErr != nil {
+		t.Fatal(sealErr)
+	}
+	if err != nil || !snapshot.Done() || len(snapshot.Nodes) != 1 || snapshot.Nodes[0].Status != model.Succeeded {
+		t.Fatal(snapshot, err)
+	}
+}

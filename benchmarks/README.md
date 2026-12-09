@@ -23,7 +23,7 @@ The Go benchmarks live in `step/benchmark_test.go`.
 | `BenchmarkSingleTask` | Memory and PostgreSQL; 1/4/8/12/24 workers; no-op/CPU/timer-I/O in Memory | Submit + execute + await for one task | Closed-loop producers; timer-I/O is not real network I/O |
 | `BenchmarkWorkflow` | Memory and PostgreSQL; 3 sequential stages; 12 workers | End-to-end three-stage workflow | Includes all stage checkpoints and result retrieval |
 | `BenchmarkBatch` | Memory and PostgreSQL; batch sizes 1/16/64/128; 12 workers | `SubmitBatch` followed by completion and result reads | Measures the complete batch lifecycle, not enqueue-only latency |
-| `BenchmarkDAG` | Memory and PostgreSQL; chain/fan-out; 10/100/500 nodes; static and append/seal | End-to-end graph admission, scheduling and result materialization | `GraphHandle.Await` polls at 100 ms and loads results; this is API latency, not isolated scheduler latency |
+| `BenchmarkDAG` | Memory, PostgreSQL and Redis; chain/fan-out; 10/100/500 nodes; static and append/seal | End-to-end graph admission, scheduling and result materialization | `GraphHandle.Await` waits for commit notifications in Memory and polls every 100 ms on PostgreSQL and Redis. API latency includes result reads. |
 
 Memory is a process-local native transactional store. It is useful for
 measuring in-process scheduling and codec overhead, but it is **not a durable
@@ -47,6 +47,8 @@ under a fixed open-loop arrival rate. Do not present it as an open-loop
 capacity test.
 
 ## Run the baselines
+
+Pull requests run Memory smoke cases and focused correctness tests. Use local runs for development. GitHub Actions runs repeated measurements and profiles only through manual dispatch.
 
 Run commands from the repository root.
 

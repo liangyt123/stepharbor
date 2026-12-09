@@ -200,18 +200,26 @@ func (h *GraphHandle[Q, R]) loadResults(ctx context.Context, snapshot dag.GraphS
 	return result, nil
 }
 
-// Await is observation only, not scheduling. Polling is bounded by the
-// caller/application context and does not occupy a worker or create events.
-// A cancelled wait does not cancel the graph.
+// Await observes terminal state without occupying a worker. It uses store
+// notifications when available. A cancelled wait does not cancel the graph.
 func (h *GraphHandle[Q, R]) Await(ctx context.Context, id string) (dag.Result[R], error) {
 	ctx, end, err := h.begin(ctx, id)
 	if err != nil {
 		return dag.Result[R]{}, err
 	}
 	defer end()
+	run := h.RunID(id)
+	if store, ok := h.store.(interface {
+		AwaitGraph(context.Context, string) (dag.GraphSnapshot, error)
+	}); ok {
+		snapshot, err := store.AwaitGraph(ctx, run)
+		if err != nil {
+			return dag.Result[R]{}, err
+		}
+		return h.loadResults(ctx, snapshot)
+	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	run := h.RunID(id)
 	for {
 		snapshot, err := h.store.Snapshot(ctx, run)
 		if err != nil {

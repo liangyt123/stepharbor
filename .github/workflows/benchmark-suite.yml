@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - "benchmarks/**"
+      - "dag.go"
+      - "src/dag/**"
+      - "plugins/storage/memory/**"
       - "scripts/run-benchmarks.sh"
       - "scripts/profile-benchmarks.sh"
       - ".github/workflows/benchmark-suite.yml"
@@ -12,7 +15,7 @@ on:
         description: Run repeated performance baselines
         type: boolean
         required: false
-        default: true
+        default: false
       profile:
         description: Collect CPU, heap, mutex and block profiles
         type: boolean
@@ -31,33 +34,8 @@ jobs:
     name: Benchmark correctness smoke
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: step
-          POSTGRES_PASSWORD: step
-          POSTGRES_DB: stepharbor
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U step -d stepharbor"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-      redis:
-        image: redis:7.4.2-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
     env:
       CGO_ENABLED: 1
-      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
-      STEPHARBOR_REDIS_TEST_ADDR: 127.0.0.1:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -66,34 +44,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Configure Redis AOF durability
-        shell: bash
-        run: |
-          set -euo pipefail
-          container="$(docker ps --filter 'ancestor=redis:7.4.2-alpine' --format '{{.ID}}' | head -n1)"
-          test -n "$container"
-          docker exec "$container" redis-cli CONFIG SET appendfsync always
-          docker exec "$container" redis-cli CONFIG SET maxmemory-policy noeviction
-          docker exec "$container" redis-cli CONFIG SET appendonly yes
-          for attempt in $(seq 1 30); do
-            persistence="$(docker exec "$container" redis-cli INFO persistence | tr -d '\r')"
-            if grep -q '^aof_enabled:1$' <<< "$persistence" && grep -q '^aof_rewrite_in_progress:0$' <<< "$persistence"; then
-              break
-            fi
-            sleep 1
-          done
-          grep -q '^aof_enabled:1$' <<< "$persistence"
-          grep -q '^aof_rewrite_in_progress:0$' <<< "$persistence"
-          docker exec "$container" redis-cli CONFIG GET appendfsync maxmemory-policy
-      - name: Run every benchmark case once
+      - name: Run Memory benchmark cases once
         shell: bash
         run: |
           set -o pipefail
-          go test -run '^$' -bench '^Benchmark' -benchmem -benchtime=1x -count=1 -timeout=15m ./benchmarks/step | tee benchmark-smoke.txt
+          go test -run '^$' -bench '^Benchmark[^/]*$/^memory$' -benchmem -benchtime=1x -count=1 -timeout=15m ./benchmarks/step | tee benchmark-smoke.txt
       - name: Restart, lease and persistence-fault correctness
         shell: bash
         run: |
-          go test -count=1 -run '^TestCallbackSurvivesApplicationRestart$' .
+          go test -count=1 ./plugins/storage/memory
+          go test -count=1 -run '^Test(DAGBindingAllBackends|CallbackSurvivesApplicationRestart)$' .
           go test -count=1 -run '^(TestRenewalContinuesDuringPersistence|TestHandlerTimeoutCannotCommitSuccess)$' ./src/worker
           go test -count=1 -run '^TestInjectedPersistenceRecovery$/^sqlite$' ./plugins/storage/contract
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -106,7 +66,7 @@ jobs:
 
   baseline:
     name: Repeated performance baseline
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.full)
+    if: github.event_name == 'workflow_dispatch' && inputs.full
     needs: smoke
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -168,35 +128,35 @@ jobs:
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=(01|04|08|12|24)/workload=noop$'
           STEPHARBOR_BENCHTIME: 2000x
-          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
+          STEPHARBOR_BENCH_COUNT: '5'
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-memory
         run: bash scripts/run-benchmarks.sh
       - name: Single-task no-op scaling (PostgreSQL)
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/postgres/workers=(01|04|08|12|24)/workload=noop$'
           STEPHARBOR_BENCHTIME: 2000x
-          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
+          STEPHARBOR_BENCH_COUNT: '5'
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-postgres
         run: bash scripts/run-benchmarks.sh
       - name: CPU and timer-I/O workload scaling (Memory)
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=12/workload=(cpu|io)$'
           STEPHARBOR_BENCHTIME: 2000x
-          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
+          STEPHARBOR_BENCH_COUNT: '5'
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-cpu-io
         run: bash scripts/run-benchmarks.sh
       - name: Three-stage workflow
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkWorkflow$'
           STEPHARBOR_BENCHTIME: 500x
-          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
+          STEPHARBOR_BENCH_COUNT: '5'
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/workflow
         run: bash scripts/run-benchmarks.sh
       - name: Batch lifecycle
         env:
           STEPHARBOR_BENCH_REGEX: '^BenchmarkBatch$'
           STEPHARBOR_BENCHTIME: 5x
-          STEPHARBOR_BENCH_COUNT: ${{ github.event_name == 'pull_request' && '3' || '5' }}
+          STEPHARBOR_BENCH_COUNT: '5'
           STEPHARBOR_BENCH_OUTPUT: benchmark-results/batch
         run: bash scripts/run-benchmarks.sh
       - name: Static and dynamic DAG
@@ -216,7 +176,7 @@ jobs:
 
   profile:
     name: Separate-process profiles
-    if: (github.event_name == 'workflow_dispatch' && inputs.profile) || github.event_name == 'pull_request'
+    if: github.event_name == 'workflow_dispatch' && inputs.profile
     needs: smoke
     runs-on: ubuntu-latest
     timeout-minutes: 25

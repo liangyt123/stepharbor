@@ -17,7 +17,7 @@ Go 基准位于 `step/benchmark_test.go`。
 | `BenchmarkSingleTask` | Memory 和 PostgreSQL；Worker 数量 1/4/8/12/24；Memory 下测试 no-op/CPU/定时等待 I/O | 单任务提交、执行、等待结果的完整路径 | 当前为闭环生产者；定时等待不是真实网络 I/O |
 | `BenchmarkWorkflow` | Memory 和 PostgreSQL；三个串行阶段；12 Worker | 三阶段工作流端到端耗时 | 包含每个阶段的检查点和结果读取 |
 | `BenchmarkBatch` | Memory 和 PostgreSQL；批次大小 1/16/64/128；12 Worker | `SubmitBatch` 到任务完成及结果读取的完整生命周期 | 测量完整批次生命周期，不是单纯入队耗时 |
-| `BenchmarkDAG` | Memory 和 PostgreSQL；链式/扇出；10/100/500 节点；静态及 Append/Seal | 图准入、调度和结果物化 | `GraphHandle.Await` 每 100ms 轮询并加载结果；这是 API 端到端耗时，不是纯调度耗时 |
+| `BenchmarkDAG` | Memory、PostgreSQL 和 Redis；链式/扇出；10/100/500 节点；静态及 Append/Seal | 图准入、调度和结果物化 | `GraphHandle.Await` 在 Memory 下等待提交通知，在 PostgreSQL 和 Redis 下每 100 ms 轮询。API 耗时包含结果读取。 |
 
 Memory 是进程内原生事务存储，可用于测量进程内调度和编解码开销，但它**不是持久化后端**。不得将 Memory 数据与 River 或 LangGraph 的 PostgreSQL 持久化结果当作相同可靠性保证进行比较。
 
@@ -28,6 +28,8 @@ PostgreSQL 基准通过 `STEPHARBOR_POSTGRES_TEST_DSN` 连接专用、可销毁�
 当前所有负载测试均为闭环模式：每个生产者等待当前提交操作完成后才提交下一个操作。这适合饱和度和服务时间对比，但不能测量固定开放环到达速率下的队列增长。不得将其表述为开放环容量测试。
 
 ## 运行基线
+
+PR 运行 Memory 冒烟用例和定向正确性测试。开发期间在本地运行基准。GitHub Actions 的重复测量和 Profile 通过手动触发运行。
 
 在仓库根目录执行。
 
