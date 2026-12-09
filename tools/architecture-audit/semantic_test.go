@@ -66,7 +66,7 @@ type Capability struct { Name, Version, Description string; InputSchema []byte; 
 type Registry struct{}
 func NewRegistry() *Registry { return &Registry{} }
 func (*Registry) Register(Capability) error { return nil }
-func registerCapability(r *Registry, c Capability) error { return r.Register(c) }
+func RegisterCapability(r *Registry, c Capability) error { return r.Register(c) }
 func BindDAG(_ any, _ any, _, _ string, _ dag.Limits, _ *Registry) (any, error) { return nil, nil }
 `)
 	writeFixture(t, root, "src/service/wire/descriptor.go", `package wire
