@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-本目录与生产运行时代码隔离，测试 StepHarbor 对外应用路径。基准专用数据库依赖不会进入框架生产 API。
+本目录与生产运行时代码隔离，测量 StepHarbor 对外提供的应用路径。基准专用数据库依赖不会进入框架生产 API。
 
 ## 当前状态
 
-第一阶段先建立 StepHarbor 自身的性能基线。River OSS、LangGraph 适配器、开放环负载发生器、真实子进程强杀恢复测试，以及这些新基准对应的数据库服务端指标，属于后续工作。在适配器以相同语义、相同环境真实运行之前，不发布跨框架性能结论。
+第一阶段先建立 StepHarbor 自身的性能基线。River OSS 和 LangGraph 适配器、开放环负载发生器、真实子进程强杀恢复测试，以及这些基准工作负载对应的数据库服务端指标，仍属于后续工作。在适配器以相同语义、相同环境真实运行之前，不发布跨框架性能结论。
 
 ## 当前工作负载
 
@@ -14,38 +14,140 @@ Go 基准位于 `step/benchmark_test.go`。
 
 | 基准 | 变体 | 测量内容 | 必须说明的边界 |
 |---|---|---|---|
-| `BenchmarkSingleTask` | Memory、PostgreSQL；1/4/8/12/24 Worker；Memory 下测试 no-op/CPU/定时等待 I/O | 单任务提交、执行、等待结果的完整路径 | 闭环生产者；定时等待不是真实网络 I/O |
-| `BenchmarkWorkflow` | Memory、PostgreSQL；三个串行阶段；12 Worker | 三阶段工作流端到端耗时 | 包含每个阶段的检查点和结果读取 |
-| `BenchmarkBatch` | Memory、PostgreSQL；批次 1/16/64/128；12 Worker | `SubmitBatch` 到任务完成和结果读取的完整过程 | 测量整个批次生命周期，不是单纯入队耗时 |
-| `BenchmarkDAG` | Memory、PostgreSQL；链式/扇出；10/100/500 节点；静态和 Append/Seal | 图准入、��n��c������9�jyc%��9���b,9���/���"�ܘ\[�K�]�Z]9���L\�:/k�+�nm�+��c������;�&�/�y�+�TH: %�����#9.#y�+���, �n��fj: %�����Y[[ܞH9�+�/���"�a�yc���'�.��b�ykf9`�8� �k��` �d"9�b�a��/���"�a�z, �n��d���X�9o :e ;�#9/a���.#y�+�� y.ayc%�d#���ʊ��#9.#z �y���k��.#��]�\�9�%�[��ܘ\9���ܙT�S9�����9od�/g9��9d#9� y.ayc%�/�z+�z/��(c9��:/��� �����ܙT�S9g�a�`&�/���TT��ԗ���ԑT��T��Ә:/繣�y.$��*8� yc��e 9��y�9�l9�k�n��� �/繣�y�l9ga�..�̻�#9/o��*9e+�. :(j9bcy� ;�#9nm�g*9�!y�!����b(:fi9k�yn�:(j8� ��y�h��!�d$y�'�.���l9�k�n��� ���cey.��b�yd�9m�y/g9�`yn��/�����k�9�$M�9.*���y/g:a���-�. 9�(x� ��-��+9l$y.��L9���.#z/��a�L�MK�Nx� ��ny�(y�-��+:-��i'�����#9am��o�b!�/cz(j9�.��ny�(yk�9�$: %�����#9.#y�+�cey�hy.��b�z %����� �X�[��Y[X9��9/������(y��y/g9�9b!�acy�(y�l9d�9ke�"���l8� ���od�bcz-'�/oyga�..�e�y���&����.*��'�.�� !y�byo�yod�bcy��9.�9�9��y/g9k�9�$9d#��cy��9.�9."�. 9.*�� �/�z` �d"9��:/��ilyd�9⭹� yd�9�#yb�y���e�;�#9/a�.#z �z(hza��f�k��o 9�/���b,:/��`'���."��:f'�b%�h��eo��#9.#yo��l!�am����/�9..�o 9�/���k�za���b�+�x� ������ٚ[H:a��f�)�:# ��ܚ\���ٚ[KX�[��X\��˜�9c��%�+�y. 9�(yg�aṭb�+�y.�:/��b-��#9�����H�ٚ[H9g*9��9���/���"�.+za��f��&���H�{�&�]\���\�ٚ[X�HX\;�&�]\��Y[\�ٚ[X;�#9b!�b*�b!���[����X�X9d�[�\�W��X�X�H]]^;�&�]\��]]^�ٚ[X;�#:a���-���9/��B�H�����&�]\�������ٚ[X;�#:a���-���B��]]^Л���9�:j�:a���-���/&��#��/�h��b�9�b�a��o :e 8� �/�y.��/�:(c9c��*9.��+⹥�{�#9��y.#z �yl!�am�d'�d$:a��od�/g9�*��乨jyg�a������8� �b!����9d��[][]]�H:, ��*9�"9d#��#9o�zhn�al�e�H�ٚ[H:a�y��:/�:(c9�k�`&�g�a�� ����b�m�yb!���9doy.�;�&����\�������و]��[��X\��\�\�[���ٚ[KJ���\�[���\���[��X\��\�\�[���ٚ[KJ���K��ق�������و]�\�[\W�[�^X[����X�H��[��X\��\�\�[���ٚ[KJ���\�[���\���[��X\��\�\�[���ٚ[KJ��X\��ق�������و]�\�[\W�[�^Z[�\�W��X�H��[��X\��\�\�[���ٚ[KJ���\�[���\���[��X\��\�\�[���ٚ[KJ��X\��ق����l9�k�n����z+�d�:e y�byo�z+�y�k������y/�y�fy�9�"H�ܚ\���ٚ[K\��[�\�[�˜�9�`y�"�c�am���S��ђSX8� X�S����8� X�S��T��T����S�T��8� X�S��RU��STT��/��a�� �+�yg.��k��ٚ[H9l&��*���yaiy�+9��oey比采。该场景 Profile 尚未接入本目录皾S���{�r��n���W�j�ZÖ���~���3��g��o�������~��j�VÚ6���O�~������R�2����7�b��b;������>��((����ޣ���zۖ���Ϛ�S�����"d(+�B;��7�f��r��>G���VÚ6�����&7�����ז�#��h((ĸ��>��r��n�B0�A��ѝɕME0�����R��R��"ۖr��&���VÚ6���O��>��R���j�VÚ6���O�M�������_����ZÚ6���O�	A�屽�������*��]�ɭ�ȃ�Væ?�J3�2���2[��3��/�7�b��R疾����O�zs�((Ȱ���7������"w�r'�:��v���7��O��~���ǚ���ϖJ3���R���Ö�W��/��W��3�������r'�r��B3���⫞����>��:�:������r��(������b��J3��7�*��ޗ��s�:��r����ӎ((̸��6W�r��n���?�:��޿��k��o��S�b��B;����R��r���3��#�>G��3����g��3�����B#��7�>��������#�>G��3��7�b���?��c��s�������2_��/�ZÒ���;��3����B3�v���0�I�ٕȁ=ML���#�B#��k�bۚ�צN��^۾�3������s�Σ����S�R������B#��3��7����Ò��I�ٕȃ�:�R�ޗ��s���	I�ٕȁAɼ��ޗ��s��序列属于独立商业产品，不能冒充 OSS 结果。
+| `BenchmarkSingleTask` | Memory 和 PostgreSQL；Worker 数量 1/4/8/12/24；Memory 下测试 no-op/CPU/定时等待 I/O | 单任务提交、执行、等待结果的完整路径 | 当前为闭环生产者；定时等待不是真实网络 I/O |
+| `BenchmarkWorkflow` | Memory 和 PostgreSQL；三个串行阶段；12 Worker | 三阶段工作流端到端耗时 | 包含每个阶段的检查点和结果读取 |
+| `BenchmarkBatch` | Memory 和 PostgreSQL；批次大小 1/16/64/128；12 Worker | `SubmitBatch` 到任务完成及结果读取的完整生命周期 | 测量完整批次生命周期，不是单纯入队耗时 |
+| `BenchmarkDAG` | Memory 和 PostgreSQL；链式/扇出；10/100/500 节点；静态及 Append/Seal | 图准入、调度和结果物化 | `GraphHandle.Await` 每 100ms 轮询并加载结果；这是 API 端到端耗时，不是纯调度耗时 |
 
-4. Pin River 回假可用一个变例库找法。上了库升级不取比表使实取关今心计条件了。
+Memory 是进程内原生事务存储，可用于测量进程内调度和编解码开销，但它**不是持久化后端**。不得将 Memory 数据与 River 或 LangGraph 的 PostgreSQL 持久化结果当作相同可靠性保证进行比较。
 
-5. LangGraph 心计条件 PostgreSQL Checkpointer，并是器使实取关今的场位体列。检大回当整据数据库查询时实输出 graph super-step，不是不明限僨交这保文一这，证：可不同好与接可不后，不只是 Python 图示。
+PostgreSQL 基准通过 `STEPHARBOR_POSTGRES_TEST_DSN` 连接专用、可销毁的数据库。连接池最大连接数和空闲连接数均设为 32；每次运行使用独立表前缀，并在清理时删除这些表。**不要将基准指向生产数据库。**
 
-6. 可以了测试本器序不当问实志有流平样来法，完使实取仅他一个议加工作。数据完请量输出 图示。
+单任务和工作流延迟每完成 16 个操作采样一次。当样本少于 100 个时不报告 P50/P95/P99。批次的延迟分位数（样本足够时）表示整个批次的完成延迟，而不是单个任务延迟。`-benchmem` 提供每次操作的分配次数和分配字节数。
 
-7. 公平原始输出、现景实据了上隐条件了。这些实志已运务关共计条件W。
-Reference documentation:
-- [River 交流引与找出水测入](https://riverqueue.com/docs)
-- [River 进程丌 OSS 投能的功能](https://github.com/riverqueue/river)
-- [LangGraph 持久北\�����輽���̹����������������̽��ѡ��������Ʌ������ͥ�ѕ����(��m1���Ʌ������~��
-���V3�>C�ꓚ����O�~����t������輽���̹����������������̽��ѡ��������Ʌ������������ѥ���((�����7��ǚ:�����������p(+��O��G���j���"�V��������s��/��W��3��#�>G��3�>+��g��o�ZÞR�B;�B;�VÚ6��#�ZÞj���"�V��������s����"��+��Ӗr���+�ZÒ����;�����B#����o�*��VÚ6��*���o�"C��s��3��K�VÖ"��j���"�V��������s���7���n{��h)�Q����������M��٥ٕ�������ѥ��I��х�р��)�Q���1���1��͕�͍�ɑ�!������=�э������)�Q���A��ͥ�ѕ�������ɕ���9��%�ٕ��MՍ����=�I���僎�������˚r'�j��皾S����+�jC�v���ے�����������3�>�����R�R�꟒��J0�I����((```bash
+当前所有负载测试均为闭环模式：每个生产者等待当前提交操作完成后才提交下一个操作。这适合饱和度和服务时间对比，但不能测量固定开放环到达速率下的队列增长。不得将其表述为开放环容量测试。
+
+## 运行基线
+
+在仓库根目录执行。
+
+```bash
+# Memory 单任务扩展性；每个样本固定执行 10,000 次。
+go test -run '^$' -bench '^BenchmarkSingleTask$/memory' \
+  -benchmem -benchtime=10000x -count=5 ./benchmarks/step
+
+# PostgreSQL 持久化单任务扩展性。
+STEPHARBOR_POSTGRES_TEST_DSN='postgres://...' \
+  go test -run '^$' -bench '^BenchmarkSingleTask$/postgres' \
+  -benchmem -benchtime=10000x -count=5 ./benchmarks/step
+
+# 三阶段工作流。
+STEPHARBOR_POSTGRES_TEST_DSN='postgres://...' \
+  go test -run '^$' -bench '^BenchmarkWorkflow$' \
+  -benchmem -benchtime=5000x -count=5 ./benchmarks/step
+
+# 批次生命周期。每次迭代处理 batch_size 个任务，终态结果会保留到 App 关闭，
+# 因此应使用较小迭代次数。
+STEPHARBOR_POSTGRES_TEST_DSN='postgres://...' \
+  go test -run '^$' -bench '^BenchmarkBatch$' \
+  -benchmem -benchtime=20x -count=5 ./benchmarks/step
+
+# DAG。500 节点场景每个样本只运行一张图是有意设计。
+STEPHARBOR_POSTGRES_TEST_DSN='postgres://...' \
+  go test -run '^$' -bench '^BenchmarkDAG$' \
+  -benchmem -benchtime=1x -count=5 ./benchmarks/step
+```
+
+辅助脚本会记录精确版本和机器/运行时设置：
+
+```bash
+# 原始输出写入被 .gitignore 排除的 benchmark-results/。
+STEPHARBOR_BENCH_REGEX='BenchmarkSingleTask/memory/workers=12/workload=noop' \
+  STEPHARBOR_BENCHTIME=10000x STEPHARBOR_BENCH_COUNT=5 \
+  bash scripts/run-benchmarks.sh
+
+# 对一个基准用四个独立进程分别采集 Profile。
+STEPHARBOR_BENCH_REGEX='BenchmarkSingleTask/memory/workers=12/workload=noop' \
+  STEPHARBOR_PROFILE_BENCHTIME=10000x \
+  bash scripts/profile-benchmarks.sh
+```
+
+首次冒烟测试可对 DAG 使用 `-benchtime=1x`，对 Batch 使用 `-benchtime=10x`。不要给所有工作负载设置相同迭代次数：128 项批次和 500 节点图的成本远高于单个 no-op 任务。
+
+## Profile 采集协议
+
+`scripts/profile-benchmarks.sh` 只构建一次基准测试二进制，并在独立进程中分别采集：
+
+- CPU：`-test.cpuprofile`
+- Heap：`-test.memprofile`，分别检查 `alloc_space` 和 `inuse_space`
+- Mutex：`-test.mutexprofile`，采样率设为 1
+- Block：`-test.blockprofile`，采样率设为 1
+
+较高的 Mutex/Block 采样率会带来插桩开销。这些运行只用于诊断，**不得将插桩运行的吞吐量作为未插桩基准结果**。对比热点和累计调用栈，然后在不启用 Profile 的情况下重新运行普通基准。
+
+手动查看示例：
+
+```bash
+go tool pprof -top benchmark-results/profile-*/stepbench.test \
+  benchmark-results/profile-*/cpu.pprof
+
+go tool pprof -top -sample_index=alloc_space \
+  benchmark-results/profile-*/stepbench.test \
+  benchmark-results/profile-*/heap.pprof
+
+go tool pprof -top -sample_index=inuse_space \
+  benchmark-results/profile-*/stepbench.test \
+  benchmark-results/profile-*/heap.pprof
+```
+
+数据库侧查询和锁证据仍可使用现有的 `scripts/profile-scenarios.sh`，它会输出 `SQL_PROFILE`、`SQL_HOTSPOT`、`SQL_SERVER_COUNTERS` 和 `SQL_WAIT_SAMPLES`。该场景分析脚本尚未接入本目录的新基准；针对这些精确基准用例的数据库查询/锁指标仍是明确缺口。
+
+## 跨框架公平对比规则
+
+在发布对比表之前，后续适配器必须遵守：
+
+1. 持久化工作负载必须使用相同 PostgreSQL 主版本、数据库实例、Schema 隔离、连接数限制、Payload 形状、Worker 数量和持久化边界。
+2. StepHarbor Memory 结果必须单独分类。
+3. River OSS 是后台任务队列。通过 River OSS 应用层组合实现的多阶段链必须标注为应用层组合，不能称为 River 原生工作流。River Pro 工作流/序列属于独立商业产品，不能冒充 OSS 结果。
+4. River 版本必须固定到兼容仓库 Go 1.25 基线的版本。River v0.44.1 声明 `go 1.25.0`；不能在对比中静默升级工具链或 River 版本。
+5. LangGraph 必须使用 PostgreSQL Checkpointer，并明确选择持久化模式。它在图 super-step 边界写入 Checkpoint；应匹配状态提交的数量和语义，而不只是 Python 节点数量。
+6. 分别报告 Go/Python 运行时和驱动开销。Go 与 Python 的端到端栈对比，不等于证明某种图算法本身更快。
+7. 发布原始输出、环境元数据、重复样本、方差、失败记录和精确命令。不得省略失败运行。
+
+参考文档：
+
+- [River 文档：事务式入队和批量插入](https://riverqueue.com/docs)
+- [River 仓库与 OSS 功能集](https://github.com/riverqueue/river)
+- [LangGraph 持久化](https://docs.langchain.com/oss/python/langgraph/persistence)
+- [LangGraph Checkpoint 边界和持久化模式](https://docs.langchain.com/oss/python/langgraph/checkpointing)
+
+## 恢复验证
+
+仓库已有针对性正确性测试，包括：
+
+- `TestCallbackSurvivesApplicationRestart`
+- `TestLostLeaseDiscardsHandlerOutcome`
+- `TestPersistenceFailureDoesNotInventSuccessOrRetry`
+
+接受任何性能优化前，运行完整测试和 Race 检查：
+
+```bash
 go test ./...
 go test -race ./...
 ```
 
-期出大学这亢大们续工作路不保关数据结果发交发后交与接可不能考必大性毬以作时间，如本缗一不能阾不任加是中接当动思如，我不可亥。
+这些测试不能替代计划中的子进程强杀/重启矩阵。基准套件不声称外部副作用 exactly-once：队列执行语义为 at-least-once，外部副作用仍需要幂等或对账。
 
-## 基前后节作文
+## 优化验收标准
 
-丄段参考文档：
+每项拟议优化必须保留：
 
-- 澉通迓行名作边界丩数据库在定个部别的心飑二后续工置应成用，
-- 时间用丌条部别的心飑二后续工置应成用，
-- CPU、Heap、Mutex、Bllock 进程优同考当前。不不日出機路发及时：
-- 外奍接库期/锁器议回数上的一下调用完原一取该入案样。
+- 基线和候选提交 SHA；
+- 相同机器、Go 版本、`GOMAXPROCS`、数据库版本及连接池设置；
+- 至少五轮未插桩吞吐量和延迟样本；
+- 分开采集的 CPU、Heap、Mutex 和 Block Profile 证据；
+- 适用时的数据库查询/锁证据；
+- `go test ./...`、`go test -race ./...` 及相关重启/故障测试结果；
+- 所有性能回退、不支持后端和未运行对比的说明。
 
-- `go test ./...`, `go test -race ./...`、及相关重启/结果织后号作工作免是改对一结果，免加指当作未插桩基准结果。不支持的后端或未运行的比较项。
-
-不能仅凭 Profile 看起来可疑就修改生代码。先复现热点，只改变一个变量，再运行完全相同的工作负载。
+不得仅因 Profile 看起来可疑就修改生产代码。先复现热点，再只改变一个变量，并重新运行相同工作负载。
