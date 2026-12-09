@@ -520,16 +520,19 @@ def render_semantics(data):
              'Links identify possible source origins, not guaranteed runtime instances. '
              'Symbolic expressions and unresolved dynamic topology remain explicit.</p>']
     for i, site in enumerate(sites):
+        if i not in graphs:
+            continue
+        title, note, dot = graphs[i]
+        parts.extend(['<h3>' + esc(title) + '</h3><p>' + esc(note) + '</p><p><code>' +
+                      esc(semantic_caption(site)) + '</code></p>', svg(dot, "semantic-" + str(i))])
+    parts.append('<h3>Source-level business flows / 业务控制流</h3>')
+    for i, site in enumerate(sites):
         if site["Kind"] == "function-flow":
             if site.get("Flow"):
                 parts.append('<details><summary>Function flow — ' + esc(site["Identity"].removeprefix(data["module"] + "/")) +
                              '</summary><p><code>' + esc(semantic_caption(site)) + '</code></p>' +
                              svg(structured_flow_dot(site["Flow"]), "function-" + str(i)) + '</details>')
             continue
-        if i in graphs:
-            title, note, dot = graphs[i]
-            parts.extend(['<h3>' + esc(title) + '</h3><p>' + esc(note) + '</p><p><code>' +
-                          esc(semantic_caption(site)) + '</code></p>', svg(dot, "semantic-" + str(i))])
         if i in graphs or site["Kind"] in ("search-strategy", "dag-construction"):
             if site["Kind"] == "search-strategy":
                 parts.append('<h3>Search strategy callbacks</h3><p><code>' + esc(semantic_caption(site)) + '</code></p>')
@@ -619,7 +622,10 @@ def render(data):
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>' + esc(title) + '</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:1100px;margin:auto;padding:20px;color:#182437}'
         'section{border-top:1px solid #cbd5e1;padding:16px 0}svg{max-width:100%;height:auto}pre,code{white-space:pre-wrap;overflow-wrap:anywhere}'
-        'summary{cursor:pointer;overflow-wrap:anywhere}li{overflow-wrap:anywhere}details{margin:8px 0}</style></head><body>'
+        'summary{cursor:pointer;overflow-wrap:anywhere}li{overflow-wrap:anywhere}details{margin:8px 0}'
+        'section,details,pre{min-width:0;max-width:100%;box-sizing:border-box}svg{display:block}'
+        '.architecture-mobile-note{display:none}@media(max-width:767px){.architecture-report{display:none}.architecture-mobile-note{display:block}}'
+        '</style></head><body><p class="architecture-mobile-note">Architecture diagrams are desktop-only. 请使用桌面浏览器查看架构图。</p><main class="architecture-report">'
         '<h1>' + esc(title) + '</h1><p>' + esc(intro) + '</p><p>Build: <code>' + esc(json.dumps(data["build"], sort_keys=True)) + '</code></p>' +
         render_semantics(data) +
         '<section><h2>Construction API sites / 构建 API 调用位置</h2>' + primary +
@@ -630,7 +636,7 @@ def render(data):
         '<section><details><summary>Source call graph / 源码调用图</summary><p>' + esc(limits) + '</p><p>Dashed edges are possible interface dispatch.</p>' + svg(flow, "callflow") + '</details></section>'
         '<section><h2>Review candidates / 优化审查</h2><p>Complexity and structural warnings are not proof of bugs. Prefer separating planning from validation and execution only where evidence supports it; preserve failure, identity and recovery semantics.</p>'
         '<p>' + str(len(review)) + ' findings; ' + str(len(data["unresolved"])) + ' unresolved call sites.</p><details><summary>Source evidence</summary><ul>' +
-        "".join(review[:40]) + '</ul></details><p>All findings and call sites are in architecture.json.</p></section></body></html>\n'
+        "".join(review[:40]) + '</ul></details><p>All findings and call sites are in architecture.json.</p></section></main></body></html>\n'
     )
     md = ["# " + title, "", intro, "", limits, "", "Open architecture.html for rendered graphs.", "", "## Construction sites"]
     for site in sites:

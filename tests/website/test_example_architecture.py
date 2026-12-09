@@ -62,6 +62,26 @@ def fixture(construction):
 
 
 class RenderTest(unittest.TestCase):
+    def test_branch_ownership_in_actual_dot(self):
+        captured = {}
+        def capture(labels, edges):
+            captured.update(labels=labels, edges=edges)
+            return "dot"
+        rows = [
+            {"Kind": "if", "Text": "approved", "Line": 7,
+             "Then": [{"Kind": "return", "Text": 'return "approved"', "Line": 8}]},
+            {"Kind": "return", "Text": 'return "rejected"', "Line": 10},
+        ]
+        with patch.dict(GEN["structured_flow_dot"].__globals__, {"dot_graph": capture}):
+            GEN["structured_flow_dot"](rows)
+        labels = captured["labels"]
+        condition = next(k for k, v in labels.items() if v.startswith("if approved"))
+        yes = next(k for k, v in labels.items() if v.startswith('return "approved"'))
+        no = next(k for k, v in labels.items() if v.startswith('return "rejected"'))
+        self.assertIn((condition, yes, "true", False), captured["edges"])
+        self.assertIn((condition, no, "false", False), captured["edges"])
+        self.assertFalse(any(a == yes or a == no for a, _, _, _ in captured["edges"]))
+
     def test_both_render_paths_are_complete_and_reproducible(self):
         # Rendering logic must run even on runners without Graphviz. The
         # full generation job separately exercises the real dot executable.
@@ -79,6 +99,8 @@ class RenderTest(unittest.TestCase):
                     self.assertEqual(json.loads(files["architecture.json"]), data)
                     page = files["architecture.html"].decode()
                     self.assertTrue(page.endswith("</body></html>\n"))
+                    self.assertIn('class="architecture-mobile-note"', page)
+                    self.assertIn('class="architecture-report"', page)
                     self.assertIn('id="semantic-0"', page)
                     self.assertIn("trial@1", page)
                     self.assertIn('id="site-0"', page)

@@ -187,9 +187,15 @@ const assert = require("node:assert/strict");
             page.waitForURL("**/architecture-math-discovery.html", {waitUntil:"load"}),
             click(page.locator('a[href="architecture-math-discovery.html"]'))
           ]);
-          assert(await page.locator("section svg").first().isVisible(), "construction diagram not visible");
-          assert(await page.locator("section details").first().isVisible());
-          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "Generated architecture overflows viewport");
+          if (profile.hasTouch) {
+            assert(await page.locator(".architecture-mobile-note").isVisible(), "desktop-only architecture notice missing");
+            assert(await page.locator(".architecture-report").isHidden(), "mobile architecture report must be hidden");
+          } else {
+            assert(await page.locator(".architecture-report").isVisible(), "desktop architecture report hidden");
+            assert(await page.locator("section svg:visible").count() > 0, "no visible architecture diagram");
+            assert(await page.locator("section details:visible").count() > 0, "no visible source evidence");
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), "Generated architecture overflows viewport");
+          }
         }
         assert.deepEqual(errors, []);
         console.log(home,profile.viewport.width,"PASS");
