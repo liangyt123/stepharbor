@@ -19,10 +19,10 @@ const releasesURL = "https://api.github.com/repos/liangyt123/stepharbor/releases
 const releasePage = "https://github.com/liangyt123/stepharbor/releases"
 const updateUsage = `Usage: stepharbor outdated [--offline]
        stepharbor update --check [--offline]
-       stepharbor update --preview --to v0.x.y
-       stepharbor update --apply --to v0.x.y
+       stepharbor update --preview --to VERSION
+       stepharbor update --apply --to VERSION
        stepharbor update --rollback --ref FULL_COMMIT_SHA
-Checks report stable releases, not the newest commit. Preview does not install anything. Apply and rollback modify only clean committed go.mod/go.sum.`
+VERSION is an explicit stable v0/v1 release or exact Go pseudo-version. Checks report stable releases, not the newest commit. Preview resolves and verifies temporary module files and may populate the Go cache; it does not install or replace project files. Apply and rollback modify only clean committed go.mod/go.sum.`
 
 var stableRelease = regexp.MustCompile(`^v[01]\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
@@ -183,16 +183,19 @@ func updateCommand(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	offline := flags.Bool("offline", false, "use cached release metadata only")
 	check := flags.Bool("check", false, "check the latest stable release")
-	preview := flags.Bool("preview", false, "show a non-mutating upgrade plan")
-	to := flags.String("to", "", "explicit stable target version")
+	preview := flags.Bool("preview", false, "resolve an upgrade using temporary module files")
+	to := flags.String("to", "", "explicit stable release or exact Go pseudo-version")
 	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		fmt.Println(updateUsage)
 		return nil
 	} else if err != nil || flags.NArg() != 0 || args[0] == "outdated" && (*check || *preview || *to != "") || args[0] == "update" && *check == *preview || !*preview && *to != "" {
 		return errors.New(updateUsage)
 	}
-	if *preview && !stableRelease.MatchString(*to) {
-		return errors.New("preview requires an explicit stable v0.x.y or v1.x.y target")
+	if *preview {
+		if *offline {
+			return errors.New("--offline is for release checks only; module previews use the configured Go network and cache policy")
+		}
+		return moduleUpdate(ctx, []string{"--preview", "--to", *to})
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	framework := "unknown"
@@ -203,15 +206,6 @@ func updateCommand(ctx context.Context, args []string) error {
 	}
 	cancel()
 	current := buildVersion()
-	if *preview {
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{
-			"schema": 1, "cli": current, "framework": framework, "target": *to,
-			"release_page": releasePage, "target_verified": false,
-			"cli_install":       "go install " + frameworkModule + "/cmd/stepharbor@" + *to,
-			"framework_upgrade": "go get " + frameworkModule + "@" + *to,
-			"note":              "Plan only. Review the target release first. Install the CLI independently with CGO disabled. For a business upgrade, create a clean Git branch, review go.mod/go.sum and run tests; review Skill and CI separately. No automatic file, binary or data changes.",
-		})
-	}
 	c := releaseInfo(ctx, *offline, true)
 	if c.State == "" {
 		c.State = "unknown"

@@ -110,8 +110,9 @@ stepharbor update --preview --to v0.1.0
 将示例 v0.1.0 替换为实际审阅版本。显式检查默认刷新 Release，离线时只读缓存。
 JSON 分别报告 CLI 版本、业务工程选定的框架版本、稳定 Release 及检查状态。
 源码开发构建和 Go 伪版本不直接与稳定标签比较。没有 Release、网络失败或未知状态
-均不代表已经是最新版；缓存结果可能过期。preview 只生成升级命令计划，不证明目标
-版本存在或兼容。先核实 Release 和校验值。CLI 自身可独立升级，业务依赖继续使用
+均不代表已经是最新版；缓存结果可能过期。preview 支持明确的稳定版本或 Go 伪版本，使用临时模块文件实际求解并验证目标，
+报告依赖变更与可用的 Skill 差异。可能下载到 Go 缓存，不修改业务模块文件、Skill 或 CLI。
+API 与持久化兼容性仍需单独验证。先审阅目标与校验值。CLI 自身可独立升级，业务依赖继续使用
 下方经审阅的 Go Module 升级和 Git 回滚流程；Skill 可单独同步，Workflow 仍需手动审阅修改。
 不要覆盖业务团队规则，也不要隐式回滚持久数据。
 
@@ -136,6 +137,17 @@ stepharbor update --rollback --ref FULL_COMMIT_SHA
 ```
 
 示例版本不代表已经正式发布。apply 使用 Go 原生依赖求解器和临时 modfile，验证选中的框架版本（无框架 replace），执行 go mod verify，并在原始提交字节仍一致时才替换 go.mod 和 go.sum。rollback 从指定提交读取准确的两个文件，拒绝会改变历史文件内容的验证结果。两种操作都拒绝模块文件存在未提交或已暂存修改。可能下载模块依赖并建立临时恢复目录。双文件替换不是原子事务；若恢复失败，保留报告的备份目录并审查 Git 差异。这不等于应用兼容性测试，仍须执行实际业务测试及审查传递依赖变更。未提交的升级应自行查看 diff 后使用原生 Git restore 恢复两个文件。CLI、CI、Skill 和持久数据独立管理，不自动回滚二进制或数据。
+
+
+preview 和 apply 都接受 Go 选定的准确伪版本，例如
+`v0.0.0-20261208151628-c6ceb0260304`（仅示例，不代表推荐升级）。拒绝 main/latest
+等浮动引用和检查时间戳。默认 update --check 仍只检查稳定 Release。
+preview 与 apply 一样要求已提交的模块文件，使用 Go 的网络和缓存配置。
+预览 stdout 输出 schema 2 JSON，求解诊断写入 stderr。报告实际选中的模块依赖变更、
+变化的模块文件名、已缓存的 Skill 文件差异及本地 Skill 状态；缓存源码缺失则为 unknown。
+API 与持久化兼容性明确为 not_checked，需检查发布兼容报告并执行实际业务测试。
+apply 会重新求解，不自动安装 CLI 或同步 Skill。--offline 仅适用于 Release 元数据检查。
+报告可能含业务依赖名称及本地 replace 路径，仅在审阅后分享。
 
 ### 校验固定版本 Skill
 

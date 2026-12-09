@@ -146,9 +146,12 @@ framework versions separately, the observed stable release and check status.
 Unpublished source builds and Go pseudo-versions are not treated as directly
 comparable to a stable tag. No-release, unavailable and unknown states are
 not evidence that the installed version is current. Cached-only results
-may be stale. The preview is a read-only command plan, not proof that the
-specified release exists or that the change is compatible. Verify the
-release and its checksums first. The CLI can be upgraded independently of
+may be stale. Preview accepts an explicit stable release or exact Go pseudo-version and
+resolves the target in temporary module files. It verifies the selected module
+and reports actual dependency changes and available Skill differences. It can
+populate the Go cache but does not change the application's module files,
+Skill or CLI. API and persistence compatibility remain unverified. Review the
+target and checksums first. The CLI can be upgraded independently of
 the application module. Use the explicit module upgrade and exact Git-based
 rollback commands below; Skill synchronization is available separately and workflow
 changes remain manual. Do not overwrite business-owned instructions or roll
@@ -209,6 +212,20 @@ or application test; run actual business tests and review transitive changes.
 To discard an uncommitted upgrade, inspect the diff and use ordinary Git
 restore for the two files yourself. CLI installation, CI, Skill and durable
 data are separate; no automatic binary or data rollback is attempted.
+
+
+Both preview and apply accept the exact pseudo-version selected by Go, for example
+`v0.0.0-20261208151628-c6ceb0260304` (an example, not a recommendation to upgrade).
+Moving references such as main/latest and check timestamps are rejected. Stable
+release checks remain stable-only. Preview requires committed module files, just
+like apply, uses the configured Go network/cache policy, and produces schema 2
+JSON on stdout; solver diagnostics go to stderr. The report includes the selected
+module graph changes, affected module filenames, cached Skill file changes and
+whether the installed Skill matches the old or target version. Missing cached
+Skill source is reported as unknown. API/persistence compatibility is explicitly
+not_checked; refer to the release compatibility checks and run actual business tests.
+Apply resolves again; neither command installs the CLI or synchronizes Skill.
+Use --offline only for release metadata checks. Review reports locally before sharing.
 
 ### Verify the pinned Skill
 
