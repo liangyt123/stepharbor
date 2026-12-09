@@ -6,13 +6,16 @@
 
 ## 1. 中间件
 
+以下示例使用 `plugins/storage/sqlite`（sqlite 包）及 `plugins/codec/record`（record 包），不是根包的存储构造函数。
+
 全局 Config.Middleware 包裹各计划的局部中间件，按照声明顺序进入、逆序退出。每次 handler 调用可能重试；观察到成功不等于持久化提交成功。
 
 ```go
 limit, err := middleware.Limit(32)
 if err != nil { return err }
 cfg := stepharbor.Config{
-    Storage: stepharbor.SQLite("app.db"),
+    Storage: sqlite.Storage("app.db"),
+    RecordCodec: record.RecordOptions{},
     Middleware: []worker.Middleware{
         middleware.Observe(func(o middleware.Observation) {
             log.Printf("%s attempt=%d duration=%s err=%v",
@@ -24,6 +27,8 @@ cfg := stepharbor.Config{
 ```
 
 Limit 使用同一实例共享并发限制，超限返回 ErrBusy 并进入重试策略，不阻塞等待许可。重试耗尽可能失败；它不是 HTTP 入口限流，也不是持久化并发预算。Observe 回调必须并发安全、快速返回。Authorize 在每次执行尝试时检查权限，拒绝为永久错误；不能代替业务入口鉴权。自定义中间件应调用 next，保留原始任务身份、错误与 Transition，不独立重放外部副作用。
+
+生产指标、链路追踪与性能分析接入见[观测插件指南](../plugins/observability/README.md)。Handler 尝试和持久化阶段耗时不能作为任务最终成功的计数。
 
 ## 2. 每个计划的执行策略
 

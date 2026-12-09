@@ -6,13 +6,17 @@ Use Task, Flow, Search, Tree or FanOut for domain code. Extend execution policy 
 
 ## 1. Middleware
 
+The example uses the backend factory `plugins/storage/sqlite` (package sqlite)
+and `plugins/codec/record` (package record), not root-package storage constructors.
+
 Global Config.Middleware wraps plan-specific middleware in declaration order. Each handler invocation can be retried; an observed success is not a committed transition.
 
 ```go
 limit, err := middleware.Limit(32)
 if err != nil { return err }
 cfg := stepharbor.Config{
-    Storage: stepharbor.SQLite("app.db"),
+    Storage: sqlite.Storage("app.db"),
+    RecordCodec: record.RecordOptions{},
     Middleware: []worker.Middleware{
         middleware.Observe(func(o middleware.Observation) {
             log.Printf("%s attempt=%d duration=%s err=%v",
