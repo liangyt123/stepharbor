@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,6 +56,8 @@ type edgeRow struct {
 var _ dag.Store = (*Store)(nil)
 
 var prefixPattern = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,39}$")
+
+const nodeBatchSize = 128
 
 func New(base gormqueue.Store, prefix string) (*Store, error) {
 	if base.DB == nil || base.EnableOutbox || !prefixPattern.MatchString(prefix) {
@@ -240,6 +243,7 @@ func (s *Store) dispatch(tx *gorm.DB, run *runRow) error {
 			return err
 		}
 		jobs := make([]queue.Job, 0, len(ready))
+		ids := make([]string, 0, len(ready))
 		for _, row := range ready {
 			var job queue.Job
 			if err := codec.UnmarshalRecord(row.Job, &job); err != nil {
@@ -249,8 +253,16 @@ func (s *Store) dispatch(tx *gorm.DB, run *runRow) error {
 				return errors.New("dag sql: invalid staged job identity")
 			}
 			jobs = append(jobs, job)
-			if err := s.updatePending(tx, row.ID, map[string]any{"status": dag.Queued, "job": nil}); err != nil {
-				return err
+			ids = append(ids, row.ID)
+		}
+		for batch := range slices.Chunk(ids, nodeBatchSize) {
+			result := tx.Table(s.nodes).Where("run_id = ? AND status = ? AND remaining = 0 AND id IN ?", run.ID, dag.Pending, batch).
+				Updates(map[string]any{"status": dag.Queued, "job": nil})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != int64(len(batch)) {
+				return errors.New("dag sql: invalid pending transition")
 			}
 		}
 		if len(jobs) > 0 {
@@ -264,6 +276,47 @@ func (s *Store) dispatch(tx *gorm.DB, run *runRow) error {
 		return errors.New("dag sql: invalid graph counters")
 	}
 	return tx.Table(s.runs).Where("id = ?", run.ID).Updates(map[string]any{"count": run.Count, "in_flight": run.InFlight, "terminal": run.Terminal}).Error
+}
+
+// The caller holds the graph lock. Locking reads still matter under MySQL
+// repeatable-read, where an append can commit while we wait for that lock.
+func (s *Store) releaseChildren(tx *gorm.DB, runID, parentID string) error {
+	var ids []string
+	if err := tx.Table(s.edges).Clauses(clause.Locking{Strength: "UPDATE"}).Where("parent_id = ?", parentID).
+		Pluck("child_id", &ids).Error; err != nil {
+		return err
+	}
+	for batch := range slices.Chunk(ids, nodeBatchSize) {
+		var children []nodeRow
+		if err := tx.Table(s.nodes).Select("id", "status", "remaining").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("run_id = ? AND id IN ?", runID, batch).Find(&children).Error; err != nil {
+			return err
+		}
+		if len(children) != len(batch) {
+			return errors.New("dag sql: missing graph child")
+		}
+		eligible := batch[:0]
+		for _, child := range children {
+			if child.Status == dag.Blocked {
+				continue
+			}
+			if child.Status != dag.Pending || child.Remaining < 1 {
+				return errors.New("dag sql: inconsistent dependency state")
+			}
+			eligible = append(eligible, child.ID)
+		}
+		if len(eligible) != 0 {
+			result := tx.Table(s.nodes).Where("run_id = ? AND status = ? AND remaining > 0 AND id IN ?", runID, dag.Pending, eligible).
+				UpdateColumn("remaining", gorm.Expr("remaining - 1"))
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected != int64(len(eligible)) {
+				return errors.New("dag sql: inconsistent dependency state")
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Store) updatePending(tx *gorm.DB, id string, updates map[string]any) error {
@@ -297,8 +350,14 @@ func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string)
 	}
 	run.InFlight--
 	run.Terminal++
-	// Success touches only direct children. Failure visits reachable pending
-	// descendants once; blocked nodes cannot have a running descendant.
+	if status == dag.Succeeded {
+		if err := s.releaseChildren(tx, run.ID, id); err != nil {
+			return err
+		}
+		return s.dispatch(tx, &run)
+	}
+	// Failure visits reachable pending descendants once. Blocked nodes
+	// cannot have a running descendant.
 	// Current reads are required under MySQL repeatable-read: an append
 	// may have committed new edges while we waited for the graph lock.
 	todo := []string{id}
@@ -320,17 +379,11 @@ func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string)
 			if child.Status != dag.Pending || child.Remaining < 1 {
 				return errors.New("dag sql: inconsistent dependency state")
 			}
-			if status == dag.Succeeded {
-				if err := s.updatePending(tx, child.ID, map[string]any{"remaining": child.Remaining - 1}); err != nil {
-					return err
-				}
-			} else {
-				if err := s.updatePending(tx, child.ID, map[string]any{"status": dag.Blocked, "error": "dependency did not succeed", "job": nil}); err != nil {
-					return err
-				}
-				run.Terminal++
-				todo = append(todo, child.ID)
+			if err := s.updatePending(tx, child.ID, map[string]any{"status": dag.Blocked, "error": "dependency did not succeed", "job": nil}); err != nil {
+				return err
 			}
+			run.Terminal++
+			todo = append(todo, child.ID)
 		}
 	}
 	return s.dispatch(tx, &run)

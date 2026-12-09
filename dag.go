@@ -38,10 +38,28 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 	if err != nil {
 		return nil, err
 	}
+	batchReader, _ := store.(interface {
+		LoadParentResults(context.Context, []string, func(int, []byte) error) error
+	})
 	p, err := child.WithEntry(name, version, "dag-parents", func(ctx context.Context, info workflow.StepContext, task dag.Task[Q, R]) (workflow.Outcome[dag.Task[Q, R]], error) {
 		refs, err := store.Parents(ctx, info.Subject, task.ID)
 		if err != nil {
 			return workflow.Outcome[dag.Task[Q, R]]{}, err
+		}
+		if batchReader != nil && len(refs) > 1 {
+			ids := make([]string, len(refs))
+			task.Parents = make([]dag.Parent[R], len(refs))
+			for i, ref := range refs {
+				ids[i] = ref.JobID
+				task.Parents[i].ID = ref.ID
+			}
+			decode := child.RecordCodec().Unmarshal
+			if err := batchReader.LoadParentResults(ctx, ids, func(i int, raw []byte) error {
+				return decode(raw, &task.Parents[i].Value)
+			}); err != nil {
+				return workflow.Outcome[dag.Task[Q, R]]{}, err
+			}
+			return workflow.Continue(task), nil
 		}
 		task.Parents = make([]dag.Parent[R], 0, len(refs))
 		for _, ref := range refs {

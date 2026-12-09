@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -138,6 +139,41 @@ func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.Par
 	var out []model.ParentRef
 	err = json.Unmarshal([]byte(raw), &out)
 	return out, err
+}
+
+// LoadParentResults reads canonical DAG parent results in caller order.
+// Decode each bounded batch before fetching the next one.
+func (s *GraphStore) LoadParentResults(ctx context.Context, ids []string, decode func(int, []byte) error) error {
+	const resultsPerRequest = 16
+	if decode == nil {
+		return errors.New("dag redis: result decoder is required")
+	}
+	for _, id := range ids {
+		if !validText(id, 128) || !strings.HasPrefix(id, "dag:") {
+			return errors.New("dag redis: invalid parent job ID")
+		}
+	}
+	offset := 0
+	for batch := range slices.Chunk(ids, resultsPerRequest) {
+		values, err := s.base.Client.HMGet(ctx, s.base.root()+":results", batch...).Result()
+		if err != nil {
+			return err
+		}
+		for i, value := range values {
+			raw, ok := value.(string)
+			if value == nil || (ok && raw == "") {
+				return errors.Join(queue.ErrResultPending, ErrResultMissing)
+			}
+			if !ok {
+				return fmt.Errorf("dag redis: unexpected result type %T", value)
+			}
+			if err := decode(offset+i, []byte(raw)); err != nil {
+				return err
+			}
+		}
+		offset += len(batch)
+	}
+	return nil
 }
 
 // Do not expose the base store's batch, continuation or standalone replay

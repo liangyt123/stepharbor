@@ -42,4 +42,4 @@ RunFlow 管理持久化 Worker 和应用生命周期。
 
 ## 顺序工作流入门
 
-运行 `go run ./examples/quickstart/pipeline`，使用 `workflow.Flow` + `workflow.Transform` 声明两个持久步骤，并通过 `stepharbor.RunFlow` 执行，输出 `Hello, StepHarbor!`。
+运行 `go run ./examples/quickstart/pipeline`，使用 `workflow.Flow` + `workflow.Compute` 声明两个可共享检查点的确定性转换，并通过 `stepharbor.RunFlow` 执行，输出 `Hello, StepHarbor!`。

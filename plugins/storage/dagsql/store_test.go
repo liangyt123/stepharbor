@@ -215,6 +215,48 @@ func TestIndependentDAG(t *testing.T) {
 			if !snap.Done() || snap.InFlight != 0 || snap.Nodes[0].Status != dag.Failed || snap.Nodes[2].Status != dag.Blocked || snap.Nodes[3].Status != dag.Blocked || snap.Nodes[4].Status != dag.Succeeded {
 				t.Fatal(snap)
 			}
+
+			// A wide release crosses the storage batch boundaries but only
+			// admits the graph's available permits, in declared order.
+			run = "wide-release"
+			const children, permits = 260, 200
+			spec = dag.GraphSpec{ID: run, MaxNodes: children + 2, MaxParallel: permits, Sealed: true}
+			nodes := []dag.NodeSpec{node(run, "a"), node(run, "b")}
+			for i := 0; i < children-1; i++ {
+				nodes = append(nodes, node(run, fmt.Sprintf("child-%03d", i), "a"))
+			}
+			nodes = append(nodes, node(run, "blocked", "a", "b"))
+			must(s.Create(ctx, spec, nodes))
+			initial = claim(2)
+			a = byID(initial, model.JobID(run, "a"))
+			must(s.WorkerStore().Fail(ctx, byID(initial, model.JobID(run, "b")), errors.New("failure")))
+			finish(a)
+			if err := s.WorkerStore().Apply(ctx, a, queue.Transition{Complete: true, Result: []byte("42")}); !errors.Is(err, queue.ErrLeaseLost) {
+				t.Fatalf("wide-release duplicate completion: %v", err)
+			}
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if snap.InFlight != permits || snap.Terminal != 3 || len(snap.Nodes) != len(nodes) {
+				t.Fatalf("wide-release counters: in-flight=%d terminal=%d nodes=%d", snap.InFlight, snap.Terminal, len(snap.Nodes))
+			}
+			for i, child := range snap.Nodes[2 : len(snap.Nodes)-1] {
+				want := dag.Pending
+				if i < permits {
+					want = dag.Queued
+				}
+				if child.Status != want || child.Remaining != 0 {
+					t.Fatalf("child %s: status=%s remaining=%d, want %s and zero", child.ID, child.Status, child.Remaining, want)
+				}
+			}
+			if last := snap.Nodes[len(snap.Nodes)-1]; last.Status != dag.Blocked {
+				t.Fatalf("failed dependency was released: %+v", last)
+			}
+			must(s.Cancel(ctx, run, "stop"))
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if !snap.Done() || snap.InFlight != 0 {
+				t.Fatal("wide-release cancellation did not converge")
+			}
 		})
 	}
 }

@@ -59,7 +59,10 @@ SQL uses three tables: `<prefix>_dag_runs`, `<prefix>_dag_nodes`,
 table. Redis uses run/node hashes, ordered incoming/outgoing adjacency
 lists and per-run ready/position sorted sets inside the existing queue
 Lua script. Staged opaque input payloads are moved into the existing
-queue when admitted. The queue owns canonical output values.
+queue when admitted. The queue owns canonical output values. SQL batches
+successful dependency updates and ready-node admission within the graph
+transaction. Redis batches graph metadata and fetches canonical parent results
+in bounded requests, preserving the declared parent order.
 
 Terminal accounting, dependency release, in-flight permit refill and
 downstream enqueue commit atomically with the fenced queue transition.

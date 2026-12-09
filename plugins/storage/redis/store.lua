@@ -198,15 +198,44 @@ end
 -- A local overlay keeps all graph changes invisible until flush, including
 -- edges/ready nodes created earlier within a single append.
 local changedNodes, changedChildren, newPayloads, newlyReady = {}, {}, {}, {}
+local graphBatchSize = 64
 local function graphNode(id)
     return changedNodes[id] or dagRead(dagNodes,id)
 end
+local function graphLoadNodes(ids)
+    if #ids==1 then return {graphNode(ids[1]) or false} end
+    local nodes={}
+    for start=1,#ids,graphBatchSize do
+        local batch={}
+        for i=start,math.min(start+graphBatchSize-1,#ids) do batch[#batch+1]=ids[i] end
+        local stored=redis.call('HMGET',dagNodes,unpack(batch))
+        for i,id in ipairs(batch) do
+            local n=changedNodes[id]
+            if not n and stored[i] then n=cjson.decode(stored[i]) end
+            nodes[start+i-1]=n or false
+        end
+    end
+    return nodes
+end
 local function graphSave(n)
     changedNodes[n.id]=n
-    dagWrite(dagNodes,n.id,n)
+end
+local function graphStageNodes()
+    -- Persist each node's final state once, after dependency release and
+    -- admission. Keep unpack bounded and use the ordinary prechecked flush.
+    local fields={}
+    for id,n in pairs(changedNodes) do
+        fields[#fields+1]=id
+        fields[#fields+1]=cjson.encode(n)
+        if #fields==2*graphBatchSize then
+            stage(dagNodes,'hash','HSET',unpack(fields))
+            fields={}
+        end
+    end
+    if #fields>0 then stage(dagNodes,'hash','HSET',unpack(fields)) end
 end
 local function graphReady(run,n)
-    newlyReady[n.id]=n.position
+    newlyReady[n.id]=n
     stage(dagReady(run),'zset','ZADD',n.position,n.id)
 end
 local function graphDispatch(g)
@@ -214,22 +243,20 @@ local function graphDispatch(g)
     if free<0 or g.terminal+g.in_flight>g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
     if free>0 then
         local ids=redis.call('ZRANGE',dagReady(g.id),0,free-1)
-        local positions={}
-        for _,id in ipairs(ids) do
-            local n=graphNode(id)
+        local eligible={}
+        for i,n in ipairs(graphLoadNodes(ids)) do
             if not n then return redis.error_reply('SH_DAG_INCONSISTENT') end
-            if n.status=='pending' and n.remaining==0 then positions[id]=n.position end
+            if n.status=='pending' and n.remaining==0 then eligible[ids[i]]=n end
         end
-        for id,pos in pairs(newlyReady) do
-            local n=graphNode(id)
-            if n.status=='pending' and n.remaining==0 then positions[id]=pos end
+        for id,n in pairs(newlyReady) do
+            if n.status=='pending' and n.remaining==0 then eligible[id]=n end
         end
         local ready={}
-        for id,_ in pairs(positions) do ready[#ready+1]=id end
-        table.sort(ready,function(a,b) return positions[a]<positions[b] end)
+        for _,n in pairs(eligible) do ready[#ready+1]=n end
+        table.sort(ready,function(a,b) return a.position<b.position end)
         for i=1,math.min(free,#ready) do
-            local n=graphNode(ready[i])
-            if not n or n.run~=g.id or not n.job or read(n.id) or redis.call('HEXISTS',joinMembers,n.id)==1 then
+            local n=ready[i]
+            if n.run~=g.id or not n.job or read(n.id) or redis.call('HEXISTS',joinMembers,n.id)==1 then
                 return redis.error_reply('SH_DAG_INCONSISTENT')
             end
             local payload=newPayloads[n.id] or redis.call('HGET',dagJobs,n.id)
@@ -244,6 +271,7 @@ local function graphDispatch(g)
         end
     end
     dagWrite(dagRuns,g.id,g)
+    graphStageNodes()
 end
 
 local function graphAppend(g,specs)
@@ -294,8 +322,7 @@ local function graphFinish(id,status,reason)
     while pos<=#todo do
         local children=dagRead(dagChildren,todo[pos]) or {}
         pos=pos+1
-        for _,cid in ipairs(children) do
-            local c=graphNode(cid)
+        for _,c in ipairs(graphLoadNodes(children)) do
             if not c or c.run~=g.id then return redis.error_reply('SH_DAG_INCONSISTENT') end
             if c.status~='blocked' then
                 if c.status~='pending' or c.remaining<1 then return redis.error_reply('SH_DAG_INCONSISTENT') end
@@ -305,8 +332,8 @@ local function graphFinish(id,status,reason)
                 else
                     c.status,c.error,c.job='blocked','dependency did not succeed',nil
                     g.terminal=g.terminal+1
-                    stage(dagJobs,'hash','HDEL',cid)
-                    todo[#todo+1]=cid
+                    stage(dagJobs,'hash','HDEL',c.id)
+                    todo[#todo+1]=c.id
                 end
                 graphSave(c)
             end
@@ -342,8 +369,7 @@ if op=='dag_seal' or op=='dag_snapshot' or op=='dag_parents' then
         local n=graphNode(arg.node)
         if not n or n.run~=g.id then return redis.error_reply('SH_DAG_ABSENT') end
         local refs={}
-        for _,id in ipairs(dagRead(dagParents,n.id) or {}) do
-            local p=graphNode(id)
+        for _,p in ipairs(graphLoadNodes(dagRead(dagParents,n.id) or {})) do
             if not p or p.run~=g.id then return redis.error_reply('SH_DAG_INCONSISTENT') end
             refs[#refs+1]={ID=p.name,JobID=p.id}
         end
@@ -353,8 +379,7 @@ if op=='dag_seal' or op=='dag_snapshot' or op=='dag_parents' then
     local ids=redis.call('ZRANGE',dagOrder(g.id),0,-1)
     if #ids~=g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
     local nodes={}
-    for _,id in ipairs(ids) do
-        local n=graphNode(id)
+    for _,n in ipairs(graphLoadNodes(ids)) do
         if not n or n.run~=g.id then return redis.error_reply('SH_DAG_INCONSISTENT') end
         nodes[#nodes+1]={ID=n.name,JobID=n.id,Status=n.status,Remaining=n.remaining,Error=n.error}
     end
@@ -367,8 +392,8 @@ if op=='dag_cancel' then
     local ids=redis.call('ZRANGE',dagOrder(g.id),0,-1)
     if #ids~=g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
     local active,terminal=0,0
-    for _,id in ipairs(ids) do
-        local n=graphNode(id)
+    for i,n in ipairs(graphLoadNodes(ids)) do
+        local id=ids[i]
         if not n or n.run~=g.id then return redis.error_reply('SH_DAG_INCONSISTENT') end
         if n.status=='pending' or n.status=='queued' then
             if n.status=='queued' then
@@ -389,6 +414,7 @@ if op=='dag_cancel' then
     if active~=g.in_flight or terminal~=g.terminal then return redis.error_reply('SH_DAG_INCONSISTENT') end
     g.sealed,g.in_flight,g.terminal=true,0,g.count
     dagWrite(dagRuns,g.id,g)
+    graphStageNodes()
     return flush() or 'OK'
 end
 

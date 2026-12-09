@@ -39,4 +39,4 @@ Run `go run ./examples/quickstart/task` to print `Result: 42`. This entry point 
 
 ## Durable linear workflow
 
-Run `go run ./examples/quickstart/pipeline` to declare two durable steps with `workflow.Flow` + `workflow.Transform` and execute through `stepharbor.RunFlow`. Prints `Hello, StepHarbor!`.
+Run `go run ./examples/quickstart/pipeline` to declare two deterministic transformations with `workflow.Flow` + `workflow.Compute` that can share a checkpoint and execute through `stepharbor.RunFlow`. Prints `Hello, StepHarbor!`.
