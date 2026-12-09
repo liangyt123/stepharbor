@@ -40,7 +40,8 @@ func validateSpecHeader(cfg *Config) {
 }
 `)
 	writeFixture(t, root, "src/workflow/workflow.go", `package workflow
-type Step struct { Next []string; Run func() }
+type Async struct { Start, OnEvent, OnTimeout, EventKey func(); Timeout int }
+type Step struct { Next []string; Run func(); Async *Async }
 type Spec struct { Name, Version, Start string; Steps map[string]Step }
 func Build(s Spec) {}
 type Stage struct{}
@@ -113,7 +114,11 @@ func main() {
 	const first = "first"
 	engineworkflow.Build(engineworkflow.Spec{Name:"trial",Version:"1",Start:first,Steps:map[string]engineworkflow.Step{
 		first:{Next:[]string{"second"},Run:func(){}},
-		"second":{Run:func(){}},
+		"second":{Async:&workflow.Async{
+			Start:func(){}, OnEvent:func(){},
+			OnTimeout:func(){ if first == "second" {} },
+			EventKey:func(){}, Timeout:30,
+		}},
 	}})
 	engineworkflow.Flow(nil,"flow","1",func(){},engineworkflow.Do("alpha",func(){}),engineworkflow.Do("beta",func(){}))
 	_ = search.Limits{MaxRounds:2,MaxCandidates:5}
@@ -197,6 +202,21 @@ func main() {
 			if !hasSemanticLink(site.Links, "Descriptor", frameworkModule+"/src/service/wire.Descriptor") ||
 				!hasSemanticLink(site.Links, "Handle", frameworkModule+"/plugins/workflow.BindDAG") {
 				t.Fatalf("missing dynamic graph service provenance: %+v", site)
+			}
+		}
+		if site.Kind == "workflow" && site.Identity == frameworkModule+"/src/workflow.Spec" {
+			for _, node := range site.Nodes {
+				if node.Name != "second" { continue }
+				callbacks := map[string]SemanticCallback{}
+				for _, callback := range node.Callbacks { callbacks[callback.Name] = callback }
+				if callbacks["OnTimeout"].Identity == "" ||
+					!containsSemanticField(callbacks["OnTimeout"].Fields, "ControlFlow") ||
+					len(callbacks) != 4 {
+					t.Fatalf("missing async timeout/event callback provenance: %+v", node)
+				}
+				if !containsSemanticField(node.Fields, "Async.Timeout") {
+					t.Fatalf("missing async timeout configuration: %+v", node.Fields)
+				}
 			}
 		}
 		if site.Kind == "search-strategy" {
