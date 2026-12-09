@@ -132,6 +132,8 @@ def browser(profile):
             for name, data in render_site(ROOT).items():
                 with urlopen(url + "/" + name, timeout=5) as response:
                     assert response.read() == data, ("preview differs from build", name)
+                    if name == "style.css":
+                        assert response.headers.get_content_type() == "text/css", response.headers
             try:
                 urlopen(url + "/../go.mod", timeout=5)
             except HTTPError as exc:

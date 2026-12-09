@@ -149,15 +149,25 @@ const assert = require("node:assert/strict");
         assert.deepEqual(await page.locator("#core-capabilities h3").allTextContents(), core.map(e => e.package === "." ? "stepharbor" : e.package));
         await click(page.locator('main a[href="reference-application'+(home === "zh.html" ? "-zh" : "")+'.html"]'));
         assert((await page.locator(".reference-source").textContent()).includes("stepharbor.BindDAG"));
-        const referenceLayout = await page.evaluate(() => ({
-          viewport: innerWidth,
-          document: document.documentElement.scrollWidth,
-          offenders: [...document.querySelectorAll("body *")].map(el => {
-            const r = el.getBoundingClientRect();
-            const s = getComputedStyle(el);
-            return {tag:el.tagName,id:el.id,className:typeof el.className==="string"?el.className:"",left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,whiteSpace:s.whiteSpace,overflowWrap:s.overflowWrap,text:(el.innerText||"").slice(0,90)};
-          }).filter(x => x.left < -1 || x.right > innerWidth+1 || x.scrollWidth > x.clientWidth+1).slice(0,12)
-        }));
+        const referenceLayout = await page.evaluate(() => {
+          const pre = document.querySelector("pre.reference-source");
+          const code = pre?.querySelector("code");
+          const style = pre ? getComputedStyle(pre) : null;
+          const codeStyle = code ? getComputedStyle(code) : null;
+          return {
+            viewport: document.documentElement.clientWidth,
+            document: document.documentElement.scrollWidth,
+            preWhiteSpace: style?.whiteSpace,
+            preOverflowWrap: style?.overflowWrap,
+            codeWhiteSpace: codeStyle?.whiteSpace,
+            preWidth: pre?.clientWidth,
+            preScrollWidth: pre?.scrollWidth,
+            codeWidth: code?.getBoundingClientRect().width
+          };
+        });
+        assert.equal(referenceLayout.preWhiteSpace, "pre-wrap", "Reference source stylesheet was not applied: "+JSON.stringify(referenceLayout));
+        assert.equal(referenceLayout.preOverflowWrap, "anywhere", "Reference source must wrap long tokens: "+JSON.stringify(referenceLayout));
+        assert.equal(referenceLayout.codeWhiteSpace, "pre-wrap", "Reference source code must inherit wrapping: "+JSON.stringify(referenceLayout));
         assert(referenceLayout.document <= referenceLayout.viewport+1, "Reference docs overflow viewport: "+JSON.stringify(referenceLayout));
         if (process.env.STEPHARBOR_REQUIRE_ARCHITECTURE === "1") {
           await page.goto(base+"/"+home);
