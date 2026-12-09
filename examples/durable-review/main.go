@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/libtnb/sqlite"
 	"github.com/redis/go-redis/v9"
-	"gorm.io/driver/sqlite"
 	gormdb "gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -129,7 +129,7 @@ type reviewStore interface {
 func openStore(ctx context.Context) (reviewStore, func() error, error) {
 	switch backend := os.Getenv("REVIEW_STORE"); backend {
 	case "", "sqlite":
-		db, err := gormdb.Open(sqlite.Open("review.db?_busy_timeout=5000"), &gormdb.Config{
+		db, err := gormdb.Open(sqlite.Open("review.db?_pragma=busy_timeout(5000)"), &gormdb.Config{
 			Logger: logger.Default.LogMode(logger.Silent),
 		})
 		if err != nil {

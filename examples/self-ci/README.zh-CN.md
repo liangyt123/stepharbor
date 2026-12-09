@@ -50,16 +50,32 @@ NODE_PATH=/tmp/stepharbor-website-browser/node_modules go run ./examples/self-ci
 
 [Website 工作流](../../.github/workflows/website.yml) 负责工具安装和产物上传；仅 main 分支且 Self-CI 全部通过才能发布 Pages。任一失败、缺失或超时均阻断发布。日志与 SQLite 数据库保留在输出的临时产物目录中。这里是固定矩阵而非动态 DAG，也不包含自动修改源码；不保证子进程恰好一次执行或跨 Runner 恢复。
 
-## 自主代码审查
+## 可选的针对性代码审查
+
+默认 Self-CI 与 GitHub 工作流只执行确定性检查，模型请求为零。
+普通业务功能、文档、具备回归测试的修复不需要独立模型审查。
+暂存一组完整变更后，可选运行离线路径风险规划：
 
 ```sh
-# 使用已安装且上下文足够的模型；默认 OpenAI 兼容接口为本地 Ollama。
-export STEPHARBOR_REVIEW_MODEL=your-installed-model
-go run ./examples/self-ci --target review --base HEAD
+go run ./examples/self-ci --target review-plan --base HEAD
 ```
 
-可按需配置 STEPHARBOR_REVIEW_ENDPOINT（完整 chat-completions URL）和 STEPHARBOR_REVIEW_API_KEY。Review 为显式启用的只读模式，默认 GitHub CI 不调用模型；只允许向操作者授权的模型提供仓库 Diff、索引、规范和源码片段。审查读取 Git 暂存树，审查整个分支时指定实际 base commit。
+JSON 报告包含 base/target Git 树标识、建议角色与 model_requests=0。
+路径分类仅供参考，空建议不证明安全。并发、事务、恢复、安全等实质风险
+仍须针对性检查、契约测试和适当人工审查。规划不会调用模型。
 
-复用 RunSearch 并行执行框架架构、并发可靠性、安全正确性和测试角色。各角色必须读取实际变更的源码，查阅已有实现与测试，引用真实行号和证据。上下文超限、模型异常或证据不完整均不能算审查完成。JSON 报告是待核实的建议；SELF_CI review=COMPLETED 表示审查执行完毕，即使存在意见，也不是代码通过的证明。
+仅存在实际剩余风险、操作者授权模型及源码披露时，显式选择必要角色：
 
-开发代理逐条核实实际源码、契约和测试，确认缺陷才修复，误报说明理由后忽略，修复后重新格式化、运行真实测试和审查新 Diff。每项任务最多三轮，提前解决即停止，第三轮后仍未解决的事项在 PR 中如实披露。Self-CI 执行单轮只读审查，开发代理负责整个修复闭环。无授权模型时代理直接自审，不执行模型生成的任意命令，不在开发阶段增加人工审批，正常 PR 阶段才保留人工审查。原有确定性 CI 保持独立。
+```sh
+export STEPHARBOR_REVIEW_MODEL=your-installed-model
+go run ./examples/self-ci --target review --base HEAD --roles reliability
+```
+
+允许 architecture,reliability,security,tests；缺失、未知或重复角色在模型初始化
+前拒绝，不再隐式启用全部角色。只有授权的 OpenAI 兼容服务才可设置
+STEPHARBOR_REVIEW_ENDPOINT 与 STEPHARBOR_REVIEW_API_KEY。模型接收有界 Diff、
+索引及源码片段；审查执行完成不表示代码通过。整分支审查指定实际 base。
+在基线、目标树、模型配置、角色及风险均未变化时复用现有报告，不反复调用。
+当前不维护跨运行模型缓存，也不能阻止人为重复执行。仅在出现实际新风险或
+证据改变时重新审查；零至三轮是上限而非配额。发现需用源码和测试核实。
+不执行模型生成的命令，正常 PR 人工审查和确定性 CI 仍独立。
