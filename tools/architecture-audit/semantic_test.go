@@ -51,8 +51,12 @@ func NewRegistry() *Registry { return &Registry{} }
 func (*Registry) Register(Capability) error { return nil }
 func BindDAG(_ any, _ any, _, _ string, _ dag.Limits, _ *Registry) (any, error) { return nil, nil }
 `)
-	writeFixture(t, root, "src/service/registry.go", `package service
+	writeFixture(t, root, "src/service/wire/descriptor.go", `package wire
 type Descriptor struct { Name, Description string; InputSchema []byte; MaxNodes, MaxParallel int }
+`)
+	writeFixture(t, root, "src/service/registry.go", `package service
+import "github.com/liangyt123/stepharbor/src/service/wire"
+type Descriptor = wire.Descriptor
 type Registry struct{}
 func NewRegistry() *Registry { return &Registry{} }
 func RegisterGraph(_ *Registry, _ Descriptor, _ any, _ any) error { return nil }

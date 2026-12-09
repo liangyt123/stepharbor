@@ -56,7 +56,6 @@ func (o *originIndex) assignments(s sourceFile, lhs, rhs []ast.Expr) {
 			o.values[obj] = append(o.values[obj], originValue{s, rhs[0], i})
 		}
 	}
-	semanticRegistryLinks(result)
 }
 
 func (o *originIndex) indexSource(s sourceFile) {
@@ -341,4 +340,5 @@ func semanticEnrich(sources []sourceFile, result []SemanticSite, spans map[seman
 			})
 		}
 	}
+	semanticRegistryLinks(result)
 }

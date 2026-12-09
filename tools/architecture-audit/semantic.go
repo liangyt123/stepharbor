@@ -434,14 +434,22 @@ func semanticDAGConstructions(s sourceFile, decl *ast.FuncDecl) []semanticSiteSp
 		return true
 	})
 	var recursiveCalls []SemanticField
-	var result []semanticSiteSpan
 	ast.Inspect(decl.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && recursiveVars[s.info.Uses[id]] {
+		id, isIdent := ast.Unparen(call.Fun).(*ast.Ident)
+		if (isIdent && recursiveVars[s.info.Uses[id]]) || semanticID(s, call) == identity {
 			recursiveCalls = append(recursiveCalls, SemanticField{Name: "RecursiveClosureCall", Expression: semanticValue(s, "Call", call).Expression})
+		}
+		return true
+	})
+	var result []semanticSiteSpan
+	ast.Inspect(decl.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
 		}
 		id, ok := ast.Unparen(call.Fun).(*ast.Ident)
 		if !ok || id.Name != "append" || len(call.Args) < 2 || !semanticDAGNodeSlice(s.info.TypeOf(call.Args[0])) {
