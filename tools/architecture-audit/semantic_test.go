@@ -37,6 +37,7 @@ type Strategy struct { Generate, Update, Stop func() }
 `)
 	writeFixture(t, root, "src/dag/dag.go", `package dag
 type Node struct { ID string; Input int; DependsOn []string }
+type Limits struct { MaxNodes, MaxParallel int }
 `)
 	writeFixture(t, root, "src/api.go", `package stepharbor
 import "github.com/liangyt123/stepharbor/src/dag"
