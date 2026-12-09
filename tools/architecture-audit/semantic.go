@@ -21,6 +21,7 @@ type SemanticSite struct {
 	Partial                     bool
 	Links                       []SemanticLink
 	ID                          string
+	Flow                        []SemanticFlow `json:",omitempty"`
 }
 
 type SemanticField struct {
@@ -41,6 +42,7 @@ type SemanticNode struct {
 type SemanticCallback struct {
 	Name, Identity, Expression string
 	Fields                     []SemanticField
+	Flow                       []SemanticFlow `json:",omitempty"`
 }
 
 func semanticType(t types.Type) string {
@@ -593,6 +595,15 @@ func semanticAudit(sources []sourceFile) []SemanticSite {
 						spans[item.span] = len(result)
 						result = append(result, item.site)
 					}
+				}
+				if strings.HasPrefix(s.rel, "examples/") && !strings.HasSuffix(s.rel, "_test.go") {
+					p := s.fset.PositionFor(decl.Pos(), false)
+					result = append(result, SemanticSite{
+						Kind: "function-flow", Identity: id, Owner: id, File: s.rel,
+						Line: p.Line, Column: p.Column,
+						ID: fmt.Sprintf("flow:%s:%d:%d", s.rel, p.Line, p.Column),
+						Flow: semanticFlow(s, decl.Body),
+					})
 				}
 				walk(id, decl.Body, closureIDs(id, s.rel, decl.Body))
 			}

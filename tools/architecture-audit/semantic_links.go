@@ -393,6 +393,7 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 										Name: name, Identity: callbackIdentity(s, fn, ids),
 										Expression: semanticValue(s, name, fn).Expression,
 										Fields: semanticCallbackFields(s, fn),
+										Flow: semanticCallbackFlow(s, fn),
 									})
 								}
 							}
@@ -408,6 +409,7 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 						Identity:   identity,
 						Expression: semanticValue(s, "Run", handler).Expression,
 						Fields:     fields,
+						Flow:       semanticCallbackFlow(s, handler),
 					})
 				}
 			}
@@ -454,6 +456,7 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 								Identity:   identity,
 								Expression: semanticValue(s, "Run", run).Expression,
 								Fields:     fields,
+								Flow:       semanticCallbackFlow(s, run),
 							})
 						}
 						asyncExpr := ast.Unparen(semanticField(step, "Async"))
@@ -472,7 +475,8 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 								site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
 									Name: name, Identity: callbackIdentity(s, handler, ids),
 									Expression: semanticValue(s, name, handler).Expression,
-									Fields:     semanticCallbackFields(s, handler),
+									Fields: semanticCallbackFields(s, handler),
+									Flow: semanticCallbackFlow(s, handler),
 								})
 							}
 						}
