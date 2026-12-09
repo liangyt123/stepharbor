@@ -165,6 +165,21 @@ def check_case(name, report):
         if not all(callbacks.get(name) for name in ('Generate', 'Update', 'Stop')):
             missing.append('Generate/Update/Stop strategy callback identities')
         else:
+            callback_nodes = {n['Name']: n for n in strategy.get('Nodes') or []}
+            def callback_fields(name, field):
+                return [f['Expression'] for f in callback_nodes[name].get('Fields') or []
+                        if f['Name'] == field]
+            if not any('s.Stage == 0' in value for value in callback_fields('Generate', 'ControlFlow')):
+                missing.append('Generate callback stage-zero branch')
+            if not any('min(limit, len(out))' in value for value in callback_fields('Generate', 'Return')):
+                missing.append('Generate callback candidate-budget truncation')
+            if not any('r.Failed' in value and 'r.Cancelled' in value and 'Completed != 48' in value
+                       for value in callback_fields('Update', 'ControlFlow')):
+                missing.append('Update callback rejects failed, cancelled, or incomplete trials')
+            if not any('s.Stage ++' in value for value in callback_fields('Update', 'StateMutation')):
+                missing.append('Update callback advances search stage')
+            if not any('s.Stage == 2' in value for value in callback_fields('Stop', 'Return')):
+                missing.append('Stop callback terminates after two stages')
             call_edges = {}
             for edge in report.get('calls') or []:
                 call_edges.setdefault(edge.get('From'), set()).add(edge.get('To'))
