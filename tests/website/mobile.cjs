@@ -25,6 +25,12 @@ const assert = require("node:assert/strict");
         assert.equal(await hero.locator("h1").count(), 1);
         assert.equal(await hero.locator("a.primary").getAttribute("href"), docs+"#consumer");
         assert.equal(await page.locator("#reuse-cycle li").count(), 4);
+        assert.equal(await page.locator("#maintainability .maintain-card").count(), 4);
+        assert(await page.locator("#maintainability .maintenance-example").isVisible());
+        assert(await page.locator("#maintainability").evaluate(section => {
+          return [...section.querySelectorAll(".maintain-card, .maintenance-example")].every(el =>
+            el.scrollWidth <= el.clientWidth+1 && el.getBoundingClientRect().right <= document.documentElement.clientWidth+1);
+        }), "Maintainability section overflows viewport");
         assert(await page.evaluate(() => {
           const hero = document.querySelector(".product-hero");
           const board = document.querySelector(".reuse-board");

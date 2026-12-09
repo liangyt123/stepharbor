@@ -148,3 +148,13 @@
 .reuse-cycle p{margin:8px 0 0;font-size:14px}
 @media(max-width:850px){.home-page .hero.product-hero{grid-template-columns:minmax(0,1fr);padding:40px 0 30px;gap:25px}.reuse-cycle{grid-template-columns:repeat(2,minmax(0,1fr))}.home-page .hero-lead{font-size:16px}.home-page .product-hero .visual{max-width:none}}
 @media(max-width:500px){.product-compare,.reuse-cycle{grid-template-columns:minmax(0,1fr)}.reuse-board,.reuse-panel{padding:14px}.home-page .product-hero h1{font-size:clamp(32px,9vw,42px)}.home-page .product-hero .buttons{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}.home-page .product-hero .button{width:100%;text-align:center;padding:10px}.home-page .links{gap:10px 14px}.board-caption{letter-spacing:0}}
+
+/* Maintainability evidence: four actionable responsibilities, no extra runtime. */
+.maintain-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:24px 0}
+.maintain-card{min-width:0;padding:20px;border:1px solid #34425c;border-radius:12px;background:#111a2c;overflow-wrap:anywhere}
+.maintain-step{display:block;color:var(--cyan);font:12px ui-monospace,monospace;margin-bottom:12px}
+.maintain-card p{font-size:14px;margin-bottom:12px}
+.maintain-card a{font-size:13px;font-weight:650}
+.maintenance-example{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:20px;padding:22px;border:1px solid #34425c;border-radius:12px;background:#131d31;margin:20px 0}
+.maintenance-example p{font-size:13px;margin:0}.maintenance-example ol{margin:0;padding-left:22px;color:#d0daef;font-size:14px}.maintenance-example li+li{margin-top:8px}
+@media(max-width:650px){.maintain-grid,.maintenance-example{grid-template-columns:minmax(0,1fr)}.maintain-card,.maintenance-example{padding:16px}}

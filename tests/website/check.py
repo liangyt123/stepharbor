@@ -83,7 +83,9 @@ def static():
         content = files[name].decode('utf-8')
         assert 'class="hero product-hero"' in content
         assert f'class="button primary" href="{docs}#consumer"' in content
-        assert content.index('id="understand"') < content.index('id="reuse-cycle"') < content.index('id="examples"') < content.index('id="api-entry"')
+        assert content.index('id="understand"') < content.index('id="maintainability"') < content.index('id="reuse-cycle"') < content.index('id="examples"') < content.index('id="api-entry"')
+        assert content.count('class="maintain-card"') == 4
+        assert 'class="maintenance-example"' in content
         assert 'class="reuse-board"' in content
         assert 'class="reuse-cycle"' in content
     prefix = 'https://github.com/liangyt123/stepharbor/blob/main/'
