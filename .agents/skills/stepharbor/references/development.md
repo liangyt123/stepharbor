@@ -1,6 +1,6 @@
 # Development reference — reuse before writing
 
-Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant package READMEs and tests for the actual version. The following are search locations, not mandatory dependencies.
+This reference serves framework maintenance and targeted consumer escalation. For routine consumer development use the installed Skill fast path. Open only the relevant section below; README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, package READMEs and tests are search locations, not mandatory dependencies for every task.
 
 For independent teams, follow the framework's `docs/DEVELOPMENT-WORKSPACE.md` for pinned source checkouts, Go Workspace, native Skill discovery, separate CI and upstream contribution. Run framework scripts from the framework checkout; do not assume a copied Skill includes its referenced source tree.
 
@@ -37,7 +37,7 @@ coverage and referenced paths without generating another copy.
 | Resource admission and budgets | src/scheduler, src/resource, src/operation, src/middleware, src/budget |
 | HTTP infrastructure | src/httpkit |
 | Registered capability protocol and operator client | src/service, src/service/wire, cmd/stepharbor |
-| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, plugins/observability/pprof, plugins/observability/prometheus, src/tracing |
+| Lifecycle and observation | App.Use, src/lifecycle, plugins/observability/pprof, plugins/observability/prometheus, src/tracing |
 
 ## Plugin discovery and maintenance
 

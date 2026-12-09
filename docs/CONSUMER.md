@@ -441,6 +441,8 @@ does not guarantee exactly-once external work.
 
 ## 6. AI-assisted and multi-team development
 
+Use the installed Skill's consumer fast path for routine business work. Resolve the selected module once, read the relevant public guide/example, use `go doc` for missing signatures and compile/test the caller. Framework source, full catalog inventories and maintainer review are reserved for real gaps or material risks. Older generated AGENTS.md navigation is interpreted by task scope; review any team-owned explicit policy manually rather than rewriting it. Sync the Skill explicitly after an authorized dependency upgrade.
+
 Keep business AGENTS.md with domain constraints and point it at the framework's
 [Skill](../.agents/skills/stepharbor/SKILL.md) at the exact pinned revision.
 Use a version-matched source checkout for capability navigation; install the
