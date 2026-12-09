@@ -250,7 +250,9 @@ func main() {
 		}
 		if site.Kind == "configuration" && site.Identity == frameworkModule+"/src/search.Limits" {
 			fields := map[string]SemanticField{}
-			for _, field := range site.Fields { fields[field.Name] = field }
+			for _, field := range site.Fields {
+				fields[field.Name] = field
+			}
 			if !fields["MaxRounds"].Known || fields["MaxRounds"].Constant != "2" ||
 				!fields["MaxCandidates"].Known || fields["MaxCandidates"].Constant != "5" {
 				t.Fatalf("missing constant search limits: %+v", site)
