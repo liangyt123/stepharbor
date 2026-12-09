@@ -20,12 +20,16 @@ const contributionRepo = "github.com/" + upstream
 const contributionLimit = 32 << 10
 const contributionUsage = `Usage: stepharbor harvest FILE
        stepharbor harvest scan REPORT.json
+       stepharbor contribute prepare ID < AGENT_PROPOSAL.json
+       stepharbor contribute list
        stepharbor contribute init|check|preview FILE
        stepharbor contribute issue FILE --reviewed SHA256
        stepharbor contribute pr-preview FILE OWNER:BRANCH
        stepharbor contribute pr FILE OWNER:BRANCH --reviewed SHA256
        stepharbor contribute status issue|pr NUMBER
-Fill the local JSON proposal, review the exact public issue or draft PR, then explicitly submit using gh. No source, audit report or credentials are collected automatically.`
+prepare accepts agent-written JSON, fills the pinned version and schema, and saves a private local proposal.
+list locates local proposals. init is an optional blank template.
+Use preview or pr-preview before explicitly authorized publication with gh. No automatic upload.`
 
 type proposal struct {
 	Schema           int    `json:"schema"`
@@ -55,7 +59,12 @@ func loadProposal(path string) (proposal, error) {
 		return p, err
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, contributionLimit+1))
+	return decodeProposal(f)
+}
+
+func decodeProposal(r io.Reader) (proposal, error) {
+	var p proposal
+	raw, err := io.ReadAll(io.LimitReader(r, contributionLimit+1))
 	if err != nil || len(raw) > contributionLimit || !utf8.Valid(raw) {
 		return p, errors.New("invalid or oversized proposal")
 	}
@@ -124,6 +133,16 @@ func contribution(ctx context.Context, args []string) error {
 	}
 	if args[0] == "harvest" {
 		args = append([]string{"contribute", "init"}, args[1:]...)
+	}
+	if len(args) == 1 {
+		fmt.Println(contributionUsage)
+		return nil
+	}
+	if args[1] == "list" && len(args) == 2 {
+		return listContributions(ctx, os.Stdout)
+	}
+	if args[1] == "prepare" && len(args) == 3 {
+		return prepareContribution(ctx, args[2], os.Stdin, os.Stdout)
 	}
 	if len(args) < 3 {
 		return errors.New(contributionUsage)

@@ -53,11 +53,15 @@ const usage = `Usage: stepharbor [--json-errors] <command>
   version    Show CLI build version
   serve      Start the local SQLite demonstration service (CGO build)
   call       Call a registered local capability
-  help       Show this help`
+  help       Show help for a command (e.g. help contribute)`
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if message, ok := commandHelp(args); ok {
+		fmt.Println(message)
+		return nil
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -68,7 +72,13 @@ func run(ctx context.Context, args []string) error {
 	case "outdated", "update":
 		return updateCommand(ctx, args)
 	case "check", "hooks", "ci":
-		return quality(ctx, args)
+		if err := quality(ctx, args); err != nil {
+			return err
+		}
+		if args[0] == "check" && len(args) == 2 && args[1] == "--staged" {
+			remindContributions(ctx, os.Stderr)
+		}
+		return nil
 	case "search":
 		return discovery(ctx, args)
 	case "harvest", "contribute":

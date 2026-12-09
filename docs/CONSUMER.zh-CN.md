@@ -297,6 +297,58 @@ SQLite 使用可写持久卷而不是容器层。生产固定镜像 digest，补
 
 远程依赖解析、独立消费方示例、恢复测试、框架 CI 和准确版本审查都通过后才验收消费方发布。真实下游业务工程是独立里程碑。记录首次接入成本与业务代码量，用脱敏最小复现反馈通用能力缺口，分别向上游贡献 PR。不要复制框架内部实现，也不要泄露业务私有数据。
 
+### AI 驱动下游能力沉淀
+
+下游由正在开发工程的 Coding Agent 调用同一套 CLI；StepHarbor 不安装模型、
+后台 Agent 或新的执行引擎。首次接入时执行 `stepharbor init`、
+`stepharbor doctor`、`stepharbor hooks install`；使用 GitHub Actions 的团队
+再执行 `stepharbor ci init --ref FULL_COMMIT_SHA`，其中 SHA 为已审阅的上游提交。
+审阅并提交生成的指导与 CI 文件。Hook 仍是显式本地安装，不覆盖自定义 Hook。
+
+每次完成有意义的业务实现后，Agent 主动检查改动，核对固定依赖版本和已审阅的
+上游版本。先用 `stepharbor search "docker executor"` 查找契约，必要时执行
+audit 与 harvest scan。静态候选只是提示；即使不存在重复函数体，单个通用适配器
+也可能值得贡献。
+
+例如旧版框架不支持 Windows Docker npipe，下游已经实现本地执行器。AI 应先
+核对上游 executor 是否已经支持；若已支持则验证并迁移，不重复提 Issue。
+若确实缺失，则在独立框架工作区实现最小通用补丁和合成回归测试，保留本地
+传输限制、隔离和清理机制；真实 Windows Docker Desktop 验收未执行时不能声称
+运行支持已验证。
+
+提案 JSON 由 AI 生成，不要求用户填表。它是本地草稿，不代表已验证缺陷或公开授权：
+
+```sh
+stepharbor help contribute
+stepharbor contribute prepare docker-npipe < /path/to/agent-proposal.json
+stepharbor contribute list
+stepharbor contribute preview PROPOSAL_PATH
+```
+
+输入仍使用现有 proposal 字段（kind、title、closest_contract、gap、reuse_case、
+ownership、disposition、reproduction、acceptance）；schema 与 framework_version
+可省略。CLI 自动解析固定模块版本、拒绝冲突版本、校验并独占写入当前 worktree
+的 Git 元数据目录 `stepharbor/contributions/proposal-ID.json`，返回包含绝对路径
+及框架版本的 JSON。后续 check、preview、issue、pr-preview、pr 使用该路径。
+`contribute list` 返回本地路径 JSON，不查询远端状态。文件不进入业务 Git
+提交，不自动上传。PowerShell 下可使用 Agent 写好的 UTF-8 文件，将内容通过
+管道传入标准输入（必要时配置原生命令 UTF-8 编码）。
+不要在提案中保存凭证；私有报告和证据应单独保管。prepare 不覆盖已有草稿，
+修改草稿后重新预览并获取校验值，或者选择新 ID。
+
+已安装的 pre-commit 仍执行 `check --staged`；格式检查通过且存在本地草稿时，
+仅向 stderr 输出通用提醒。不调用模型、不执行审计、不联网、不上传。
+自定义 Hook 仍可直接调用同一命令。下游 CI 继续执行确定性构建和测试，语义
+发现由外部 Agent 在开发阶段完成，而非每次提交强制运行。
+
+得到明确公开授权后，AI 使用下文现有 Issue / Draft PR 命令提交经审阅的内容。
+将上游引用和绕过实现的退出条件记录到团队现有维护记录或 retirement ledger，
+不强制增加第二套台账。后续通过 `contribute status issue NUMBER` 或
+`contribute status pr NUMBER` 跟踪；确认实际修复版本、升级依赖、同步 Skill、
+替换本地绕过代码，并运行真实业务场景和 `stepharbor check`。记录结果并验收
+迁移后再归档或删除本地草稿。上游 PR 合并不等于下游迁移完成。
+不自动 Fork、推送、公开提交、合并或升级版本。
+
 ### 跨工程能力与规则贡献
 
 业务流程可运行后，在本地执行已有架构审计，查看固定版本的 Core 和 Plugin 能力索引，按 Skill 的沉淀原则优先复用已有能力、保留领域专属逻辑。发现真实通用缺口时，每项能力或规则建立独立提案：

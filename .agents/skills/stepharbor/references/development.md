@@ -178,6 +178,14 @@ Do not mark a feature complete merely because its tests pass: perform this
 review and complete justified extractions, or explicitly report unfinished
 harvest work.
 
+## Downstream agent contribution workflow
+
+When a consumer implements a workaround or reusable adapter, the agent must inspect the actual code, search the pinned catalog, compare the reviewed upstream revision and decide reuse, extend, extract or keep local. Use the existing audit/harvest projection when useful; a unique adapter need not appear in duplicate-function evidence. If already fixed upstream, verify the replacement and migrate rather than submitting a duplicate. Otherwise create a sanitized minimal reproduction, an agent-authored proposal and (when authorized) a small generic upstream patch with tests in a separate framework checkout. Do not copy private code or invent acceptance evidence.
+
+Run `stepharbor help contribute` for all commands. From an independent pinned consumer, pass the agent-written proposal JSON to `stepharbor contribute prepare ID` on stdin (schema and framework_version may be omitted). Use the returned local path; `stepharbor contribute list` locates drafts without publishing them. Validate and preview using existing commands; obtain authorization for the exact public content and remote diff before publishing an Issue or Draft PR. An approved proposal is not permission to upload other files. The existing hook only reminds about drafts after staged formatting passes; it never runs AI or uploads evidence. Run `stepharbor hooks install` explicitly and preserve any team hook. Install the pinned consumer CI explicitly if appropriate.
+
+Record the upstream Issue/PR reference, workaround and retirement condition in existing team maintenance notes/ledger. On subsequent tasks query the explicit remote status if useful, confirm the actual accepted version, migrate the caller after authorized upgrade, run the consumer scenario and `stepharbor check`, then archive/delete the draft after recording the outcome. Do not introduce a second required state machine or service. See the framework's consumer guide for exact commands and field semantics.
+
 ## Code retirement review and acceptance
 
 Use `docs/maintenance-retirements.json` as the single tracked lifecycle ledger.

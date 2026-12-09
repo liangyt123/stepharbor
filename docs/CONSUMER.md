@@ -477,6 +477,73 @@ Measure onboarding effort and business-only code; report generic gaps with a
 minimal reproduction and contribute changes upstream in separate PRs. Do not
 copy framework internals into business code or transfer private business data.
 
+### Agent-driven downstream contribution
+
+Use the same CLI from a downstream Coding Agent; no model provider or background
+agent is installed by StepHarbor. On first use, run `stepharbor init`,
+`stepharbor doctor`, `stepharbor hooks install` and, if the team uses GitHub
+Actions, `stepharbor ci init --ref FULL_COMMIT_SHA` with a reviewed upstream
+commit. Review and commit the generated guidance and CI configuration. The
+hook installation remains local and explicit; do not overwrite custom hooks.
+
+After each meaningful implementation, the agent inspects the changed business
+code and checks both the pinned framework and a reviewed upstream revision.
+Use `stepharbor search "docker executor"` and, when useful, the existing audit
+and harvest scan. Static candidates are hints, not semantic proof; a single
+new adapter may be a real contribution even without a duplicate-body hit.
+
+If a downstream adapter already solves a generic gap, the agent creates a
+minimal synthetic reproduction, compares the existing framework API and
+invariants, and prepares the upstream change in a separate framework checkout.
+If upstream already contains the fix, migrate the consumer instead of opening a
+duplicate issue. For example, an older pin may lack Windows Docker named-pipe
+support; check the current executor before proposing a change. Preserve local
+transport restrictions, isolation and cleanup, and require real Docker Desktop
+acceptance before claiming runtime support.
+
+The agent, not the developer, writes the existing proposal JSON. A prepared
+proposal is a local draft, not proof of a verified defect or consent to publish:
+
+```sh
+stepharbor help contribute
+stepharbor contribute prepare docker-npipe < /path/to/agent-proposal.json
+stepharbor contribute list
+stepharbor contribute preview PROPOSAL_PATH
+```
+
+The input uses the existing proposal fields (kind, title, closest_contract,
+gap, reuse_case, ownership, disposition, reproduction, acceptance); schema
+and framework_version may be omitted. The CLI resolves the pinned module,
+rejects a conflicting supplied version, validates and saves the proposal
+exclusively under the current worktree Git metadata directory
+`stepharbor/contributions/proposal-ID.json`. It returns JSON containing the
+absolute path and framework version. Use that path with existing check,
+preview, issue, pr-preview and pr commands. `contribute list` returns local
+paths as JSON, not remote status. Files are not tracked or automatically
+uploaded. On Windows PowerShell use an agent-written UTF-8 file and pipe its
+content to stdin (configure UTF-8 native command encoding as needed).
+Do not store secrets in proposals; keep local reports and evidence separate.
+A draft cannot be overwritten by prepare; edit an existing draft deliberately
+and regenerate its preview digest, or select a new ID.
+
+The installed pre-commit hook still runs `check --staged`. After successful
+format checking, a generic stderr reminder appears if local proposals exist.
+It does not run an audit, a model, a network request or publish any content.
+Custom hooks can continue to call the same command. The normal consumer CI
+remains the deterministic build/test gate; semantic discovery happens in the
+external agent, not on every commit.
+
+When authorized, the agent submits the reviewed Issue or draft PR with the
+existing commands below. It records the upstream reference and the workaround
+retirement condition in the team's existing maintenance notes/retirement ledger
+(not a second mandatory tracker). On later sessions use
+`contribute status issue NUMBER` or `contribute status pr NUMBER`, verify the
+actual released/pinned fix, update the dependency and synchronize guidance,
+then replace the local workaround and run the real consumer scenario plus
+`stepharbor check`. Archive/remove the local draft only after recording the
+outcome and verifying migration. A merged PR alone does not prove migration.
+No automatic fork, push, public submission, merge, or version upgrade occurs.
+
 ### Contribute reusable capabilities and rules
 
 After the business flow works, use the existing architecture audit locally and
