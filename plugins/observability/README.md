@@ -94,18 +94,54 @@ do not approximate them by counting handler invocations.
 
 ## Distributed traces
 
-The existing `src/tracing.Tracer` and `Propagator` interfaces are the
-extension boundary. A provider adapter can wrap a caller-owned OpenTelemetry
-tracer and W3C Trace Context propagator; never install a global provider
-inside the core. Set `worker.Config.Tracer` through ConfigureWorker for
-worker spans, and use `operation.Config.Tracer` for standalone Operations.
-For persisted parent context, workflow.Spec.Propagator must inject at job
-creation; setting a worker Propagator only extracts existing carrier fields
-and does not create them. Flow/BindTask do not expose Spec.Propagator directly.
-Verify parent context for the chosen plan, continuation and child execution
-before claiming end-to-end tracing. Do not emit raw error bodies, baggage or
-business payloads by default. An actual OpenTelemetry adapter and propagation
-tests are still required.
+Import `plugins/observability/otel` to adapt a caller-owned OpenTelemetry
+tracer and W3C Trace Context propagator. No provider, global setting, SDK,
+collector or exporter is installed by the adapter. For a caller-configured
+`trace.TracerProvider` named provider, compose the worker policy:
+
+```go
+import (
+    "github.com/liangyt123/stepharbor"
+    adapter "github.com/liangyt123/stepharbor/plugins/observability/otel"
+    "github.com/liangyt123/stepharbor/src/worker"
+    "go.opentelemetry.io/otel/trace"
+)
+
+func configureTracing(cfg *stepharbor.Config, provider trace.TracerProvider) {
+    if provider == nil { return }
+    tracer := adapter.NewTracer(provider.Tracer("stepharbor"))
+    previous := cfg.ConfigureWorker
+    cfg.ConfigureWorker = func(info stepharbor.WorkerInfo, w *worker.Config) error {
+        if previous != nil {
+            if err := previous(info, w); err != nil { return err }
+        }
+        w.Tracer = tracer
+        w.Propagator = adapter.Propagator{}
+        return nil
+    }
+}
+```
+
+Use the same tracer in `operation.Config.Tracer` for standalone operations.
+For persisted parent context, set `workflow.Spec.Propagator` to
+`adapter.Propagator{}` when building the plan, so job creation injects
+the W3C carrier. Worker extraction alone does not inject context at
+submission. Flow/BindTask do not directly expose this option; complete
+cross-process propagation for those entry points is not yet guaranteed.
+Worker spans end before persistence and do not certify durable success.
+The adapter sets only a generic error status (no raw error bodies or
+baggage). Trace names and tracestate remain application-controlled data;
+use bounded, non-sensitive names and appropriate trust/sampling policies.
+
+Configure a bounded asynchronous SDK/exporter in the application if needed.
+Shutdown the provider after application workers stop. Provider callbacks
+are invoked inline and must not block or panic. The adapter adds OTel API
+modules to the root Go module graph, not to the compile dependency closure
+of applications that do not import this plugin. It uses OTel v1.44.0
+to retain the Go 1.25 baseline; later releases requiring Go 1.26 are
+outside this baseline. The adapter does not require the SDK or an exporter.
+Verify the application's dependency closure with go list -deps and run
+the actual backend and trace exporter integration in your deployment.
 
 ## Verification
 
