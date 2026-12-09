@@ -145,6 +145,11 @@ func main() {
 				t.Fatalf("missing capability registry provenance: %+v", site)
 			}
 		}
+		if site.Kind == "definition-binding" && site.Identity == frameworkModule+"/plugins/workflow.BindDAG" {
+			if !hasSemanticLink(site.Links, "RegisteredCapability", frameworkModule+"/plugins/workflow.Registry.Register") {
+				t.Fatalf("missing BindDAG registered-capability provenance: %+v", site)
+			}
+		}
 		if site.Kind == "dynamic-dag-service" && site.Identity == frameworkModule+"/src/service.RegisterGraph" {
 			if !hasSemanticLink(site.Links, "Descriptor", frameworkModule+"/src/service/wire.Descriptor") ||
 				!hasSemanticLink(site.Links, "Handle", frameworkModule+"/plugins/workflow.BindDAG") {

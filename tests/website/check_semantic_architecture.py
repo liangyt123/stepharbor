@@ -136,7 +136,9 @@ def check_case(name, report):
         service = next((s for s in sites if s['Kind'] == 'dynamic-dag-service'), None)
         descriptor = next((s for s in sites if s['Kind'] == 'configuration' and
                            s['Identity'] == MODULE + '/src/service/wire.Descriptor'), None)
-        if not binding or not any(link['Role'] == 'RegisteredCapability' for link in binding.get('Links') or []):
+        if not binding or not any(link['Role'] == 'RegisteredCapability' and
+                                  link['Identity'] == MODULE + '/plugins/workflow.Registry.Register'
+                                  for link in binding.get('Links') or []):
             missing.append('BindDAG registry -> registered application capability')
         if not registration or not any(link['Role'] == 'Capability' for link in registration.get('Links') or []):
             missing.append('typed capability registration')

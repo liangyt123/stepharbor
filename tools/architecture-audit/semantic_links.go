@@ -300,11 +300,29 @@ func semanticRegistryLinks(result []SemanticSite) {
 		if result[i].Kind != "definition-binding" {
 			continue
 		}
+		var extra []SemanticLink
 		for _, link := range result[i].Links {
 			if link.Role == "Registry" {
-				result[i].Links = append(result[i].Links, registrations[link.Target]...)
+				extra = append(extra, registrations[link.Target]...)
 			}
 		}
+		result[i].Links = append(result[i].Links, extra...)
+		sort.Slice(result[i].Links, func(a, b int) bool {
+			x, y := result[i].Links[a], result[i].Links[b]
+			if x.Role != y.Role {
+				return x.Role < y.Role
+			}
+			if x.Identity != y.Identity {
+				return x.Identity < y.Identity
+			}
+			if x.File != y.File {
+				return x.File < y.File
+			}
+			if x.Line != y.Line {
+				return x.Line < y.Line
+			}
+			return x.Target < y.Target
+		})
 	}
 }
 

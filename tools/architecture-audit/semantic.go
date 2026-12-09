@@ -473,7 +473,14 @@ func semanticDAGConstructions(s sourceFile, decl *ast.FuncDecl) []semanticSiteSp
 				})
 				continue
 			}
-			site.Partial = site.Partial || !node.NextKnown || node.Name == ""
+			idKnown := false
+			for _, field := range node.Fields {
+				if field.Name == "ID" {
+					idKnown = field.Known
+					break
+				}
+			}
+			site.Partial = site.Partial || !idKnown || !node.NextKnown
 			site.Nodes = append(site.Nodes, node)
 		}
 		result = append(result, semanticSiteSpan{site: site, span: semanticSpan{call.Pos(), call.End()}})
