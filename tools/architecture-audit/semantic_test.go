@@ -129,7 +129,7 @@ func buildGraph(depth int) []dag.Node {
 func main() {
 	const first = "first"
 	engineworkflow.Build(engineworkflow.Spec{Name:"trial",Version:"1",Start:first,Steps:map[string]engineworkflow.Step{
-		first:{Next:[]string{"second"},Run:func(){}},
+		first:{Next:[]string{"second"},Run:func(){ if first == "first" {} }},
 		"second":{Async:&engineworkflow.Async{
 			Start:func(){}, OnEvent:func(){},
 			OnTimeout:func(){ if first == "second" {} },
@@ -240,6 +240,16 @@ func main() {
 		}
 		if site.Kind == "workflow" && site.Identity == frameworkModule+"/src/workflow.Spec" {
 			for _, node := range site.Nodes {
+				if node.Name == "first" {
+					callbacks := map[string]SemanticCallback{}
+					for _, callback := range node.Callbacks {
+						callbacks[callback.Name] = callback
+					}
+					if callbacks["Run"].Identity == "" ||
+						!containsSemanticField(callbacks["Run"].Fields, "ControlFlow") {
+						t.Fatalf("missing synchronous Run callback semantics: %+v", node)
+					}
+				}
 				if node.Name != "second" {
 					continue
 				}
