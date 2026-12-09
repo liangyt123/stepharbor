@@ -72,7 +72,7 @@ import (
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/plugins/workflow"
 	"github.com/liangyt123/stepharbor/src/service"
-	"github.com/liangyt123/stepharbor/src/workflow"
+	engineworkflow "github.com/liangyt123/stepharbor/src/workflow"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/plugins/cache"
@@ -93,11 +93,11 @@ func buildGraph(depth int) []dag.Node {
 }
 func main() {
 	const first = "first"
-	workflow.Build(workflow.Spec{Name:"trial",Version:"1",Start:first,Steps:map[string]workflow.Step{
+	engineworkflow.Build(engineworkflow.Spec{Name:"trial",Version:"1",Start:first,Steps:map[string]engineworkflow.Step{
 		first:{Next:[]string{"second"},Run:func(){}},
 		"second":{Run:func(){}},
 	}})
-	workflow.Flow(nil,"flow","1",func(){},workflow.Do("alpha",func(){}),workflow.Do("beta",func(){}))
+	engineworkflow.Flow(nil,"flow","1",func(){},engineworkflow.Do("alpha",func(){}),engineworkflow.Do("beta",func(){}))
 	_ = search.Limits{MaxRounds:2,MaxCandidates:5}
 	_ = search.Strategy{Generate:func(){},Update:func(){},Stop:func(){}}
 	cache.BindReader().Get("key")
