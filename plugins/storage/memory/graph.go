@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -30,33 +29,33 @@ type graphNode struct {
 	Status            model.Status
 	Remaining         int
 	Position          int
-	Job               queue.Job
+	Job               *queue.Job
 	Error             string
 }
 
 type graphEdge struct {
-	ID, ParentID, ChildID string
-	Position              int
+	ParentID, ChildID, ParentNodeID string
+	Position                        int
 }
 
-// graphReadyIndex orders eligible nodes by graph and admission position.
-// memdb updates index membership with the node in the same transaction.
-type graphReadyIndex struct {
+// graphPositionIndex keeps each group's records in their original order.
+type graphPositionIndex[T any] struct {
 	memdb.StringFieldIndex
+	position func(*T) (string, int)
 }
 
-func (idx graphReadyIndex) FromObject(raw any) (bool, []byte, error) {
-	node := raw.(*graphNode)
-	if node.Status != model.Pending || node.Remaining != 0 {
+func (idx graphPositionIndex[T]) FromObject(raw any) (bool, []byte, error) {
+	group, position := idx.position(raw.(*T))
+	if group == "" {
 		return false, nil, nil
 	}
-	key := make([]byte, len(node.RunID)+1+8)
-	copy(key, node.RunID)
-	binary.BigEndian.PutUint64(key[len(node.RunID)+1:], uint64(node.Position))
+	key := make([]byte, len(group)+1+8)
+	copy(key, group)
+	binary.BigEndian.PutUint64(key[len(group)+1:], uint64(position))
 	return true, key, nil
 }
 
-func (idx graphReadyIndex) PrefixFromArgs(args ...any) ([]byte, error) {
+func (idx graphPositionIndex[T]) PrefixFromArgs(args ...any) ([]byte, error) {
 	// Keep the terminator so a lookup for "run" excludes "run-other".
 	return idx.FromArgs(args...)
 }
@@ -88,7 +87,7 @@ func loadNode(tx *memdb.Txn, id string) (graphNode, error) {
 }
 
 func graphNodes(tx *memdb.Txn, id string) ([]graphNode, error) {
-	it, err := tx.Get("dag_nodes", "run", id)
+	it, err := tx.Get("dag_nodes", "run_prefix", id)
 	if err != nil {
 		return nil, err
 	}
@@ -96,20 +95,7 @@ func graphNodes(tx *memdb.Txn, id string) ([]graphNode, error) {
 	for v := it.Next(); v != nil; v = it.Next() {
 		nodes = append(nodes, *v.(*graphNode))
 	}
-	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Position < nodes[j].Position })
 	return nodes, nil
-}
-
-func graphEdges(tx *memdb.Txn, index, id string) ([]graphEdge, error) {
-	it, err := tx.Get("dag_edges", index, id)
-	if err != nil {
-		return nil, err
-	}
-	var edges []graphEdge
-	for v := it.Next(); v != nil; v = it.Next() {
-		edges = append(edges, *v.(*graphEdge))
-	}
-	return edges, nil
 }
 
 func (s *GraphStore) Create(ctx context.Context, spec model.GraphSpec, nodes []model.NodeSpec) error {
@@ -168,7 +154,7 @@ func (s *GraphStore) append(ctx context.Context, tx *transaction, run *graphRun,
 			if err != nil {
 				return err
 			}
-			edge := graphEdge{ID: parent.ID + ":" + node.ID, ParentID: parent.ID, ChildID: node.ID, Position: i}
+			edge := graphEdge{ParentID: parent.ID, ChildID: node.ID, ParentNodeID: parent.NodeID, Position: i}
 			if err := tx.inner.Insert("dag_edges", &edge); err != nil {
 				return err
 			}
@@ -184,7 +170,8 @@ func (s *GraphStore) append(ctx context.Context, tx *transaction, run *graphRun,
 		if node.Status == model.Blocked {
 			run.Terminal++
 		} else {
-			node.Job = cloneJob(spec.Job)
+			job := cloneJob(spec.Job)
+			node.Job = &job
 		}
 		if err := tx.inner.Insert("dag_nodes", &node); err != nil {
 			return err
@@ -209,10 +196,13 @@ func (s *GraphStore) dispatch(ctx context.Context, tx *transaction, run *graphRu
 				break
 			}
 			node := *raw.(*graphNode)
-			if err := s.base.Enqueue(ctx, tx, node.Job); err != nil {
+			if node.Job == nil {
+				return errors.New("dag memory: eligible node has no staged job")
+			}
+			if err := s.base.Enqueue(ctx, tx, *node.Job); err != nil {
 				return err
 			}
-			node.Status, node.Job = model.Queued, queue.Job{}
+			node.Status, node.Job = model.Queued, nil
 			if err := tx.inner.Insert("dag_nodes", &node); err != nil {
 				return err
 			}
@@ -278,13 +268,15 @@ func (s *GraphStore) Snapshot(ctx context.Context, id string) (model.GraphSnapsh
 	if err != nil {
 		return snapshot, err
 	}
-	nodes, err := graphNodes(tx, id)
+	nodes, err := tx.Get("dag_nodes", "run_prefix", id)
 	if err != nil {
 		return snapshot, err
 	}
 	snapshot.GraphSpec = run.GraphSpec
 	snapshot.InFlight, snapshot.Terminal = run.InFlight, run.Terminal
-	for _, node := range nodes {
+	snapshot.Nodes = make([]model.GraphNode, 0, run.Count)
+	for raw := nodes.Next(); raw != nil; raw = nodes.Next() {
+		node := raw.(*graphNode)
 		snapshot.Nodes = append(snapshot.Nodes, model.GraphNode{ID: node.NodeID, JobID: node.ID, Status: node.Status, Remaining: node.Remaining, Error: node.Error})
 	}
 	return snapshot, nil
@@ -303,18 +295,15 @@ func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.Par
 	if _, err := loadNode(tx, id); err != nil {
 		return nil, err
 	}
-	edges, err := graphEdges(tx, "child", id)
+	// The edge primary key orders a child's parents by their declared position.
+	edges, err := tx.Get("dag_edges", "id_prefix", id)
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(edges, func(i, j int) bool { return edges[i].Position < edges[j].Position })
-	out := make([]model.ParentRef, 0, len(edges))
-	for _, edge := range edges {
-		parent, err := loadNode(tx, edge.ParentID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, model.ParentRef{ID: parent.NodeID, JobID: parent.ID})
+	out := []model.ParentRef{}
+	for raw := edges.Next(); raw != nil; raw = edges.Next() {
+		edge := raw.(*graphEdge)
+		out = append(out, model.ParentRef{ID: edge.ParentNodeID, JobID: edge.ParentID})
 	}
 	return out, nil
 }
@@ -365,7 +354,7 @@ func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id strin
 			if status == model.Succeeded {
 				child.Remaining--
 			} else {
-				child.Status, child.Error, child.Job = model.Blocked, "dependency did not succeed", queue.Job{}
+				child.Status, child.Error, child.Job = model.Blocked, "dependency did not succeed", nil
 				run.Terminal++
 				todo = append(todo, child.ID)
 			}
@@ -406,7 +395,7 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 		}
 		for _, node := range nodes {
 			if node.Status == model.Pending || node.Status == model.Queued {
-				node.Status, node.Error, node.Job = model.Cancelled, reason, queue.Job{}
+				node.Status, node.Error, node.Job = model.Cancelled, reason, nil
 				if err := tx.inner.Insert("dag_nodes", &node); err != nil {
 					return err
 				}

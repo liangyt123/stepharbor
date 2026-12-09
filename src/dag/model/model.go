@@ -4,9 +4,10 @@ package model
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"fmt"
 	"regexp"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -90,7 +91,15 @@ var graphID = regexp.MustCompile("^[a-z0-9_-]{1,128}$")
 func ValidID(id string) bool { return graphID.MatchString(id) }
 
 func JobID(run, node string) string {
-	return fmt.Sprintf("dag:%x", sha256.Sum256([]byte(fmt.Sprintf("%q:%q", run, node))))
+	// Keep the quoted input format used by persisted DAG job IDs.
+	var scratch [96]byte
+	key := strconv.AppendQuote(scratch[:0], run)
+	key = strconv.AppendQuote(append(key, ':'), node)
+	digest := sha256.Sum256(key)
+	var id [len("dag:") + 2*sha256.Size]byte
+	copy(id[:], "dag:")
+	hex.Encode(id[len("dag:"):], digest[:])
+	return string(id[:])
 }
 
 func (s GraphSpec) Validate() error {

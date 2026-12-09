@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -165,6 +166,45 @@ func TestGraphAdmitsReadyNodesInPositionOrder(t *testing.T) {
 	snap, err := graph.Snapshot(ctx, "run-other")
 	if err != nil || snap.InFlight != 1 || snap.Terminal != 0 || snap.Nodes[2].Status != model.Pending {
 		t.Fatal(snap, err)
+	}
+}
+
+func TestGraphReadsNodesAndParentsInDeclaredOrder(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	for _, run := range []string{"run-other", "run"} {
+		spec := model.GraphSpec{ID: run, MaxNodes: 3, MaxParallel: 1}
+		if err := graph.Create(ctx, spec, []model.NodeSpec{
+			graphSpecNode(run, "z"), graphSpecNode(run, "a"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := graph.Append(ctx, run, []model.NodeSpec{graphSpecNode(run, "join", "a", "z")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := graph.Snapshot(ctx, "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, node := range snapshot.Nodes {
+		ids = append(ids, node.ID)
+	}
+	if !slices.Equal(ids, []string{"z", "a", "join"}) {
+		t.Fatalf("nodes returned out of order: %v", ids)
+	}
+	parents, err := graph.Parents(ctx, "run", "join")
+	want := []model.ParentRef{
+		{ID: "a", JobID: model.JobID("run", "a")},
+		{ID: "z", JobID: model.JobID("run", "z")},
+	}
+	if err != nil || !slices.Equal(parents, want) {
+		t.Fatalf("parents=%v, err=%v, want %v", parents, err, want)
 	}
 }
 

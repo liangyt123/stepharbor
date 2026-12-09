@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-memdb"
+	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/rank"
 )
@@ -73,14 +74,22 @@ func New() (*Store, error) {
 			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphRun]{value: func(r *graphRun) string { return r.ID }}},
 		}},
 		"dag_nodes": {Name: "dag_nodes", Indexes: map[string]*memdb.IndexSchema{
-			"id":    {Name: "id", Unique: true, Indexer: &stringIndex[graphNode]{value: func(n *graphNode) string { return n.ID }}},
-			"run":   {Name: "run", Indexer: &stringIndex[graphNode]{value: func(n *graphNode) string { return n.RunID }}},
-			"ready": {Name: "ready", Unique: true, AllowMissing: true, Indexer: &graphReadyIndex{}},
+			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphNode]{value: func(n *graphNode) string { return n.ID }}},
+			"run": {Name: "run", Unique: true, Indexer: &graphPositionIndex[graphNode]{position: func(n *graphNode) (string, int) {
+				return n.RunID, n.Position
+			}}},
+			"ready": {Name: "ready", Unique: true, AllowMissing: true, Indexer: &graphPositionIndex[graphNode]{position: func(n *graphNode) (string, int) {
+				if n.Status != model.Pending || n.Remaining != 0 {
+					return "", 0
+				}
+				return n.RunID, n.Position
+			}}},
 		}},
 		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
-			"id":     {Name: "id", Unique: true, Indexer: &stringIndex[graphEdge]{value: func(e *graphEdge) string { return e.ID }}},
+			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphEdge]{position: func(e *graphEdge) (string, int) {
+				return e.ChildID, e.Position
+			}}},
 			"parent": {Name: "parent", Indexer: &stringIndex[graphEdge]{value: func(e *graphEdge) string { return e.ParentID }}},
-			"child":  {Name: "child", Indexer: &stringIndex[graphEdge]{value: func(e *graphEdge) string { return e.ChildID }}},
 		}},
 		"events": {Name: "events", Indexes: map[string]*memdb.IndexSchema{
 			"id": {Name: "id", Unique: true, Indexer: &stringIndex[receipt]{value: func(r *receipt) string { return r.ID }}},
