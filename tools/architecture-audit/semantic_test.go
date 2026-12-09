@@ -223,14 +223,22 @@ func main() {
 				t.Fatalf("missing declared topology: %+v", site)
 			}
 		}
-		if site.Kind == "configuration" && (len(site.Fields) != 2 || !site.Fields[0].Known || site.Fields[0].Constant != "2") {
-			t.Fatalf("missing constant configuration: %+v", site)
+		if site.Kind == "configuration" && site.Identity == frameworkModule+"/src/search.Limits" {
+			fields := map[string]SemanticField{}
+			for _, field := range site.Fields { fields[field.Name] = field }
+			if !fields["MaxRounds"].Known || fields["MaxRounds"].Constant != "2" ||
+				!fields["MaxCandidates"].Known || fields["MaxCandidates"].Constant != "5" {
+				t.Fatalf("missing constant search limits: %+v", site)
+			}
 		}
 	}
 	if !defaults["worker-timeout"] || !defaults["workflow-inline-steps"] {
 		t.Fatalf("missing framework-owned default provenance: %+v", defaults)
 	}
-	for kind, want := range map[string]int{"workflow": 2, "configuration": 1, "search-strategy": 1, "cache": 2, "dag-batch": 1, "dag-node": 2,
+	if seen["configuration"] < 3 || seen["dag-node"] < 2 {
+		t.Fatalf("missing typed configuration or DAG node evidence: %+v", seen)
+	}
+	for kind, want := range map[string]int{"workflow": 2, "search-strategy": 1, "cache": 2, "dag-batch": 1,
 		"capability-registry": 1, "capability-registration": 1, "definition-binding": 1,
 		"service-registry": 1, "dynamic-dag-service": 1, "dag-construction": 2} {
 		if seen[kind] != want {
