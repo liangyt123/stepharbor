@@ -86,14 +86,6 @@ func openApp(b *testing.B, backend string, workers int) (*stepharbor.App, contex
 		cancel()
 		b.Fatal(err)
 	}
-	if err := app.Start(ctx); err != nil {
-		_ = app.Close()
-		if sqlDB != nil {
-			_ = sqlDB.Close()
-		}
-		cancel()
-		b.Fatal(err)
-	}
 	b.Cleanup(func() {
 		if err := app.Close(); err != nil {
 			b.Errorf("close application: %v", err)
@@ -113,6 +105,13 @@ func openApp(b *testing.B, backend string, workers int) (*stepharbor.App, contex
 		cancel()
 	})
 	return app, ctx
+}
+
+func startApp(b *testing.B, app *stepharbor.App, ctx context.Context) {
+	b.Helper()
+	if err := app.Start(ctx); err != nil {
+		b.Fatal(err)
+	}
 }
 
 func benchmarkHandler(kind string) func(context.Context, int) (int, error) {
@@ -245,6 +244,7 @@ func BenchmarkSingleTask(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
+					startApp(b, app, ctx)
 					producers := max(32, workers*4)
 					result := runConcurrent(b, producers, func(sequence uint64) error {
 						got, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), 1)
@@ -286,6 +286,7 @@ func BenchmarkWorkflow(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
+			startApp(b, app, ctx)
 			result := runConcurrent(b, 48, func(sequence uint64) error {
 				value, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), 21)
 				if err == nil && value != 43 {
@@ -312,6 +313,7 @@ func BenchmarkBatch(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
+					startApp(b, app, ctx)
 					result := runConcurrent(b, 48, func(sequence uint64) error {
 						base := sequence * uint64(batchSize)
 						items := make([]stepharbor.Submission[int], batchSize)
@@ -427,6 +429,7 @@ func BenchmarkDAG(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
+					startApp(b, app, ctx)
 					nodes := dagNodes(shape, nodeCount)
 					result := runConcurrent(b, 2, func(sequence uint64) error {
 						result, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), nodes)
@@ -455,6 +458,7 @@ func BenchmarkDAG(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
+				startApp(b, app, ctx)
 				nodes := dagNodes("chain", nodeCount)
 				result := runConcurrent(b, 2, func(sequence uint64) error {
 					return runDynamicDAG(ctx, handle, strconv.FormatUint(sequence+1, 10), nodes)
