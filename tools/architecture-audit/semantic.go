@@ -240,8 +240,11 @@ func semanticLiteral(s sourceFile, lit *ast.CompositeLit) (SemanticSite, bool) {
 		frameworkModule + "/src/scheduler.ResourceConfig":
 		kind = "configuration"
 	default:
-		if strings.HasPrefix(id, frameworkModule+"/plugins/cache.") || strings.HasPrefix(id, frameworkModule+"/plugins/cache/") {
+		switch {
+		case strings.HasPrefix(id, frameworkModule+"/plugins/cache.") || strings.HasPrefix(id, frameworkModule+"/plugins/cache/"):
 			kind = "cache"
+		case strings.HasPrefix(id, frameworkModule+"/plugins/storage/"):
+			kind = "storage"
 		}
 	}
 	if kind == "" {
