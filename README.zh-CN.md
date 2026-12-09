@@ -25,28 +25,18 @@
 
 ## 架构
 
-```mermaid
-flowchart TD
-  A["应用策略"] --> B["search · matching · retrieval"]
-  A --> C["workflow"]
-  B --> C --> D["worker · recovery"]
-  B --> H["orchestration"]
-  A --> DAG["dag.Store"]
-  DAG --> C
-  DAG --> E
-  H --> E["queue.Store"]
-  D --> E
-  C --> DIRECT["Plan.Run · Direct"]
-  E --> MEM["Native Memory"]
-  E --> F["SQLite · PostgreSQL · MySQL"]
-  E --> G["单实例 Redis"]
-  D --> I["operation · batch · scheduler · resource"]
-  A -.-> J["budget · executor · artifact"]
-  K["engine · lifecycle"] -.-> D
-  K -.-> I
+架构图由当前 Go 源码按所选构建配置自动分析生成，不再手工维护。请在仓库根目录运行：
+
+```sh
+go run ./tools/architecture-audit -root . -output ./stepharbor-reports/architecture
+go run ./tools/architecture-audit -root . -focus examples/math-discovery -output ./stepharbor-reports/math-discovery
 ```
 
-完整分层、持久化与动态任务时序见[架构设计](ARCHITECTURE.zh-CN.md)。
+第一条命令生成精简分层总览；第二条命令额外生成 Math Discovery 的有界源码调用流图。每次分析都会输出 JSON 证据和 Markdown，Mermaid 图单独写入 `.overview.mmd`，指定 focus 时还会写入 `.callflow.mmd`。Self-CI 会重复生成并检查报告是否逐字节一致。
+
+总览来自当前构建实际包含的 Go 包导入关系；聚焦调用流按 Go 类型信息解析的跨文件调用聚合。它用于导航代码，不等于业务 DAG、运行时轨迹，也不能证明所有分支都会执行。依赖模型输出或业务数据生成的运行时拓扑无法仅靠静态源码得知，必须另行检查规划器、输入 Schema、准入校验、预算和终止条件。
+
+组件职责与执行契约见[架构设计](ARCHITECTURE.zh-CN.md)，分析方法见[架构审计说明](tools/architecture-audit/README.md)。
 
 ## 快速开始
 
