@@ -114,15 +114,21 @@ func startApp(b *testing.B, app *stepharbor.App, ctx context.Context) {
 	}
 }
 
+const benchmarkCPUIterations = 4096
+
+func benchmarkCPU(value int) int {
+	x := uint64(value + 1)
+	for i := 0; i < benchmarkCPUIterations; i++ {
+		x = x*2862933555777941757 + 3037000493
+	}
+	return int(x)
+}
+
 func benchmarkHandler(kind string) func(context.Context, int) (int, error) {
 	return func(ctx context.Context, value int) (int, error) {
 		switch kind {
 		case "cpu":
-			x := uint64(value + 1)
-			for i := 0; i < 256; i++ {
-				x = x*2862933555777941757 + 3037000493
-			}
-			return int(x), nil
+			return benchmarkCPU(value), nil
 		case "io":
 			timer := time.NewTimer(250 * time.Microsecond)
 			defer timer.Stop()
@@ -245,11 +251,15 @@ func BenchmarkSingleTask(b *testing.B) {
 						b.Fatal(err)
 					}
 					startApp(b, app, ctx)
+					expected := 2
+					if workload == "cpu" {
+						expected = benchmarkCPU(1)
+					}
 					producers := max(32, workers*4)
 					result := runConcurrent(b, producers, func(sequence uint64) error {
 						got, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), 1)
-						if err == nil && workload != "cpu" && got != 2 {
-							return fmt.Errorf("unexpected task result %d", got)
+						if err == nil && got != expected {
+							return fmt.Errorf("unexpected task result %d, want %d", got, expected)
 						}
 						return err
 					})
