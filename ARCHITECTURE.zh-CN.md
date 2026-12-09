@@ -53,7 +53,7 @@ app, err := stepharbor.Open(ctx, stepharbor.Config{
 
 Direct 在调用者 goroutine 中运行，默认最多执行 1024 次阶段处理函数，复用声明边校验。包含 Async 阶段的计划在执行任何处理函数前拒绝；运行中返回 Wait、Spawn 或事务 Effect 也会明确报错。并发、重试、取消与外部副作用由调用方负责，可显式组合现有 Operation 与 scheduler 策略；Direct 不自动运行 Worker 中间件或恢复机制。
 
-Memory 每次 Open 创建独立的进程内 SQLite 数据库，拥有一个执行连接与保活连接。需要 CGO 和 C 编译器，仍有 SQL、队列及序列化开销，但无需外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
+Memory 每次 Open 创建独立的原生进程内事务存储（go-memdb），不执行 SQL，也不需要外部数据库服务或持久应用状态文件。Close 或进程退出后数据与回调丢失，不支持跨进程恢复。应限制工作量与结果保留量以控制内存。需要重启恢复或持久业务事务时选择 Durable；关闭 Memory 不会撤销外部副作用。
 
 ## 统一持久化
 

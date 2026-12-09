@@ -2,7 +2,11 @@
 
 [English](PERFORMANCE.md)
 
-[场景验证](SCENARIOS.zh-CN.md) · [持久化设计](../docs/PERSISTENCE.zh-CN.md)
+[场景验证](SCENARIOS.zh-CN.md) · [持久化设计](../docs/PERSISTENCE.zh-CN.md) · [可复现性能基准](../benchmarks/README.zh-CN.md)
+
+## 当前可复现基准
+
+当前版本的可重复测量请使用独立的[性能基准套件](../benchmarks/README.zh-CN.md)。下方历史观察不代表当前 main 的性能保证，不能作为当前版本的实测数据引用。
 
 ## 历史基线
 
