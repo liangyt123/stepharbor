@@ -108,3 +108,9 @@
 #model-lab{margin-bottom:24px}
 @media(max-width:850px){#model-lab .pg-actions{grid-template-columns:repeat(3,minmax(0,1fr))}#model-lab .pg-actions button{font-size:12px}}
 #model-lab #lab-scenario[hidden]{display:none}
+
+/* Keep generated source-reference pages readable at narrow viewport widths. */
+.portal{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.portal .terminal{width:100%;min-width:0;max-width:100%}
+.portal .terminal pre.reference-source{display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:14px;max-height:none;overflow-x:hidden}
+.portal .terminal pre.reference-source code{white-space:inherit;overflow-wrap:inherit;word-break:inherit}

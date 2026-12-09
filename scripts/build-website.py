@@ -184,7 +184,7 @@ def render_site(root=ROOT):
             raise ValueError("missing example section in " + home)
         raw = raw.replace(anchor, f'<section><p><a href="{dest}">{e(title)}</a></p></section>' + anchor)
         files[home] = raw.encode("utf-8")
-    files["style.css"] += b'\n.reference-card{min-width:0;overflow-wrap:anywhere}.portal{min-width:0;max-width:100%;overflow-wrap:anywhere}.portal .terminal{width:100%;min-width:0;max-width:100%}.portal .terminal pre.reference-source{display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:14px;max-height:none;overflow-x:hidden}.portal .terminal pre.reference-source code{white-space:inherit;overflow-wrap:inherit;word-break:inherit}\n'
+
     return files
 
 

@@ -63,6 +63,9 @@ def static():
             assert f'architecture-{name}.html'.encode() in files['architectures-zh.html']
     assert files['plugin-catalog.json'] == (ROOT / 'plugins/catalog.json').read_bytes()
     assert files['core-capabilities.json'] == (ROOT / 'src/capabilities.json').read_bytes()
+    css = files['style.css'].decode('utf-8')
+    for rule in ('.portal .terminal pre.reference-source', 'white-space:pre-wrap', 'overflow-wrap:anywhere', '.portal .terminal pre.reference-source code'):
+        assert rule in css, ('missing responsive reference CSS', rule)
     pages = {}
     for name, data in files.items():
         if not name.endswith('.html'):
