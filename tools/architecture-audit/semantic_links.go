@@ -382,6 +382,23 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 				}
 				if stage, ok := ast.Unparen(x.Args[i+4]).(*ast.CallExpr); ok && len(stage.Args) > 1 {
 					handler := stage.Args[1]
+					if site.Nodes[i].Kind == "Await" {
+						if async, ok := ast.Unparen(handler).(*ast.CompositeLit); ok && semanticType(s.info.TypeOf(async)) == frameworkModule+"/src/workflow.Async" {
+							if timeout := semanticField(async, "Timeout"); timeout != nil {
+								site.Nodes[i].Fields = append(site.Nodes[i].Fields, semanticValue(s, "Async.Timeout", timeout))
+							}
+							for _, name := range []string{"Start", "OnEvent", "OnTimeout", "EventKey"} {
+								if fn := semanticField(async, name); fn != nil {
+									site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
+										Name: name, Identity: callbackIdentity(s, fn, ids),
+										Expression: semanticValue(s, name, fn).Expression,
+										Fields: semanticCallbackFields(s, fn),
+									})
+								}
+							}
+							continue
+						}
+					}
 					identity := callbackIdentity(s, handler, ids)
 					fields := semanticCallbackFields(s, handler)
 					site.Nodes[i].Callback = identity
