@@ -339,6 +339,22 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 				for i := range site.Nodes {
 					if site.Nodes[i].Name == key.Constant {
 						site.Nodes[i].Callback = callbackIdentity(s, semanticField(step, "Run"), ids)
+						if async, ok := ast.Unparen(semanticField(step, "Async")).(*ast.CompositeLit); ok {
+							if timeout := semanticField(async, "Timeout"); timeout != nil {
+								site.Nodes[i].Fields = append(site.Nodes[i].Fields, semanticValue(s, "Async.Timeout", timeout))
+							}
+							for _, name := range []string{"Start", "OnEvent", "OnTimeout", "EventKey"} {
+								handler := semanticField(async, name)
+								if handler == nil {
+									continue
+								}
+								site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
+									Name: name, Identity: callbackIdentity(s, handler, ids),
+									Expression: semanticValue(s, name, handler).Expression,
+									Fields: semanticCallbackFields(s, handler),
+								})
+							}
+						}
 					}
 				}
 			}
