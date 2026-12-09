@@ -1,5 +1,9 @@
 # 活动积分服务
 
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-activity-task.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example activity-task`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 [English](README.md)
 
 启动本地常驻 HTTP 服务。初始化 SQLite、launch-week 活动和 Lin/Sam 演示参与者，不自动提交业务任务。进度记录与任务原子入队；达标后复用分组 SQL Effect 发放一次 100 积分。进度由演示客户端提供，不代表生产环境真实行为统计。

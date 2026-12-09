@@ -1,5 +1,9 @@
 # AI Agent Harness
 
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-agent-harness.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example agent-harness`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 [简体中文](README.zh-CN.md) · [Examples](../README.md) · [Harness plugin](../../plugins/harness/README.md)
 
 ## Start here: one command
@@ -50,16 +54,6 @@ Signal, Await and Close. No direct queue or worker operation remains.
 
 ## How it works
 
-```mermaid
-flowchart TD
-  A[Model] --> B{Action}
-  B -->|Lookup| D[Tool]
-  B -->|Publish| C[Durable approval]
-  C -->|Approved| D
-  C -->|Denied or timeout| E[Stop]
-  D --> A
-  B -->|Answer or limit| E
-```
 
 The reusable harness owns the action policy, bounded logical turns and
 approval waits. The example supplies a deterministic mock model and

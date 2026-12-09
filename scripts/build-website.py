@@ -157,7 +157,34 @@ def render_site(root=ROOT):
         files[name] = guide_page(root, SKILL, "StepHarbor Skill", lang)
         links.append((name, "StepHarbor Skill"))
         files["reference-zh.html" if lang else "reference.html"] = reference(root, index["core"], lang, links)
-    files["style.css"] += b'\n.reference-card{min-width:0;overflow-wrap:anywhere}.terminal pre.reference-source{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;max-height:none}\n'
+    # Publish only generated reports from the indexed examples; local preview
+    # may omit reports until the developer runs the generator.
+    example_index = text(root, "examples/README.md")
+    names = sorted(re.findall(r"^\| \[[^\]]+\]\(([a-z0-9-]+)/README\.md\) \|", example_index, re.M))
+    architecture_links = []
+    for name in names:
+        path = "examples/" + name + "/architecture/architecture.html"
+        if not (root / path).is_file():
+            continue
+        dest = "architecture-" + name + ".html"
+        files[dest] = source(root, path)
+        files["architecture-" + name + ".json"] = source(root, "examples/" + name + "/architecture/architecture.json")
+        # The report is self-contained. Its JSON evidence is published separately.
+        architecture_links.append((dest, name))
+    for lang in (False, True):
+        title = "示例源码架构" if lang else "Example source architecture"
+        dest = "architectures-zh.html" if lang else "architectures.html"
+        links = "".join(f'<li><a href="{e(path)}">{e(name)}</a> · <a href="architecture-{e(name)}.json">JSON</a></li>' for path, name in architecture_links)
+        note = "本地预览未生成的报告不会出现；执行 python3 scripts/generate-example-architecture.py。" if lang else "Local preview lists generated reports only; run python3 scripts/generate-example-architecture.py to generate them."
+        files[dest] = page(title, f'<p>{e(note)}</p><ul>{links}</ul>', lang)
+        home = "zh.html" if lang else "index.html"
+        anchor = '<section id="examples">'
+        raw = files[home].decode("utf-8")
+        if raw.count(anchor) != 1:
+            raise ValueError("missing example section in " + home)
+        raw = raw.replace(anchor, f'<section><p><a href="{dest}">{e(title)}</a></p></section>' + anchor)
+        files[home] = raw.encode("utf-8")
+
     return files
 
 

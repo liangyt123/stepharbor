@@ -4,70 +4,11 @@
 
 [首页](README.zh-CN.md) · [使用指南](GUIDE.zh-CN.md) · [示例](examples/README.zh-CN.md)
 
-## 分层
+## 源码动态分析架构图
 
-```mermaid
-flowchart TB
-  subgraph APP["应用策略"]
-    A["推荐"]
-    B["研究、智能体与测试"]
-    C["数据与服务"]
-  end
-  subgraph COMP["通用计算组合"]
-    M["matching"]
-    R["retrieval"]
-    S["search"]
-    DG["dag"]
-    O["orchestration"]
-    M --> R
-    S --> O
-  end
-  subgraph RUN["统一运行时"]
-    W["workflow.Spec 与 Plan"]
-    WK["worker + recovery"]
-    P["Auto / Latency / Throughput"]
-    SC["scheduler + resource"]
-    OP["operation + batch"]
-    ALG["rank + similarity"]
-    M --> ALG
-    R --> ALG
-    W --> DIRECT["Plan.Run · Direct"]
-    W --> WK --> P
-    WK --> SC
-    W -. 可选 .-> OP
-    OP --> SC
-  end
-  subgraph DATA["队列状态存储"]
-    Q["queue.Store"]
-    GS["dag.Store"]
-    GS --> SQL
-    GS --> RED
-    SQL["queue/gorm"]
-    SQL --> MEM["Memory · SQLite"]
-    SQL --> DISK["SQLite / PostgreSQL / MySQL"]
-    RED["queue/redis"]
-    Q --> SQL
-    Q --> RED
-  end
-  A --> M
-  B --> FACADE["stepharbor Application API"]
-  C --> FACADE
-  FACADE --> DG
-  DG --> W
-  DG --> GS
-  FACADE --> S
-  FACADE --> W
-  FACADE -.-> L["engine + lifecycle"]
-  L -.-> WK
-  M --> W
-  S --> W
-  O --> Q
-  P --> Q
-  B -.-> BU["budget"]
-  B -.-> EX["executor"]
-  B -.-> AR["artifact"]
-  A -.-> CA["cache"]
-```
+当前包分层和依赖图由 Go 源码自动生成，不再在本文手工维护 Mermaid 图。在仓库根目录运行 `go run ./tools/architecture-audit -root . -output ./stepharbor-reports/architecture` 可生成分层总览；增加 `-focus examples/math-discovery` 可生成有界的源码调用流图。报告会记录所选构建配置及源码证据。具体方法见[架构审计说明](tools/architecture-audit/README.md)。
+
+下表是模块职责参考，不是依赖图。本文后续 Mermaid 图描述持久化、取消、汇聚等执行契约，属于解释性文档，不代表自动分析出的当前调用图。
 
 | 模块 | 职责 |
 |---|---|

@@ -4,6 +4,26 @@ Independent Go source audit tool. Run from a module:
 
     go run ./tools/architecture-audit -root . -output architecture-report
 
+## Generated architecture views
+
+Every audit now writes three complementary outputs:
+
+- `REPORT.overview.mmd`: a compact layer diagram derived from the active Go package import graph. Packages are collapsed into repository layers; arrows point from importer to dependency.
+- `REPORT.callflow.mmd`: written when `-focus` is set. It groups Go-type-resolved cross-file calls in the selected package scope. Interface contract candidates are dashed. The default node cap is 24 files (`-max-workflow-nodes`, clamped to 1..64), and the call-flow edge cap is 48. Node labels include up to three function names from that file. Parent directories for the output prefix are created automatically.
+- `REPORT.md` and `REPORT.json`: the explanation and full source evidence, including package edges, function calls, unresolved sites, SSA possibilities and review findings.
+
+Example for the Math Discovery example:
+
+    go run ./tools/architecture-audit -root . -focus examples/math-discovery -max-workflow-nodes 24 -output ./stepharbor-reports/math-discovery
+
+The tool re-reads the selected checkout and build profile on each invocation. It does not use runtime telemetry, hand-maintained diagrams, or model-generated descriptions. The overview is based on active Go imports; the focused call-flow is a file-level aggregation of typed source calls. Neither is a business DAG or a runtime execution trace. Runtime topology created from model output or input data cannot be reconstructed exactly from source analysis. Review the planner schema, deterministic admission checks, budgets and termination conditions separately.
+
+### Keeping complex workflows readable
+
+Do not render every function in one graph. Start with the layer overview, then focus one package or example at a time. The call-flow view groups functions by source file, keeps the entry file when a `main` function exists, ranks connected files, and caps nodes. Omitted files are reported. Use the JSON evidence to drill into individual symbols and source locations.
+
+Math Discovery deliberately combines several distinct paths: a bounded exploration plan, iterative theorem/candidate search, proof verification, an externally directed MCP research DAG, and optional Lean/Sage/vector/model integrations. A large combined graph is therefore not automatically a design bug. Prefer separate per-mode views and treat complexity, fan-out, repeated mechanisms and opaque dispatch as review candidates. Do not split or merge code solely to make the picture smaller; preserve planner/validator/executor boundaries, proof evidence, budgets and durable identity.
+
 The Go toolchain selects one build using GOOS, GOARCH, CGO_ENABLED and GOFLAGS
 (including -tags). The report records those values. Run separate audits for
 other supported build profiles; never merge their package edges into one graph.
@@ -133,3 +153,7 @@ site and call chain. Async/defer/external/unknown effects are opaque; recursion,
 loop backedges and depth/work/path budgets limit exploration and are counted
 as incomplete entries. This is bounded static path evidence, not an actual
 runtime trace, proof of feasibility, or proof of safe removal.
+
+## Example-local reports and website
+
+Run `python3 scripts/generate-example-architecture.py` (Python 3.9+, Graphviz dot) from the repository root. It performs one typed audit for all indexed examples, scopes evidence by example, and writes self-contained HTML, Markdown, JSON and DOT views to `examples/<name>/architecture/`. Use `--example math-discovery` to render one; `--report` reuses an existing audit JSON in CI. HTML opens with a bounded typed construction map (source file → resolved API), groups the construction sites with expandable source evidence, and folds import and source-call graphs into optional views. Review candidates carry rule-specific suggestions. Example README files must not contain hand-maintained Mermaid diagrams; the generator checks both languages. It does not claim to recover dynamic runtime topology or prove business correctness. Self-CI renders both independently generated audit reports and recursively compares outputs. The website workflow generates every report before its verification and publishes the validated build on main.

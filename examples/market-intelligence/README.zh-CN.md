@@ -20,20 +20,10 @@ go run ./examples/market-intelligence
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["决策时点新闻"]
-  N1["产业链与公司召回"]
-  N2["影响机制"]
-  N3["反证"]
-  N4["预期差"]
-  N5["报告"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 --> N5
-```
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-market-intelligence.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example market-intelligence`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 
 **复用模块：** retrieval, matching, rank, search, orchestration.
 

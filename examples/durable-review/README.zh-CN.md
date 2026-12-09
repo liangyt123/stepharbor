@@ -10,18 +10,10 @@ Worker 提交异步审批，持久化回调 key 与截止时间，重启后继�
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["入队"]
-  N1["发起审批"]
-  N2["持久等待"]
-  N3["回调或超时"]
-  N4["结果"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-```
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-durable-review.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example durable-review`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 
 **复用模块：** workflow.Async, queue.Events, httpkit, worker.
 

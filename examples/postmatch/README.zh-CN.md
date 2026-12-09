@@ -10,20 +10,10 @@
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["规范化"]
-  N1["异步审核"]
-  N2["理解内容"]
-  N3["召回精排"]
-  N4["决策与互动"]
-  N5["完成"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 --> N5
-```
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-postmatch.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example postmatch`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 
 **复用模块：** workflow, matching, retrieval, rank, similarity, cache, operation, queue.
 

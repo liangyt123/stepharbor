@@ -37,8 +37,40 @@ def static():
                     self.links.append(attrs[attr])
     files = render_site(ROOT)
     assert files == render_site(ROOT), 'website generation is not reproducible'
+    if os.environ.get('STEPHARBOR_REQUIRE_ARCHITECTURE') == '1':
+        import re
+        names = re.findall(r'^\| \[[^\]]+\]\(([a-z0-9-]+)/README\.md\) \|', (ROOT / 'examples/README.md').read_text(), re.M)
+        assert names, 'empty example index'
+        for name in names:
+            folder = ROOT / 'examples' / name / 'architecture'
+            assert files[f'architecture-{name}.html'] == (folder / 'architecture.html').read_bytes()
+            assert files[f'architecture-{name}.json'] == (folder / 'architecture.json').read_bytes()
+            assert b'<svg' in files[f'architecture-{name}.html']
+            assert (folder / 'architecture.construction.dot').is_file()
+            evidence = json.loads(files[f'architecture-{name}.json'])
+            assert evidence['example'] == name and evidence['functions']
+            for kind in ('calls', 'candidates', 'findings', 'review', 'imports', 'unresolved'):
+                assert all(row['File'].startswith(f'examples/{name}/') for row in evidence[kind]), (name, kind)
+            if name in ('quickstart', 'math-discovery'):
+                assert evidence['construction'], f'missing typed construction evidence: {name}'
+            for site in evidence['construction']:
+                assert site['call'] in evidence['calls'] and site['source']
+            for readme in ('README.md', 'README.zh-CN.md'):
+                raw = (folder.parent / readme).read_text(encoding='utf-8')
+                assert 'generate-example-architecture.py' in raw
+                online = f'https://liangyt123.github.io/stepharbor/architecture-{name}.html'
+                assert re.search(r'\[[^\]\n]+\]\(' + re.escape(online) + r'\)', raw), (name, readme, 'missing clickable online architecture preview')
+                index = (ROOT / 'examples' / readme).read_text(encoding='utf-8')
+                assert re.search(r'\[[^\]\n]+\]\(' + re.escape(online) + r'\)', index), (name, readme, 'missing index preview link')
+                assert f'architecture-{name}.html' in files, (name, 'online preview target missing from site')
+                assert not re.search(r'^\s*```mermaid\b', raw, re.M), (name, readme)
+            assert f'architecture-{name}.html'.encode() in files['architectures.html']
+            assert f'architecture-{name}.html'.encode() in files['architectures-zh.html']
     assert files['plugin-catalog.json'] == (ROOT / 'plugins/catalog.json').read_bytes()
     assert files['core-capabilities.json'] == (ROOT / 'src/capabilities.json').read_bytes()
+    css = files['style.css'].decode('utf-8')
+    for rule in ('.portal .terminal pre.reference-source', 'white-space:pre-wrap', 'overflow-wrap:anywhere', '.portal .terminal pre.reference-source code'):
+        assert rule in css, ('missing responsive reference CSS', rule)
     pages = {}
     for name, data in files.items():
         if not name.endswith('.html'):
@@ -105,6 +137,8 @@ def browser(profile):
             for name, data in render_site(ROOT).items():
                 with urlopen(url + "/" + name, timeout=5) as response:
                     assert response.read() == data, ("preview differs from build", name)
+                    if name == "style.css":
+                        assert response.headers.get_content_type() == "text/css", response.headers
             try:
                 urlopen(url + "/../go.mod", timeout=5)
             except HTTPError as exc:

@@ -20,21 +20,10 @@ In the recursive-tree regression scenario, a bounded root creates two recursive 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Root] --> B[Subquestion A]
-  A --> C[Subquestion B]
-  B --> D[Leaf A1]
-  B --> E[Leaf A2]
-  C --> F[Leaf B1]
-  C --> G[Leaf B2]
-  D --> H[Join A]
-  E --> H
-  F --> I[Join B]
-  G --> I
-  H --> J[Root report]
-  I --> J
-```
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-deep-research.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example deep-research`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 
 **Reusable packages:** workflow, orchestration, ChildStore.
 

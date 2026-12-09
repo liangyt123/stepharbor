@@ -25,28 +25,18 @@ Use the [Agent Skill](.agents/skills/stepharbor/SKILL.md) to build with StepHarb
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A["Application policies"] --> B["search · matching · retrieval"]
-  A --> C["workflow"]
-  B --> C --> D["worker · recovery"]
-  B --> H["orchestration"]
-  A --> DAG["dag.Store"]
-  DAG --> C
-  DAG --> E
-  H --> E["queue.Store"]
-  D --> E
-  C --> DIRECT["Plan.Run · Direct"]
-  E --> MEM["Native Memory"]
-  E --> F["SQLite · PostgreSQL · MySQL"]
-  E --> G["Standalone Redis"]
-  D --> I["operation · batch · scheduler · resource"]
-  A -.-> J["budget · executor · artifact"]
-  K["engine · lifecycle"] -.-> D
-  K -.-> I
+The architecture diagram is generated from the active Go source for the selected build; it is not a hand-maintained picture. Run the source audit from the repository root:
+
+```sh
+go run ./tools/architecture-audit -root . -output ./stepharbor-reports/architecture
+go run ./tools/architecture-audit -root . -focus examples/math-discovery -output ./stepharbor-reports/math-discovery
 ```
 
-See the [architecture guide](ARCHITECTURE.md) for component responsibilities, persistence, and dynamic execution sequences.
+The first command creates a compact layer overview. The focused command also creates a bounded source call-flow map for Math Discovery. Each report includes JSON evidence and Markdown; Mermaid files are written separately as `.overview.mmd` and, for focused runs, `.callflow.mmd`. Self-CI regenerates these views and checks that repeated reports are byte-for-byte deterministic.
+
+The overview is derived from active Go package imports. The focused call-flow groups statically resolved cross-file calls from Go type information. It is a navigation aid, not a business DAG, a runtime trace, or proof that every branch executes. Runtime-generated topology that depends on model output or business data cannot be known from source alone; inspect the planner, its schema, admission validation, budgets, and termination rules separately.
+
+See the [architecture guide](ARCHITECTURE.md) for component responsibilities and execution contracts, and the [architecture audit guide](tools/architecture-audit/README.md) for analysis details.
 
 ## Quickstart
 

@@ -1,5 +1,9 @@
 # Self-CI：StepHarbor 自验证
 
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-self-ci.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example self-ci`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 [English](README.md)
 
 需要 Go 1.25+、CGO 和 C 编译器，从模块根目录运行：
@@ -16,19 +20,6 @@ go run ./examples/self-ci --target go
 | 核心测试 | go test -short -count=1 -timeout=2m ./src/workflow ./src/search ./src/orchestration |
 | 应用 API 测试 | go test -short -count=1 -timeout=2m . |
 
-```mermaid
-flowchart TD
-  A[GitHub Actions Runner] --> B[StepHarbor RunSearch]
-  B --> C[静态检查]
-  B --> D[核心测试]
-  B --> E[应用 API 测试]
-  C --> F[持久汇聚回执]
-  D --> F
-  E --> F
-  F --> G{全部通过?}
-  G -->|是| H[门禁通过]
-  G -->|否| I[非零退出]
-```
 
 成功时输出三个通过结果与 SELF_CI gate=APPROVED。工作流上传临时目录中的命令日志和 SQLite 数据库。命令在源码中固定，不经 shell 执行。断言失败直接作为失败结果，不自动重试；提交中断后可能重新执行命令，不保证子进程恰好一次执行，本例也未验证跨 Runner 恢复。原有全量 CI、Race、多后端、性能及 Pages 工作流均保留，Go 检查门禁不直接授权网站发布；Website 使用下述独立目标。
 

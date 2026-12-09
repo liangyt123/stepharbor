@@ -20,16 +20,10 @@ One-round parallel experiments and a four-round adaptive search integrate Rank, 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Generate hypotheses] --> B[Spawn experiments]
-  B --> C[Reserve budget]
-  C --> D[Executor and Artifact]
-  D --> E[Settle and Join]
-  E --> F{Verified}
-  F -->|No| A
-  F -->|Yes| G[Report]
-```
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-scientific-discovery.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example scientific-discovery`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 
 **Reusable packages:** search, orchestration, rank, budget, executor, artifact.
 

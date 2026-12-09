@@ -10,14 +10,10 @@
 
 ## 架构
 
-```mermaid
-flowchart TD
-  A["输入"] --> B["规范化"]
-  B -->|非空| C["问候"]
-  B -->|空| D["默认问候"]
-  C --> E["结果"]
-  D --> E
-```
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-quickstart.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example quickstart`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 
 **复用模块：** workflow.
 

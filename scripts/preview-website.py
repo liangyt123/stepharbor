@@ -25,7 +25,17 @@ class PreviewHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         data = files[name]
-        content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        # Do not depend on the runner's optional MIME database for browser
+        # assets: browsers reject stylesheets served as octet-stream.
+        known_types = {
+            ".html": "text/html",
+            ".css": "text/css",
+            ".js": "text/javascript",
+            ".json": "application/json",
+        }
+        content_type = known_types.get(Path(name).suffix.lower())
+        if content_type is None:
+            content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
         if content_type.startswith("text/") or content_type in ("application/json", "application/javascript"):
             content_type += "; charset=utf-8"
         self.send_response(200)

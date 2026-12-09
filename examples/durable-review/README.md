@@ -10,13 +10,10 @@ A worker starts an asynchronous review, persists its callback key and deadline, 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Enqueue] --> B[Start review]
-  B --> C[Durable wait]
-  C -->|Callback| D[Approved or rejected]
-  C -->|Deadline| E[Timed out]
-```
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-durable-review.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example durable-review`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 
 **Reusable packages:** workflow.Async, queue.Events, httpkit, worker.
 

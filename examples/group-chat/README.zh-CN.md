@@ -1,5 +1,9 @@
 # 群聊消息服务
 
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-group-chat.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example group-chat`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 [English](README.md)
 
 启动本地 HTTP 服务，默认初始化 10,000 人静态演示群。SQLite 保存共享消息、成员、任务与唯一投递意图。启动创建表并在成员为空时初始化，不自动发送消息；已有数据库保留原成员规模。

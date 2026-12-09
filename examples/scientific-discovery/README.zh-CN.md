@@ -20,21 +20,10 @@ go run ./examples/scientific-discovery
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["生成假设"]
-  N1["派生实验"]
-  N2["预算预留与执行"]
-  N3["产物校验"]
-  N4["汇聚与结算"]
-  N5["下一轮或报告"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 --> N5
-  N5 -->|继续探索| N0
-```
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-scientific-discovery.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example scientific-discovery`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 
 **复用模块：** search, orchestration, rank, budget, executor, artifact.
 

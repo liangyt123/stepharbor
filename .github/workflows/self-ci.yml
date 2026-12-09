@@ -28,6 +28,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Fast architecture renderer regression tests
+        run: python3 -W error::SyntaxWarning tests/website/test_example_architecture.py
       - name: Architecture audit
         shell: bash
         env:
@@ -51,7 +53,13 @@ jobs:
           "$RUNNER_TEMP/architecture-audit" "${args[@]}" -core-plugin-boundary -gate -output "$RUNNER_TEMP/architecture-repeat"
           cmp architecture-report.json "$RUNNER_TEMP/architecture-repeat.json"
           cmp architecture-report.md "$RUNNER_TEMP/architecture-repeat.md"
-          echo "Architecture reports are byte-for-byte reproducible"
+          cmp architecture-report.overview.mmd "$RUNNER_TEMP/architecture-repeat.overview.mmd"
+          sudo apt-get update -qq
+          sudo apt-get install -y graphviz
+          python3 scripts/generate-example-architecture.py --report architecture-report.json --output-root "$RUNNER_TEMP/example-architecture"
+          python3 scripts/generate-example-architecture.py --report "$RUNNER_TEMP/architecture-repeat.json" --output-root "$RUNNER_TEMP/example-architecture-repeat"
+          diff -r "$RUNNER_TEMP/example-architecture" "$RUNNER_TEMP/example-architecture-repeat"
+          echo "All indexed example architecture documents are byte-for-byte reproducible"
       - name: Run real checks using StepHarbor
         shell: bash
         run: |
@@ -76,6 +84,8 @@ jobs:
             self-ci.txt
             architecture-report.md
             architecture-report.json
+            architecture-report.overview.mmd
+            ${{ runner.temp }}/example-architecture
             architecture-audit-timing.txt
             ${{ runner.temp }}/stepharbor-self-ci-*
 
@@ -138,4 +148,5 @@ jobs:
           path: |
             architecture-report.json
             architecture-report.md
+            architecture-report.overview.mmd
             architecture-profile.log

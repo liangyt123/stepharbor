@@ -1,5 +1,9 @@
 # Activity points service
 
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-activity-task.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example activity-task`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 [简体中文](README.zh-CN.md)
 
 Start a persistent local HTTP service. Startup initializes SQLite, the launch-week activity and Lin/Sam demo participants without submitting jobs. Progress and job admission are atomic; a qualifying participant earns 100 points once using the existing grouped SQL effect. Client-supplied progress is trusted demo input, not production activity tracking.

@@ -10,15 +10,10 @@ Recommend rooms, reserve a mutually compatible pair and two seats atomically, wa
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Recommend] --> B[Match partner]
-  B --> C[Reserve and enqueue]
-  C --> D[Wait for joins]
-  D -->|Both joined| E[Active]
-  D -->|Cancel or timeout| F[Release]
-  E -->|Leave| G[Release and award]
-```
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-voice-room.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example voice-room`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 
 **Reusable packages:** matching, workflow, queue/gorm, HTTP callbacks.
 

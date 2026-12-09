@@ -1,5 +1,9 @@
 # Payment service
 
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-payment.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example payment`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 [简体中文](README.zh-CN.md)
 
 Start the local fake-money service. Startup creates separate merchant and simulated channel databases; no charges or refunds are initiated automatically. PAYMENT_DIR selects persistent storage.

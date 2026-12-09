@@ -1,5 +1,9 @@
 # 支付服务
 
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-payment.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example payment`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 [English](README.md)
 
 启动本地模拟支付服务。初始化独立的商户与模拟渠道数据库，不主动扣款或退款。PAYMENT_DIR 指定持久化目录。

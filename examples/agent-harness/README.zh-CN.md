@@ -1,5 +1,9 @@
 # 智能体执行框架
 
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-agent-harness.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example agent-harness`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 [English](README.md) · [示例索引](../README.zh-CN.md) · [Harness 插件](../../plugins/harness/README.md)
 
 ## 一条命令体验
@@ -44,16 +48,6 @@ Submit、Signal、Await、Close，不再直接操作队列或 Worker。
 
 ## 执行流程
 
-```mermaid
-flowchart TD
-  A[模型提议] --> B{动作校验}
-  B -->|查询| D[执行工具]
-  B -->|发布| C[持久化审批]
-  C -->|批准| D
-  C -->|拒绝或超时| E[结束]
-  D --> A
-  B -->|回答或轮次耗尽| E
-```
 
 通用 Harness 负责工具权限、逻辑轮次和审批等待。本例只提供确定性模拟模型及
 SQL/Redis 工具回执。回执是模拟副作用的全部，不代表任意外部 API 的 exactly-once 保证。

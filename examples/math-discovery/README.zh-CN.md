@@ -21,6 +21,23 @@ python3 examples/math-discovery/scripts/verify_real.py --output examples/math-di
 
 按明确批准先替换，真实后端、可选后端、引理相关性排序和旧场景完整对等验收尚未完成，不宣称完全对等。
 
+## 源码架构与工作流检查
+
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-math-discovery.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example math-discovery`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
+### 如何理解 Math Discovery 的复杂度
+
+这个示例包含多种不同编排方式，不应该全部压成一张巨大图：
+
+- 探索阶段通过 `RoundNodes` 预先构造有界阶段图；模型返回类型化建议和证据数据，而不是任意 Go 代码或不受约束的 DAG。
+- 研究与证明阶段使用有界候选生成、验证和持久化图执行；候选前沿、Beam/剪枝策略、证明回执是不同职责。
+- 外部 `math-research` MCP 路径允许外部 Agent 创建图、根据证据追加节点并 Seal；拓扑的控制者与本地自主规划器不同。
+- Lean、SageMath、Embedding/向量记忆、排序和模型 Provider 是可选能力集成，各自有资源限制和验证边界。
+
+因此图看起来复杂，部分原因是真实领域范围同时覆盖探索、定理搜索、证明/反证、服务传输和可选后端，并不自动意味着架构设计错误。应该按模式分别查看。只有当审计定位到过长或高复杂度的入口分发函数、过多跨文件扇出、重复编排机制或无法解析的动态调用时，才提出优化候选。建议优先保持 CLI/服务装配与领域编排分离、模型提议与确定性校验/准入分离、证明证据验证与候选生成分离。不要仅为缩小图而拆包，也不要合并重试、持久化或证明语义不同的阶段。
+
 ## 统一研究与实时进度
 
 ```sh

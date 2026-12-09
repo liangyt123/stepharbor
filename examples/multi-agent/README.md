@@ -20,15 +20,10 @@ Two deterministic review roles independently evaluate a release draft, return fe
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Draft] --> B[Correctness reviewer]
-  A --> C[Risk reviewer]
-  B --> D[Join and consensus]
-  C --> D
-  D -->|Revise| A
-  D -->|Approved or limit| E[Outcome]
-```
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-multi-agent.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example multi-agent`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 
 **Reusable packages:** search, orchestration, workflow.
 

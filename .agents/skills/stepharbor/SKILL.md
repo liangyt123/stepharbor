@@ -72,6 +72,15 @@ For common cases follow the pinned consumer fixtures under
 `testdata/downstream*` or the quickstart referenced by the application guide.
 They are examples, not a mandate to copy infrastructure.
 
+## Design and inspect non-trivial orchestration
+
+For complex, parallel, recursive, durable or dynamically expanding workflows,
+establish business invariants, failure policy, retries, idempotency,
+cancellation, joins, budgets and terminal conditions before implementation.
+
+See [the detailed orchestration guide](references/orchestration.md)
+for API selection, dynamic DAG admission, recovery and architecture review.
+
 ## Escalate only on evidence
 
 If no entry point fits, use `stepharbor search QUERY` once for the pinned

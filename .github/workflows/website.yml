@@ -1,10 +1,10 @@
 name: Website
 on:
   pull_request:
-    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'src/capabilities.json', 'docs/**', '.agents/skills/stepharbor/**', 'examples/quickstart/**', 'scripts/build-website.py', 'scripts/preview-website.py', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'src/capabilities.json', 'docs/**', '.agents/skills/stepharbor/**', 'examples/**', 'tools/architecture-audit/**', 'src/**', 'plugins/**', 'internal/**', '*.go', 'go.mod', 'go.sum', 'scripts/generate-example-architecture.py', 'scripts/build-website.py', 'scripts/preview-website.py', '.github/workflows/website.yml']
   push:
     branches: [main]
-    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'src/capabilities.json', 'docs/**', '.agents/skills/stepharbor/**', 'examples/quickstart/**', 'scripts/build-website.py', 'scripts/preview-website.py', '.github/workflows/website.yml']
+    paths: ['website/**', 'tests/website/**', 'examples/self-ci/**', 'examples/README.md', 'plugins/catalog.json', 'src/capabilities.json', 'docs/**', '.agents/skills/stepharbor/**', 'examples/**', 'tools/architecture-audit/**', 'src/**', 'plugins/**', 'internal/**', '*.go', 'go.mod', 'go.sum', 'scripts/generate-example-architecture.py', 'scripts/build-website.py', 'scripts/preview-website.py', '.github/workflows/website.yml']
   workflow_dispatch:
 
 permissions:
@@ -32,16 +32,34 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: Fast architecture renderer regression tests
+        run: python3 -W error::SyntaxWarning tests/website/test_example_architecture.py
       - name: Install browser test tools
         run: |
           npm install --prefix "$RUNNER_TEMP/website-browser" --no-audit --no-fund playwright@1.58.2
           "$RUNNER_TEMP/website-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Generate source-derived architecture for every example
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y graphviz
+          python3 scripts/generate-example-architecture.py
       - name: Verify website using StepHarbor Self-CI
+        env:
+          STEPHARBOR_REQUIRE_ARCHITECTURE: "1"
         shell: bash
         run: |
           set -o pipefail
           NODE_PATH="$RUNNER_TEMP/website-browser/node_modules" go run ./examples/self-ci --target website | tee website-self-ci.txt
           grep -Fx 'SELF_CI gate=APPROVED' website-self-ci.txt
+      - name: Build verified website
+        run: python3 scripts/build-website.py --output "$RUNNER_TEMP/stepharbor-pages"
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: ${{ runner.temp }}/stepharbor-pages
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Publish verification summary
         if: always()
         run: |
@@ -77,12 +95,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
-      - name: Generate the authoritative public website
-        run: python3 scripts/build-website.py --output "$RUNNER_TEMP/stepharbor-pages"
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
-        with:
-          path: ${{ runner.temp }}/stepharbor-pages
-          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
         id: deployment
         with:

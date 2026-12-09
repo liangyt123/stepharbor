@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Fast regression tests for both HTML rendering branches, without a Go audit."""
+import json
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+GEN = runpy.run_path(str(ROOT / "scripts/generate-example-architecture.py"))
+RENDER = GEN["render"]
+MODULE = GEN["MODULE"]
+
+
+def fixture(construction):
+    path = "examples/demo/main.go"
+    caller = MODULE + "/examples/demo.main"
+    callee = MODULE + ".BindDAG"
+    call = {"From": caller, "To": callee, "File": path, "Line": 5, "Column": 1}
+    return {
+        "example": "demo", "module": MODULE, "build": {"GOOS": "linux"},
+        "packages": [],
+        "imports": [{"From": MODULE + "/examples/demo", "To": MODULE, "File": path, "Line": 2}],
+        "functions": [{"ID": caller, "Locations": [{"File": path, "Line": 4}]}],
+        "calls": [call] if construction else [], "candidates": [],
+        "unresolved": [], "findings": [], "review": [],
+        "construction": [{"call": call, "meaning": "Register graph", "source": "5: x < y"}] if construction else [],
+    }
+
+
+class RenderTest(unittest.TestCase):
+    def test_both_render_paths_are_complete_and_reproducible(self):
+        # Rendering logic must run even on runners without Graphviz. The
+        # full generation job separately exercises the real dot executable.
+        def fake_svg(dot, prefix):
+            self.assertTrue(dot.startswith("digraph G {"))
+            return '<svg id="' + prefix + '"></svg>'
+
+        with patch.dict(RENDER.__globals__, {"svg": fake_svg}):
+            for construction in (False, True):
+                with self.subTest(construction=construction):
+                    data = fixture(construction)
+                    files = RENDER(data)
+                    self.assertEqual(files, RENDER(data))
+                    self.assertEqual(len(files), 6)
+                    self.assertEqual(json.loads(files["architecture.json"]), data)
+                    page = files["architecture.html"].decode()
+                    self.assertTrue(page.endswith("</body></html>\n"))
+                    self.assertIn('id="callflow"', page)
+                    self.assertIn('id="overview"', page)
+                    if construction:
+                        self.assertIn('id="construction"', page)
+                        self.assertIn("x &lt; y", page)
+                        self.assertIn("BindDAG", page)
+                        self.assertIn("Example dependencies", page)
+                    else:
+                        self.assertNotIn('id="construction"', page)
+                        self.assertIn("fallback view", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

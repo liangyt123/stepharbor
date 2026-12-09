@@ -20,15 +20,10 @@ Run five sequential real SQLite workflow trials in two search rounds; compare Au
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Config candidates] --> B[Isolated trial]
-  B --> C[Validate results]
-  C --> D[Rank throughput]
-  D --> E{Round limit}
-  E -->|Continue| A
-  E -->|Stop| F[Observed winner]
-```
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-auto-optimizer.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example auto-optimizer`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 
 **Reusable packages:** workflow, worker, search, rank.
 

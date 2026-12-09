@@ -10,14 +10,10 @@ A typed graph normalizes a name and chooses a declared branch. RunFlow executes 
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Input] --> B[Normalize]
-  B -->|Nonempty| C[Greet]
-  B -->|Empty| D[Default]
-  C --> E[Result]
-  D --> E
-```
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-quickstart.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example quickstart`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 
 **Reusable packages:** workflow.
 

@@ -20,14 +20,10 @@ Map point-in-time news to company exposures, evaluate direct transmission, oppos
 
 ## Architecture
 
-```mermaid
-flowchart TD
-  A[Event and cutoff] --> B[Retrieval and matching]
-  B --> C[Mechanism]
-  C --> D[Counterevidence]
-  D --> E[Pricing context]
-  E --> F[Report]
-```
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-market-intelligence.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example market-intelligence`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 
 **Reusable packages:** retrieval, matching, rank, search, orchestration.
 

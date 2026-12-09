@@ -1,5 +1,9 @@
 # Automated testing service
 
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-automated-testing.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example automated-testing`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 [简体中文](README.zh-CN.md)
 
 Start a local persistent test platform. Startup seeds four suite definitions (standard, transient, regression, outage), not test runs. AUTOTEST_DIR selects the workflow database and evidence directory.

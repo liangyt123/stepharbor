@@ -1,5 +1,9 @@
 # Group chat service
 
+**[View generated architecture online](https://liangyt123.github.io/stepharbor/architecture-group-chat.html)** · [All example architectures](https://liangyt123.github.io/stepharbor/architectures.html)
+
+Regenerate locally from the repository root: `python3 scripts/generate-example-architecture.py --example group-chat`. Open the generated local file `architecture/architecture.html` in a browser. The online preview reflects the latest successfully deployed main build; local generation reflects your current checkout.
+
 [简体中文](README.zh-CN.md)
 
 Run a local HTTP service with a static 10,000-member demo group. SQLite stores shared message bodies, membership, jobs and unique notification intents. Startup creates tables and seeds membership only when empty; it does not send messages. An existing database must retain its original membership size.

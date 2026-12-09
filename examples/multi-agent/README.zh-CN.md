@@ -20,19 +20,10 @@ go run ./examples/multi-agent
 
 ## 架构
 
-```mermaid
-flowchart TD
-  N0["发布草案"]
-  N1["并行正确性与风险审核"]
-  N2["汇聚反馈"]
-  N3["修订"]
-  N4["共识或上限"]
-  N0 --> N1
-  N1 --> N2
-  N2 --> N3
-  N3 --> N4
-  N4 -->|继续| N0
-```
+**[在线预览架构文档](https://liangyt123.github.io/stepharbor/architecture-multi-agent.html)** · [全部示例架构](https://liangyt123.github.io/stepharbor/architectures-zh.html)
+
+本地重新生成（在仓库根目录执行）：`python3 scripts/generate-example-architecture.py --example multi-agent`。生成后可在浏览器打开本地文件 `architecture/architecture.html`。在线预览对应官网最近一次成功发布的 main 版本；本地生成对应当前检出的源码。
+
 
 **复用模块：** search, orchestration, workflow.
 
