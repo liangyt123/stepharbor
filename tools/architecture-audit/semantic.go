@@ -565,6 +565,15 @@ func semanticAudit(sources []sourceFile) []SemanticSite {
 				var ok bool
 				switch x := n.(type) {
 				case *ast.FuncLit:
+					if strings.HasPrefix(s.rel, "examples/") && !strings.HasSuffix(s.rel, "_test.go") {
+						p := s.fset.PositionFor(x.Pos(), false)
+						result = append(result, SemanticSite{
+							Kind: "function-flow", Identity: ids[x], Owner: ids[x], File: s.rel,
+							Line: p.Line, Column: p.Column,
+							ID:   fmt.Sprintf("flow:%s:%d:%d", s.rel, p.Line, p.Column),
+							Flow: semanticFlow(s, x.Body),
+						})
+					}
 					walk(ids[x], x.Body, ids)
 					return false
 				case *ast.CompositeLit:

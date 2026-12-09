@@ -86,6 +86,18 @@ class RenderTest(unittest.TestCase):
         self.assertIn('return "rejected"', labels.values())
         self.assertIn('return "timed out"', labels.values())
 
+    def test_termination_has_no_fallthrough(self):
+        labels, edges = GEN["structured_flow_graph"]([
+            {"Kind": "if", "Text": "err != nil", "Then": [
+                {"Kind": "terminate", "Text": "log.Fatal(err)"}]},
+            {"Kind": "statement", "Text": "continueBusiness()"},
+        ])
+        stop = next(k for k, v in labels.items() if v.startswith("Terminate:"))
+        self.assertFalse(any(a == stop for a, _, _, _ in edges))
+        condition = next(k for k, v in labels.items() if v.startswith("if "))
+        follow = next(k for k, v in labels.items() if v == "continueBusiness()")
+        self.assertIn((condition, follow, "false", False), edges)
+
     def test_branch_ownership_in_actual_dot(self):
         captured = {}
         def capture(labels, edges):

@@ -3,6 +3,7 @@ package main
 import (
 	"go/ast"
 	"go/format"
+	"go/types"
 	"strings"
 )
 
@@ -25,6 +26,37 @@ func flowText(s sourceFile, n ast.Node) string {
 		return string(r[:320]) + " …"
 	}
 	return string(r)
+}
+
+// Recognize only compiler-resolved, known nonreturning direct calls.
+func semanticNonreturning(s sourceFile, stmt ast.Stmt) bool {
+	expr, ok := stmt.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	call, ok := ast.Unparen(expr.X).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+		if builtin, ok := s.info.Uses[id].(*types.Builtin); ok && builtin.Name() == "panic" {
+			return true
+		}
+	}
+	fn := mechanismCallee(s.info, call)
+	if fn == nil || fn.Pkg() == nil {
+		return false
+	}
+	switch fn.Pkg().Path() {
+	case "os":
+		return fn.Name() == "Exit"
+	case "log":
+		return fn.Name() == "Fatal" || fn.Name() == "Fatalf" || fn.Name() == "Fatalln" ||
+			fn.Name() == "Panic" || fn.Name() == "Panicf" || fn.Name() == "Panicln"
+	case "runtime":
+		return fn.Name() == "Goexit"
+	}
+	return false
 }
 
 func semanticFlow(s sourceFile, body *ast.BlockStmt) []SemanticFlow {
@@ -71,8 +103,11 @@ func semanticFlow(s sourceFile, body *ast.BlockStmt) []SemanticFlow {
 			default:
 				row.Kind, row.Text = "opaque", flowText(s, stmt)
 			}
+			if semanticNonreturning(s, stmt) {
+				row.Kind = "terminate"
+			}
 			out = append(out, row)
-			if row.Kind == "return" || row.Kind == "opaque" {
+			if row.Kind == "return" || row.Kind == "opaque" || row.Kind == "terminate" {
 				break
 			}
 		}

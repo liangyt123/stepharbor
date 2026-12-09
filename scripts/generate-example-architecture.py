@@ -428,10 +428,10 @@ def structured_flow_graph(rows, title="Entry", prefix=""):
                 break
             kind, text = row["Kind"], row["Text"]
             text = text if len(text) <= 180 else text[:177] + " …"
-            prefix = {"if": "if ", "opaque": "Unresolved: ", "rule": "Dynamic rule: "}.get(kind, "")
+            prefix = {"if": "if ", "opaque": "Unresolved: ", "rule": "Dynamic rule: ", "terminate": "Terminate: "}.get(kind, "")
             key = add(prefix + text + ("\nline " + str(row["Line"]) if row.get("Line") else ""))
             connect(tails, key)
-            if kind in ("return", "opaque"):
+            if kind in ("return", "opaque", "terminate"):
                 tails = []
             elif kind == "if":
                 tails = (block(row.get("Then"), [(key, "true")]) +
