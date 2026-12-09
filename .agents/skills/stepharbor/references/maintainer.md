@@ -30,13 +30,13 @@ Apply the same engineering principles to framework maintenance and downstream bu
 
 ## Autonomous review-fix loop (maximum three rounds)
 
-Review is risk-driven, not a mandatory ceremony. Complete a coherent implementation unit without interrupting it for repeated model reviews. Always inspect the final diff, format, and run relevant deterministic checks. These are not independent review rounds.
+Zero additional model calls is the default. Review is risk-driven, not a mandatory ceremony. Complete a coherent implementation unit without interrupting it for repeated model reviews. Always inspect the final diff, format, and run relevant deterministic checks. These are not independent review rounds.
 
 - Low risk: documentation, formatting, isolated fixes with a clear regression, and mechanical caller migrations can use zero independent rounds when checks cover the changed behavior.
 - Moderate risk: internal refactors and ordinary features use focused contract tests; review only when uncertainty, test gaps, unexpected failures or substantial complexity justify it.
-- High risk: changes to concurrency, transactions, durable recovery, cancellation, security, data ownership or cross-module execution contracts require a targeted independent review of the affected invariants after a coherent unit is implemented.
+- High risk: changes to concurrency, transactions, durable recovery, cancellation, security, data ownership or cross-module execution contracts require targeted inspection of affected invariants and appropriate independent human or model-assisted review after a coherent unit is implemented.
 
-Choose the relevant perspectives, not every role by default. Use the existing read-only Self-CI target only when useful and an authorized model is configured; otherwise examine the risky boundary directly. Verify every finding against actual source, callers, contracts and tests; repair confirmed defects and dismiss disproved findings. Retest the repair. Repeat only for a concrete unresolved risk or a material change introduced by the repair. Zero to three rounds per task are allowed; three is a ceiling, not a target. Report unresolved risks and actual checks, never invent findings or approval evidence. Do not send source to an unauthorized provider or introduce review tokens, manual gates or separate review frameworks. Human review belongs at the PR stage.
+Use Self-CI review-plan for deterministic path-based suggestions if useful. It never calls a model. Only concrete residual risk and authorized source disclosure justify Self-CI review with explicit --roles; otherwise examine the risky boundary directly. Reuse existing evidence when trees, role, model configuration and risk are unchanged. Suggestions are not safety verdicts. Verify every finding against actual source, callers, contracts and tests; repair confirmed defects and dismiss disproved findings. Retest the repair. Repeat only for a concrete unresolved risk or a material change introduced by the repair. Zero to three rounds per task are allowed; three is a ceiling, not a target. Report unresolved risks and actual checks, never invent findings or approval evidence. Do not send source to an unauthorized provider or introduce review tokens, manual gates or separate review frameworks. Human review belongs at the PR stage.
 
 ## Parameter-first API convergence (mandatory)
 

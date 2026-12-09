@@ -144,11 +144,13 @@ merge. Avoid unrelated commits while an important integration is running.
 
 Use the Skill's risk-driven review policy. Ordinary low-risk edits need no independent model review. Complete a coherent change and run focused deterministic checks before requesting targeted independent findings for material risks.
 
-When justified and an authorized model is configured:
+Default to zero model calls. Optional planning is local and does not invoke a model. Only when a concrete remaining risk warrants it and source disclosure is authorized, explicitly select the relevant role:
 
 ```sh
 # After staging the coherent change:
-go run ./examples/self-ci --target review --base HEAD
+go run ./examples/self-ci --target review-plan --base HEAD
+# Only if warranted and authorized:
+go run ./examples/self-ci --target review --base HEAD --roles reliability
 ```
 
 For a branch review, use the intended base commit rather than HEAD. The target reads the immutable base and staged trees, selects source ranges, verifies quoted evidence and writes role reports. Findings are hypotheses, not proof of defects. The developer owns verification, repair and retesting; without an authorized model, examine the relevant risk directly. Re-run only for material remaining risk, within the Skill's three-round ceiling. Report actual checks and unresolved risks in the PR. Do not add a repair scheduler or execute arbitrary reviewer text.

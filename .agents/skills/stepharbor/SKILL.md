@@ -47,6 +47,8 @@ or publish private code without authorization.
    one per request. For one-shot tasks use RunTask.
 4. Run gofmt on changed Go files, focused business tests and the team's
    required checks (including integration or race tests where relevant).
+   No extra AI review by default. Use deterministic checks; only concrete residual
+   risk may justify authorized, targeted model review.
    Review the diff. Stop discovery when the selected contract and required
    invariants are clear. Stop implementation when the acceptance tests pass
    and no concrete unresolved risk remains. Do not restart discovery,
