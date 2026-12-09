@@ -129,6 +129,65 @@ def check_case(name, report):
             if not submit or not any(link['Role'] == 'Nodes' and link['Target'] in {c['ID'] for c in constructions}
                                      for link in submit.get('Links') or []):
                 missing.append(f'GraphHandle.Submit Nodes -> {builder} source link')
+    if name == 'auto-optimizer':
+        # L3 contract: preserve the actual two-level optimizer, its child
+        # workflow, candidate budget, ranking, and isolated persistence path.
+        extra += 7
+        workflows = [s for s in sites if s['Kind'] == 'workflow']
+        def workflow_named(name):
+            return next((s for s in workflows if fields(s).get('Name') == name and
+                         fields(s).get('Version') == '1'), None)
+        trial_plan = workflow_named('trial')
+        measure_plan = workflow_named('measure')
+        if not trial_plan or not any(n['Name'] == 'first' and n['NextKnown'] and
+                                     n['Next'] == ['second'] for n in trial_plan.get('Nodes') or []):
+            missing.append('trial@1 workflow first -> second')
+        if not measure_plan or not any(n['Name'] == 'run' for n in measure_plan.get('Nodes') or []):
+            missing.append('measure@1 child workflow run')
+        binding = next((s for s in sites if s['Kind'] == 'search-binding' and
+                        s['Identity'] == MODULE + '.BindSearch' and
+                        fields(s).get('Name') == 'optimize' and fields(s).get('Version') == '1'), None)
+        if not binding:
+            missing.append('optimize@1 search binding')
+        else:
+            if not any(link['Role'] == 'Child' and link['Target'] in
+                       {s['ID'] for s in sites if s is measure_plan} for link in binding.get('Links') or []):
+                missing.append('optimize@1 -> measure@1 child binding')
+            limit_links = [link for link in binding.get('Links') or [] if link['Role'] == 'Limits']
+            limit_sites = [s for s in sites if s['ID'] in {link['Target'] for link in limit_links}]
+            limit_fields = {f['Name']: f['Expression'] for s in limit_sites for f in s.get('Fields') or []}
+            for field, expected in (('MaxRounds', '2'), ('MaxCandidates', '5'), ('RoundTimeout', 'time.Minute')):
+                if field not in limit_fields or expected not in limit_fields[field]:
+                    missing.append(f'optimizer limit {field}={expected}')
+        strategy = next((s for s in sites if s['Kind'] == 'search-strategy' and
+                         s['Identity'] == MODULE + '/src/search.Strategy'), None)
+        callbacks = {n['Name']: n.get('Callback') for n in (strategy or {}).get('Nodes') or []}
+        if not all(callbacks.get(name) for name in ('Generate', 'Update', 'Stop')):
+            missing.append('Generate/Update/Stop strategy callback identities')
+        else:
+            call_edges = {}
+            for edge in report.get('calls') or []:
+                call_edges.setdefault(edge.get('From'), set()).add(edge.get('To'))
+            reachable = set()
+            pending = [callbacks['Update']]
+            while pending and len(reachable) < 256:
+                owner = pending.pop()
+                if owner in reachable:
+                    continue
+                reachable.add(owner)
+                pending.extend(call_edges.get(owner, ()) - reachable)
+            rank_calls = [s for s in sites if s['Kind'] == 'rank' and
+                          s['Identity'] == MODULE + '/src/rank.TopK' and s['Owner'] in reachable]
+            if not rank_calls or not any(any(f['Name'] == 'arg2' and f['Known'] and f['Constant'] == '1'
+                                             for f in s.get('Fields') or []) for s in rank_calls):
+                missing.append('Update callback -> rank.TopK with K=1')
+        if not any(s['Kind'] == 'storage' and
+                   s['Identity'] == MODULE + '/plugins/storage/orchestration.Storage' for s in sites):
+            missing.append('orchestration storage composition for isolated GORM/SQLite trials')
+        if not any(s['Kind'] == 'configuration' and s['Identity'] == MODULE + '.Config' and
+                   any(f['Name'] == 'Workers' and f['Known'] and f['Constant'] == '1'
+                       for f in s.get('Fields') or []) for s in sites):
+            missing.append('application worker configuration')
     if name == 'data-driven-workflow':
         extra += 2
         binding = next((s for s in sites if s['Kind'] == 'definition-binding'), None)
