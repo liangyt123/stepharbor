@@ -285,12 +285,73 @@ func semanticCallbackFields(s sourceFile, expr ast.Expr) []SemanticField {
 	return fields
 }
 
+// semanticFunctionFields summarizes a directly called example helper. It
+// records source predicates, state changes, constants, cleanup and returns;
+// it does not claim that a branch was executed or that a side effect succeeded.
+func semanticFunctionFields(s sourceFile, body ast.Node) []SemanticField {
+	var fields []SemanticField
+	add := func(name, expression string) {
+		if expression != "" && len(fields) < 64 {
+			fields = append(fields, SemanticField{Name: "Callee." + name, Expression: expression})
+		}
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		switch x := n.(type) {
+		case *ast.IfStmt:
+			add("ControlFlow", "if "+semanticValue(s, "Condition", x.Cond).Expression)
+		case *ast.ForStmt:
+			add("ControlFlow", "for "+semanticValue(s, "Condition", x.Cond).Expression)
+		case *ast.RangeStmt:
+			add("ControlFlow", "range "+semanticValue(s, "Range", x.X).Expression)
+		case *ast.SwitchStmt:
+			add("ControlFlow", "switch "+semanticValue(s, "Tag", x.Tag).Expression)
+		case *ast.IncDecStmt:
+			add("StateMutation", semanticValue(s, "Target", x.X).Expression+" "+x.Tok.String())
+		case *ast.AssignStmt:
+			for i, lhs := range x.Lhs {
+				if len(x.Rhs) == 0 {
+					continue
+				}
+				rhs := x.Rhs[min(i, len(x.Rhs)-1)]
+				add("StateMutation", semanticValue(s, "Target", lhs).Expression+" "+x.Tok.String()+" "+semanticValue(s, "Value", rhs).Expression)
+			}
+		case *ast.ReturnStmt:
+			for _, result := range x.Results {
+				add("Return", semanticValue(s, "Return", result).Expression)
+			}
+		case *ast.ValueSpec:
+			for i, name := range x.Names {
+				if i < len(x.Values) {
+					add("Value", semanticValue(s, "Name", name).Expression+" = "+semanticValue(s, "Value", x.Values[i]).Expression)
+				}
+			}
+		case *ast.DeferStmt:
+			add("Cleanup", semanticValue(s, "Defer", x.Call).Expression)
+		}
+		return true
+	})
+	if len(fields) == 64 {
+		fields[63].Truncated = true
+	}
+	return fields
+}
+
 func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids map[*ast.FuncLit]string) {
 	link := func(role string, expr ast.Expr) {
 		site.Links = append(site.Links, o.links(role, originValue{s, expr, 0})...)
 	}
 	switch x := n.(type) {
 	case *ast.CallExpr:
+		if site.Kind == "example-call" && strings.Contains(site.Owner, "<func-literal#") {
+			if fn := mechanismCallee(s.info, x); fn != nil {
+				if callee, ok := o.functions[fn.Origin()]; ok && callee.decl.Body != nil {
+					site.Fields = append(site.Fields, semanticFunctionFields(callee.source, callee.decl.Body)...)
+				}
+			}
+		}
 		for i, field := range site.Fields {
 			if i >= len(x.Args) {
 				break
