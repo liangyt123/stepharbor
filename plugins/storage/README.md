@@ -11,7 +11,7 @@ For an independent application, choose exactly one storage factory and the recor
 | SQL | orchestration.Storage(gormqueue.Store, prefix) | Caller owns GORM connection and selects dialect driver |
 | Redis | redisqueue.Storage(redisqueue.Store) | Caller owns standalone Redis client; dedicated prefix, persistence and noeviction |
 
-Memory workers receive local ready hints by claim kind and version. The hints follow transaction commits and support wildcard workflow kinds. Workers still poll for scheduled tasks and expired leases.
+Memory workers receive local ready hints by claim kind and version. The hints follow transaction commits and support wildcard workflow kinds. Workers still poll for scheduled tasks and expired leases. Memory DAG waiters are notified when a transaction commits a sealed graph with all nodes terminal.
 
 Use record.RecordOptions{} from plugins/codec/record for BindTask. For PostgreSQL or MySQL, import only the appropriate GORM dialect. SQL and Redis share internal join traversal and recovery logic without sharing persistence implementations. The Redis JoinStore lives in plugins/storage/redis; SQL join and DAG continue to use the same GORM transaction. SQLite preserves its owned single-connection shutdown semantics.
 

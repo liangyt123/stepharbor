@@ -219,7 +219,17 @@ func (s *GraphStore) dispatch(ctx context.Context, tx *transaction, run *graphRu
 			run.InFlight++
 		}
 	}
-	return tx.inner.Insert("dag_runs", run)
+	return putGraphRun(tx, run)
+}
+
+func putGraphRun(tx *transaction, run *graphRun) error {
+	if err := tx.inner.Insert("dag_runs", run); err != nil {
+		return err
+	}
+	if run.Sealed && run.Terminal == run.Count {
+		tx.graphResults = append(tx.graphResults, run.ID)
+	}
+	return nil
 }
 
 func (s *GraphStore) Seal(ctx context.Context, id string) error {
@@ -230,36 +240,31 @@ func (s *GraphStore) Seal(ctx context.Context, id string) error {
 			return err
 		}
 		run.Sealed = true
-		return tx.inner.Insert("dag_runs", &run)
+		return putGraphRun(tx, &run)
 	})
 }
 
-// AwaitGraph waits for a sealed graph to finish using memdb's commit watch.
-// It checks counters on each notification and materializes nodes only at completion.
+// AwaitGraph waits for the terminal commit before materializing graph nodes.
 func (s *GraphStore) AwaitGraph(ctx context.Context, id string) (model.GraphSnapshot, error) {
-	for {
-		if err := ctx.Err(); err != nil {
-			return model.GraphSnapshot{}, err
-		}
-		tx := s.base.db.Txn(false)
-		changed, value, err := tx.FirstWatch("dag_runs", "id", id)
-		tx.Abort()
-		if err != nil {
-			return model.GraphSnapshot{}, err
-		}
-		if value == nil {
-			return model.GraphSnapshot{}, model.ErrGraphAbsent
-		}
-		run := value.(*graphRun)
-		if run.Sealed && run.Terminal == run.Count {
-			return s.Snapshot(ctx, id)
-		}
+	if err := ctx.Err(); err != nil {
+		return model.GraphSnapshot{}, err
+	}
+	terminal, release := s.base.graphResults.SubscribeResult(id)
+	defer release()
+	tx := s.base.db.Txn(false)
+	run, err := loadGraph(tx, id)
+	tx.Abort()
+	if err != nil {
+		return model.GraphSnapshot{}, err
+	}
+	if !run.Sealed || run.Terminal != run.Count {
 		select {
 		case <-ctx.Done():
 			return model.GraphSnapshot{}, ctx.Err()
-		case <-changed:
+		case <-terminal:
 		}
 	}
+	return s.Snapshot(ctx, id)
 }
 
 func (s *GraphStore) Snapshot(ctx context.Context, id string) (model.GraphSnapshot, error) {
@@ -338,12 +343,15 @@ func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id strin
 	run.Terminal++
 	todo := []string{id}
 	for len(todo) > 0 {
-		edges, err := graphEdges(tx.inner, "parent", todo[0])
+		edges, err := tx.inner.Get("dag_edges", "parent", todo[0])
 		if err != nil {
 			return err
 		}
 		todo = todo[1:]
-		for _, edge := range edges {
+		// Dependency updates only write the node index. Stream the immutable
+		// edge records without copying the adjacency list inside the writer.
+		for raw := edges.Next(); raw != nil; raw = edges.Next() {
+			edge := raw.(*graphEdge)
 			child, err := loadNode(tx.inner, edge.ChildID)
 			if err != nil {
 				return err
@@ -405,7 +413,7 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 			}
 		}
 		run.Sealed, run.InFlight, run.Terminal = true, 0, run.Count
-		return tx.inner.Insert("dag_runs", &run)
+		return putGraphRun(tx, &run)
 	})
 }
 

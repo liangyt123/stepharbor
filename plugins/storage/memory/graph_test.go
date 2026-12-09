@@ -208,3 +208,45 @@ func TestAwaitGraphWaitsForSeal(t *testing.T) {
 		t.Fatal(snapshot, err)
 	}
 }
+
+func TestGraphTerminalSignalFollowsCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	spec := model.GraphSpec{ID: "run", MaxNodes: 1, MaxParallel: 1, Sealed: true}
+	if err := graph.Create(ctx, spec, []model.NodeSpec{graphSpecNode(spec.ID, "a")}); err != nil {
+		t.Fatal(err)
+	}
+	signal, release := base.graphResults.SubscribeResult(spec.ID)
+	defer release()
+	rollback := errors.New("rollback")
+	if err := base.Transact(ctx, func(tx queue.Transaction) error {
+		if err := graph.finish(ctx, tx, model.JobID(spec.ID, "a"), model.Succeeded, ""); err != nil {
+			return err
+		}
+		return rollback
+	}); !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	select {
+	case <-signal:
+		t.Fatal("rolled back completion notified the waiter")
+	default:
+	}
+	if err := graph.Cancel(ctx, spec.ID, "stop"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-signal:
+	default:
+		t.Fatal("committed cancellation did not notify the waiter")
+	}
+	snapshot, err := graph.AwaitGraph(ctx, spec.ID)
+	if err != nil || !snapshot.Done() || snapshot.Nodes[0].Status != model.Cancelled {
+		t.Fatal(snapshot, err)
+	}
+}

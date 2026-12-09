@@ -32,47 +32,66 @@ type receipt struct {
 // Records are immutable after insertion. Payloads are copied at ownership
 // boundaries so retries cannot observe mutations from an earlier attempt.
 type Store struct {
-	db     *memdb.MemDB
-	writer chan struct{}
-	wake   queue.Wakeup
-	ready  readyRoutes
+	db           *memdb.MemDB
+	writer       chan struct{}
+	wake         queue.Wakeup
+	ready        readyRoutes
+	graphResults queue.Wakeup
+}
+
+type stringIndex[T any] struct {
+	memdb.StringFieldIndex
+	value func(*T) string
+}
+
+func (idx stringIndex[T]) FromObject(raw any) (bool, []byte, error) {
+	value := idx.value(raw.(*T))
+	if value == "" {
+		return false, nil, nil
+	}
+	// Match StringFieldIndex's NUL-terminated encoding for exact lookups.
+	key := make([]byte, len(value)+1)
+	copy(key, value)
+	return true, key, nil
 }
 
 func New() (*Store, error) {
 	db, err := memdb.NewMemDB(&memdb.DBSchema{Tables: map[string]*memdb.TableSchema{
 		"jobs": {Name: "jobs", Indexes: map[string]*memdb.IndexSchema{
-			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"active": {Name: "active", AllowMissing: true, Indexer: &memdb.StringFieldIndex{Field: "ActiveKind"}},
+			"id":     {Name: "id", Unique: true, Indexer: &stringIndex[record]{value: func(r *record) string { return r.ID }}},
+			"active": {Name: "active", AllowMissing: true, Indexer: &stringIndex[record]{value: func(r *record) string { return r.ActiveKind }}},
 		}},
 		"join_groups": {Name: "join_groups", Indexes: map[string]*memdb.IndexSchema{
-			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"parent": {Name: "parent", Indexer: &memdb.StringFieldIndex{Field: "ParentID"}},
+			"id":     {Name: "id", Unique: true, Indexer: &stringIndex[joinGroup]{value: func(g *joinGroup) string { return g.ID }}},
+			"parent": {Name: "parent", Indexer: &stringIndex[joinGroup]{value: func(g *joinGroup) string { return g.ParentID }}},
 		}},
 		"join_children": {Name: "join_children", Indexes: map[string]*memdb.IndexSchema{
-			"id":    {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"group": {Name: "group", Indexer: &memdb.StringFieldIndex{Field: "GroupID"}},
+			"id":    {Name: "id", Unique: true, Indexer: &stringIndex[joinChild]{value: func(c *joinChild) string { return c.ID }}},
+			"group": {Name: "group", Indexer: &stringIndex[joinChild]{value: func(c *joinChild) string { return c.GroupID }}},
 		}},
 		"dag_runs": {Name: "dag_runs", Indexes: map[string]*memdb.IndexSchema{
-			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphRun]{value: func(r *graphRun) string { return r.ID }}},
 		}},
 		"dag_nodes": {Name: "dag_nodes", Indexes: map[string]*memdb.IndexSchema{
-			"id":    {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"run":   {Name: "run", Indexer: &memdb.StringFieldIndex{Field: "RunID"}},
+			"id":    {Name: "id", Unique: true, Indexer: &stringIndex[graphNode]{value: func(n *graphNode) string { return n.ID }}},
+			"run":   {Name: "run", Indexer: &stringIndex[graphNode]{value: func(n *graphNode) string { return n.RunID }}},
 			"ready": {Name: "ready", Unique: true, AllowMissing: true, Indexer: &graphReadyIndex{}},
 		}},
 		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
-			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"parent": {Name: "parent", Indexer: &memdb.StringFieldIndex{Field: "ParentID"}},
-			"child":  {Name: "child", Indexer: &memdb.StringFieldIndex{Field: "ChildID"}},
+			"id":     {Name: "id", Unique: true, Indexer: &stringIndex[graphEdge]{value: func(e *graphEdge) string { return e.ID }}},
+			"parent": {Name: "parent", Indexer: &stringIndex[graphEdge]{value: func(e *graphEdge) string { return e.ParentID }}},
+			"child":  {Name: "child", Indexer: &stringIndex[graphEdge]{value: func(e *graphEdge) string { return e.ChildID }}},
 		}},
 		"events": {Name: "events", Indexes: map[string]*memdb.IndexSchema{
-			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"id": {Name: "id", Unique: true, Indexer: &stringIndex[receipt]{value: func(r *receipt) string { return r.ID }}},
 		}},
 	}})
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, writer: make(chan struct{}, 1)}, nil
+	// The queue and graph waits use commit notifications maintained by this
+	// store. Keep the private copy without memdb's per-index mutation watches.
+	return &Store{db: db.Snapshot(), writer: make(chan struct{}, 1)}, nil
 }
 
 var (
@@ -88,12 +107,13 @@ var (
 )
 
 type transaction struct {
-	inner   *memdb.Txn
-	owner   *Store
-	live    bool
-	ready   *record
-	more    map[readyRoute]struct{}
-	results []string
+	inner        *memdb.Txn
+	owner        *Store
+	live         bool
+	ready        *record
+	more         map[readyRoute]struct{}
+	results      []string
+	graphResults []string
 }
 
 func (tx *transaction) noteReady(r *record) {
@@ -131,6 +151,9 @@ func (s *Store) Transact(ctx context.Context, fn func(queue.Transaction) error) 
 	tx.inner.Commit()
 	for _, id := range tx.results {
 		s.wake.NotifyResult(id)
+	}
+	for _, id := range tx.graphResults {
+		s.graphResults.NotifyResult(id)
 	}
 	if tx.ready != nil {
 		s.ready.notify(readyRoute{tx.ready.Kind, tx.ready.Version}, tx.more)
