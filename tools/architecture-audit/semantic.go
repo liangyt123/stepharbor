@@ -306,7 +306,9 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 		switch {
 		case strings.HasPrefix(id, frameworkModule+"/plugins/cache.") || strings.HasPrefix(id, frameworkModule+"/plugins/cache/"):
 			kind = "cache"
-		case strings.HasPrefix(id, frameworkModule+"/plugins/storage/") || id == "github.com/libtnb/sqlite.Open" || id == "gorm.io/gorm.Open":
+		case strings.HasPrefix(id, frameworkModule+"/plugins/storage/") ||
+			id == frameworkModule+"/examples/internal/demoruntime.OpenSQLite" ||
+			id == "github.com/libtnb/sqlite.Open" || id == "gorm.io/gorm.Open":
 			kind = "storage"
 		case strings.HasPrefix(id, frameworkModule+"/plugins/matching."):
 			kind = "matching"
