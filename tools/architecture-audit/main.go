@@ -638,6 +638,10 @@ func main() {
 	}
 	report.Regressions = regressions(report, baseline)
 
+	if err := ensureOutputDirectory(*out); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	raw, err := json.MarshalIndent(report, "", "  ")
 	if err == nil {
 		err = os.WriteFile(*out+".json", append(raw, '\n'), 0644)
