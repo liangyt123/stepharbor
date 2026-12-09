@@ -28,6 +28,8 @@ cfg := stepharbor.Config{
 
 Limit 使用同一实例共享并发限制，超限返回 ErrBusy 并进入重试策略，不阻塞等待许可。重试耗尽可能失败；它不是 HTTP 入口限流，也不是持久化并发预算。Observe 回调必须并发安全、快速返回。Authorize 在每次执行尝试时检查权限，拒绝为永久错误；不能代替业务入口鉴权。自定义中间件应调用 next，保留原始任务身份、错误与 Transition，不独立重放外部副作用。
 
+生产指标、链路追踪与性能分析接入见[观测插件指南](../plugins/observability/README.md)。Handler 尝试和持久化阶段耗时不能作为任务最终成功的计数。
+
 ## 2. 每个计划的执行策略
 
 ```go

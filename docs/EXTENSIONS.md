@@ -29,6 +29,8 @@ cfg := stepharbor.Config{
 
 A shared Limit instance bounds concurrent handlers. Excess admission returns ErrBusy for durable retry instead of blocking; exhaustion can fail the job. It is not HTTP admission control or a persistent capacity budget. Observe callbacks must be concurrency-safe and fast. Authorize checks each attempt; denial is permanent, but does not replace authentication at the business boundary. Custom middleware should invoke next, preserve job identity, errors and transitions, and never independently replay external effects.
 
+For production metrics, tracing boundaries and profiling, see the [observability adapter guide](../plugins/observability/README.md). Handler attempts and persistence timing are not durable terminal results.
+
 ## 2. Per-plan execution policy
 
 ```go

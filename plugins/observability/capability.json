@@ -1,15 +1,19 @@
 {
-  "description": "Optional Prometheus metrics and Go runtime profiling adapters",
+  "description": "Optional Prometheus metrics, OpenTelemetry trace adapters and Go runtime profiling",
   "status": "active",
   "capabilities": [
     "prometheus-metrics",
-    "runtime-profiling"
+    "runtime-profiling",
+    "opentelemetry-tracing"
   ],
   "keywords": [
     "metrics",
     "prometheus",
     "pprof",
     "diagnostics",
-    "监控"
+    "监控",
+    "tracing",
+    "opentelemetry",
+    "otel"
   ]
 }
