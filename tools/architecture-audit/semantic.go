@@ -14,10 +14,10 @@ import (
 // Source expressions retain symbolic values; only compiler constants are exact.
 type SemanticSite struct {
 	Kind, Identity, Owner, File string
-	Line, Column               int
-	Fields                     []SemanticField
-	Nodes                      []SemanticNode
-	Partial                    bool
+	Line, Column                int
+	Fields                      []SemanticField
+	Nodes                       []SemanticNode
+	Partial                     bool
 }
 
 type SemanticField struct {

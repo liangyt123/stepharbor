@@ -346,7 +346,7 @@ def render(data):
         '<title>' + esc(title) + '</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:1100px;margin:auto;padding:20px;color:#182437}'
         'section{border-top:1px solid #cbd5e1;padding:16px 0}svg{max-width:100%;height:auto}pre,code{white-space:pre-wrap;overflow-wrap:anywhere}'
         'summary{cursor:pointer;overflow-wrap:anywhere}li{overflow-wrap:anywhere}details{margin:8px 0}</style></head><body>'
-        '<h1>' + esc(title) + '</h1><p>' + esc(intro) + '</p><p>Build: <code>' + esc(json.dumps(data["build"], sort_keys=True)) + '</code></p>'
+        '<h1>' + esc(title) + '</h1><p>' + esc(intro) + '</p><p>Build: <code>' + esc(json.dumps(data["build"], sort_keys=True)) + '</code></p>' +
         render_semantics(data) +
         '<section><h2>Construction API sites / 构建 API 调用位置</h2>' + primary +
         '<p>Typed API call sites below identify how code declares, submits or extends work. Expand a group for caller and source evidence. '
