@@ -171,7 +171,7 @@ func main() {
 			t.Fatalf("missing constant configuration: %+v", site)
 		}
 	}
-	for kind, want := range map[string]int{"workflow": 2, "configuration": 1, "search-strategy": 1, "cache": 2, "dag-batch": 1, "dag-node": 2, "dag-construction": 1,
+	for kind, want := range map[string]int{"workflow": 2, "configuration": 1, "search-strategy": 1, "cache": 2, "dag-batch": 1, "dag-node": 2,
 		"capability-registry": 1, "capability-registration": 1, "definition-binding": 1,
 		"service-registry": 1, "dynamic-dag-service": 1, "dag-construction": 2} {
 		if seen[kind] != want {
