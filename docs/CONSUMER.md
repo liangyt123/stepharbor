@@ -39,6 +39,29 @@ is the same ordinary Go code used by the framework's consumer CI, not an
 internal package import. Commit go.mod and go.sum; do not commit app.db or
 credentials.
 
+### Quick start without a database or C compiler
+
+For a first business task with no durability requirement, start in an empty
+Go module with the pinned memory fixture instead of the SQLite fixture:
+
+```sh
+export GOWORK=off CGO_ENABLED=0
+go mod init example.com/business
+MODULE=github.com/liangyt123/stepharbor
+REVISION='<reviewed-version-or-commit>'
+go get "$MODULE@$REVISION"
+framework=$(go list -m -f '{{.Dir}}' "$MODULE")
+cp "$framework/testdata/downstream-memory/main.go" .
+go mod tidy
+go run -mod=readonly .
+```
+
+Expected output: Result: 42, then Result: 44. Memory does not survive closing
+the application or restarting the process. This fixture is exercised by the
+consumer CI. To extend it, change the typed business function and its tests;
+do not create a custom scheduler or read the internal worker implementation.
+For a durable workload, use the SQLite or other backend example instead.
+
 ### Download a prebuilt CLI
 
 Once a reviewed version is published, download the matching archive and
@@ -441,7 +464,7 @@ does not guarantee exactly-once external work.
 
 ## 6. AI-assisted and multi-team development
 
-Use the installed Skill's consumer fast path for routine business work. Resolve the selected module once, read the relevant public guide/example, use `go doc` for missing signatures and compile/test the caller. Framework source, full catalog inventories and maintainer review are reserved for real gaps or material risks. Older generated AGENTS.md navigation is interpreted by task scope; review any team-owned explicit policy manually rather than rewriting it. Sync the Skill explicitly after an authorized dependency upgrade.
+Use the installed Skill's consumer fast path for routine business work. Resolve the selected module once, read the relevant public guide/example, use `go doc` for missing signatures and compile/test the caller. Framework source, full catalog inventories and maintainer review are reserved for real gaps or material risks. Older generated AGENTS.md navigation is interpreted by task scope. After synchronizing, review the old generated sentence `Read its AGENTS.md, Skill, capability indexes and relevant source/tests before editing.` If present, replace only that obsolete framework-generated sentence with `For routine application development, follow the installed StepHarbor Skill consumer fast path; inspect framework internals only when task scope or concrete risk requires it.` Preserve team-owned instructions. Init and sync never rewrite existing navigation. Sync the Skill explicitly after an authorized dependency upgrade.
 
 Keep business AGENTS.md with domain constraints and point it at the framework's
 [Skill](../.agents/skills/stepharbor/SKILL.md) at the exact pinned revision.

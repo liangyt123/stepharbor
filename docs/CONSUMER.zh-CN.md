@@ -28,6 +28,26 @@ go list -m "$MODULE"
 
 预期输出 Result: 42。测试提交持久任务，重新打开同一数据库并读取原结果。新的业务执行使用新的 APP_JOB_ID；重复逻辑 ID 不会自动重跑。示例是消费方 CI 使用的普通 Go 代码，不引用 internal 包。提交 go.mod 和 go.sum，不提交 app.db 或密钥。
 
+### 无数据库、无 C 编译器的快速接入
+
+首次验证不需要持久化时，在空 Go Module 中使用固定版本的内存消费方示例：
+
+```sh
+export GOWORK=off CGO_ENABLED=0
+go mod init example.com/business
+MODULE=github.com/liangyt123/stepharbor
+REVISION='<reviewed-version-or-commit>'
+go get "$MODULE@$REVISION"
+framework=$(go list -m -f '{{.Dir}}' "$MODULE")
+cp "$framework/testdata/downstream-memory/main.go" .
+go mod tidy
+go run -mod=readonly .
+```
+
+预期依次输出 Result: 42 和 Result: 44。内存状态在应用关闭或进程重启后丢失。
+该示例已纳入消费方 CI；业务开发仅修改类型化业务函数及其测试，不另建调度器，
+也无需读取 Worker 内部实现。需要持久化时改用 SQLite 或其他存储示例。
+
 ### 下载预编译 CLI
 
 正式验收版本发布后，在 [GitHub Releases](https://github.com/liangyt123/stepharbor/releases)
@@ -277,7 +297,7 @@ SQLite 使用可写持久卷而不是容器层。生产固定镜像 digest，补
 
 ## 6. AI 辅助与跨团队开发
 
-日常业务开发使用已安装 Skill 的下游快速路径：一次解析固定版本，按需阅读对应公开指南和示例，缺少签名时使用 `go doc`，通过编译和业务测试验证。仅在真实能力缺口或重要风险出现时检查框架实现、完整索引与维护规则。旧版自动生成的 AGENTS.md 导航按任务范围理解；团队自有规则需人工审查，不自动覆盖。授权升级依赖后显式同步 Skill。
+日常业务开发使用已安装 Skill 的下游快速路径：一次解析固定版本，按需阅读对应公开指南和示例，缺少签名时使用 `go doc`，通过编译和业务测试验证。仅在真实能力缺口或重要风险出现时检查框架实现、完整索引与维护规则。旧版自动生成的 AGENTS.md 导航按任务范围理解。同步 Skill 后检查旧生成语句 `Read its AGENTS.md, Skill, capability indexes and relevant source/tests before editing.`；若存在，仅将这句旧导航改为“日常应用开发遵循已安装 StepHarbor Skill 的下游快速路径，仅在任务范围或实际风险需要时检查框架内部实现”。保留团队自有规则；init 和 sync 不自动覆盖现有导航。授权升级依赖后显式同步 Skill。
 
 业务 AGENTS.md 记录自身领域约束，并导航至固定框架版本的[Skill](../.agents/skills/stepharbor/SKILL.md)。使用版本匹配的源码 checkout 查询能力，通过代理支持的原生方式加载 Skill。仅使用开发指导无需启动 MCP。需要同时修改框架与业务时参考[多仓库实践](DEVELOPMENT-WORKSPACE.zh-CN.md)，不要把联合 Workspace 作为普通接入的必经步骤。能力索引用于发现，不能替代实际签名和测试。
 
