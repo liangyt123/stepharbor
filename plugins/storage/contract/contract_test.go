@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/libtnb/sqlite"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -545,9 +545,9 @@ func BenchmarkClaimRetryBackends(b *testing.B) {
 				}
 				s = m
 			} else {
-				dsn := filepath.Join(b.TempDir(), "bench.db") + "?_journal_mode=WAL"
+				dsn := filepath.Join(b.TempDir(), "bench.db") + "?_pragma=journal_mode(WAL)"
 				if backend == "sqlite-memory" {
-					dsn = "file:queue-benchmark?mode=memory&cache=shared&_journal_mode=MEMORY"
+					dsn = "file:queue-benchmark?mode=memory&cache=shared&_pragma=journal_mode(MEMORY)"
 				}
 				db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 				if err != nil {

@@ -18,7 +18,7 @@ func Open(t *testing.T, backend string, tables ...any) *gorm.DB {
 	var dialector gorm.Dialector
 	switch backend {
 	case "sqlite":
-		dialector = sqlite.Open(filepath.Join(t.TempDir(), "scenario.db") + "?_busy_timeout=5000")
+		dialector = sqlite.Open(filepath.Join(t.TempDir(), "scenario.db") + "?_pragma=busy_timeout(5000)")
 	case "postgres":
 		dsn := os.Getenv("STEPHARBOR_POSTGRES_TEST_DSN")
 		if dsn == "" {

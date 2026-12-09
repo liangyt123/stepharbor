@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/libtnb/sqlite"
 	gormmysql "gorm.io/driver/mysql"
 	gormpostgres "gorm.io/driver/postgres"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -51,7 +51,7 @@ func migrateCheckpoints(ctx context.Context, db *gorm.DB, store gormqueue.Store)
 
 func openDB(demo bool) (*gorm.DB, error) {
 	if demo {
-		return gorm.Open(sqlite.Open(env("DEMO_DB", "postmatch.db")+"?_busy_timeout=5000"), &gorm.Config{
+		return gorm.Open(sqlite.Open(env("DEMO_DB", "postmatch.db")+"?_pragma=busy_timeout(5000)"), &gorm.Config{
 			Logger: logger.Default.LogMode(logger.Silent),
 		})
 	}

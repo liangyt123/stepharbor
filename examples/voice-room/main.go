@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"gorm.io/driver/sqlite"
+	"github.com/libtnb/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -31,7 +31,7 @@ type application struct {
 
 func openApp(ctx context.Context, path string, joinTimeout time.Duration) (*application, func() error, error) {
 	// Open the SQLite database used by room records and workflow state.
-	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000"), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open(path+"?_pragma=busy_timeout(5000)"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {

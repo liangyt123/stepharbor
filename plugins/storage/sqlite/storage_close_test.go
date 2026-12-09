@@ -58,7 +58,7 @@ func TestOwnedSQLiteCloseWaitsForRollback(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c := rollbackConnector{
-		path:    filepath.Join(t.TempDir(), "rollback.db") + "?_journal_mode=WAL",
+		path:    filepath.Join(t.TempDir(), "rollback.db") + "?_pragma=journal_mode(WAL)",
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}

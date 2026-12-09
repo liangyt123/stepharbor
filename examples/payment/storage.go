@@ -8,7 +8,7 @@ import (
 
 // Each side has its own persistent SQLite file and connection.
 func openDB(path string) (*gorm.DB, func() error, error) {
-	db, err := gorm.Open(sqliteDriver.Open(path+"?_busy_timeout=5000"), &gorm.Config{
+	db, err := gorm.Open(sqliteDriver.Open(path+"?_pragma=busy_timeout(5000)"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
