@@ -51,7 +51,14 @@ jobs:
           "$RUNNER_TEMP/architecture-audit" "${args[@]}" -core-plugin-boundary -gate -output "$RUNNER_TEMP/architecture-repeat"
           cmp architecture-report.json "$RUNNER_TEMP/architecture-repeat.json"
           cmp architecture-report.md "$RUNNER_TEMP/architecture-repeat.md"
-          echo "Architecture reports are byte-for-byte reproducible"
+          cmp architecture-report.overview.mmd "$RUNNER_TEMP/architecture-repeat.overview.mmd"
+          "$RUNNER_TEMP/architecture-audit" "${args[@]}" -core-plugin-boundary -gate -focus examples/math-discovery -max-workflow-nodes 24 -output math-discovery-architecture
+          "$RUNNER_TEMP/architecture-audit" "${args[@]}" -core-plugin-boundary -gate -focus examples/math-discovery -max-workflow-nodes 24 -output "$RUNNER_TEMP/math-discovery-repeat"
+          cmp math-discovery-architecture.json "$RUNNER_TEMP/math-discovery-repeat.json"
+          cmp math-discovery-architecture.md "$RUNNER_TEMP/math-discovery-repeat.md"
+          cmp math-discovery-architecture.overview.mmd "$RUNNER_TEMP/math-discovery-repeat.overview.mmd"
+          cmp math-discovery-architecture.callflow.mmd "$RUNNER_TEMP/math-discovery-repeat.callflow.mmd"
+          echo "Whole-repository and Math Discovery architecture views are byte-for-byte reproducible"
       - name: Run real checks using StepHarbor
         shell: bash
         run: |
@@ -76,6 +83,11 @@ jobs:
             self-ci.txt
             architecture-report.md
             architecture-report.json
+            architecture-report.overview.mmd
+            math-discovery-architecture.md
+            math-discovery-architecture.json
+            math-discovery-architecture.overview.mmd
+            math-discovery-architecture.callflow.mmd
             architecture-audit-timing.txt
             ${{ runner.temp }}/stepharbor-self-ci-*
 
@@ -138,4 +150,5 @@ jobs:
           path: |
             architecture-report.json
             architecture-report.md
+            architecture-report.overview.mmd
             architecture-profile.log
