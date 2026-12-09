@@ -112,6 +112,10 @@ import (
 )
 type Fake struct { Name string }
 func registerCapability(r *workflow.Registry, c workflow.Capability) error { return r.Register(c) }
+func helperValue(v int) int {
+	if v > 0 { return v + 1 }
+	return 0
+}
 func buildGraph(depth int) []dag.Node {
 	nodes := make([]dag.Node, 0, depth+2)
 	nodes = append(nodes, dag.Node{ID:"context"})
@@ -129,7 +133,7 @@ func buildGraph(depth int) []dag.Node {
 func main() {
 	const first = "first"
 	engineworkflow.Build(engineworkflow.Spec{Name:"trial",Version:"1",Start:first,Steps:map[string]engineworkflow.Step{
-		first:{Next:[]string{"second"},Run:func(){ if first == "first" {} }},
+		first:{Next:[]string{"second"},Run:func(){ if first == "first" { _ = helperValue(1) } }},
 		"second":{Async:&engineworkflow.Async{
 			Start:func(){}, OnEvent:func(){},
 			OnTimeout:func(){ if first == "second" {} },
@@ -164,6 +168,7 @@ func main() {
 	}
 	seen := map[string]int{}
 	defaults := map[string]bool{}
+	helperSummary := false
 	for _, site := range report.Semantics {
 		if site.Kind == "framework-default" {
 			target, value := "", ""
@@ -232,6 +237,14 @@ func main() {
 				!hasSemanticLink(site.Links, "Handle", frameworkModule+"/plugins/workflow.BindDAG") {
 				t.Fatalf("missing dynamic graph service provenance: %+v", site)
 			}
+		}
+		if site.Kind == "example-call" && site.Identity == frameworkModule+"/examples/demo.helperValue" {
+			control, returned := false, false
+			for _, field := range site.Fields {
+				control = control || (field.Name == "Callee.ControlFlow" && strings.Contains(field.Expression, "v > 0"))
+				returned = returned || (field.Name == "Callee.Return" && strings.Contains(field.Expression, "v + 1"))
+			}
+			helperSummary = control && returned
 		}
 		if site.Kind == "recovery" && site.Identity == frameworkModule+"/src/recovery.Policy.Decide" {
 			if len(site.Fields) != 3 || !site.Fields[0].Known || site.Fields[0].Constant != "1" {
@@ -306,6 +319,9 @@ func main() {
 				t.Fatalf("missing constant search limits: %+v", site)
 			}
 		}
+	}
+	if !helperSummary {
+		t.Fatal("missing cross-function helper control-flow and return summary")
 	}
 	if !defaults["worker-timeout"] || !defaults["workflow-inline-steps"] ||
 		!defaults["recovery-attempts"] || !defaults["recovery-base-delay"] || !defaults["recovery-max-delay"] {
