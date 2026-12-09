@@ -3,6 +3,7 @@ package stepbench
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"sort"
@@ -16,6 +17,8 @@ import (
 	"github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/plugins/storage/preset"
+	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
+	"github.com/redis/go-redis/v9"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -33,6 +36,7 @@ func openApp(b *testing.B, backend string, workers int) (*stepharbor.App, contex
 	var cfg stepharbor.Config
 	var sqlDB *sql.DB
 	var db *gorm.DB
+	var redisClient *redis.Client
 	var prefix string
 	var err error
 
@@ -73,6 +77,21 @@ func openApp(b *testing.B, backend string, workers int) (*stepharbor.App, contex
 			Wakeup: &queue.Wakeup{},
 		}
 		cfg = preset.SQL(adapter, prefix, preset.WithWorkers(workers))
+	case "redis":
+		addr := os.Getenv("STEPHARBOR_REDIS_TEST_ADDR")
+		if addr == "" {
+			cancel()
+			b.Skip("set STEPHARBOR_REDIS_TEST_ADDR to a dedicated disposable Redis server")
+		}
+		redisClient = redis.NewClient(&redis.Options{Addr: addr})
+		if err := redisClient.Ping(ctx).Err(); err != nil {
+			_ = redisClient.Close()
+			cancel()
+			b.Fatal(err)
+		}
+		prefix = fmt.Sprintf("bench_%d", time.Now().UnixNano())
+		adapter := redisqueue.Store{Client: redisClient, Prefix: prefix}
+		cfg = preset.Redis(adapter, preset.WithWorkers(workers))
 	default:
 		cancel()
 		b.Fatalf("unknown backend %q", backend)
@@ -100,6 +119,30 @@ func openApp(b *testing.B, backend string, workers int) (*stepharbor.App, contex
 			}
 			if err := sqlDB.Close(); err != nil {
 				b.Errorf("close database: %v", err)
+			}
+		}
+		if redisClient != nil {
+			root := "stepharbor:store:v3:" + base64.RawURLEncoding.EncodeToString([]byte(prefix))
+			var cursor uint64
+			for {
+				keys, next, err := redisClient.Scan(ctx, cursor, root+"*", 1000).Result()
+				if err != nil {
+					b.Errorf("scan benchmark Redis keys: %v", err)
+					break
+				}
+				if len(keys) > 0 {
+					if err := redisClient.Del(ctx, keys...).Err(); err != nil {
+						b.Errorf("delete benchmark Redis keys: %v", err)
+						break
+					}
+				}
+				cursor = next
+				if cursor == 0 {
+					break
+				}
+			}
+			if err := redisClient.Close(); err != nil {
+				b.Errorf("close Redis client: %v", err)
 			}
 		}
 		cancel()
@@ -234,10 +277,10 @@ func reportThroughput(b *testing.B, elapsed time.Duration, operations float64, u
 }
 
 func BenchmarkSingleTask(b *testing.B) {
-	for _, backend := range []string{"memory", "postgres"} {
-		workloads := []string{"noop", "cpu", "io"}
-		if backend == "postgres" {
-			workloads = []string{"noop"}
+	for _, backend := range []string{"memory", "postgres", "redis"} {
+		workloads := []string{"noop"}
+		if backend == "memory" {
+			workloads = []string{"noop", "cpu", "io"}
 		}
 		for _, workers := range workerCounts {
 			for _, workload := range workloads {
@@ -272,7 +315,7 @@ func BenchmarkSingleTask(b *testing.B) {
 }
 
 func BenchmarkWorkflow(b *testing.B) {
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"memory", "postgres", "redis"} {
 		b.Run(backend, func(b *testing.B) {
 			const workers = 12
 			app, ctx := openApp(b, backend, workers)
@@ -311,7 +354,7 @@ func BenchmarkWorkflow(b *testing.B) {
 }
 
 func BenchmarkBatch(b *testing.B) {
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"memory", "postgres", "redis"} {
 		for _, workers := range []int{12} {
 			for _, batchSize := range []int{1, 16, 64, 128} {
 				name := fmt.Sprintf("%s/workers=%02d/batch=%03d", backend, workers, batchSize)
@@ -423,7 +466,7 @@ func runDynamicDAG(ctx context.Context, handle *stepharbor.GraphHandle[int, int]
 }
 
 func BenchmarkDAG(b *testing.B) {
-	for _, backend := range []string{"memory", "postgres"} {
+	for _, backend := range []string{"memory", "postgres", "redis"} {
 		for _, shape := range []string{"chain", "fanout"} {
 			for _, nodeCount := range []int{10, 100, 500} {
 				name := fmt.Sprintf("%s/static/%s/nodes=%03d", backend, shape, nodeCount)
