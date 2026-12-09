@@ -307,7 +307,7 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 			}
 		}
 	case *ast.CompositeLit:
-		for _, name := range []string{"Storage", "Codec", "RecordCodec", "Batch", "Resources"} {
+		for _, name := range []string{"Storage", "Codec", "RecordCodec", "Batch", "Resources", "Recovery"} {
 			if expr := semanticField(x, name); expr != nil {
 				link(name, expr)
 			}
