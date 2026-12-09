@@ -131,6 +131,7 @@ func callFlowMermaid(module, focus string, graph FunctionGraph, maxNodes int) st
 	}
 	fileOf := map[string]string{}
 	fileFunctions := map[string]int{}
+	fileNames := map[string][]string{}
 	entry := map[string]bool{}
 	for _, fn := range graph.Functions {
 		if fn.Package != prefix && !strings.HasPrefix(fn.Package, prefix+"/") {
@@ -142,6 +143,9 @@ func callFlowMermaid(module, focus string, graph FunctionGraph, maxNodes int) st
 		file := filepath.ToSlash(fn.Locations[0].File)
 		fileOf[fn.ID] = file
 		fileFunctions[file]++
+		if fn.Kind == "function" || fn.Kind == "method" {
+			fileNames[file] = append(fileNames[file], fn.Name)
+		}
 		if fn.Name == "main" {
 			entry[file] = true
 		}
@@ -185,6 +189,7 @@ func callFlowMermaid(module, focus string, graph FunctionGraph, maxNodes int) st
 	}
 	var ranked []rankedFile
 	for file := range fileFunctions {
+		sort.Strings(fileNames[file])
 		score := scores[file]
 		if entry[file] {
 			score += 1000000
@@ -212,7 +217,16 @@ func callFlowMermaid(module, focus string, graph FunctionGraph, maxNodes int) st
 	b.WriteString("flowchart LR\n")
 	for i, item := range ranked {
 		ids[item.name] = fmt.Sprintf("f%d", i)
-		fmt.Fprintf(&b, "  f%d[\"%s (%d functions)\"]\n", i, item.name, fileFunctions[item.name])
+		label := fmt.Sprintf("%s (%d functions)", item.name, fileFunctions[item.name])
+		names := fileNames[item.name]
+		if len(names) > 0 {
+			visible := names[:min(3, len(names))]
+			label += " - " + strings.Join(visible, ", ")
+			if len(names) > len(visible) {
+				label += fmt.Sprintf(" +%d", len(names)-len(visible))
+			}
+		}
+		fmt.Fprintf(&b, "  f%d[\"%s\"]\n", i, label)
 	}
 	var keys []pair
 	for key := range edges {
@@ -221,11 +235,20 @@ func callFlowMermaid(module, focus string, graph FunctionGraph, maxNodes int) st
 		}
 	}
 	sort.Slice(keys, func(i, j int) bool {
+		a := edges[keys[i]].typed + edges[keys[i]].possible
+		b := edges[keys[j]].typed + edges[keys[j]].possible
+		if a != b {
+			return a > b
+		}
 		if keys[i].from != keys[j].from {
 			return keys[i].from < keys[j].from
 		}
 		return keys[i].to < keys[j].to
 	})
+	omittedEdges := max(0, len(keys)-48)
+	if omittedEdges > 0 {
+		keys = keys[:48]
+	}
 	for _, key := range keys {
 		value := edges[key]
 		if value.typed > 0 {
@@ -235,8 +258,8 @@ func callFlowMermaid(module, focus string, graph FunctionGraph, maxNodes int) st
 			fmt.Fprintf(&b, "  %s -.->|\"%d possible interface calls\"| %s\n", ids[key.from], value.possible, ids[key.to])
 		}
 	}
-	if omitted > 0 {
-		fmt.Fprintf(&b, "  truncated[\"%d source files omitted by the node limit\"]\n", omitted)
+	if omitted > 0 || omittedEdges > 0 {
+		fmt.Fprintf(&b, "  truncated[\"Bounded view: %d source files and %d file edges omitted\"]\n", omitted, omittedEdges)
 	}
 	return b.String()
 }
