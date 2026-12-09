@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func containsSemanticField(fields []SemanticField, name string) bool {
 	for _, field := range fields {
@@ -100,7 +103,12 @@ func main() {
 	}})
 	engineworkflow.Flow(nil,"flow","1",func(){},engineworkflow.Do("alpha",func(){}),engineworkflow.Do("beta",func(){}))
 	_ = search.Limits{MaxRounds:2,MaxCandidates:5}
-	_ = search.Strategy{Generate:func(){},Update:func(){},Stop:func(){}}
+	stage := 0
+	_ = search.Strategy{
+		Generate:func(){ if first == "first" {} },
+		Update:func(){ stage++ },
+		Stop:func(){ if stage == 2 {} },
+	}
 	cache.BindReader().Get("key")
 	_ = []dag.Node{{ID:"parent"}, {ID:"child", DependsOn:[]string{"parent"}}}
 	_ = Fake{Name:"not a workflow"}
@@ -155,6 +163,25 @@ func main() {
 			if !hasSemanticLink(site.Links, "Descriptor", frameworkModule+"/src/service/wire.Descriptor") ||
 				!hasSemanticLink(site.Links, "Handle", frameworkModule+"/plugins/workflow.BindDAG") {
 				t.Fatalf("missing dynamic graph service provenance: %+v", site)
+			}
+		}
+		if site.Kind == "search-strategy" {
+			callbacks := map[string]SemanticNode{}
+			for _, node := range site.Nodes {
+				callbacks[node.Name] = node
+			}
+			hasField := func(node SemanticNode, name, fragment string) bool {
+				for _, field := range node.Fields {
+					if field.Name == name && strings.Contains(field.Expression, fragment) {
+						return true
+					}
+				}
+				return false
+			}
+			if !hasField(callbacks["Generate"], "ControlFlow", "first") ||
+				!hasField(callbacks["Update"], "StateMutation", "stage ++") ||
+				!hasField(callbacks["Stop"], "ControlFlow", "stage == 2") {
+				t.Fatalf("missing search callback control-flow/state evidence: %+v", site.Nodes)
 			}
 		}
 		if site.Kind == "dag-batch" {
