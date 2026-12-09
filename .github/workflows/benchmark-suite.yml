@@ -1,0 +1,201 @@
+name: Benchmark suite
+on:
+  pull_request:
+    paths:
+      - "benchmarks/**"
+      - "scripts/run-benchmarks.sh"
+      - "scripts/profile-benchmarks.sh"
+      - ".github/workflows/benchmark-suite.yml"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run repeated performance baselines
+        type: boolean
+        required: false
+        default: true
+      profile:
+        description: Collect CPU, heap, mutex and block profiles
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-suite-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    name: Benchmark correctness smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run every benchmark case once
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -run '^$' -bench '^Benchmark' -benchmem -benchtime=1x -count=1 -timeout=15m ./benchmarks/step | tee benchmark-smoke.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: benchmark-smoke
+          path: benchmark-smoke.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  baseline:
+    name: Repeated performance baseline
+    if: github.event_name == 'workflow_dispatch' && inputs.full
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Single-task no-op scaling (Memory)
+        env:
+          STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=(01|04|08|12|24)/workload=noop$'
+          STEPHARBOR_BENCHTIME: 2000x
+          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-memory
+        run: bash scripts/run-benchmarks.sh
+      - name: Single-task no-op scaling (PostgreSQL)
+        env:
+          STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/postgres/workers=(01|04|08|12|24)/workload=noop$'
+          STEPHARBOR_BENCHTIME: 2000x
+          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-postgres
+        run: bash scripts/run-benchmarks.sh
+      - name: CPU and timer-I/O workload scaling (Memory)
+        env:
+          STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=12/workload=(cpu|io)$'
+          STEPHARBOR_BENCHTIME: 2000x
+          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_OUTPUT: benchmark-results/single-cpu-io
+        run: bash scripts/run-benchmarks.sh
+      - name: Three-stage workflow
+        env:
+          STEPHARBOR_BENCH_REGEX: '^BenchmarkWorkflow$'
+          STEPHARBOR_BENCHTIME: 500x
+          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_OUTPUT: benchmark-results/workflow
+        run: bash scripts/run-benchmarks.sh
+      - name: Batch lifecycle
+        env:
+          STEPHARBOR_BENCH_REGEX: '^BenchmarkBatch$'
+          STEPHARBOR_BENCHTIME: 5x
+          STEPHARBOR_BENCH_COUNT: 5
+          STEPHARBOR_BENCH_OUTPUT: benchmark-results/batch
+        run: bash scripts/run-benchmarks.sh
+      - name: Static and dynamic DAG
+        env:
+          STEPHARBOR_BENCH_REGEX: '^BenchmarkDAG$'
+          STEPHARBOR_BENCHTIME: 1x
+          STEPHARBOR_BENCH_COUNT: 3
+          STEPHARBOR_BENCH_OUTPUT: benchmark-results/dag
+        run: bash scripts/run-benchmarks.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: benchmark-baseline
+          path: benchmark-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  profile:
+    name: Separate-process profiles
+    if: github.event_name == 'workflow_dispatch' && inputs.profile
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: step
+          POSTGRES_PASSWORD: step
+          POSTGRES_DB: stepharbor
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U step -d stepharbor"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      CGO_ENABLED: 1
+      STEPHARBOR_POSTGRES_TEST_DSN: postgres://step:step@127.0.0.1:5432/stepharbor?sslmode=disable
+      STEPHARBOR_PROFILE_BENCHTIME: 2000x
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Memory no-op profiles
+        env:
+          STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/memory/workers=12/workload=noop$'
+          STEPHARBOR_PROFILE_OUTPUT: benchmark-results/profile-memory
+        run: bash scripts/profile-benchmarks.sh
+      - name: PostgreSQL no-op profiles
+        env:
+          STEPHARBOR_BENCH_REGEX: '^BenchmarkSingleTask$/postgres/workers=12/workload=noop$'
+          STEPHARBOR_PROFILE_OUTPUT: benchmark-results/profile-postgres
+        run: bash scripts/profile-benchmarks.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: benchmark-profiles
+          path: benchmark-results/
+          if-no-files-found: warn
+          retention-days: 30
