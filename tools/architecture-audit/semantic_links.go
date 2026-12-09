@@ -338,7 +338,17 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 				}
 				for i := range site.Nodes {
 					if site.Nodes[i].Name == key.Constant {
-						site.Nodes[i].Callback = callbackIdentity(s, semanticField(step, "Run"), ids)
+						if run := semanticField(step, "Run"); run != nil {
+							identity := callbackIdentity(s, run, ids)
+							fields := semanticCallbackFields(s, run)
+							site.Nodes[i].Callback = identity
+							site.Nodes[i].Fields = append(site.Nodes[i].Fields, fields...)
+							site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
+								Name: "Run", Identity: identity,
+								Expression: semanticValue(s, "Run", run).Expression,
+								Fields: fields,
+							})
+						}
 						asyncExpr := ast.Unparen(semanticField(step, "Async"))
 						if address, ok := asyncExpr.(*ast.UnaryExpr); ok && address.Op == token.AND {
 							asyncExpr = ast.Unparen(address.X)
