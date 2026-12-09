@@ -355,7 +355,7 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 								site.Nodes[i].Callbacks = append(site.Nodes[i].Callbacks, SemanticCallback{
 									Name: name, Identity: callbackIdentity(s, handler, ids),
 									Expression: semanticValue(s, name, handler).Expression,
-									Fields: semanticCallbackFields(s, handler),
+									Fields:     semanticCallbackFields(s, handler),
 								})
 							}
 						}
@@ -413,9 +413,11 @@ func semanticRegistryLinks(result []SemanticSite) {
 
 func semanticEnrich(sources []sourceFile, result []SemanticSite, spans map[semanticSpan]int) {
 	o := originIndex{
-		values: make(map[types.Object][]originValue), params: make(map[types.Object][]originValue),
+		values:  make(map[types.Object][]originValue),
+		params:  make(map[types.Object][]originValue),
 		returns: make(map[*types.Func]map[int][]originValue),
-		sites: spans, result: result,
+		sites:   spans,
+		result:  result,
 	}
 	for _, s := range sources {
 		if s.info != nil && !s.generated {
