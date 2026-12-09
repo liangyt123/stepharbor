@@ -2,6 +2,27 @@
 
 The single StepHarbor mathematical research example uses the native DAG, IterationPlan, Strategy, Beam, History, Ollama and Lean plugins. It replaces the previous implementation with the v5 prototype. See [中文说明](README.zh-CN.md).
 
+## Source-derived architecture and workflow inspection
+
+From the repository root, generate a focused view before changing the example's orchestration:
+
+```sh
+go run ./tools/architecture-audit -root . -focus examples/math-discovery -max-workflow-nodes 24 -output ./stepharbor-reports/math-discovery
+```
+
+This writes a compact package-layer overview, a bounded source call-flow diagram grouped by Go file, a Markdown explanation and full JSON evidence. It is re-derived from the selected Go build each time; no runtime monitoring is enabled. The call-flow is a static navigation map, not the actual business DAG or a guarantee of runtime order. Model- or input-dependent topology is not knowable from source alone.
+
+### How to read the Math Discovery shape
+
+This example contains several different orchestration styles and should not be flattened into one enormous diagram:
+
+- Exploration seeds a bounded stage graph with `RoundNodes`; model responses provide typed proposal/evidence data, not arbitrary generated Go code or an unconstrained DAG.
+- Research and proof use bounded iterative candidate generation, verification and persisted graph execution. The frontier, beam/pruning policy and proof receipts are separate concerns.
+- The external `math-research` MCP path lets an external agent create a graph, append evidence-driven nodes and seal it. That is a different topology owner from the local autonomous planner.
+- Lean, SageMath, embeddings/vector memory, ranking and model providers are optional capability integrations with their own resource limits and verification boundaries.
+
+The resulting graph can look busy because it combines exploration, theorem search, proof/refutation, service transport and optional backends. That complexity is partly real domain breadth, not automatically accidental coupling. Prefer a per-mode view. Review optimization candidates when the audit points to a long/high-complexity dispatcher, excessive cross-file fan-out, repeated orchestration mechanisms, or unresolved dynamic dispatch. A sensible refactoring order is to keep CLI/service wiring separate from domain orchestration, keep model proposal separate from deterministic validation/admission, and keep proof/evidence verification separate from candidate generation. Do not split files or packages solely to reduce diagram size, and do not merge stages whose retry, persistence or proof semantics differ.
+
 ## Run
 
 From the repository root (Go 1.25+, CGO, Python 3):
