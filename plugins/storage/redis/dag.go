@@ -108,20 +108,33 @@ func (s *GraphStore) Seal(ctx context.Context, run string) error {
 }
 
 func (s *GraphStore) Snapshot(ctx context.Context, run string) (model.GraphSnapshot, error) {
+	snapshot, _, err := s.snapshot(ctx, run, "dag_snapshot")
+	return snapshot, err
+}
+
+// SnapshotIfDone materializes nodes only when the run is sealed and terminal.
+func (s *GraphStore) SnapshotIfDone(ctx context.Context, run string) (model.GraphSnapshot, bool, error) {
+	return s.snapshot(ctx, run, "dag_snapshot_if_done")
+}
+
+func (s *GraphStore) snapshot(ctx context.Context, run, op string) (model.GraphSnapshot, bool, error) {
 	var out model.GraphSnapshot
 	if !model.ValidID(run) {
-		return out, model.ErrGraphAbsent
+		return out, false, model.ErrGraphAbsent
 	}
-	v, err := s.graphRun(ctx, "dag_snapshot", graphRequest{Run: run})
+	v, err := s.graphRun(ctx, op, graphRequest{Run: run})
 	if err != nil {
-		return out, err
+		return out, false, err
+	}
+	if op == "dag_snapshot_if_done" && v == int64(0) {
+		return out, false, nil
 	}
 	raw, ok := v.(string)
 	if !ok {
-		return out, fmt.Errorf("dag redis: invalid snapshot %T", v)
+		return out, false, fmt.Errorf("dag redis: invalid snapshot %T", v)
 	}
 	err = json.Unmarshal([]byte(raw), &out)
-	return out, err
+	return out, out.Done(), err
 }
 
 func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.ParentRef, error) {

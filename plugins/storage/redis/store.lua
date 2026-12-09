@@ -357,7 +357,7 @@ if op=='dag_create' or op=='dag_append' then
     return flush() or 'OK'
 end
 
-if op=='dag_seal' or op=='dag_snapshot' or op=='dag_parents' then
+if op=='dag_seal' or op=='dag_snapshot' or op=='dag_snapshot_if_done' or op=='dag_parents' then
     local g=dagRead(dagRuns,arg.run)
     if not g then return redis.error_reply('SH_DAG_ABSENT') end
     if op=='dag_seal' then
@@ -375,6 +375,9 @@ if op=='dag_seal' or op=='dag_snapshot' or op=='dag_parents' then
         end
         if #refs==0 then return '[]' end
         return cjson.encode(refs)
+    end
+    if op=='dag_snapshot_if_done' and (not g.sealed or g.terminal~=g.count) then
+        return 0
     end
     local ids=redis.call('ZRANGE',dagOrder(g.id),0,-1)
     if #ids~=g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end

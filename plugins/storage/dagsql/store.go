@@ -389,6 +389,24 @@ func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string)
 	return s.dispatch(tx, &run)
 }
 
+// SnapshotIfDone polls committed counters without contending for the graph
+// write lock. A sealed terminal run cannot acquire more nodes.
+func (s *Store) SnapshotIfDone(ctx context.Context, id string) (dag.GraphSnapshot, bool, error) {
+	if !model.ValidID(id) {
+		return dag.GraphSnapshot{}, false, dag.ErrGraphAbsent
+	}
+	var run runRow
+	err := s.base.DB.WithContext(ctx).Table(s.runs).Select("sealed", "count", "terminal").Where("id = ?", id).Take(&run).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = dag.ErrGraphAbsent
+	}
+	if err != nil || !run.Sealed || run.Terminal != run.Count {
+		return dag.GraphSnapshot{}, false, err
+	}
+	snapshot, err := s.Snapshot(ctx, id)
+	return snapshot, snapshot.Done(), err
+}
+
 func (s *Store) Snapshot(ctx context.Context, id string) (dag.GraphSnapshot, error) {
 	var snapshot dag.GraphSnapshot
 	if !model.ValidID(id) {

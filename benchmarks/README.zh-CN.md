@@ -17,7 +17,7 @@ Go 基准位于 `step/benchmark_test.go`。
 | `BenchmarkSingleTask` | Memory 和 PostgreSQL；Worker 数量 1/4/8/12/24；Memory 下测试 no-op/CPU/定时等待 I/O | 单任务提交、执行、等待结果的完整路径 | 当前为闭环生产者；定时等待不是真实网络 I/O |
 | `BenchmarkWorkflow` | Memory 和 PostgreSQL；三个串行阶段；12 Worker | 三阶段工作流端到端耗时 | 包含每个阶段的检查点和结果读取 |
 | `BenchmarkBatch` | Memory 和 PostgreSQL；批次大小 1/16/64/128；12 Worker | `SubmitBatch` 到任务完成及结果读取的完整生命周期 | 测量完整批次生命周期，不是单纯入队耗时 |
-| `BenchmarkDAG` | Memory、PostgreSQL 和 Redis；链式/扇出；10/100/500 节点；静态及 Append/Seal | 图准入、调度和结果物化 | `GraphHandle.Await` 在 Memory 下等待提交通知，在 PostgreSQL 和 Redis 下每 100 ms 轮询。API 耗时包含结果读取。 |
+| `BenchmarkDAG` | Memory、PostgreSQL 和 Redis；链式/扇出；10/100/500 节点；静态及 Append/Seal | 图准入、调度和结果物化 | `GraphHandle.Await` 在 Memory 下等待提交通知，在 PostgreSQL 和 Redis 下每 100 ms 轮询运行计数。API 耗时包含最终快照和结果读取。 |
 
 Memory 是进程内原生事务存储，可用于测量进程内调度和编解码开销，但它**不是持久化后端**。不得将 Memory 数据与 River 或 LangGraph 的 PostgreSQL 持久化结果当作相同可靠性保证进行比较。
 

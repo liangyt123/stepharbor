@@ -60,6 +60,23 @@ func TestIndependentDAG(t *testing.T) {
 				}
 			}
 			s := open()
+			poll := func(id string) (dag.GraphSnapshot, bool, error) {
+				t.Helper()
+				poller, ok := s.(interface {
+					SnapshotIfDone(context.Context, string) (dag.GraphSnapshot, bool, error)
+				})
+				if !ok {
+					t.Fatal("durable adapter does not support terminal snapshot polling")
+				}
+				return poller.SnapshotIfDone(ctx, id)
+			}
+			expectPending := func(id string) {
+				t.Helper()
+				snapshot, done, err := poll(id)
+				if err != nil || done || len(snapshot.Nodes) != 0 {
+					t.Fatalf("unfinished graph %q: done=%v snapshot=%+v err=%v", id, done, snapshot, err)
+				}
+			}
 			node := func(run, id string, parents ...string) dag.NodeSpec {
 				return dag.NodeSpec{ID: id, Parents: parents, Job: queue.Job{ID: model.JobID(run, id), Kind: "dag-node", Version: "1", Subject: run, Payload: []byte("0"), ReadyAt: time.Now()}}
 			}
@@ -84,8 +101,12 @@ func TestIndependentDAG(t *testing.T) {
 				must(s.WorkerStore().Apply(ctx, job, queue.Transition{Complete: true, Result: []byte("42")}))
 			}
 			run := "diamond"
+			if _, done, err := poll(run); done || !errors.Is(err, dag.ErrGraphAbsent) {
+				t.Fatalf("missing graph: done=%v err=%v", done, err)
+			}
 			spec := dag.GraphSpec{ID: run, MaxNodes: 5, MaxParallel: 2}
 			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a"), node(run, "b"), node(run, "c", "a"), node(run, "d", "b", "c")}))
+			expectPending(run)
 			initial := claim(2)
 			a, b := byID(initial, model.JobID(run, "a")), byID(initial, model.JobID(run, "b"))
 			if jobs := claim(1); len(jobs) != 0 {
@@ -105,6 +126,7 @@ func TestIndependentDAG(t *testing.T) {
 			}
 			must(s.Append(ctx, run, []dag.NodeSpec{node(run, "e", "d")}))
 			must(s.Seal(ctx, run))
+			expectPending(run)
 			if err := s.Append(ctx, run, []dag.NodeSpec{node(run, "f")}); !errors.Is(err, dag.ErrGraphSealed) {
 				t.Fatal(err)
 			}
@@ -115,9 +137,9 @@ func TestIndependentDAG(t *testing.T) {
 			finish(b)
 			finish(byID(claim(1), model.JobID(run, "d")))
 			finish(byID(claim(1), model.JobID(run, "e")))
-			snap, err := s.Snapshot(ctx, run)
+			snap, done, err := poll(run)
 			must(err)
-			if !snap.Done() || snap.InFlight != 0 || snap.Terminal != 5 {
+			if !done || !snap.Done() || snap.InFlight != 0 || snap.Terminal != 5 {
 				t.Fatal(snap)
 			}
 			var result int
@@ -143,6 +165,7 @@ func TestIndependentDAG(t *testing.T) {
 			}
 			finish(byID(claim(1), model.JobID(run, "a")))
 			// Append after the graph temporarily becomes idle.
+			expectPending(run)
 			must(s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "a")}))
 			must(s.Seal(ctx, run))
 			finish(byID(claim(1), model.JobID(run, "b")))

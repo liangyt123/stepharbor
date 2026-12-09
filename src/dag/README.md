@@ -45,8 +45,9 @@ Bump the binding version if child semantics or input encoding changes.
 `Cancel` atomically seals the graph, revokes admitted node fences and
 cancels pending nodes. Already terminal nodes remain unchanged. This is
 durable cancellation, not a promise to interrupt external side effects.
-`Await` reads persisted metadata and canonical results. It does not drive
-scheduling; a timed-out caller can reattach to the same logical graph ID.
+`Await` observes without driving scheduling. SQL and Redis poll the run
+counters until the sealed graph is terminal, then load node metadata and
+canonical results. A timed-out caller can reattach to the same logical graph ID.
 
 ## Storage contract
 

@@ -236,14 +236,23 @@ func (h *GraphHandle[Q, R]) Await(ctx context.Context, id string) (dag.Result[R]
 		}
 		return h.loadResults(ctx, snapshot)
 	}
+	poll := func(ctx context.Context, id string) (dag.GraphSnapshot, bool, error) {
+		snapshot, err := h.store.Snapshot(ctx, id)
+		return snapshot, snapshot.Done(), err
+	}
+	if store, ok := h.store.(interface {
+		SnapshotIfDone(context.Context, string) (dag.GraphSnapshot, bool, error)
+	}); ok {
+		poll = store.SnapshotIfDone
+	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		snapshot, err := h.store.Snapshot(ctx, run)
+		snapshot, done, err := poll(ctx, run)
 		if err != nil {
 			return dag.Result[R]{}, err
 		}
-		if snapshot.Done() {
+		if done {
 			return h.loadResults(ctx, snapshot)
 		}
 		select {
