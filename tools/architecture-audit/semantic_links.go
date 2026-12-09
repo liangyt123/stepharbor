@@ -222,14 +222,6 @@ func semanticCallbackFields(s sourceFile, expr ast.Expr) []SemanticField {
 		return nil
 	}
 	var fields []SemanticField
-	appendField := func(name string, node ast.Node) {
-		if node == nil {
-			return
-		}
-		fields = append(fields, SemanticField{
-			Name: name, Expression: semanticValue(s, name, node.(ast.Expr)).Expression,
-		})
-	}
 	ast.Inspect(lit.Body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.IfStmt:
@@ -241,9 +233,16 @@ func semanticCallbackFields(s sourceFile, expr ast.Expr) []SemanticField {
 		case *ast.SwitchStmt:
 			fields = append(fields, SemanticField{Name: "ControlFlow", Expression: "switch " + semanticValue(s, "Tag", x.Tag).Expression})
 		case *ast.IncDecStmt:
-			fields = append(fields, SemanticField{Name: "StateMutation", Expression: semanticValue(s, "Mutation", x).Expression})
+			fields = append(fields, SemanticField{Name: "StateMutation", Expression: semanticValue(s, "Mutation", x.X).Expression + " " + x.Tok.String()})
 		case *ast.AssignStmt:
-			fields = append(fields, SemanticField{Name: "StateMutation", Expression: semanticValue(s, "Mutation", x).Expression})
+			for i, lhs := range x.Lhs {
+				if len(x.Rhs) == 0 {
+					continue
+				}
+				rhs := x.Rhs[min(i, len(x.Rhs)-1)]
+				fields = append(fields, SemanticField{Name: "StateMutation",
+					Expression: semanticValue(s, "Target", lhs).Expression + " " + x.Tok.String() + " " + semanticValue(s, "Value", rhs).Expression})
+			}
 		case *ast.ReturnStmt:
 			for _, result := range x.Results {
 				fields = append(fields, semanticValue(s, "Return", result))
