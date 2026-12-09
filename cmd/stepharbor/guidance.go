@@ -159,11 +159,7 @@ func installNewSkill(root, target string, files map[string][]byte) error {
 const agentNavigation = `## StepHarbor development
 
 For StepHarbor-related work, use .agents/skills/stepharbor/SKILL.md.
-Resolve the pinned framework source directory with:
-
-    GOWORK=off go list -m -f '{{.Dir}}' github.com/liangyt123/stepharbor
-
-Read its AGENTS.md, Skill, capability indexes and relevant source/tests before editing.
+For routine application development, follow its consumer fast path: resolve the pinned module, read the relevant public guide, and validate the caller. Load framework maintenance rules and internal source only when the task scope or concrete risk requires them.
 Keep the application's own rules and tests in this repository. Do not modify upstream or disclose private code without authorization.
 Run gofmt and appropriate tests before committing. Review and contribute reusable capabilities upstream separately.
 `

@@ -28,6 +28,26 @@ go list -m "$MODULE"
 
 预期输出 Result: 42。测试提交持久任务，重新打开同一数据库并读取原结果。新的业务执行使用新的 APP_JOB_ID；重复逻辑 ID 不会自动重跑。示例是消费方 CI 使用的普通 Go 代码，不引用 internal 包。提交 go.mod 和 go.sum，不提交 app.db 或密钥。
 
+### 无数据库、无 C 编译器的快速接入
+
+首次验证不需要持久化时，在空 Go Module 中使用固定版本的内存消费方示例：
+
+```sh
+export GOWORK=off CGO_ENABLED=0
+go mod init example.com/business
+MODULE=github.com/liangyt123/stepharbor
+REVISION='<reviewed-version-or-commit>'
+go get "$MODULE@$REVISION"
+framework=$(go list -m -f '{{.Dir}}' "$MODULE")
+cp "$framework/testdata/downstream-memory/main.go" .
+go mod tidy
+go run -mod=readonly .
+```
+
+预期依次输出 Result: 42 和 Result: 44。内存状态在应用关闭或进程重启后丢失。
+该示例已纳入消费方 CI；业务开发仅修改类型化业务函数及其测试，不另建调度器，
+也无需读取 Worker 内部实现。需要持久化时改用 SQLite 或其他存储示例。
+
 ### 下载预编译 CLI
 
 正式验收版本发布后，在 [GitHub Releases](https://github.com/liangyt123/stepharbor/releases)
@@ -116,6 +136,17 @@ stepharbor update --rollback --ref FULL_COMMIT_SHA
 ```
 
 示例版本不代表已经正式发布。apply 使用 Go 原生依赖求解器和临时 modfile，验证选中的框架版本（无框架 replace），执行 go mod verify，并在原始提交字节仍一致时才替换 go.mod 和 go.sum。rollback 从指定提交读取准确的两个文件，拒绝会改变历史文件内容的验证结果。两种操作都拒绝模块文件存在未提交或已暂存修改。可能下载模块依赖并建立临时恢复目录。双文件替换不是原子事务；若恢复失败，保留报告的备份目录并审查 Git 差异。这不等于应用兼容性测试，仍须执行实际业务测试及审查传递依赖变更。未提交的升级应自行查看 diff 后使用原生 Git restore 恢复两个文件。CLI、CI、Skill 和持久数据独立管理，不自动回滚二进制或数据。
+
+### 校验固定版本 Skill
+
+初始化、升级依赖或修改指导文件后执行 `stepharbor check --skill`。
+离线解析独立工程固定依赖（拒绝 replace），逐个比较已安装 Skill 与缓存模块
+中的相对文件名及普通文件字节。缺失、多余、修改及符号链接均失败，不覆盖文件。
+不同版本若指导文件完全相同则通过；该校验不是对已被污染的本地缓存的身份认证，
+模块可信性与校验和仍需独立验证。已安装 Skill 或 AGENTS.md 含导航时，
+普通 `stepharbor check` 也执行此检查。未安装指导的纯 Go 库用户不受影响；
+团队若强制要求 Skill，即使目录和导航均被删除也要失败，应在 CI 显式执行
+`check --skill`。暂存区格式 Hook 不变。失败时通过 init 或经审阅的 sync 解决。
 
 ### 同步已安装的 Skill
 
@@ -277,6 +308,8 @@ SQLite 使用可写持久卷而不是容器层。生产固定镜像 digest，补
 
 ## 6. AI 辅助与跨团队开发
 
+日常业务开发使用已安装 Skill 的下游快速路径：一次解析固定版本，按需阅读对应公开指南和示例，缺少签名时使用 `go doc`，通过编译和业务测试验证。仅在真实能力缺口或重要风险出现时检查框架实现、完整索引与维护规则。旧版自动生成的 AGENTS.md 导航按任务范围理解。同步 Skill 后检查旧生成语句 `Read its AGENTS.md, Skill, capability indexes and relevant source/tests before editing.`；若存在，仅将这句旧导航改为“日常应用开发遵循已安装 StepHarbor Skill 的下游快速路径，仅在任务范围或实际风险需要时检查框架内部实现”。保留团队自有规则；init 和 sync 不自动覆盖现有导航。授权升级依赖后显式同步 Skill。
+
 业务 AGENTS.md 记录自身领域约束，并导航至固定框架版本的[Skill](../.agents/skills/stepharbor/SKILL.md)。使用版本匹配的源码 checkout 查询能力，通过代理支持的原生方式加载 Skill。仅使用开发指导无需启动 MCP。需要同时修改框架与业务时参考[多仓库实践](DEVELOPMENT-WORKSPACE.zh-CN.md)，不要把联合 Workspace 作为普通接入的必经步骤。能力索引用于发现，不能替代实际签名和测试。
 
 ## 7. 升级与排障
@@ -296,6 +329,86 @@ SQLite 使用可写持久卷而不是容器层。生产固定镜像 digest，补
 ## 8. 外部验收与反馈
 
 远程依赖解析、独立消费方示例、恢复测试、框架 CI 和准确版本审查都通过后才验收消费方发布。真实下游业务工程是独立里程碑。记录首次接入成本与业务代码量，用脱敏最小复现反馈通用能力缺口，分别向上游贡献 PR。不要复制框架内部实现，也不要泄露业务私有数据。
+
+### AI 驱动下游能力沉淀
+
+下游由正在开发工程的 Coding Agent 调用同一套 CLI；StepHarbor 不安装模型、
+后台 Agent 或新的执行引擎。首次接入时执行 `stepharbor init`、
+`stepharbor doctor`、`stepharbor hooks install`；使用 GitHub Actions 的团队
+再执行 `stepharbor ci init --ref FULL_COMMIT_SHA`，其中 SHA 为已审阅的上游提交。
+审阅并提交生成的指导与 CI 文件。Hook 仍是显式本地安装，不覆盖自定义 Hook。
+
+每次完成有意义的业务实现后，Agent 主动检查改动，核对固定依赖版本和已审阅的
+上游版本。先用 `stepharbor search "docker executor"` 查找契约，必要时执行
+audit 与 harvest scan。静态候选只是提示；即使不存在重复函数体，单个通用适配器
+也可能值得贡献。
+
+例如旧版框架不支持 Windows Docker npipe，下游已经实现本地执行器。AI 应先
+核对上游 executor 是否已经支持；若已支持则验证并迁移，不重复提 Issue。
+若确实缺失，则在独立框架工作区实现最小通用补丁和合成回归测试，保留本地
+传输限制、隔离和清理机制；真实 Windows Docker Desktop 验收未执行时不能声称
+运行支持已验证。
+
+提案 JSON 由 AI 生成，不要求用户填表。它是本地草稿，不代表已验证缺陷或公开授权：
+
+```sh
+stepharbor help contribute
+stepharbor contribute prepare < /path/to/agent-proposal.json
+stepharbor contribute list
+stepharbor contribute preview PROPOSAL_PATH
+```
+
+输入仍使用现有 proposal 字段（kind、title、closest_contract、gap、reuse_case、
+ownership、disposition、reproduction、acceptance）；schema 与 framework_version
+可省略。CLI 自动解析固定模块版本、拒绝冲突版本、校验并独占写入当前 worktree
+的 Git 元数据目录 `stepharbor/contributions/proposal-ID.json`；ID 根据规范化提案内容自动生成，重复内容复用已有草稿，返回包含绝对路径
+及框架版本的 JSON。后续 check、preview、issue、pr-preview、pr 使用该路径。
+`contribute list` 返回本地路径 JSON，不查询远端状态。文件不进入业务 Git
+提交，不自动上传。PowerShell 下可使用 Agent 写好的 UTF-8 文件，将内容通过
+管道传入标准输入（必要时配置原生命令 UTF-8 编码）。
+不要在提案中保存凭证；私有报告和证据应单独保管。prepare 不覆盖已有草稿，
+修改草稿后重新预览并获取校验值，或者重新 prepare 修订内容自动生成新 ID。
+
+已安装的 pre-commit 仍执行 `check --staged`；格式检查通过且存在本地草稿时，
+仅向 stderr 输出通用提醒。不调用模型、不执行审计、不联网、不上传。
+自定义 Hook 仍可直接调用同一命令。下游 CI 继续执行确定性构建和测试，语义
+发现由外部 Agent 在开发阶段完成，而非每次提交强制运行。
+
+公开贡献默认禁止。下游仓库所有者必须明确允许提案类型，例如仅允许框架 Bug：
+
+```sh
+git config --local --add stepharbor.contributionAllow bug
+git config --local --add stepharbor.contributionDeny private.example.test
+```
+
+其他允许类型为 capability、rule、documentation。配置由团队所有者控制，
+Agent 不得自行授予权限或修改拒绝标识。可通过
+`git config --local --unset-all stepharbor.contributionAllow` 撤销全部授权。
+Issue / Draft PR 提交前检查类型权限、常见凭证与团队配置的私有字符串；
+仍需明确授权准确的已审阅内容，不输出匹配到的敏感值。
+
+在任何公开代码推送之前，从下游工作区执行：
+
+```sh
+stepharbor contribute patch-check /path/to/separate/stepharbor REVIEWED_BASE_SHA
+```
+
+命令检查干净、独立框架工作区的有界线性提交历史，包括中间补丁、提交消息与
+作者身份，检测常见凭证与团队指定私有字符串；拒绝二进制、符号链接、子模块和
+合并提交等不支持的变更。所有者须验证 base 为可信公开上游提交，审阅完整历史、
+代码来源、许可证、私有标识、业务逻辑及合成测试，再授权推送准确的 head。
+公开 push 本身就会披露代码，不能等创建 PR 后才检查。
+此本地检查不是语义隐私证明，不约束其他 Git/gh 客户端，不隔离 Agent 的系统权限，
+也不自动验证远端补丁历史。企业强制隔离仍需单独控制凭证、网络出口和写权限。
+禁止复制私有源代码、内部报告、客户数据和保密算法到公开贡献。
+
+得到明确公开授权后，AI 使用下文现有 Issue / Draft PR 命令提交经审阅的内容。
+将上游引用和绕过实现的退出条件记录到团队现有维护记录或 retirement ledger，
+不强制增加第二套台账。后续通过 `contribute status issue NUMBER` 或
+`contribute status pr NUMBER` 跟踪；确认实际修复版本、升级依赖、同步 Skill、
+替换本地绕过代码，并运行真实业务场景和 `stepharbor check`。记录结果并验收
+迁移后再归档或删除本地草稿。上游 PR 合并不等于下游迁移完成。
+不自动 Fork、推送、公开提交、合并或升级版本。
 
 ### 跨工程能力与规则贡献
 

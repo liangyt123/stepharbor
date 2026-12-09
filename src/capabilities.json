@@ -42,7 +42,16 @@
         "Handle",
         "GraphHandle",
         "CustomStorage",
-        "TransactionWrite"
+        "TransactionWrite",
+        "BindTree",
+        "RunTask",
+        "RunFlow",
+        "RunTree",
+        "RunSearch",
+        "FanOut",
+        "App.Use",
+        "Handle.Submit",
+        "Handle.Await"
       ]
     },
     {
@@ -217,7 +226,10 @@
         "src/lifecycle/group.go"
       ],
       "documentation": [],
-      "apis": []
+      "apis": [
+        "Manage",
+        "Component"
+      ]
     },
     {
       "package": "src/middleware",
@@ -234,7 +246,11 @@
         "src/middleware/middleware.go"
       ],
       "documentation": [],
-      "apis": []
+      "apis": [
+        "Observe",
+        "Limit",
+        "Authorize"
+      ]
     },
     {
       "package": "src/operation",
@@ -522,7 +538,11 @@
         "src/tracing/tracing.go"
       ],
       "documentation": [],
-      "apis": []
+      "apis": [
+        "Tracer",
+        "Propagator",
+        "Carrier"
+      ]
     },
     {
       "package": "src/worker",

@@ -50,18 +50,40 @@ The same RunSearch plan generates four fixed checks: static HTML/link/JS validat
 
 The [Website workflow](../../.github/workflows/website.yml) installs tools and uploads artifacts. Only main may publish Pages, and only after the entire website Self-CI gate passes. Missing, unsuccessful or timed-out checks block publication. Logs and the SQLite database remain in the printed temporary artifact directory. This is a fixed matrix, not a dynamic DAG or an automatic source-editing agent; it does not guarantee exactly-once subprocess execution or cross-run recovery.
 
-## Autonomous code review
+## Optional targeted code review
 
-Run one independent, read-only review pass over the staged tree (or the checked-out branch against its base):
+Default Self-CI and GitHub workflows run deterministic checks only, with zero
+model requests. Ordinary application features, documentation and fixes with
+adequate regression tests need no independent model review. After staging a
+coherent change, an optional local risk plan examines paths, not source:
 
 ```sh
-# Local OpenAI-compatible Ollama endpoint; use an installed model with sufficient context.
-export STEPHARBOR_REVIEW_MODEL=your-installed-model
-go run ./examples/self-ci --target review --base HEAD
+go run ./examples/self-ci --target review-plan --base HEAD
 ```
 
-For another explicitly authorized OpenAI-compatible provider set STEPHARBOR_REVIEW_ENDPOINT (the complete chat-completions URL) and STEPHARBOR_REVIEW_API_KEY as needed. This opt-in mode sends the selected repository diff, inventory, policy and source excerpts to the configured endpoint. It is not enabled by the default CI workflow. Never configure an unauthorized provider for private source. Model credentials remain in the process configuration, not durable job inputs.
+The JSON result reports immutable base/target tree identities, suggested roles
+and model_requests=0. Empty suggestions are not proof of safety: security,
+concurrency, transaction and durable-recovery risks still require targeted
+inspection and appropriate tests/human review. The plan never invokes AI.
 
-The same RunSearch matrix runs independent framework-maintainer, reliability, security/correctness and test roles. Each selects real changed source and relevant existing code; findings must cite observed source lines. Context and excerpts are bounded; incomplete inspection is not a successful pass. The role JSON artifacts contain suggestions, not verified defects. SELF_CI review=COMPLETED indicates role completion, including when findings exist. It is not an approval of the code. An empty report does not establish correctness.
+Only if a concrete residual risk warrants additional model assistance, and the
+operator authorizes the provider and source disclosure, explicitly choose the
+relevant role(s):
 
-The development agent independently validates every finding, ignores false positives with a reason, fixes confirmed defects and reruns actual tests and review of the corrected staged tree. At most three review-fix rounds per task; stop early when resolved, otherwise report unresolved issues in the PR. Self-CI runs one pass; the agent owns the bounded editing loop. No model-generated command is executed, no additional human approval is requested during development, and the normal PR stage is the human review boundary. Without an authorized model the agent reviews directly. Existing deterministic CI checks remain independent.
+```sh
+export STEPHARBOR_REVIEW_MODEL=your-installed-model
+go run ./examples/self-ci --target review --base HEAD --roles reliability
+```
+
+Allowed roles: architecture,reliability,security,tests. Missing, unknown or
+duplicate roles fail before model setup; all roles are never selected implicitly.
+Set STEPHARBOR_REVIEW_ENDPOINT and STEPHARBOR_REVIEW_API_KEY only for an
+authorized OpenAI-compatible provider. Review sends a bounded diff, inventory
+and selected source excerpts to that endpoint. Review is not an approval gate.
+Use actual base commit for branch review. Retain evidence locally and reuse it
+when base, target, model configuration, role and risk are unchanged. The
+tool exposes tree identities but does not maintain a cross-run model cache or
+prevent deliberate duplicate invocation. Only rerun after material new risk
+or changed evidence. The agent verifies findings with source and tests; zero
+to three review-fix rounds is a ceiling, not a quota. No model-generated command
+is executed. Normal PR human review and deterministic CI remain independent.

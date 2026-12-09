@@ -1,6 +1,6 @@
 # Development reference — reuse before writing
 
-Read README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, relevant package READMEs and tests for the actual version. The following are search locations, not mandatory dependencies.
+This reference serves framework maintenance and targeted consumer escalation. For routine consumer development use the installed Skill fast path. Open only the relevant section below; README, GUIDE, ARCHITECTURE, docs/APPLICATION, docs/EXTENSIONS, package READMEs and tests are search locations, not mandatory dependencies for every task.
 
 For independent teams, follow the framework's `docs/DEVELOPMENT-WORKSPACE.md` for pinned source checkouts, Go Workspace, native Skill discovery, separate CI and upstream contribution. Run framework scripts from the framework checkout; do not assume a copied Skill includes its referenced source tree.
 
@@ -37,7 +37,7 @@ coverage and referenced paths without generating another copy.
 | Resource admission and budgets | src/scheduler, src/resource, src/operation, src/middleware, src/budget |
 | HTTP infrastructure | src/httpkit |
 | Registered capability protocol and operator client | src/service, src/service/wire, cmd/stepharbor |
-| Lifecycle and observation | App.Manage / App.Use, src/lifecycle, plugins/observability/pprof, plugins/observability/prometheus, src/tracing |
+| Lifecycle and observation | App.Use, src/lifecycle, plugins/observability/pprof, plugins/observability/prometheus, src/tracing |
 
 ## Plugin discovery and maintenance
 
@@ -144,11 +144,13 @@ merge. Avoid unrelated commits while an important integration is running.
 
 Use the Skill's risk-driven review policy. Ordinary low-risk edits need no independent model review. Complete a coherent change and run focused deterministic checks before requesting targeted independent findings for material risks.
 
-When justified and an authorized model is configured:
+Default to zero model calls. Optional planning is local and does not invoke a model. Only when a concrete remaining risk warrants it and source disclosure is authorized, explicitly select the relevant role:
 
 ```sh
 # After staging the coherent change:
-go run ./examples/self-ci --target review --base HEAD
+go run ./examples/self-ci --target review-plan --base HEAD
+# Only if warranted and authorized:
+go run ./examples/self-ci --target review --base HEAD --roles reliability
 ```
 
 For a branch review, use the intended base commit rather than HEAD. The target reads the immutable base and staged trees, selects source ranges, verifies quoted evidence and writes role reports. Findings are hypotheses, not proof of defects. The developer owns verification, repair and retesting; without an authorized model, examine the relevant risk directly. Re-run only for material remaining risk, within the Skill's three-round ceiling. Report actual checks and unresolved risks in the PR. Do not add a repair scheduler or execute arbitrary reviewer text.
@@ -177,6 +179,14 @@ catalog when a new reusable capability is introduced.
 Do not mark a feature complete merely because its tests pass: perform this
 review and complete justified extractions, or explicitly report unfinished
 harvest work.
+
+## Downstream agent contribution workflow
+
+When a consumer implements a workaround or reusable adapter, the agent must inspect the actual code, search the pinned catalog, compare the reviewed upstream revision and decide reuse, extend, extract or keep local. Use the existing audit/harvest projection when useful; a unique adapter need not appear in duplicate-function evidence. If already fixed upstream, verify the replacement and migrate rather than submitting a duplicate. Otherwise create a sanitized minimal reproduction, an agent-authored proposal and (when authorized) a small generic upstream patch with tests in a separate framework checkout. Do not copy private code or invent acceptance evidence.
+
+Run `stepharbor help contribute` for all commands. From an independent pinned consumer, pass the agent-written proposal JSON to `stepharbor contribute prepare` on stdin (schema and framework_version may be omitted). The normalized proposal digest supplies its ID; repeated identical input reuses the same draft. Use the returned local path; `stepharbor contribute list` locates drafts without publishing them. Validate and preview using existing commands; require an explicit repository-owner kind grant (git config --local --add stepharbor.contributionAllow KIND) and authorization for the exact public content and remote diff before publishing an Issue or Draft PR. Never modify grants on the agent's own initiative. Before any public push, run contribute patch-check FRAMEWORK_DIR REVIEWED_BASE_SHA from the consumer; check the entire committed history, licensing and private logic, and authorize the exact head. The check is bounded and heuristic, not a sandbox or guarantee of privacy. An approved proposal is not permission to upload other files. The existing hook only reminds about drafts after staged formatting passes; it never runs AI or uploads evidence. Run `stepharbor hooks install` explicitly and preserve any team hook. Install the pinned consumer CI explicitly if appropriate.
+
+Record the upstream Issue/PR reference, workaround and retirement condition in existing team maintenance notes/ledger. On subsequent tasks query the explicit remote status if useful, confirm the actual accepted version, migrate the caller after authorized upgrade, run the consumer scenario and `stepharbor check`, then archive/delete the draft after recording the outcome. Do not introduce a second required state machine or service. See the framework's consumer guide for exact commands and field semantics.
 
 ## Code retirement review and acceptance
 
