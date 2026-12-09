@@ -132,7 +132,7 @@ def check_case(name, report):
     if name == 'auto-optimizer':
         # L3 contract: preserve the actual two-level optimizer, its child
         # workflow, candidate budget, ranking, and isolated persistence path.
-        extra += 7
+        extra += 9
         workflows = [s for s in sites if s['Kind'] == 'workflow']
         def workflow_named(name):
             return next((s for s in workflows if fields(s).get('Name') == name and
@@ -196,13 +196,20 @@ def check_case(name, report):
             if not rank_calls or not any(any(f['Name'] == 'arg2' and f['Known'] and f['Constant'] == '1'
                                              for f in s.get('Fields') or []) for s in rank_calls):
                 missing.append('Update callback -> rank.TopK with K=1')
-        if not any(s['Kind'] == 'storage' and
-                   s['Identity'] == MODULE + '/plugins/storage/orchestration.Storage' for s in sites):
-            missing.append('orchestration storage composition for isolated GORM/SQLite trials')
-        if not any(s['Kind'] == 'configuration' and s['Identity'] == MODULE + '.Config' and
-                   any(f['Name'] == 'Workers' and f['Known'] and f['Constant'] == '1'
-                       for f in s.get('Fields') or []) for s in sites):
+        storage_ids = {s['Identity'] for s in sites if s['Kind'] == 'storage'}
+        for identity, label in (
+                (MODULE + '/plugins/storage/orchestration.Storage', 'orchestration storage composition'),
+                (MODULE + '/plugins/storage/gorm.Store', 'GORM queue store'),
+                (MODULE + '/examples/internal/demoruntime.OpenSQLite', 'SQLite database bootstrap')):
+            if identity not in storage_ids:
+                missing.append(label + ' for isolated optimizer trials')
+        app_configs = [s for s in sites if s['Kind'] == 'configuration' and s['Identity'] == MODULE + '.Config']
+        if not any(any(f['Name'] == 'Workers' and f['Known'] and f['Constant'] == '1'
+                       for f in s.get('Fields') or []) for s in app_configs):
             missing.append('application worker configuration')
+        if not any(any(f['Name'] == 'RecordCodec' for f in s.get('Fields') or [])
+                   for s in app_configs):
+            missing.append('application record codec configuration')
     if name == 'data-driven-workflow':
         extra += 2
         binding = next((s for s in sites if s['Kind'] == 'definition-binding'), None)
