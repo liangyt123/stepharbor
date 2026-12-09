@@ -16,7 +16,7 @@ CASES = {
                       'Model/tool/approval loop and stop/limit branches inside plugin'),
     'auto-optimizer': (('trial', 'first', 'second'),
                        ['.BindSearch', '/src/rank.TopK', '/src/workflow.Plan.NewWorker'],
-                       'Isolated trial workload, result validation and strategy convergence'),
+                       ''),
     'automated-testing': (('matrix-graph-node', 'run', None),
                           ['.BindDAG', '.GraphHandle.Submit', '/plugins/executor.SubmitConfirmed'],
                           'Generated matrix dependencies and release/failure gates'),
@@ -132,7 +132,7 @@ def check_case(name, report):
     if name == 'auto-optimizer':
         # L3 contract: preserve the actual two-level optimizer, its child
         # workflow, candidate budget, ranking, and isolated persistence path.
-        extra += 13
+        extra += 21
         workflows = [s for s in sites if s['Kind'] == 'workflow']
         def workflow_named(name):
             return next((s for s in workflows if fields(s).get('Name') == name and
@@ -142,8 +142,9 @@ def check_case(name, report):
         if not trial_plan or not any(n['Name'] == 'first' and n['NextKnown'] and
                                      n['Next'] == ['second'] for n in trial_plan.get('Nodes') or []):
             missing.append('trial@1 workflow first -> second')
-        if not measure_plan or not any(n['Name'] == 'run' for n in measure_plan.get('Nodes') or []):
-            missing.append('measure@1 child workflow run')
+        measure_node = next((n for n in (measure_plan or {}).get('Nodes') or [] if n['Name'] == 'run'), None)
+        if not measure_node or not measure_node.get('Callback') or 'measure(ctx, s.Config)' not in (measure_node.get('Handler') or ''):
+            missing.append('measure@1 child workflow run invokes isolated measure helper')
         binding = next((s for s in sites if s['Kind'] == 'search-binding' and
                         s['Identity'] == MODULE + '.BindSearch' and
                         fields(s).get('Name') == 'optimize' and fields(s).get('Version') == '1'), None)
@@ -156,7 +157,7 @@ def check_case(name, report):
             limit_links = [link for link in binding.get('Links') or [] if link['Role'] == 'Limits']
             limit_sites = [s for s in sites if s['ID'] in {link['Target'] for link in limit_links}]
             limit_fields = {f['Name']: f['Expression'] for s in limit_sites for f in s.get('Fields') or []}
-            for field, expected in (('MaxRounds', '2'), ('MaxCandidates', '5'), ('RoundTimeout', 'time.Minute')):
+            for field, expected in (('MaxRounds', '2'), ('MaxPerRound', '3'), ('MaxCandidates', '5'), ('RoundTimeout', 'time.Minute')):
                 if field not in limit_fields or expected not in limit_fields[field]:
                     missing.append(f'optimizer limit {field}={expected}')
         strategy = next((s for s in sites if s['Kind'] == 'search-strategy' and
@@ -173,6 +174,11 @@ def check_case(name, report):
                 missing.append('Generate callback stage-zero branch')
             if not any('min(limit, len(out))' in value for value in callback_fields('Generate', 'Return')):
                 missing.append('Generate callback candidate-budget truncation')
+            generate_source = callback_nodes['Generate'].get('Handler') or ''
+            for fragment in ('config{2, worker.Auto}', 'config{4, worker.Latency}',
+                             'config{4, worker.Throughput}', 'config{8, s.Best.Config.Profile}'):
+                if fragment not in generate_source:
+                    missing.append('Generate candidate profile ' + fragment)
             if not any('r.Failed' in value and 'r.Cancelled' in value and 'Completed != 48' in value
                        for value in callback_fields('Update', 'ControlFlow')):
                 missing.append('Update callback rejects failed, cancelled, or incomplete trials')
@@ -196,6 +202,19 @@ def check_case(name, report):
             if not rank_calls or not any(any(f['Name'] == 'arg2' and f['Known'] and f['Constant'] == '1'
                                              for f in s.get('Fields') or []) for s in rank_calls):
                 missing.append('Update callback -> rank.TopK with K=1')
+        measure_calls = [s for s in sites if s['Kind'] == 'example-call' and
+                         s['Identity'] == MODULE + '/examples/auto-optimizer.measure']
+        measure_fields = [(f['Name'], f['Expression']) for s in measure_calls for f in s.get('Fields') or []]
+        if not any(name == 'Callee.Value' and 'n = 48' in value for name, value in measure_fields):
+            missing.append('isolated trial workload is exactly 48 jobs')
+        if not any(name == 'Callee.ControlFlow' and 'got != (i+1)*2' in value for name, value in measure_fields):
+            missing.append('trial result validates the two-step expected output')
+        if not any(name == 'Callee.StateMutation' and 'lat[i]' in value and 'Nanoseconds' in value
+                   for name, value in measure_fields):
+            missing.append('trial records per-job latency samples')
+        if not any(name == 'Callee.Return' and 'JobsPerSecond' in value and 'P99NS' in value
+                   for name, value in measure_fields):
+            missing.append('trial returns throughput and tail-latency measurements')
         storage_ids = {s['Identity'] for s in sites if s['Kind'] == 'storage'}
         for identity, label in (
                 (MODULE + '/plugins/storage/orchestration.Storage', 'orchestration storage composition'),
