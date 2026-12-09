@@ -6,13 +6,16 @@
 
 ## 1. 中间件
 
+以下示例使用 `plugins/storage/sqlite`（sqlite 包）及 `plugins/codec/record`（record 包），不是根包的存储构造函数。
+
 全局 Config.Middleware 包裹各计划的局部中间件，按照声明顺序进入、逆序退出。每次 handler 调用可能重试；观察到成功不等于持久化提交成功。
 
 ```go
 limit, err := middleware.Limit(32)
 if err != nil { return err }
 cfg := stepharbor.Config{
-    Storage: stepharbor.SQLite("app.db"),
+    Storage: sqlite.Storage("app.db"),
+    RecordCodec: record.RecordOptions{},
     Middleware: []worker.Middleware{
         middleware.Observe(func(o middleware.Observation) {
             log.Printf("%s attempt=%d duration=%s err=%v",

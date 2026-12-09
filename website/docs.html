@@ -1,99 +1,6 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Developer documentation | StepHarbor"><title>Developer documentation · StepHarbor</title><link rel="stylesheet" href="style.css?v=20261206-2"></head><body><header><nav aria-label="Navigation"><a class="brand" href="index.html"><span>Step</span>Harbor</a><div class="links"><a href="index.html">Home</a><a href="docs.html">Documentation</a><a href="performance.html">Performance</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs-zh.html">中文</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>Build with StepHarbor</h1><p>Choose a computation pattern, inspect real Go code, and follow the source documentation.</p></div><section id="quickstart"><h2>Quickstart</h2><p>Go 1.25+; SQLite examples require CGO and a C compiler. Run from the cloned module root.</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Developer documentation | StepHarbor"><title>Developer documentation · StepHarbor</title><link rel="stylesheet" href="style.css?v=20261206-2"></head><body><header><nav aria-label="Navigation"><a class="brand" href="index.html"><span>Step</span>Harbor</a><div class="links"><a href="index.html">Home</a><a href="docs.html">Documentation</a><a href="reference.html">Reference</a><a href="performance.html">Performance</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs-zh.html">中文</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>Build with StepHarbor</h1><p>Choose a computation pattern, inspect real Go code, and follow the source documentation.</p></div><section id="quickstart"><h2>Quickstart</h2><p>Go 1.25+; SQLite examples require CGO and a C compiler. Run from the cloned module root.</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
 cd stepharbor
-go run ./examples/quickstart/task</code></pre></div><p class="note">The example below registers a normal Go function and runs it through StepHarbor. Expand Task to see each step explained in code.</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="execution-modes"><div class="section-tag">EXECUTION MODES</div><h2>One business plan, three execution modes</h2><p><strong>Direct</strong>: <code>plan.Run(ctx, input)</code> executes synchronous stages and branches without a queue, store or serialization. The default limit is 1024 handler calls; async waits, spawn and transactional effects are unsupported. The caller owns concurrency and retries.</p><p><strong>Memory</strong>: <code>preset.Memory()</code> retains Task, Workflow, DAG, Search, Tree, FanOut, callbacks and retries. Uses native go-memdb transactions, not SQL. For memory-only builds, import <code>plugins/storage/memory</code> and configure the app with <code>memory.Storage()</code> instead of the combined preset. State is lost on close or process exit.</p><p><strong>Durable</strong>: file-backed SQLite, PostgreSQL, MySQL or durably configured Redis provides checkpoints and restart recovery.</p><p>For a single backend, configure <code>stepharbor.Config</code> with <code>memory.Storage()</code>, <code>sqlite.Storage(path)</code>, <code>sqljoin.Storage(adapter, prefix)</code> (plugins/storage/orchestration), or <code>redisqueue.Storage(adapter)</code> (plugins/storage/redis), and record.RecordOptions{}. The combined preset (including preset.New) imports all backends. Isolated Redis and PostgreSQL builds target CGO=0; choose only the SQL dialect in use. SQLite requires CGO.</p><p class="note">Direct does not automatically run Worker middleware or recovery; Memory cannot recover across processes. Existing durable benchmarks do not measure these new modes.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.md">Execution mode documentation ↗</a></section><section id="glossary"><h2>Nine concepts in plain language</h2><p>Use these terms to choose an orchestration model below.</p><dl class="glossary"><div><dt>Task</dt><dd>One piece of work</dd></div><div><dt>Workflow</dt><dd>A set of steps and decisions</dd></div><div><dt>Worker</dt><dd>The executor that runs a task</dd></div><div><dt>Spawn</dt><dd>Split work into child tasks</dd></div><div><dt>Join</dt><dd>Wait for and collect child results</dd></div><div><dt>Checkpoint</dt><dd>Save progress to storage</dd></div><div><dt>Recovery</dt><dd>Resume from saved state</dd></div><div><dt>Search</dt><dd>Try and evaluate candidates within limits</dd></div><div><dt>DAG</dt><dd>Acyclic dependencies between independently admitted tasks</dd></div></dl></section><section id="api"><h2>Six application orchestration models</h2><p>Explore API fragments and repository source. Search and Tree remain distinct orchestration models; DAG uses the real GraphHandle interface.</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — Durable task</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>// Run a normal Go function as a durable task; doubling 21 produces 42.
-package main
-
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
-import (
-	"context"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
-	"time"
-
-	"github.com/liangyt123/stepharbor"
-)
-
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func run() error {
-	// Set a deadline for the demo's lifetime and its work.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	// Create an isolated directory for this run's local state.
-	dir, err := os.MkdirTemp("", "stepharbor-task-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	// Run a durable function with an explicit database and stable job identity.
-	result, err := stepharbor.RunTask(ctx,
-		preset.SQLite(filepath.Join(dir, "app.db")),
-		"double", "1", "job-001", 21,
-		func(_ context.Context, n int) (int, error) { return n * 2, nil },
-	)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Result: %d\n", result)
-	return nil
-}</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — Linear workflow</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>// Chain two typed string transformations into a durable workflow.
-package main
-
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
-import (
-	"context"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
-
-	"github.com/liangyt123/stepharbor"
-	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-	"github.com/liangyt123/stepharbor/src/workflow"
-)
-
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func run() error {
-	// Set a deadline for the demo's lifetime and its work.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	// Create an isolated directory for this run's local state.
-	dir, err := os.MkdirTemp("", "stepharbor-pipeline-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	// Declare the ordered transformations: trim whitespace, then add a greeting.
-	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "greeting", "1", func(s string) string { return s },
-		workflow.Transform("normalize", func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }),
-		workflow.Transform("greet", func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }),
-	)
-	if err != nil {
-		return err
-	}
-	// Execute the durable flow with a scoped runtime.
-	result, err := stepharbor.RunFlow(ctx, preset.SQLite(filepath.Join(dir, "app.db")), plan, "greeting-001", " StepHarbor ")
-	if err != nil {
-		return err
-	}
-	fmt.Println(result)
-	return nil
-}</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — Iterative search</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/service.go · API fragment</div><pre tabindex="0"><code>// From examples/multi-agent/service.go; app is opened, not yet started.
+go run ./examples/quickstart/task</code></pre></div><p class="note">The example below registers a normal Go function and runs it through StepHarbor. Expand Task to see each step explained in code.</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="execution-modes"><div class="section-tag">EXECUTION MODES</div><h2>One business plan, three execution modes</h2><p><strong>Direct</strong>: <code>plan.Run(ctx, input)</code> executes synchronous stages and branches without a queue, store or serialization. The default limit is 1024 handler calls; async waits, spawn and transactional effects are unsupported. The caller owns concurrency and retries.</p><p><strong>Memory</strong>: <code>preset.Memory()</code> retains Task, Workflow, DAG, Search, Tree, FanOut, callbacks and retries. Uses native go-memdb transactions, not SQL. For memory-only builds, import <code>plugins/storage/memory</code> and configure the app with <code>memory.Storage()</code> instead of the combined preset. State is lost on close or process exit.</p><p><strong>Durable</strong>: file-backed SQLite, PostgreSQL, MySQL or durably configured Redis provides checkpoints and restart recovery.</p><p>For a single backend, configure <code>stepharbor.Config</code> with <code>memory.Storage()</code>, <code>sqlite.Storage(path)</code>, <code>sqljoin.Storage(adapter, prefix)</code> (plugins/storage/orchestration), or <code>redisqueue.Storage(adapter)</code> (plugins/storage/redis), and record.RecordOptions{}. The combined preset (including preset.New) imports all backends. Isolated Redis and PostgreSQL builds target CGO=0; choose only the SQL dialect in use. SQLite requires CGO.</p><p class="note">Direct does not automatically run Worker middleware or recovery; Memory cannot recover across processes. Existing durable benchmarks do not measure these new modes.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.md">Execution mode documentation ↗</a></section><section id="glossary"><h2>Nine concepts in plain language</h2><p>Use these terms to choose an orchestration model below.</p><dl class="glossary"><div><dt>Task</dt><dd>One piece of work</dd></div><div><dt>Workflow</dt><dd>A set of steps and decisions</dd></div><div><dt>Worker</dt><dd>The executor that runs a task</dd></div><div><dt>Spawn</dt><dd>Split work into child tasks</dd></div><div><dt>Join</dt><dd>Wait for and collect child results</dd></div><div><dt>Checkpoint</dt><dd>Save progress to storage</dd></div><div><dt>Recovery</dt><dd>Resume from saved state</dd></div><div><dt>Search</dt><dd>Try and evaluate candidates within limits</dd></div><div><dt>DAG</dt><dd>Acyclic dependencies between independently admitted tasks</dd></div></dl></section><section id="api"><h2>Six application orchestration models</h2><p>Explore API fragments and repository source. Search and Tree remain distinct orchestration models; DAG uses the real GraphHandle interface.</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — Durable task</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code><!-- source:examples/quickstart/task/main.go --></code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — Linear workflow</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code><!-- source:examples/quickstart/pipeline/main.go --></code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — Iterative search</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/service.go · API fragment</div><pre tabindex="0"><code>// From examples/multi-agent/service.go; app is opened, not yet started.
 strategy, child, err := reviewSetup()
 if err != nil {
     return fail(err)
@@ -108,25 +15,7 @@ if err := app.Start(ctx); err != nil {
 // HTTP handlers submit typed discussion inputs and observe results.</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/service.go">Source on GitHub ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — Recursive tree</summary><div class="api-body"><div class="terminal"><div class="terminal-head">RunTree · API fragment</div><pre tabindex="0"><code>// Existing recursive plan builder; handle err.
 report, err := stepharbor.RunTree(ctx, cfg, plans, "root", question{Path: "q", Depth: 2})</code></pre></div><p>Recursive scenarios remain in tests; the deep-research HTTP entry point now uses DAG. <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/research_test.go">Recursive plan source ↗</a></p></div></details><details class="api-detail" id="fanout"><summary><strong>FanOut</strong> — Bounded parallel round</summary><div class="api-body"><p>Bind before Start. Split returns typed child inputs; the child plan executes each item; collect receives successful receipts in original input order. Empty or oversized splits and failed or cancelled children prevent collection.</p><div class="terminal"><div class="terminal-head">examples/group-chat/fanout.go</div><pre tabindex="0"><code>// Existing split, child and collect callbacks from bindChat.
 return stepharbor.FanOut(app, "group-chat", "1",
-    20, 30*time.Second, split, child, collect)</code></pre></div><p class="note">This is the actual binding call from the runnable group-chat service, not a standalone program. The 20-item bound limits the batch; runtime worker/resource configuration controls concurrency. Timeout does not guarantee external effects stop.</p><p><code>go run ./examples/group-chat</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/fanout.go">Source ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.md">Full runnable example ↗</a></p></div></details><details class="api-detail" id="dag" open><summary><strong>DAG</strong> — Dynamic dependency graph</summary><div class="api-body"><p>Open the application, bind plans, then Start. This fragment uses context, stepharbor, dag and workflow; check errors before proceeding.</p><div class="terminal"><div class="terminal-head">BindDAG · Multi-parent example</div><pre tabindex="0"><code>type Task = dag.Task[int, int]
-child, err := workflow.Flow(recordcodec.RecordOptions{}, "node", "1", func(t Task) int { return t.Input },
-    workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
-        for _, p := range t.Parents {
-            t.Input += p.Value
-        }
-        return t, nil
-    }))
-// Check err before binding.
-h, err := stepharbor.BindDAG(app, "diamond", "1",
-    dag.Limits{MaxNodes: 100, MaxParallel: 4}, child)
-// Check err; start app before submitting.
-result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
-    {ID: "a", Input: 1},
-    {ID: "b", Input: 2, DependsOn: []string{"a"}},
-    {ID: "c", Input: 3, DependsOn: []string{"a"}},
-    {ID: "d", Input: 4, DependsOn: []string{"b", "c"}},
-})
-// Check err and node statuses; result.Values["d"] == 11 on success.</code></pre></div><p><code>Create / Append / Seal</code> — Open graph, append topology, seal; <code>Snapshot / Await / Cancel</code> — Observe and cancel. <code>Submit + gormqueue.Write</code> — SQL domain admission; unsupported on Redis.</p><p class="note">Done means every node is terminal, not every node succeeded. Append-only, up to 1,000 nodes; SQL outbox, graph retention and arbitrary edge mutation are not implemented.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/src/dag/README.md">DAG contract ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/dag.go">Research node source ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/dag_test.go">Integration test source ↗</a></div></details></div></section><section id="consumer"><div class="section-tag">CONSUMER</div><h2>Start an independent Go project</h2><p>Pin a verified version or commit through Go Modules; do not copy framework code or depend on a local replace.</p><p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/CONSUMER.md">Independent consumer guide (install, config, CI, deploy and upgrade) ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/plugins/config/README.md">Configuration plugin ↗</a></p><h3>Download a prebuilt CLI</h3><p>Once a reviewed version is published, download the matching Linux, Windows or macOS amd64/arm64 archive from <a href="https://github.com/liangyt123/stepharbor/releases">GitHub Releases</a> and verify SHA256SUMS. Basic CLI commands do not require CGO, Go or Python; application builds and audits still need their toolchain. The binary excludes the SQLite demo server. Until release, use the pinned installation below.</p><h3>Development CLI</h3><p>On Go 1.25+, replace the placeholders with a reviewed revision containing these CLI commands. The following Bash commands install the pure-Go CLI and initialize guidance from the downloaded dependency. For an existing module omit go mod init. Add the Go binary directory to PATH.</p><div class="terminal"><pre tabindex="0"><code>go mod init example.com/business
+    20, 30*time.Second, split, child, collect)</code></pre></div><p class="note">This is the actual binding call from the runnable group-chat service, not a standalone program. The 20-item bound limits the batch; runtime worker/resource configuration controls concurrency. Timeout does not guarantee external effects stop.</p><p><code>go run ./examples/group-chat</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/fanout.go">Source ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.md">Full runnable example ↗</a></p></div></details><details class="api-detail" id="dag" open><summary><strong>DAG</strong> — Dynamic dependency graph</summary><div class="api-body"><p>Open the application, bind plans, then Start. This fragment uses context, stepharbor, dag and workflow; check errors before proceeding.</p><div class="terminal"><div class="terminal-head">BindDAG · Multi-parent example</div><pre tabindex="0"><code><!-- guide:dag --></code></pre></div><p><code>Create / Append / Seal</code> — Open graph, append topology, seal; <code>Snapshot / Await / Cancel</code> — Observe and cancel. <code>Submit + gormqueue.Write</code> — SQL domain admission; unsupported on Redis.</p><p class="note">Done means every node is terminal, not every node succeeded. Append-only, up to 1,000 nodes; SQL outbox, graph retention and arbitrary edge mutation are not implemented.</p><a href="https://github.com/liangyt123/stepharbor/blob/main/src/dag/README.md">DAG contract ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/dag.go">Research node source ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/dag_test.go">Integration test source ↗</a></div></details></div></section><section id="consumer"><div class="section-tag">CONSUMER</div><h2>Start an independent Go project</h2><p>Pin a verified version or commit through Go Modules; do not copy framework code or depend on a local replace.</p><p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/CONSUMER.md">Independent consumer guide (install, config, CI, deploy and upgrade) ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/plugins/config/README.md">Configuration plugin ↗</a></p><h3>Download a prebuilt CLI</h3><p>Once a reviewed version is published, download the matching Linux, Windows or macOS amd64/arm64 archive from <a href="https://github.com/liangyt123/stepharbor/releases">GitHub Releases</a> and verify SHA256SUMS. Basic CLI commands do not require CGO, Go or Python; application builds and audits still need their toolchain. The binary excludes the SQLite demo server. Until release, use the pinned installation below.</p><h3>Development CLI</h3><p>On Go 1.25+, replace the placeholders with a reviewed revision containing these CLI commands. The following Bash commands install the pure-Go CLI and initialize guidance from the downloaded dependency. For an existing module omit go mod init. Add the Go binary directory to PATH.</p><div class="terminal"><pre tabindex="0"><code>go mod init example.com/business
 go get github.com/liangyt123/stepharbor@&lt;reviewed-revision&gt;
 go mod download github.com/liangyt123/stepharbor
 CGO_ENABLED=0 go install github.com/liangyt123/stepharbor/cmd/stepharbor@&lt;reviewed-revision&gt;

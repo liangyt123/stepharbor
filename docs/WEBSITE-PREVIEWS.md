@@ -20,10 +20,28 @@ python3 scripts/preview-website.py --port 8081
 
 The server binds only to IPv4 loopback. Use Ctrl-C to stop it. Refresh the
 browser after saving edits; the script serves the checked-out website and
-maps plugin-catalog.json directly to plugins/catalog.json. No generated file,
-Git worktree change, extra dependencies, Go build, database, Cloudflare
-credentials or AI service is required. If a legacy generated catalog is
-present, the local route still serves the authoritative source.
+renders the same public files as the production builder on every request.
+No generated file, Git worktree change, extra dependencies, Go build,
+database, Cloudflare credentials or AI service is required.
+
+The bilingual Reference pages derive from `src/capabilities.json`, the exact
+plugin catalog, all top-level public Markdown guides in `docs/` and the
+StepHarbor entry Skill. A missing translation is labelled and falls back to
+the available language. Guide pages display escaped source Markdown, with
+links to GitHub for rendered Markdown. Task and Workflow examples use the
+actual quickstart Go files; the DAG example uses the public application guide.
+Other editorial summaries and fragments remain maintained in the website
+source. Do not place private material in the public docs directory.
+
+To generate a static artifact without modifying the checkout:
+
+```sh
+python3 scripts/build-website.py --output /tmp/stepharbor-pages
+```
+
+The output must be a new directory outside the checkout. Generation is
+reproducible for the same source tree, and fails on missing required guides,
+invalid paths or missing example slots. No generated files are committed.
 
 To inspect an unmerged PR without switching your current working branch:
 
@@ -38,9 +56,11 @@ Replace the branch with the branch you want to preview. For an existing
 worktree, update it explicitly after checking for uncommitted changes rather
 than creating it again.
 
-The [Website workflow](../.github/workflows/website.yml) calls `go run ./examples/self-ci --target website` to orchestrate static checks and three browser profiles. Each browser check reuses the local preview handler on a separate ephemeral port and verifies that the catalog response matches the repository source. See [Self-CI setup](../examples/self-ci/README.md) for local test dependencies. Only main can publish the production
-GitHub Pages site; the deploy job copies the authoritative catalog into the
-static artifact. No per-PR public website, remote preview infrastructure,
+The [Website workflow](../.github/workflows/website.yml) calls `go run ./examples/self-ci --target website` to orchestrate static checks and three browser profiles. Each browser check reuses the local preview handler on a separate ephemeral port and compares every preview response with the generated static artifact. See [Self-CI setup](../examples/self-ci/README.md) for local test dependencies. Only main can publish the production
+GitHub Pages site; the deploy job runs the same builder to generate the
+static artifact. Changes to public guides, the Skill, capability indexes,
+quickstarts, templates and builder automatically trigger website validation
+and deployment on main. No per-PR public website, remote preview infrastructure,
 preview secrets or cleanup jobs are needed.
 
 The playground is a browser simulation, not a running Go runtime or a

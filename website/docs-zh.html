@@ -1,99 +1,6 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="开发者文档 | StepHarbor"><title>开发者文档 · StepHarbor</title><link rel="stylesheet" href="style.css?v=20261206-2"></head><body><header><nav aria-label="Navigation"><a class="brand" href="zh.html"><span>Step</span>Harbor</a><div class="links"><a href="zh.html">首页</a><a href="docs-zh.html">文档中心</a><a href="performance-zh.html">性能评估</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs.html">English</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>从这里开始构建</h1><p>选择计算模式，阅读真实 Go 代码，并查阅源码文档。</p></div><section id="quickstart"><h2>快速开始</h2><p>Go 1.25+；SQLite 示例需要 CGO 和 C 编译器。从克隆后的模块根目录运行。</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="开发者文档 | StepHarbor"><title>开发者文档 · StepHarbor</title><link rel="stylesheet" href="style.css?v=20261206-2"></head><body><header><nav aria-label="Navigation"><a class="brand" href="zh.html"><span>Step</span>Harbor</a><div class="links"><a href="zh.html">首页</a><a href="docs-zh.html">文档中心</a><a href="reference-zh.html">权威参考</a><a href="performance-zh.html">性能评估</a><a href="https://github.com/liangyt123/stepharbor">GitHub ↗</a><a href="docs.html">English</a></div></nav></header><main class="portal"><div class="portal-hero"><div class="eyebrow">DEVELOPER / DOCS</div><h1>从这里开始构建</h1><p>选择计算模式，阅读真实 Go 代码，并查阅源码文档。</p></div><section id="quickstart"><h2>快速开始</h2><p>Go 1.25+；SQLite 示例需要 CGO 和 C 编译器。从克隆后的模块根目录运行。</p><div class="terminal"><pre><code>git clone https://github.com/liangyt123/stepharbor.git
 cd stepharbor
-go run ./examples/quickstart/task</code></pre></div><p class="note">下面的示例注册一个普通 Go 函数，再交给 StepHarbor 执行。展开 Task 即可查看每一步的代码注释。</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="execution-modes"><div class="section-tag">EXECUTION MODES</div><h2>一份业务计划，三种执行方式</h2><p><strong>Direct</strong>：<code>plan.Run(ctx, input)</code> 直接执行同步阶段与分支，无 Queue、Store 或序列化；默认最多 1024 次阶段调用，不支持异步等待、Spawn 或事务 Effect。调用方负责并发与重试。</p><p><strong>Memory</strong>：<code>preset.Memory()</code>，保留 Task、Workflow、DAG、Search、Tree、FanOut、回调与重试。使用原生 go-memdb 进程内事务存储，不执行 SQL。仅使用 Memory 时，直接导入 <code>plugins/storage/memory</code>，以 <code>memory.Storage()</code> 配置应用，避免综合 preset 引入其他后端。关闭应用或退出进程后状态丢失。</p><p><strong>Durable</strong>：SQLite 文件、PostgreSQL、MySQL 或配置持久化的 Redis，支持检查点和重启恢复。</p><p>仅使用单一后端时，在 <code>stepharbor.Config</code> 中选择 <code>memory.Storage()</code>、<code>sqlite.Storage(path)</code>、<code>sqljoin.Storage(adapter, prefix)</code>（plugins/storage/orchestration）或 <code>redisqueue.Storage(adapter)</code>（plugins/storage/redis），同时配置 record.RecordOptions{}。综合 preset（包括 preset.New）会引入全部后端；Redis 和 PostgreSQL 的独立构建目标为 CGO=0，SQL 仅选择实际方言，SQLite 需要 CGO。</p><p class="note">Direct 不自动执行 Worker 中间件与恢复策略；Memory 不提供跨进程恢复。当前性能页面的持久化基准不能直接代表两种新模式的性能。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.zh-CN.md">查看执行模式说明 ↗</a></section><section id="glossary"><h2>9 个核心概念，一看就懂</h2><p>了解基础术语后，按业务场景选择下方编排 API。</p><dl class="glossary"><div><dt>Task</dt><dd>一件要完成的工作</dd></div><div><dt>Workflow</dt><dd>由步骤与分支组成的流程</dd></div><div><dt>Worker</dt><dd>实际执行任务的工作者</dd></div><div><dt>Spawn</dt><dd>派生多个子任务</dd></div><div><dt>Join</dt><dd>等待并汇总子任务结果</dd></div><div><dt>Checkpoint</dt><dd>将工作进度保存到存储</dd></div><div><dt>Recovery</dt><dd>从保存的状态恢复执行</dd></div><div><dt>Search</dt><dd>在限制内反复尝试与评估候选</dd></div><div><dt>DAG</dt><dd>多个任务按无环依赖关系就绪执行</dd></div></dl></section><section id="api"><h2>六种应用编排方式</h2><p>查看调用片段与真实源码。Search 与 Tree 保留为独立编排方式；DAG 示例使用实际 GraphHandle 接口。</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — 持久化任务</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code>// Run a normal Go function as a durable task; doubling 21 produces 42.
-package main
-
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
-import (
-	"context"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
-	"time"
-
-	"github.com/liangyt123/stepharbor"
-)
-
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func run() error {
-	// Set a deadline for the demo's lifetime and its work.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	// Create an isolated directory for this run's local state.
-	dir, err := os.MkdirTemp("", "stepharbor-task-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	// Run a durable function with an explicit database and stable job identity.
-	result, err := stepharbor.RunTask(ctx,
-		preset.SQLite(filepath.Join(dir, "app.db")),
-		"double", "1", "job-001", 21,
-		func(_ context.Context, n int) (int, error) { return n * 2, nil },
-	)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Result: %d\n", result)
-	return nil
-}</code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — 线性工作流</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code>// Chain two typed string transformations into a durable workflow.
-package main
-
-import preset "github.com/liangyt123/stepharbor/plugins/storage/preset"
-
-import (
-	"context"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
-
-	"github.com/liangyt123/stepharbor"
-	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
-	"github.com/liangyt123/stepharbor/src/workflow"
-)
-
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func run() error {
-	// Set a deadline for the demo's lifetime and its work.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	// Create an isolated directory for this run's local state.
-	dir, err := os.MkdirTemp("", "stepharbor-pipeline-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	// Declare the ordered transformations: trim whitespace, then add a greeting.
-	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "greeting", "1", func(s string) string { return s },
-		workflow.Transform("normalize", func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }),
-		workflow.Transform("greet", func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }),
-	)
-	if err != nil {
-		return err
-	}
-	// Execute the durable flow with a scoped runtime.
-	result, err := stepharbor.RunFlow(ctx, preset.SQLite(filepath.Join(dir, "app.db")), plan, "greeting-001", " StepHarbor ")
-	if err != nil {
-		return err
-	}
-	fmt.Println(result)
-	return nil
-}</code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — 迭代搜索</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/service.go · API fragment</div><pre tabindex="0"><code>// From examples/multi-agent/service.go; app is opened, not yet started.
+go run ./examples/quickstart/task</code></pre></div><p class="note">下面的示例注册一个普通 Go 函数，再交给 StepHarbor 执行。展开 Task 即可查看每一步的代码注释。</p><div class="lifecycle"><span>Open</span><span>Bind</span><span>Start</span><span>Run / Submit + Await</span><span>Close</span></div></section><section id="execution-modes"><div class="section-tag">EXECUTION MODES</div><h2>一份业务计划，三种执行方式</h2><p><strong>Direct</strong>：<code>plan.Run(ctx, input)</code> 直接执行同步阶段与分支，无 Queue、Store 或序列化；默认最多 1024 次阶段调用，不支持异步等待、Spawn 或事务 Effect。调用方负责并发与重试。</p><p><strong>Memory</strong>：<code>preset.Memory()</code>，保留 Task、Workflow、DAG、Search、Tree、FanOut、回调与重试。使用原生 go-memdb 进程内事务存储，不执行 SQL。仅使用 Memory 时，直接导入 <code>plugins/storage/memory</code>，以 <code>memory.Storage()</code> 配置应用，避免综合 preset 引入其他后端。关闭应用或退出进程后状态丢失。</p><p><strong>Durable</strong>：SQLite 文件、PostgreSQL、MySQL 或配置持久化的 Redis，支持检查点和重启恢复。</p><p>仅使用单一后端时，在 <code>stepharbor.Config</code> 中选择 <code>memory.Storage()</code>、<code>sqlite.Storage(path)</code>、<code>sqljoin.Storage(adapter, prefix)</code>（plugins/storage/orchestration）或 <code>redisqueue.Storage(adapter)</code>（plugins/storage/redis），同时配置 record.RecordOptions{}。综合 preset（包括 preset.New）会引入全部后端；Redis 和 PostgreSQL 的独立构建目标为 CGO=0，SQL 仅选择实际方言，SQLite 需要 CGO。</p><p class="note">Direct 不自动执行 Worker 中间件与恢复策略；Memory 不提供跨进程恢复。当前性能页面的持久化基准不能直接代表两种新模式的性能。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/APPLICATION.zh-CN.md">查看执行模式说明 ↗</a></section><section id="glossary"><h2>9 个核心概念，一看就懂</h2><p>了解基础术语后，按业务场景选择下方编排 API。</p><dl class="glossary"><div><dt>Task</dt><dd>一件要完成的工作</dd></div><div><dt>Workflow</dt><dd>由步骤与分支组成的流程</dd></div><div><dt>Worker</dt><dd>实际执行任务的工作者</dd></div><div><dt>Spawn</dt><dd>派生多个子任务</dd></div><div><dt>Join</dt><dd>等待并汇总子任务结果</dd></div><div><dt>Checkpoint</dt><dd>将工作进度保存到存储</dd></div><div><dt>Recovery</dt><dd>从保存的状态恢复执行</dd></div><div><dt>Search</dt><dd>在限制内反复尝试与评估候选</dd></div><div><dt>DAG</dt><dd>多个任务按无环依赖关系就绪执行</dd></div></dl></section><section id="api"><h2>六种应用编排方式</h2><p>查看调用片段与真实源码。Search 与 Tree 保留为独立编排方式；DAG 示例使用实际 GraphHandle 接口。</p><div class="api-switch"><details class="api-detail" open><summary><strong>Task</strong> — 持久化任务</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/task/main.go</div><pre tabindex="0"><code><!-- source:examples/quickstart/task/main.go --></code></pre></div><p><code>go run ./examples/quickstart/task</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/task/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Workflow</strong> — 线性工作流</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/quickstart/pipeline/main.go</div><pre tabindex="0"><code><!-- source:examples/quickstart/pipeline/main.go --></code></pre></div><p><code>go run ./examples/quickstart/pipeline</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/quickstart/pipeline/main.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Search</strong> — 迭代搜索</summary><div class="api-body"><div class="terminal"><div class="terminal-head">examples/multi-agent/service.go · API fragment</div><pre tabindex="0"><code>// From examples/multi-agent/service.go; app is opened, not yet started.
 strategy, child, err := reviewSetup()
 if err != nil {
     return fail(err)
@@ -108,25 +15,7 @@ if err := app.Start(ctx); err != nil {
 // HTTP handlers submit typed discussion inputs and observe results.</code></pre></div><p><code>go run ./examples/multi-agent</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/multi-agent/service.go">GitHub 源码 ↗</a></p></div></details><details class="api-detail"><summary><strong>Tree</strong> — 递归任务树</summary><div class="api-body"><div class="terminal"><div class="terminal-head">RunTree · 调用片段</div><pre tabindex="0"><code>// Existing recursive plan builder; handle err.
 report, err := stepharbor.RunTree(ctx, cfg, plans, "root", question{Path: "q", Depth: 2})</code></pre></div><p>递归场景仍在测试中；深度研究 HTTP 入口已改用 DAG。 <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/research_test.go">递归计划源码 ↗</a></p></div></details><details class="api-detail" id="fanout"><summary><strong>FanOut</strong> — 有界并行分发与归集</summary><div class="api-body"><p>在 Start 前绑定。Split 返回类型化子任务输入；子计划执行每个分片；Collect 按原始输入顺序归集成功回执。空拆分、超限、失败或取消会阻止归集。</p><div class="terminal"><div class="terminal-head">examples/group-chat/fanout.go</div><pre tabindex="0"><code>// Existing split, child and collect callbacks from bindChat.
 return stepharbor.FanOut(app, "group-chat", "1",
-    20, 30*time.Second, split, child, collect)</code></pre></div><p class="note">这是可运行群聊服务中的实际绑定调用，而非独立程序。20 限制批次大小；运行时 Worker 与资源配置限制并发。超时不保证外部副作用停止。</p><p><code>go run ./examples/group-chat</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/fanout.go">源码 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.zh-CN.md">完整可运行示例 ↗</a></p></div></details><details class="api-detail" id="dag" open><summary><strong>DAG</strong> — 动态依赖图</summary><div class="api-body"><p>先 Open，绑定计划后 Start。以下片段导入 context、stepharbor、dag 与 workflow，省略部分错误处理。</p><div class="terminal"><div class="terminal-head">BindDAG · 多父节点示例</div><pre tabindex="0"><code>type Task = dag.Task[int, int]
-child, err := workflow.Flow(recordcodec.RecordOptions{}, "node", "1", func(t Task) int { return t.Input },
-    workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
-        for _, p := range t.Parents {
-            t.Input += p.Value
-        }
-        return t, nil
-    }))
-// Check err before binding.
-h, err := stepharbor.BindDAG(app, "diamond", "1",
-    dag.Limits{MaxNodes: 100, MaxParallel: 4}, child)
-// Check err; start app before submitting.
-result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
-    {ID: "a", Input: 1},
-    {ID: "b", Input: 2, DependsOn: []string{"a"}},
-    {ID: "c", Input: 3, DependsOn: []string{"a"}},
-    {ID: "d", Input: 4, DependsOn: []string{"b", "c"}},
-})
-// Check err and node statuses; result.Values["d"] == 11 on success.</code></pre></div><p><code>Create / Append / Seal</code> — 开放图、追加拓扑、封闭； <code>Snapshot / Await / Cancel</code> — 观察与取消。 <code>Submit + gormqueue.Write</code> — SQL 领域记录原子准入，Redis 不支持此接口。</p><p class="note">Done 表示全部节点终态，不等于全部成功。最大 1000 节点，只追加拓扑；SQL Outbox、图级清理与任意边修改尚未支持。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/src/dag/README.zh-CN.md">完整 DAG 文档 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/dag.go">实际研究节点源码 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/dag_test.go">集成测试源码 ↗</a></div></details></div></section><section id="consumer"><div class="section-tag">CONSUMER</div><h2>从空工程引用 StepHarbor</h2><p>固定已验收的版本或提交，通过 Go Module 引用；不复制框架源码、不依赖本地 replace。</p><p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/CONSUMER.zh-CN.md">独立业务工程接入（安装、配置、CI、部署与升级） ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/plugins/config/README.zh-CN.md">配置插件 ↗</a></p><h3>下载预编译 CLI</h3><p>验收版本发布后，可从 <a href="https://github.com/liangyt123/stepharbor/releases">GitHub Releases</a> 下载 Linux、Windows、macOS 的 amd64/arm64 压缩包并核对 SHA256SUMS。基础 CLI 无需 CGO、Go 或 Python；业务编译与审计仍按需安装工具链。预编译版本不包含 SQLite 演示服务。未发布前使用下方固定版本安装方式。</p><h3>开发 CLI 接入</h3><p>使用 Go 1.25+，将占位符替换为包含这些 CLI 命令的实际验收版本。以下 Bash 命令安装纯 Go CLI，并从已下载的依赖初始化开发规范；已有工程跳过 go mod init。将 Go 的二进制目录加入 PATH。</p><div class="terminal"><pre tabindex="0"><code>go mod init example.com/business
+    20, 30*time.Second, split, child, collect)</code></pre></div><p class="note">这是可运行群聊服务中的实际绑定调用，而非独立程序。20 限制批次大小；运行时 Worker 与资源配置限制并发。超时不保证外部副作用停止。</p><p><code>go run ./examples/group-chat</code> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/fanout.go">源码 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/group-chat/README.zh-CN.md">完整可运行示例 ↗</a></p></div></details><details class="api-detail" id="dag" open><summary><strong>DAG</strong> — 动态依赖图</summary><div class="api-body"><p>先 Open，绑定计划后 Start。以下片段导入 context、stepharbor、dag 与 workflow，省略部分错误处理。</p><div class="terminal"><div class="terminal-head">BindDAG · 多父节点示例</div><pre tabindex="0"><code><!-- guide:dag --></code></pre></div><p><code>Create / Append / Seal</code> — 开放图、追加拓扑、封闭； <code>Snapshot / Await / Cancel</code> — 观察与取消。 <code>Submit + gormqueue.Write</code> — SQL 领域记录原子准入，Redis 不支持此接口。</p><p class="note">Done 表示全部节点终态，不等于全部成功。最大 1000 节点，只追加拓扑；SQL Outbox、图级清理与任意边修改尚未支持。</p><a href="https://github.com/liangyt123/stepharbor/blob/main/src/dag/README.zh-CN.md">完整 DAG 文档 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/examples/deep-research/dag.go">实际研究节点源码 ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/dag_test.go">集成测试源码 ↗</a></div></details></div></section><section id="consumer"><div class="section-tag">CONSUMER</div><h2>从空工程引用 StepHarbor</h2><p>固定已验收的版本或提交，通过 Go Module 引用；不复制框架源码、不依赖本地 replace。</p><p><a href="https://github.com/liangyt123/stepharbor/blob/main/docs/CONSUMER.zh-CN.md">独立业务工程接入（安装、配置、CI、部署与升级） ↗</a> · <a href="https://github.com/liangyt123/stepharbor/blob/main/plugins/config/README.zh-CN.md">配置插件 ↗</a></p><h3>下载预编译 CLI</h3><p>验收版本发布后，可从 <a href="https://github.com/liangyt123/stepharbor/releases">GitHub Releases</a> 下载 Linux、Windows、macOS 的 amd64/arm64 压缩包并核对 SHA256SUMS。基础 CLI 无需 CGO、Go 或 Python；业务编译与审计仍按需安装工具链。预编译版本不包含 SQLite 演示服务。未发布前使用下方固定版本安装方式。</p><h3>开发 CLI 接入</h3><p>使用 Go 1.25+，将占位符替换为包含这些 CLI 命令的实际验收版本。以下 Bash 命令安装纯 Go CLI，并从已下载的依赖初始化开发规范；已有工程跳过 go mod init。将 Go 的二进制目录加入 PATH。</p><div class="terminal"><pre tabindex="0"><code>go mod init example.com/business
 go get github.com/liangyt123/stepharbor@&lt;reviewed-revision&gt;
 go mod download github.com/liangyt123/stepharbor
 CGO_ENABLED=0 go install github.com/liangyt123/stepharbor/cmd/stepharbor@&lt;reviewed-revision&gt;

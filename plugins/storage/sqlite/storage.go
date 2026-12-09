@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strings"
 
-	sqliteDriver "gorm.io/driver/sqlite"
+	sqliteDriver "github.com/libtnb/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -23,7 +23,7 @@ func Storage(path string) stepharbor.Storage {
 		if strings.TrimSpace(path) == "" || strings.Contains(path, "?") || path == ":memory:" {
 			return stepharbor.StorageAdapter{}, errors.New("stepharbor: SQLite requires a file path without DSN options")
 		}
-		return openOwnedSQLite(ctx, path+"?_busy_timeout=5000&_journal_mode=WAL")
+		return openOwnedSQLite(ctx, path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	})
 }
 

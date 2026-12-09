@@ -46,12 +46,6 @@ func matrix(target string) ([]check, error) {
 	switch target {
 	case "go":
 		return []check{{Name: "vet"}, {Name: "core-tests"}, {Name: "api-tests"}}, nil
-	case "review":
-		checks := make([]check, len(reviewRoles))
-		for i, role := range reviewRoles {
-			checks[i] = check{Name: role.name}
-		}
-		return checks, nil
 	case "website":
 		return []check{{Name: "website-static"}, {Name: "website-desktop"}, {Name: "website-mobile390"}, {Name: "website-mobile320"}}, nil
 	default:
@@ -200,13 +194,31 @@ func run(ctx context.Context, dir string, checks []check, runner func(context.Co
 }
 
 func main() {
-	target := flag.String("target", "go", "check matrix: go, website or review")
+	target := flag.String("target", "go", "check matrix: go, website, review-plan or review")
 	base := flag.String("base", "HEAD", "review base; compare with the current staged tree")
+	roles := flag.String("roles", "", "explicit comma-separated review roles: architecture,reliability,security,tests")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("unexpected positional arguments")
 	}
-	checks, err := matrix(*target)
+	if *target != "review" && *roles != "" {
+		log.Fatal("--roles is only valid for --target review")
+	}
+	if *target == "review-plan" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := printReviewPlan(ctx, *base, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	var checks []check
+	var err error
+	if *target == "review" {
+		checks, err = selectedReviewChecks(*roles)
+	} else {
+		checks, err = matrix(*target)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}

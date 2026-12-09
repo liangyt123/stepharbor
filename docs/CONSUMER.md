@@ -39,6 +39,29 @@ is the same ordinary Go code used by the framework's consumer CI, not an
 internal package import. Commit go.mod and go.sum; do not commit app.db or
 credentials.
 
+### Quick start without a database or C compiler
+
+For a first business task with no durability requirement, start in an empty
+Go module with the pinned memory fixture instead of the SQLite fixture:
+
+```sh
+export GOWORK=off CGO_ENABLED=0
+go mod init example.com/business
+MODULE=github.com/liangyt123/stepharbor
+REVISION='<reviewed-version-or-commit>'
+go get "$MODULE@$REVISION"
+framework=$(go list -m -f '{{.Dir}}' "$MODULE")
+cp "$framework/testdata/downstream-memory/main.go" .
+go mod tidy
+go run -mod=readonly .
+```
+
+Expected output: Result: 42, then Result: 44. Memory does not survive closing
+the application or restarting the process. This fixture is exercised by the
+consumer CI. To extend it, change the typed business function and its tests;
+do not create a custom scheduler or read the internal worker implementation.
+For a durable workload, use the SQLite or other backend example instead.
+
 ### Download a prebuilt CLI
 
 Once a reviewed version is published, download the matching archive and
@@ -186,6 +209,22 @@ or application test; run actual business tests and review transitive changes.
 To discard an uncommitted upgrade, inspect the diff and use ordinary Git
 restore for the two files yourself. CLI installation, CI, Skill and durable
 data are separate; no automatic binary or data rollback is attempted.
+
+### Verify the pinned Skill
+
+Run `stepharbor check --skill` after initialization, dependency upgrades or
+guidance edits. It resolves the current independent module offline, rejects
+replace directives, and compares every regular file and relative filename in
+the installed Skill against the cached selected module. Missing, extra,
+modified or symlinked files fail; no file is overwritten. Equal trees from
+different versions are valid because the guidance is byte-identical. This
+does not authenticate a compromised local cache; verify the module and its
+trusted checksum separately. Ordinary `stepharbor check` also checks guidance
+when its directory or AGENTS.md navigation exists. Library-only consumers
+without installed guidance remain supported; use `check --skill` as an
+explicit mandatory CI step if your team requires guidance even when both
+navigation and the directory have been removed. Staged-format hooks remain
+fast and unchanged. Resolve failures with init or an explicitly reviewed sync.
 
 ### Synchronize the installed Skill
 
@@ -441,6 +480,8 @@ does not guarantee exactly-once external work.
 
 ## 6. AI-assisted and multi-team development
 
+Use the installed Skill's consumer fast path for routine business work. Resolve the selected module once, read the relevant public guide/example, use `go doc` for missing signatures and compile/test the caller. Framework source, full catalog inventories and maintainer review are reserved for real gaps or material risks. Older generated AGENTS.md navigation is interpreted by task scope. After synchronizing, review the old generated sentence `Read its AGENTS.md, Skill, capability indexes and relevant source/tests before editing.` If present, replace only that obsolete framework-generated sentence with `For routine application development, follow the installed StepHarbor Skill consumer fast path; inspect framework internals only when task scope or concrete risk requires it.` Preserve team-owned instructions. Init and sync never rewrite existing navigation. Sync the Skill explicitly after an authorized dependency upgrade.
+
 Keep business AGENTS.md with domain constraints and point it at the framework's
 [Skill](../.agents/skills/stepharbor/SKILL.md) at the exact pinned revision.
 Use a version-matched source checkout for capability navigation; install the
@@ -476,6 +517,110 @@ version. A real downstream application is a separate engineering milestone.
 Measure onboarding effort and business-only code; report generic gaps with a
 minimal reproduction and contribute changes upstream in separate PRs. Do not
 copy framework internals into business code or transfer private business data.
+
+### Agent-driven downstream contribution
+
+Use the same CLI from a downstream Coding Agent; no model provider or background
+agent is installed by StepHarbor. On first use, run `stepharbor init`,
+`stepharbor doctor`, `stepharbor hooks install` and, if the team uses GitHub
+Actions, `stepharbor ci init --ref FULL_COMMIT_SHA` with a reviewed upstream
+commit. Review and commit the generated guidance and CI configuration. The
+hook installation remains local and explicit; do not overwrite custom hooks.
+
+After each meaningful implementation, the agent inspects the changed business
+code and checks both the pinned framework and a reviewed upstream revision.
+Use `stepharbor search "docker executor"` and, when useful, the existing audit
+and harvest scan. Static candidates are hints, not semantic proof; a single
+new adapter may be a real contribution even without a duplicate-body hit.
+
+If a downstream adapter already solves a generic gap, the agent creates a
+minimal synthetic reproduction, compares the existing framework API and
+invariants, and prepares the upstream change in a separate framework checkout.
+If upstream already contains the fix, migrate the consumer instead of opening a
+duplicate issue. For example, an older pin may lack Windows Docker named-pipe
+support; check the current executor before proposing a change. Preserve local
+transport restrictions, isolation and cleanup, and require real Docker Desktop
+acceptance before claiming runtime support.
+
+The agent, not the developer, writes the existing proposal JSON. A prepared
+proposal is a local draft, not proof of a verified defect or consent to publish:
+
+```sh
+stepharbor help contribute
+stepharbor contribute prepare < /path/to/agent-proposal.json
+stepharbor contribute list
+stepharbor contribute preview PROPOSAL_PATH
+```
+
+The input uses the existing proposal fields (kind, title, closest_contract,
+gap, reuse_case, ownership, disposition, reproduction, acceptance); schema
+and framework_version may be omitted. The CLI resolves the pinned module,
+rejects a conflicting supplied version, validates and saves the proposal
+exclusively under the current worktree Git metadata directory
+`stepharbor/contributions/proposal-ID.json`. The ID is the normalized proposal digest; identical inputs reuse the draft.
+It returns JSON containing the absolute path and framework version. Use that path with existing check,
+preview, issue, pr-preview and pr commands. `contribute list` returns local
+paths as JSON, not remote status. Files are not tracked or automatically
+uploaded. On Windows PowerShell use an agent-written UTF-8 file and pipe its
+content to stdin (configure UTF-8 native command encoding as needed).
+Do not store secrets in proposals; keep local reports and evidence separate.
+A draft cannot be overwritten by prepare; submit revised content to generate a
+new content ID, or deliberately edit a draft and regenerate its preview digest.
+
+The installed pre-commit hook still runs `check --staged`. After successful
+format checking, a generic stderr reminder appears if local proposals exist.
+It does not run an audit, a model, a network request or publish any content.
+Custom hooks can continue to call the same command. The normal consumer CI
+remains the deterministic build/test gate; semantic discovery happens in the
+external agent, not on every commit.
+
+Before any public contribution, the repository owner must explicitly grant
+the allowed proposal kind in the downstream Git repository (default: none).
+For example, allow only framework bug reports:
+
+```sh
+git config --local --add stepharbor.contributionAllow bug
+git config --local --add stepharbor.contributionDeny private.example.test
+```
+
+Other supported kinds are capability, rule and documentation. These are local
+operator settings, not agent-written permissions; the agent must not grant
+itself permission or change deny markers. Remove all grants with
+`git config --local --unset-all stepharbor.contributionAllow`.
+The CLI checks grants and possible credentials or configured literal private
+markers before Issue or Draft PR submission. Explicit authorization for the
+exact reviewed content is still required. It never prints matched secrets.
+
+Before pushing any public code, from the consumer worktree run:
+
+```sh
+stepharbor contribute patch-check /path/to/separate/stepharbor REVIEWED_BASE_SHA
+```
+
+This checks a clean, separate framework worktree's bounded linear committed
+history (including intermediate patches, commit messages and author identities)
+against common credential patterns and configured deny markers. It rejects
+unsupported binary, symlink, submodule or merge changes. Verify the base is
+the trusted public upstream commit and review all commits, licensing, source
+provenance, private identifiers, business logic and synthetic tests before
+authorizing a push of that exact head. A public push already discloses code;
+a later PR review is too late to prevent that disclosure. The local check is
+not proof of semantic privacy and does not enforce other Git/gh clients,
+restrict the agent's OS permissions, or automatically verify remote patch
+history. Organizations needing enforceable isolation must restrict credentials,
+network egress and write access separately. No original private source, report,
+customer data or confidential algorithm may be copied to a public contribution.
+
+When authorized, the agent submits the reviewed Issue or draft PR with the
+existing commands below. It records the upstream reference and the workaround
+retirement condition in the team's existing maintenance notes/retirement ledger
+(not a second mandatory tracker). On later sessions use
+`contribute status issue NUMBER` or `contribute status pr NUMBER`, verify the
+actual released/pinned fix, update the dependency and synchronize guidance,
+then replace the local workaround and run the real consumer scenario plus
+`stepharbor check`. Archive/remove the local draft only after recording the
+outcome and verifying migration. A merged PR alone does not prove migration.
+No automatic fork, push, public submission, merge, or version upgrade occurs.
 
 ### Contribute reusable capabilities and rules
 

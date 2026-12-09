@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/liangyt123/stepharbor/plugins/knowledge"
-	_ "github.com/mattn/go-sqlite3"
+	_ "modernc.org/sqlite"
 )
 
 const schema = `CREATE TABLE IF NOT EXISTS knowledge_records (
@@ -33,7 +33,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if path == "" {
 		return nil, fmt.Errorf("knowledge: database path required")
 	}
-	db, err := sql.Open("sqlite3", path)
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err
 	}
