@@ -336,6 +336,8 @@ func semanticCall(s sourceFile, call *ast.CallExpr) (SemanticSite, bool) {
 			}
 		case id == frameworkModule+"/src/workflow.Plan.NewWorker" || id == frameworkModule+"/src/worker.New":
 			kind = "worker"
+		case strings.HasPrefix(id, frameworkModule+"/examples/"):
+			kind = "example-call"
 		}
 	}
 	if kind == "" {
