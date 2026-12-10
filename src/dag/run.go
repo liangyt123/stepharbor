@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -20,6 +21,12 @@ type RunPolicy struct {
 }
 
 type RunTask func(context.Context, queue.Job, []Parent[[]byte]) ([]byte, error)
+
+type taskAssignment struct {
+	index    int
+	attempt  int
+	borrowed bool
+}
 
 type taskOutcome struct {
 	index    int
@@ -131,14 +138,43 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
-	var inFlight int
+	assignments := make(chan taskAssignment, parallel)
+	var runners sync.WaitGroup
+	var inFlight, runnerCount int
+	runAssignments := func() {
+		for item := range assignments {
+			// Dispatch publishes the task's attempt and its successful parents'
+			// results. Only the coordinator changes node state after outcomes.
+			node := &nodes[item.index]
+			job := node.Job
+			job.Attempt = item.attempt
+			parents := make([]Parent[[]byte], len(node.Parents))
+			for j, parent := range node.Parents {
+				parents[j] = Parent[[]byte]{ID: nodes[parent].ID, Value: nodes[parent].Result}
+			}
+			runTask(ctx, policy, task, job, parents, item.index, item.borrowed, completed)
+		}
+	}
 	defer func() {
 		cancel()
+		close(assignments)
 		for ; inFlight > 0; inFlight-- {
 			<-completed
 		}
+		runners.Wait()
 	}()
 	borrowed := false
+	dispatch := func(usesLease bool) {
+		borrowed = true
+		i := ready[0]
+		ready = ready[1:]
+		if inFlight == runnerCount {
+			runnerCount++
+			runners.Go(runAssignments)
+		}
+		assignments <- taskAssignment{index: i, attempt: nodes[i].Attempts + 1, borrowed: usesLease}
+		inFlight++
+	}
 	for {
 		now := time.Now()
 		if ctx.Err() != nil {
@@ -159,22 +195,14 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 				return queue.Transition{}, err
 			}
 		}
+		var livePermits <-chan struct{}
 		for !yield && len(ready) > 0 && inFlight < parallel {
 			usesLease := !borrowed
 			if !usesLease && !policy.Resources.TryReserve() {
+				livePermits = policy.Resources.LivePermits()
 				break
 			}
-			borrowed = true
-			i := ready[0]
-			ready = ready[1:]
-			job := nodes[i].Job
-			job.Attempt = nodes[i].Attempts + 1
-			parents := make([]Parent[[]byte], len(nodes[i].Parents))
-			for j, parent := range nodes[i].Parents {
-				parents[j] = Parent[[]byte]{ID: nodes[parent].ID, Value: nodes[parent].Result}
-			}
-			go runTask(ctx, policy, task, job, parents, i, usesLease, completed)
-			inFlight++
+			dispatch(usesLease)
 		}
 		if inFlight == 0 {
 			if err := flush(); err != nil {
@@ -203,6 +231,12 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 		select {
 		case <-ctx.Done():
 			return queue.Transition{}, ctx.Err()
+		case <-livePermits:
+			if ctx.Err() != nil || !time.Now().Before(turnEnds) {
+				policy.Resources.Release()
+			} else {
+				dispatch(false)
+			}
 		case <-tick:
 		case out := <-completed:
 			inFlight--

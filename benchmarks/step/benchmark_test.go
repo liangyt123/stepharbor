@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strconv"
@@ -642,10 +643,10 @@ func BenchmarkDAGCompute(b *testing.B) {
 	}
 }
 
-func benchmarkStaticDAG(b *testing.B, backend, shape string, nodeCount, producers int, replaySafe bool) {
+func benchmarkStaticDAG(b *testing.B, backend, shape string, nodeCount, producers int, replaySafe bool, resources ...scheduler.ResourceConfig) {
 	b.Helper()
 	const workers = 12
-	app, ctx := openApp(b, backend, workers)
+	app, ctx := openApp(b, backend, workers, resources...)
 	plan, err := dagPlan("bench-dag-node-"+backend, replaySafe)
 	if err != nil {
 		b.Fatal(err)
@@ -657,14 +658,38 @@ func benchmarkStaticDAG(b *testing.B, backend, shape string, nodeCount, producer
 	}
 	startApp(b, app, ctx)
 	nodes := dagNodes(shape, nodeCount)
+	expected := make(map[string]int, len(nodes))
+	for _, node := range nodes {
+		value := node.Input
+		for _, parent := range node.DependsOn {
+			value += expected[parent]
+		}
+		expected[node.ID] = value
+	}
 	result := runConcurrent(b, producers, func(sequence uint64) error {
 		result, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), nodes)
-		if err == nil && len(result.Values) != len(nodes) {
-			return fmt.Errorf("DAG returned %d results for %d nodes", len(result.Values), len(nodes))
+		if err != nil {
+			return err
 		}
-		return err
+		if !maps.Equal(result.Values, expected) {
+			return fmt.Errorf("wrong results for %s DAG with %d nodes", shape, nodeCount)
+		}
+		return nil
 	})
 	reportThroughput(b, result.elapsed, float64(b.N), "graphs/s")
 	reportThroughput(b, result.elapsed, float64(b.N)*float64(nodeCount), "nodes/s")
 	reportLatency(b, result.samples)
+}
+
+// BenchmarkDAGComputeParallel exercises multiple leased graphs on one resource coordinator.
+func BenchmarkDAGComputeParallel(b *testing.B) {
+	resources := scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12}
+	for _, shape := range []string{"chain", "fanout"} {
+		for _, nodeCount := range []int{128, 500} {
+			name := fmt.Sprintf("memory/%s/nodes=%03d", shape, nodeCount)
+			b.Run(name, func(b *testing.B) {
+				benchmarkStaticDAG(b, "memory", shape, nodeCount, 4, true, resources)
+			})
+		}
+	}
 }
