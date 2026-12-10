@@ -38,10 +38,12 @@ type graphNode struct {
 	Status    model.Status
 	Remaining int
 	Job       *stagedJob
+	Completed *record // canonical queue record published with this node
 	Error     string
 }
 
 const graphPageSize = 32 // one bit per slot in graphPage.ready
+const graphResultBatchSize = 128
 
 type graphPageKey struct {
 	run    string
@@ -485,12 +487,11 @@ func (s *GraphStore) Snapshot(ctx context.Context, id string) (model.GraphSnapsh
 // Bound the read snapshot to one batch so callbacks cannot pin older
 // snapshots across the whole operation.
 func (s *GraphStore) LoadGraphResults(ctx context.Context, ids []string, decode func(int, []byte) error) error {
-	const snapshotBatch = 128
 	if decode == nil {
 		return errors.New("dag memory: result decoder is required")
 	}
 	offset := 0
-	for batch := range slices.Chunk(ids, snapshotBatch) {
+	for batch := range slices.Chunk(ids, graphResultBatchSize) {
 		err := func() error {
 			tx := s.base.db.Txn(false)
 			defer tx.Abort()
@@ -509,6 +510,56 @@ func (s *GraphStore) LoadGraphResults(ctx context.Context, ids []string, decode 
 					return queue.ErrResultPending
 				}
 				if err := decode(offset+i, slices.Clone(r.Result)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}()
+		if err != nil {
+			return err
+		}
+		offset += len(batch)
+	}
+	return nil
+}
+
+// LoadGraphSnapshotResults reads successful nodes from a graph snapshot
+// returned by this store. Callback indices refer to the original snapshot
+// and each byte slice is owned by the callback.
+func (s *GraphStore) LoadGraphSnapshotResults(ctx context.Context, snapshot model.GraphSnapshot, decode func(int, []byte) error) error {
+	if decode == nil {
+		return errors.New("dag memory: result decoder is required")
+	}
+	offset := 0
+	for batch := range slices.Chunk(snapshot.Nodes, graphResultBatchSize) {
+		err := func() error {
+			tx := s.base.db.Txn(false)
+			defer tx.Abort()
+			var page *graphPage
+			for i, node := range batch {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if node.Status != model.Succeeded {
+					continue
+				}
+				position := offset + i
+				pageNumber := position / graphPageSize
+				if page == nil || page.key.number != pageNumber {
+					var err error
+					page, err = findGraphPage(tx, graphPageKey{run: snapshot.ID, number: pageNumber})
+					if err != nil {
+						return err
+					}
+					if page == nil {
+						return queue.ErrResultPending
+					}
+				}
+				current := page.nodes[position%graphPageSize]
+				if current == nil || current.ID != node.JobID || current.Status != model.Succeeded || current.Completed == nil || len(current.Completed.Result) == 0 {
+					return queue.ErrResultPending
+				}
+				if err := decode(position, slices.Clone(current.Completed.Result)); err != nil {
 					return err
 				}
 			}
@@ -543,10 +594,10 @@ func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id strin
 	if err != nil {
 		return err
 	}
-	return s.finishNode(ctx, &graphWrite{transaction: tx}, id, status, reason, nil)
+	return s.finishNode(ctx, &graphWrite{transaction: tx}, id, status, reason, nil, nil)
 }
 
-func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, status model.Status, reason string, pending map[*graphNodeRef]graphNode) error {
+func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, status model.Status, reason string, completed *record, pending map[*graphNodeRef]graphNode) error {
 	node, err := tx.loadNode(id)
 	if err != nil {
 		return err
@@ -558,7 +609,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 	if node.Status != model.Queued || run.InFlight < 1 {
 		return errors.New("dag memory: invalid terminal transition")
 	}
-	node.Status, node.Error = status, reason
+	node.Status, node.Error, node.Completed = status, reason, completed
 	if err := tx.putNode(node); err != nil {
 		return err
 	}
@@ -663,19 +714,13 @@ func (s *GraphStore) WorkerStore() queue.Store {
 }
 
 func (w graphWorker) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
-	if err := change.Validate(); err != nil {
-		return err
-	}
 	if !change.Complete {
 		return w.graph.base.Apply(ctx, job, change)
 	}
-	composed, err := change.WithTerminalEffect(func(tx queue.Transaction) error {
-		return w.graph.finish(ctx, tx, job.ID, model.Succeeded, "")
+	_, err := w.graph.base.apply(ctx, job, change, 0, func(tx *transaction, completed *record) error {
+		return w.graph.finishNode(ctx, &graphWrite{transaction: tx}, job.ID, model.Succeeded, "", completed, nil)
 	})
-	if err != nil {
-		return err
-	}
-	return w.graph.base.Apply(ctx, job, composed)
+	return err
 }
 
 // ApplyBatch groups effect-free completions in one in-memory transaction.
@@ -725,10 +770,9 @@ func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyIt
 			if err != nil {
 				return err
 			}
-			if _, err := applyTransition(tx.transaction, r, item.Transition, now, 0); err != nil {
-				return err
-			}
-			if err := w.graph.finishNode(ctx, tx, item.Job.ID, model.Succeeded, "", pending); err != nil {
+			if _, err := applyTransition(tx.transaction, r, item.Transition, now, 0, func(_ *transaction, completed *record) error {
+				return w.graph.finishNode(ctx, tx, item.Job.ID, model.Succeeded, "", completed, pending)
+			}); err != nil {
 				return err
 			}
 		}

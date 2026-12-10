@@ -85,6 +85,38 @@ func TestMalformedRecord(t *testing.T) {
 	}
 }
 
+func TestMessagePackDecoderPreservesOwnedValues(t *testing.T) {
+	opts := RecordOptions{Compression: None}
+	want := checkpoint{ID: "original", Text: "initial", Binary: []byte{0, 1, 255}}
+	encoded, err := opts.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]byte(nil), encoded...)
+	bad[headerSize] = 0xc1
+	if err := UnmarshalRecord(bad, new(checkpoint)); err == nil {
+		t.Fatal("accepted an invalid MessagePack token")
+	}
+	for _, size := range []int{32, 200, maxPooledMessagePackBytes + 1} {
+		other, err := opts.Marshal(checkpoint{Text: strings.Repeat("q", size), Binary: []byte{2, 3, 4}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var temp checkpoint
+		if err := UnmarshalRecord(other, &temp); err != nil || len(temp.Text) != size {
+			t.Fatalf("another record of size %d: %v", size, err)
+		}
+	}
+	var decoded checkpoint
+	if err := UnmarshalRecord(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	clear(encoded)
+	if !reflect.DeepEqual(decoded, want) {
+		t.Fatalf("decoded value did not own its data: %+v", decoded)
+	}
+}
+
 func BenchmarkRecord(b *testing.B) {
 	for _, size := range []int{64, 4096, 65536} {
 		name := map[int]string{64: "small", 4096: "medium", 65536: "large"}[size]

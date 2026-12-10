@@ -26,6 +26,10 @@ type graphResultBatchReader interface {
 	LoadGraphResults(context.Context, []string, func(int, []byte) error) error
 }
 
+type graphSnapshotResultReader interface {
+	LoadGraphSnapshotResults(context.Context, dag.GraphSnapshot, func(int, []byte) error) error
+}
+
 // BindDAG registers one existing workflow plan as the graph node executor.
 // The entry step reads committed parent results in declaration order. A
 // replay-safe first step can execute in the same attempt. Register before App.Start.
@@ -207,6 +211,27 @@ func (h *GraphHandle[Q, R]) PartialResult(ctx context.Context, id string) (dag.R
 }
 
 func (h *GraphHandle[Q, R]) loadResults(ctx context.Context, snapshot dag.GraphSnapshot) (dag.Result[R], error) {
+	if reader, ok := h.store.(graphSnapshotResultReader); ok && len(snapshot.Nodes) > 1 {
+		count := 0
+		for _, node := range snapshot.Nodes {
+			if node.Status == dag.Succeeded {
+				count++
+			}
+		}
+		values := make(map[string]R, count)
+		decode := h.plan.RecordCodec().Unmarshal
+		if err := reader.LoadGraphSnapshotResults(ctx, snapshot, func(i int, raw []byte) error {
+			var value R
+			if err := decode(raw, &value); err != nil {
+				return err
+			}
+			values[snapshot.Nodes[i].ID] = value
+			return nil
+		}); err != nil {
+			return dag.Result[R]{}, err
+		}
+		return dag.Result[R]{GraphSnapshot: snapshot, Values: values}, nil
+	}
 	if reader, ok := h.store.(graphResultBatchReader); ok && len(snapshot.Nodes) > 1 {
 		jobIDs := make([]string, 0, len(snapshot.Nodes))
 		nodeIDs := make([]string, 0, len(snapshot.Nodes))

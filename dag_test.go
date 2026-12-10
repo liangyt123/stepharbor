@@ -123,6 +123,11 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("C waited for unrelated B")
 			}
+			partial, err := h.PartialResult(ctx, "graph")
+			must(t, err)
+			if _, readBlocked := partial.Values["b"]; partial.Done() || partial.Values["a"] != 1 || readBlocked {
+				t.Fatalf("unexpected partial results: %+v", partial)
+			}
 			must(t, h.Append(ctx, "graph", []dag.Node[int]{{ID: "d", Input: 4, DependsOn: []string{"c", "b"}}}))
 			must(t, h.Seal(ctx, "graph"))
 			unblockSlow()

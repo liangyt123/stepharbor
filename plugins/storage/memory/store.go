@@ -187,16 +187,16 @@ func get(tx *memdb.Txn, id string) (record, error) {
 	}
 	return *v.(*record), nil
 }
-func put(tx *transaction, r record) error {
+func put(tx *transaction, r *record) error {
 	r.ActiveKind = ""
 	if r.State == queue.JobReady || r.State == queue.JobRunning {
 		r.ActiveKind = r.Kind
 	}
-	if err := tx.inner.Insert("jobs", &r); err != nil {
+	if err := tx.inner.Insert("jobs", r); err != nil {
 		return err
 	}
 	if r.State == queue.JobReady {
-		tx.noteReady(&r)
+		tx.noteReady(r)
 	}
 	return nil
 }
@@ -228,7 +228,7 @@ func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job)
 	j = cloneJob(j)
 	j.ReadyAt = j.ReadyAt.UTC()
 	j.Attempt, j.Fence, j.LeaseUntil, j.WaitKey, j.WaitUntil = 0, 0, time.Time{}, "", time.Time{}
-	return put(tx, record{Job: j, State: queue.JobReady})
+	return put(tx, &record{Job: j, State: queue.JobReady})
 }
 func (s *Store) EnqueueBatch(ctx context.Context, raw queue.Transaction, jobs []queue.Job) error {
 	for _, j := range jobs {
@@ -292,7 +292,7 @@ func (s *Store) Claim(ctx context.Context, kind, version string, limit int, leas
 			r.Fence++
 			r.Attempt++
 			r.LeaseUntil = now.Add(lease)
-			if err := put(tx, r); err != nil {
+			if err := put(tx, &r); err != nil {
 				return err
 			}
 			jobs = append(jobs, cloneJob(r.Job))
@@ -329,7 +329,10 @@ func (s *Store) Renew(ctx context.Context, j queue.Job, lease time.Duration) err
 	if !leaseValid(lease) {
 		return errors.New("queue memory: invalid renewal")
 	}
-	return s.change(ctx, j, func(tx *transaction, r record, now time.Time) error { r.LeaseUntil = now.Add(lease); return put(tx, r) })
+	return s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
+		r.LeaseUntil = now.Add(lease)
+		return put(tx, &r)
+	})
 }
 func (s *Store) ReleaseUnstarted(ctx context.Context, j queue.Job) error {
 	return s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
@@ -341,11 +344,11 @@ func (s *Store) ReleaseUnstarted(ctx context.Context, j queue.Job) error {
 		r.LeaseUntil = time.Time{}
 		r.Fence++
 		r.Attempt--
-		return put(tx, r)
+		return put(tx, &r)
 	})
 }
 func (s *Store) Apply(ctx context.Context, j queue.Job, t queue.Transition) error {
-	_, err := s.apply(ctx, j, t, 0)
+	_, err := s.apply(ctx, j, t, 0, nil)
 	return err
 }
 func (s *Store) SupportsContinuation() bool { return true }
@@ -353,9 +356,9 @@ func (s *Store) Advance(ctx context.Context, j queue.Job, t queue.Transition, le
 	if !leaseValid(lease) || t.Next == "" {
 		return queue.Job{}, errors.New("queue memory: invalid continuation")
 	}
-	return s.apply(ctx, j, t, lease)
+	return s.apply(ctx, j, t, lease, nil)
 }
-func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, lease time.Duration) (queue.Job, error) {
+func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, lease time.Duration, finished func(*transaction, *record) error) (queue.Job, error) {
 	if err := t.Validate(); err != nil {
 		return queue.Job{}, err
 	}
@@ -365,7 +368,7 @@ func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, leas
 	var next queue.Job
 	err := s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
 		var err error
-		next, err = applyTransition(tx, r, t, now, lease)
+		next, err = applyTransition(tx, r, t, now, lease, finished)
 		return err
 	})
 	if err != nil {
@@ -374,7 +377,7 @@ func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, leas
 	return next, nil
 }
 
-func applyTransition(tx *transaction, r record, t queue.Transition, now time.Time, lease time.Duration) (queue.Job, error) {
+func applyTransition(tx *transaction, r record, t queue.Transition, now time.Time, lease time.Duration, finished func(*transaction, *record) error) (queue.Job, error) {
 	r.State = queue.JobReady
 	r.LeaseUntil = time.Time{}
 	r.Attempt = 0
@@ -414,11 +417,16 @@ func applyTransition(tx *transaction, r record, t queue.Transition, now time.Tim
 		r.Result = slices.Clone(t.Result)
 		tx.results = append(tx.results, r.ID)
 	}
-	if err := put(tx, r); err != nil {
+	if err := put(tx, &r); err != nil {
 		return queue.Job{}, err
 	}
 	if t.Effect != nil {
 		if err := t.Effect(tx); err != nil {
+			return queue.Job{}, err
+		}
+	}
+	if finished != nil {
+		if err := finished(tx, &r); err != nil {
 			return queue.Job{}, err
 		}
 	}
@@ -437,7 +445,7 @@ func (s *Store) Retry(ctx context.Context, j queue.Job, at time.Time, cause erro
 		r.ReadyAt = at.UTC()
 		r.LeaseUntil = time.Time{}
 		r.LastError = cause.Error()
-		return put(tx, r)
+		return put(tx, &r)
 	})
 }
 func (s *Store) Fail(ctx context.Context, j queue.Job, cause error) error {
@@ -454,7 +462,7 @@ func (s *Store) FailWithEffect(ctx context.Context, j queue.Job, cause error, ef
 		r.LeaseUntil = time.Time{}
 		r.LastError = cause.Error()
 		tx.results = append(tx.results, j.ID)
-		if err := put(tx, r); err != nil {
+		if err := put(tx, &r); err != nil {
 			return err
 		}
 		if effect != nil {
@@ -509,7 +517,7 @@ func (s *Store) EmitEvent(ctx context.Context, raw queue.Transaction, id, key st
 	}
 	if r.State == queue.JobReady && r.WaitKey == key {
 		r.ReadyAt = now
-		return put(tx, r)
+		return put(tx, &r)
 	}
 	return nil
 }
@@ -553,7 +561,7 @@ func (s *Store) LoadResult(ctx context.Context, id string, target any, decode fu
 	if r.State != queue.JobDone || len(r.Result) == 0 {
 		return queue.ErrResultPending
 	}
-	return decode(r.Result, target)
+	return decode(slices.Clone(r.Result), target)
 }
 func (s *Store) InspectJob(ctx context.Context, id string) (queue.JobStatus, error) {
 	r, err := s.read(ctx, id)
@@ -606,7 +614,7 @@ func (s *Store) ReplayFailed(ctx context.Context, kind, version, id string, at t
 		r.LastError = ""
 		r.WaitKey = ""
 		r.WaitUntil = time.Time{}
-		return put(tx, r)
+		return put(tx, &r)
 	})
 }
 func (s *Store) CancelTask(ctx context.Context, kind, version, id, reason string) error {
@@ -636,7 +644,7 @@ func (s *Store) CancelTask(ctx context.Context, kind, version, id, reason string
 		r.WaitKey = ""
 		r.WaitUntil = time.Time{}
 		tx.results = append(tx.results, id)
-		return put(tx, r)
+		return put(tx, &r)
 	})
 }
 
@@ -669,7 +677,7 @@ func (s *Store) CancelJobsInTransaction(raw queue.Transaction, ids []string, rea
 		r.Payload = nil
 		r.WaitKey = ""
 		r.WaitUntil = time.Time{}
-		if err := put(tx, r); err != nil {
+		if err := put(tx, &r); err != nil {
 			return nil, err
 		}
 		tx.results = append(tx.results, id)

@@ -480,15 +480,53 @@ func TestGraphResultsPreserveOrderAndOwnDecoderBytes(t *testing.T) {
 	if err := graph.Create(ctx, spec, nodes); err != nil {
 		t.Fatal(err)
 	}
+	before, err := graph.Snapshot(ctx, spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	worker := graph.WorkerStore()
 	jobs, err := worker.Claim(ctx, "graph.run", "1", len(nodes), time.Minute)
 	if err != nil || len(jobs) != len(nodes) {
 		t.Fatal(len(jobs), err)
 	}
-	for _, job := range jobs {
-		if err := worker.Apply(ctx, job, queue.Transition{Complete: true, Result: []byte(job.ID)}); err != nil {
+	if err := worker.Apply(ctx, jobs[0], queue.Transition{Complete: true, Result: []byte(jobs[0].ID)}); err != nil {
+		t.Fatal(err)
+	}
+	items := make([]queue.ApplyItem, 0, len(jobs)-1)
+	for _, job := range jobs[1:] {
+		items = append(items, queue.ApplyItem{Job: job, Transition: queue.Transition{Complete: true, Result: []byte(job.ID)}})
+	}
+	for _, err := range worker.(queue.BatchApplier).ApplyBatch(ctx, items) {
+		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := graph.LoadGraphSnapshotResults(ctx, before, func(_ int, _ []byte) error {
+		t.Fatal("decoded a result that was pending in the provided snapshot")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := graph.Snapshot(ctx, spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := base.LoadResult(ctx, jobs[0].ID, new([]byte), func(raw []byte, _ any) error {
+		raw[0] = 'x'
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	position := 0
+	if err := graph.LoadGraphSnapshotResults(ctx, snapshot, func(i int, raw []byte) error {
+		if i != position || string(raw) != nodes[i].Job.ID {
+			t.Fatalf("position %d returned %q at %d", position, raw, i)
+		}
+		raw[0] = 'x'
+		position++
+		return nil
+	}); err != nil || position != len(nodes) {
+		t.Fatalf("positional read decoded %d/%d results: %v", position, len(nodes), err)
 	}
 	ids := make([]string, 0, len(nodes)+1)
 	for _, node := range slices.Backward(nodes) {
