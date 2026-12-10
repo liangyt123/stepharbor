@@ -267,6 +267,8 @@ func kindPredicate(kind string) (string, string) {
 	return "kind = ?", kind
 }
 
+const claimable = " AND version = ? AND ((state = ? AND ready_at <= ?) OR (state = ? AND lease_until <= ?))"
+
 func (s Store) Claim(ctx context.Context, kind, version string, limit int, lease time.Duration) ([]queue.Job, error) {
 	if s.DB == nil || kind == "" || version == "" || limit < 1 || limit > 1000 || lease < time.Millisecond || lease > 24*time.Hour {
 		return nil, errors.New("queue gorm: invalid claim")
@@ -275,13 +277,16 @@ func (s Store) Claim(ctx context.Context, kind, version string, limit int, lease
 	if err != nil {
 		return nil, err
 	}
+	if s.DB.Dialector.Name() == "postgres" {
+		return claimPostgres(s.DB.WithContext(ctx), t.Jobs, kind, version, limit, lease)
+	}
 	var jobs []queue.Job
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		var rows []jobRow
 		kindClause, kindArg := kindPredicate(kind)
 		query := tx.Table(t.Jobs).Select("id", "kind", "version", "subject", "trace_parent", "trace_state", "payload", "state", "ready_at", "lease_until", "fence", "attempt", "replay_count", "generation", "wait_key", "wait_until").Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where(kindClause+" AND version = ? AND ((state = ? AND ready_at <= ?) OR (state = ? AND lease_until <= ?))", kindArg, version, "ready", now, "running", now).
+			Where(kindClause+claimable, kindArg, version, "ready", now, "running", now).
 			Order("ready_at, id").Limit(limit)
 		if err := query.Find(&rows).Error; err != nil {
 			return err
@@ -358,7 +363,11 @@ func renewFenced(tx *gorm.DB, table string, job queue.Job, lease time.Duration, 
 func (s Store) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
 	err := s.apply(ctx, job, change)
 	if err == nil {
-		s.Wakeup.NotifyApplied([]queue.ApplyItem{{Job: job, Transition: change}}, []error{nil})
+		if change.Complete && change.Effect == nil {
+			s.Wakeup.NotifyResult(job.ID)
+		} else {
+			s.Wakeup.NotifyApplied([]queue.ApplyItem{{Job: job, Transition: change}}, []error{nil})
+		}
 	}
 	return err
 }
@@ -380,10 +389,15 @@ func (s Store) apply(ctx context.Context, job queue.Job, change queue.Transition
 		return err
 	}
 	if change.Wait == nil && !s.EnableOutbox {
-		if change.Effect == nil && (!change.Complete || len(change.Result) == 0) {
-			// A single fenced statement needs no explicit transaction.
-			_, err := applyDirect(s.DB.WithContext(ctx), t, job, change)
-			return err
+		if change.Effect == nil {
+			db := s.DB.WithContext(ctx)
+			if !change.Complete || len(change.Result) == 0 {
+				_, err := applyDirect(db, t, job, change)
+				return err
+			}
+			if db.Dialector.Name() == "postgres" {
+				return completePostgres(db, t, job, change.Result)
+			}
 		}
 		// UPDATE itself locks and fences the row. No payload read is needed
 		// before a Next or Complete; effects remain in the same transaction.

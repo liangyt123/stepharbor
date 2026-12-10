@@ -161,12 +161,9 @@ func (s *SQL) Results(ctx context.Context, g Group) ([]ChildResult, error) {
 }
 
 func (s *SQL) terminal(tx *gorm.DB, id string, failed, cancelled bool, reason string, payload []byte) error {
-	var child childRow
-	if err := tx.Table(s.children).Select("group_id").Where("id = ?", id).Take(&child).Error; err != nil {
-		return err
-	}
+	membership := tx.Table(s.children).Select("group_id").Where("id = ?", id)
 	var group groupRow
-	if err := tx.Table(s.groups).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", child.GroupID).Take(&group).Error; err != nil {
+	if err := tx.Table(s.groups).Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = (?)", membership).Take(&group).Error; err != nil {
 		return err
 	}
 	return s.recordTerminals(tx, group, []terminalReceipt{{id: id, size: len(payload)}}, failed, cancelled, reason)

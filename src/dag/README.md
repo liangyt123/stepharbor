@@ -71,8 +71,8 @@ graph inserts, dependency updates after a successful node, and ready-node
 admission within the graph transaction. Eligible SQL completions from the same
 run share the run lock and refill permits once per transaction. A SQL worker
 can keep the lease when it commits a `Next` checkpoint for its own route.
-SQL loads ordered parent references in one query. SQL and Redis fetch canonical
-results in bounded requests for parent hydration and graph result reads.
+SQL loads ordered parent references and their canonical results in one query.
+SQL and Redis fetch final graph results in bounded requests.
 
 Terminal accounting, dependency release, in-flight permit refill and
 downstream enqueue commit atomically with the fenced queue transition.

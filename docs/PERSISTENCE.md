@@ -52,8 +52,11 @@ transaction reports errors for all unacknowledged items.
 
 For a single-process SQL application, configure `gormqueue.Store{DB: db,
 Wakeup: &queue.Wakeup{}}` and share that Store (or the same Wakeup pointer)
-with producers and workers. Successful Transact/Apply/ApplyBatch commits
-broadcast a local hint. SQL and Redis Apply batches use `Wakeup.NotifyApplied` after acknowledged commits: failed items do not notify result waiters, and a batch broadcasts ready once. Workers subscribe before Claim and wake on the hint
+with producers and workers. Successful Transact commits broadcast a local
+ready hint. Isolated SQL completions without effects notify their result
+waiter directly. SQL and Redis Apply batches use `Wakeup.NotifyApplied` after
+acknowledged commits. Failed items leave their waiters subscribed, and a
+successful batch broadcasts one ready hint. Workers subscribe before Claim and wake on the hint
 when idle, with adaptive polling retained for deadlines, external writers,
 missed hints and future-ready jobs. If an explicit distributed Notifier is
 configured it takes precedence. Local hints are not a durable message bus;
@@ -62,16 +65,12 @@ rely on polling. Wakeup is opt-in; no global registry or goroutine is added.
 
 ## SQL portability contract
 
-The SQL queue adapter uses one shared implementation for SQLite, PostgreSQL
-and MySQL. Do not branch on the database dialect to implement Claim, Apply,
-Advance or Renew. Use parameterized common SQL expressions, transactions,
-conditional updates and GORM's portable lock abstraction. Driver-specific
-SQL rendering is handled by GORM (SQLite does not provide row-level locks).
-No database-specific CTE/RETURNING optimization or mandatory extension is
-required. Database-native diagnostics in tests are allowed only for measuring
-server behavior, not for implementing queue semantics. Every SQL optimization
-must pass the same integration and business scenario tests on all three
-backends.
+SQLite, PostgreSQL and MySQL share the queue contract and portable transaction
+paths. PostgreSQL combines `SKIP LOCKED` selection, lease assignment and
+checkpoint return in one statement. It also writes a plain completion and
+its result in one fenced statement. Both use built-in CTE and `RETURNING`
+support. SQLite and MySQL use the portable paths. The SQL paths share the
+same ordering, stale-fence, result atomicity and post-commit wakeup contracts.
 
 ## Portable batch submission
 

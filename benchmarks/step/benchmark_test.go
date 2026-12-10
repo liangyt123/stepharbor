@@ -20,6 +20,7 @@ import (
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 	"github.com/liangyt123/stepharbor/src/workflow"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/postgres"
@@ -29,7 +30,7 @@ import (
 
 var workerCounts = []int{1, 4, 8, 12, 24}
 
-func openApp(b *testing.B, backend string, workers int) (*stepharbor.App, context.Context) {
+func openApp(b *testing.B, backend string, workers int, resources ...scheduler.ResourceConfig) (*stepharbor.App, context.Context) {
 	b.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -97,6 +98,9 @@ func openApp(b *testing.B, backend string, workers int) (*stepharbor.App, contex
 		b.Fatalf("unknown backend %q", backend)
 	}
 
+	if len(resources) > 0 {
+		cfg.Resources = resources[0]
+	}
 	app, err := stepharbor.Open(ctx, cfg)
 	if err != nil {
 		if sqlDB != nil {
@@ -349,6 +353,56 @@ func BenchmarkWorkflow(b *testing.B) {
 			})
 			reportThroughput(b, result.elapsed, float64(b.N), "workflows/s")
 			reportLatency(b, result.samples)
+		})
+	}
+}
+
+func BenchmarkSpawnJoin(b *testing.B) {
+	const width = 128
+	for _, profile := range []struct {
+		name      string
+		resources scheduler.ResourceConfig
+	}{
+		{name: "default"},
+		{name: "parallel", resources: scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12}},
+	} {
+		b.Run("postgres/"+profile.name, func(b *testing.B) {
+			app, ctx := openApp(b, "postgres", 12, profile.resources)
+			child, err := workflow.Flow(record.RecordOptions{}, "bench-child", "1", func(value int) int { return value },
+				workflow.Transform("increment", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
+			if err != nil {
+				b.Fatal(err)
+			}
+			handle, err := stepharbor.FanOut(app, "bench-join", "1", width, time.Minute,
+				func(_ context.Context, first int) ([]int, error) {
+					items := make([]int, width)
+					for i := range items {
+						items[i] = first + i
+					}
+					return items, nil
+				}, child, func(_ context.Context, first int, results []int) (int, error) {
+					if len(results) != width {
+						return 0, fmt.Errorf("got %d results, want %d", len(results), width)
+					}
+					for i, value := range results {
+						if value != first+i+1 {
+							return 0, fmt.Errorf("result %d: got %d, want %d", i, value, first+i+1)
+						}
+					}
+					return first, nil
+				})
+			if err != nil {
+				b.Fatal(err)
+			}
+			startApp(b, app, ctx)
+			result := runConcurrent(b, 1, func(sequence uint64) error {
+				out, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), int(sequence))
+				if err == nil && (!out.Completed || out.Issued != width || out.Data != int(sequence)) {
+					return fmt.Errorf("incomplete join: %+v", out)
+				}
+				return err
+			})
+			reportThroughput(b, result.elapsed, float64(b.N), "joins/s")
 		})
 	}
 }

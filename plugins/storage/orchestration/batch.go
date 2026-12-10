@@ -14,6 +14,9 @@ import (
 
 var _ queue.BatchApplier = ChildStore{}
 
+// PreferBatchApply starts Auto on the route that shares the join lock.
+func (s ChildStore) PreferBatchApply() bool { return !s.base.EnableOutbox }
+
 // childGroup is only a grouping hint. The transaction verifies membership
 // against the persisted group before acknowledging any terminal result.
 func childGroup(id string) string {

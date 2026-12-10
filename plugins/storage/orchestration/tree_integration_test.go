@@ -43,8 +43,9 @@ func TestTreeCancellationIntegration(t *testing.T) {
 				})
 				return
 			}
-			db := scenariotest.Open(t, backend)
-			base := gormqueue.Store{DB: db}
+			tables := queue.TableNames{Jobs: prefix + "_jobs", Events: prefix + "_events", Results: prefix + "_results"}
+			db := scenariotest.Open(t, backend, tables.Jobs, tables.Events, tables.Results, prefix+"_groups", prefix+"_children", prefix+"_cancellations")
+			base := gormqueue.Store{DB: db, Tables: tables}
 			s, err := NewSQL(base, prefix)
 			if err != nil {
 				t.Fatal(err)

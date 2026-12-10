@@ -24,6 +24,7 @@ import (
 type Store struct {
 	base               gormqueue.Store
 	runs, nodes, edges string
+	resultTable        string
 	results            *queue.Wakeup // shared by copies of the same Store
 }
 
@@ -90,6 +91,7 @@ func New(base gormqueue.Store, prefix string) (*Store, error) {
 			return nil, errors.New("dag sql: table collision")
 		}
 	}
+	s.resultTable = t.Results
 	return s, nil
 }
 
@@ -568,37 +570,75 @@ func (s *Store) Snapshot(ctx context.Context, id string) (dag.GraphSnapshot, err
 // loads values through the existing ResultReader; retention must keep parent
 // results until all downstream consumers have finished.
 func (s *Store) Parents(ctx context.Context, run, node string) ([]dag.ParentRef, error) {
+	rows, err := s.parentRows(ctx, run, node, false)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]dag.ParentRef, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, dag.ParentRef{ID: *row.NodeID, JobID: *row.JobID})
+	}
+	return out, nil
+}
+
+// LoadGraphParentResults hydrates a node's inputs from ordered edges and
+// canonical, committed queue results in one query.
+func (s *Store) LoadGraphParentResults(ctx context.Context, run, node string, decode func(int, int, string, []byte) error) error {
+	if decode == nil {
+		return errors.New("dag sql: parent result decoder required")
+	}
+	rows, err := s.parentRows(ctx, run, node, true)
+	if err != nil {
+		return err
+	}
+	for i, row := range rows {
+		if row.ResultID == nil {
+			return queue.ErrResultPending
+		}
+		if err := decode(i, len(rows), *row.NodeID, row.Payload); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type parentRow struct {
+	ParentID *string
+	JobID    *string
+	NodeID   *string
+	ResultID *string
+	Payload  []byte
+}
+
+func (s *Store) parentRows(ctx context.Context, run, node string, includeResults bool) ([]parentRow, error) {
 	if !model.ValidID(run) || !model.ValidID(node) {
 		return nil, errors.New("dag sql: invalid node identity")
 	}
-	db := s.base.DB.WithContext(ctx)
-	var rows []struct {
-		ParentID *string
-		JobID    *string
-		NodeID   *string
-	}
-	err := db.Table("? AS child", clause.Table{Name: s.nodes}).
-		Select("edge.parent_id, parent.id AS job_id, parent.node_id").
+	query := s.base.DB.WithContext(ctx).Table("? AS child", clause.Table{Name: s.nodes}).
 		Joins("LEFT JOIN ? AS edge ON edge.child_id = child.id", clause.Table{Name: s.edges}).
 		Joins("LEFT JOIN ? AS parent ON parent.id = edge.parent_id AND parent.run_id = child.run_id", clause.Table{Name: s.nodes}).
-		Where("child.id = ? AND child.run_id = ?", model.JobID(run, node), run).Order("edge.position").Find(&rows).Error
-	if err != nil {
+		Where("child.id = ? AND child.run_id = ?", model.JobID(run, node), run).Order("edge.position")
+	columns := "edge.parent_id, parent.id AS job_id, parent.node_id"
+	if includeResults {
+		query = query.Joins("LEFT JOIN ? AS output ON output.job_id = parent.id", clause.Table{Name: s.resultTable})
+		columns += ", output.job_id AS result_id, output.payload"
+	}
+	var rows []parentRow
+	if err := query.Select(columns).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
-	out := make([]dag.ParentRef, 0, len(rows))
+	if rows[0].ParentID == nil {
+		return rows[:0], nil
+	}
 	for _, row := range rows {
-		if row.ParentID == nil {
-			continue
-		}
 		if row.JobID == nil || row.NodeID == nil {
 			return nil, gorm.ErrRecordNotFound
 		}
-		out = append(out, dag.ParentRef{ID: *row.NodeID, JobID: *row.JobID})
 	}
-	return out, nil
+	return rows, nil
 }
 
 // LoadGraphResults reads the canonical queue values for graph nodes.

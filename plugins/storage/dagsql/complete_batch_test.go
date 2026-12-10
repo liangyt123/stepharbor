@@ -67,6 +67,9 @@ func TestSQLDAGBatchCompletion(t *testing.T) {
 			if _, err := store.Parents(ctx, "fanin", "absent"); !errors.Is(err, gorm.ErrRecordNotFound) {
 				t.Fatalf("missing node: %v", err)
 			}
+			if err := store.LoadGraphParentResults(ctx, "fanin", "join", func(int, int, string, []byte) error { return nil }); !errors.Is(err, queue.ErrResultPending) {
+				t.Fatalf("uncommitted parents: %v", err)
+			}
 			jobs := claim(4)
 			if len(jobs) != 4 {
 				t.Fatal(jobs)
@@ -93,6 +96,17 @@ func TestSQLDAGBatchCompletion(t *testing.T) {
 				t.Fatalf("released checkpoint was not reclaimed with a new fence: %+v", reclaimed.Job)
 			}
 			mustDAG(t, worker.Apply(ctx, reclaimed.Job, reclaimed.Transition))
+			var hydrated int
+			mustDAG(t, store.LoadGraphParentResults(ctx, "fanin", "join", func(i, count int, id string, raw []byte) error {
+				if i != hydrated || count != 3 || id != []string{"c", "a", "b"}[i] || string(raw) != "42" {
+					t.Fatalf("parent %d of %d: %s = %s", i, count, id, raw)
+				}
+				hydrated++
+				return nil
+			}))
+			if hydrated != 3 {
+				t.Fatalf("hydrated %d parents", hydrated)
+			}
 			ready := claim(2)
 			if len(ready) != 1 || ready[join].Job.ID != join {
 				t.Fatalf("shared child must be admitted once: %+v", ready)

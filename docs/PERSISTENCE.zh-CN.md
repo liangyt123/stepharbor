@@ -8,7 +8,7 @@
 
 ## SQL 可移植性与快速路径
 
-SQLite、PostgreSQL、MySQL 共用实现。使用参数化 SQL、GORM 方言绑定、事务与条件更新，不为各方言分别实现 Claim、Apply、Advance、Renew，不依赖专用 CTE 或 RETURNING。SQLite 不提供行级锁。数据库原生诊断只用于测试测量。
+SQLite、PostgreSQL、MySQL 共用队列契约与可移植的事务路径。PostgreSQL 用一条语句完成 `SKIP LOCKED` 选取、租约更新和检查点返回，也用一条带围栏检查的语句原子提交普通终态和结果。两条路径使用内置 CTE 和 `RETURNING`。SQLite 和 MySQL 使用可移植路径，领取顺序、旧租约拒绝、结果原子性和提交后通知遵循同一契约。
 
 Claim 锁定候选后每条 SQL 最多更新 100 行。无 Outbox 的 Next/Complete 使用条件 UPDATE 同时获取锁并检查 Fence，省去重复 SELECT。结果与业务 Effect 同事务提交。无 Effect 的普通 Next/Complete 可以共享事务，每个 SQL 分块最多 32 项及 1 MiB 数据；同形状更新使用 CASE 表达式，KeepPayload 省略状态写入。超限单项使用独立路径。状态、租约期限、Fence 必须全部满足；影响行数不符在明确回滚后逐项隔离旧租约，未知提交结果不盲目重放。普通 Effect、Wait、Outbox 独立执行；显式分组及 Join 终态走共享核心。
 
@@ -26,7 +26,7 @@ Spec.ReuseLocalState 是显式选择。局部 handler 只缓存一个已确认 A
 
 每个 Worker.Run 共享续租 ticker 与活跃租约登记，覆盖 handler 和持久提交阶段；短步骤无需续租，单独续租最多八个并发 RPC。租约级登记确保旧续租错误不会取消新续接。BatchRenewer 可用时，SQL 共用最多 64 个独立 Fence UPDATE 的有界事务，Redis 走 64 命令 EVALSHA pipeline，仅明确 NOSCRIPT 回退。零影响行数可能源于时间精度，需核对同一活跃 Fence，不直接判租约丢失。
 
-单进程应用可让生产端和 Worker 共享 queue.Wakeup；提交成功后发送提示。SQL 与 Redis 的 Apply 批次通过 `Wakeup.NotifyApplied` 统一处理确认结果：失败项不唤醒结果等待者，每批只广播一次就绪提示。Worker 在 Claim 前订阅，空闲时唤醒，仍通过轮询处理外部写入、丢失提示和未来时间。分布式 Notifier 优先；提示不是持久消息。外部事务需要提交后通知或依赖轮询。ReadyProbe 空 Claim 后仅查元数据，正提示仍须执行 Fence Claim。
+单进程应用可让生产端和 Worker 共享 queue.Wakeup，提交成功后发送提示。无副作用的普通 SQL 完成操作定向通知结果等待者。SQL 与 Redis 的 Apply 批次通过 `Wakeup.NotifyApplied` 统一处理已确认结果，失败项保留等待订阅，成功批次广播一次就绪提示。Worker 在 Claim 前订阅，空闲时唤醒，仍通过轮询处理外部写入、丢失提示和未来时间。分布式 Notifier 优先。外部事务需要提交后通知或依赖轮询。ReadyProbe 空 Claim 后仅查元数据，正提示仍须执行 Fence Claim。
 
 Plan.EnqueueBatch 在 Store.Transact 中批量提交，SQL 每次 INSERT 最多 32 项及对应 Outbox；其他适配器可回退 Enqueue，Redis 暂存事务。重复 ID 或后续分块失败回滚 SQL 事务。Plan.AwaitResult(ctx, store, jobID, 0) 先订阅再查询，使用定向提示或默认 500ms 轮询，仅重试 ErrResultPending，退出清理订阅。失败或不存在的任务没有结果时会等待到 context 取消，必须设置截止时间。
 
