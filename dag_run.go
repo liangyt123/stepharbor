@@ -24,11 +24,6 @@ func bindGraphLease[Q, R any](store dag.Store, child *workflow.Plan[dag.Task[Q, 
 	if leased == nil {
 		return store
 	}
-	timeout := cfg.Timeout
-	if timeout == 0 {
-		timeout = 20 * time.Second
-	}
-	policy := dag.RunPolicy{Resources: cfg.Resources, Recovery: cfg.Recovery, Concurrency: max(cfg.Concurrency, 1), Timeout: timeout, OnError: cfg.OnError}
 	decode := child.RecordCodec().Unmarshal
 	task := func(ctx context.Context, job queue.Job, parents []dag.Parent[[]byte]) ([]byte, error) {
 		var input dag.Task[Q, R]
@@ -44,6 +39,18 @@ func bindGraphLease[Q, R any](store dag.Store, child *workflow.Plan[dag.Task[Q, 
 		}
 		return execute(ctx, job, input)
 	}
+	if installRunWorker(cfg, kind, leased, task) {
+		return leased
+	}
+	return store
+}
+
+func installRunWorker(cfg *worker.Config, kind string, store dag.RunStorage, task dag.RunTask) bool {
+	timeout := cfg.Timeout
+	if timeout == 0 {
+		timeout = 20 * time.Second
+	}
+	policy := dag.RunPolicy{Resources: cfg.Resources, Recovery: cfg.Recovery, Concurrency: max(cfg.Concurrency, 1), Timeout: timeout, OnError: cfg.OnError}
 	// A run turn admits work for up to one second, then drains current tasks
 	// before handing ownership back to the existing worker.
 	cfg.Timeout = timeout + 5*time.Second
@@ -53,15 +60,12 @@ func bindGraphLease[Q, R any](store dag.Store, child *workflow.Plan[dag.Task[Q, 
 	cfg.Middleware = append(cfg.Middleware, func(next worker.Handler) worker.Handler {
 		return func(ctx context.Context, job queue.Job) (queue.Transition, error) {
 			if job.Kind == kind {
-				return dag.ExecuteRun(ctx, leased, job, policy, task)
+				return dag.ExecuteRun(ctx, store, job, policy, task)
 			}
 			lease, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			return next(lease, job)
 		}
 	})
-	if admit {
-		return leased
-	}
-	return store
+	return admit
 }

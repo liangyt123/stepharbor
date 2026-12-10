@@ -144,9 +144,5 @@ func BindSearch[S, C, R any](a *App, name, version string, limits search.Limits,
 	if a == nil {
 		return nil, errors.New("stepharbor: application is required")
 	}
-	p, err := search.Build(name, version, limits, strategy, child, a.backend.join)
-	if err != nil {
-		return nil, err
-	}
-	return bindJoined(a, p, child, func(s S) search.State[S, C] { return search.State[S, C]{Data: s} })
+	return bindSearchPlan(a, name, version, limits, strategy, child)
 }

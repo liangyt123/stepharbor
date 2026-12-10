@@ -34,6 +34,12 @@ type EffectStore interface {
 type RunLeaseStore interface {
 	Store
 	WithRunLease(kind, version string) RunLeaseStore
+	RunStorage
+}
+
+// RunStorage is the fenced checkpoint boundary for a leased set of tasks.
+// Fan-out batches have no edges and use the same executor as DAGs.
+type RunStorage interface {
 	LoadRun(context.Context, queue.Job) (RunState, error)
 	CheckpointRun(context.Context, queue.Job, int64, []RunCheckpoint) error
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"gorm.io/gorm"
@@ -22,6 +23,8 @@ type SQL struct {
 	results       string
 	jobs          string
 	cancellations string
+	batchKind     string
+	batchVersion  string
 }
 
 type groupRow struct {
@@ -35,6 +38,8 @@ type groupRow struct {
 	Successes  int       `gorm:"not null;default:0"`
 	DecisionAt int       `gorm:"not null;default:0"`
 	Satisfied  bool      `gorm:"not null;default:false"`
+	Leased     bool      `gorm:"not null;default:false"`
+	Revision   int64     `gorm:"not null;default:0"`
 }
 
 type childRow struct {
@@ -48,6 +53,9 @@ type childRow struct {
 	Error      string `gorm:"type:text"`
 	Payload    []byte // legacy prototype receipts; new completions never populate this
 	ResultSize int    `gorm:"not null;default:0"`
+	Job        []byte
+	Attempts   int `gorm:"not null;default:0"`
+	RetryAt    *time.Time
 }
 
 var safePrefix = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]{0,39}$")
@@ -121,15 +129,30 @@ func (s *SQL) Spawn(transaction queue.Transaction, g Group, jobs []queue.Job) er
 	if err != nil {
 		return err
 	}
-	if err := tx.Table(s.groups).Create(&groupRow{ID: g.ID, ParentID: g.ParentID, Deadline: g.Deadline, Expected: len(jobs), Policy: int(g.Policy), Quorum: threshold}).Error; err != nil {
+	leased := s.batchKind != "" && g.Policy == WaitAll
+	if err := tx.Table(s.groups).Create(&groupRow{ID: g.ID, ParentID: g.ParentID, Deadline: g.Deadline, Expected: len(jobs), Policy: int(g.Policy), Quorum: threshold, Leased: leased}).Error; err != nil {
 		return err
 	}
 	members := make([]childRow, len(jobs))
 	for i, j := range jobs {
 		members[i] = childRow{ID: j.ID, GroupID: g.ID, Position: i}
+		if leased {
+			if j.Kind == s.batchKind || !strings.HasPrefix(j.Kind, strings.TrimSuffix(s.batchKind, "~join-run")) || j.Version != s.batchVersion || j.Subject == "" || j.ReadyAt.IsZero() {
+				return errors.New("orchestration: invalid leased child route")
+			}
+			var err error
+			members[i].Job, err = (recordcodec.RecordOptions{}).Marshal(j)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if err := tx.Table(s.children).CreateInBatches(&members, 100).Error; err != nil {
 		return err
+	}
+	if leased {
+		return s.base.Enqueue(tx.Statement.Context, tx, queue.Job{ID: batchJobID(g.ID), Subject: g.ID, Kind: s.batchKind,
+			Version: s.batchVersion, Payload: []byte{}, ReadyAt: time.Now()})
 	}
 	return s.base.EnqueueBatch(tx.Statement.Context, tx, jobs)
 }
@@ -220,7 +243,7 @@ func (s *SQL) ChildStore() ChildStore { return ChildStore{childQueue: s.base, ba
 var _ queue.Store = ChildStore{}
 
 func (s ChildStore) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
-	if !change.Complete {
+	if !change.Complete || isBatchJob(job) {
 		return s.base.Apply(ctx, job, change)
 	}
 	composed, err := change.WithTerminalEffect(func(tx queue.Transaction) error {
@@ -248,6 +271,10 @@ func (s ChildStore) Fail(ctx context.Context, job queue.Job, cause error) error 
 		if !ok {
 			return errors.New("orchestration: invalid child transaction")
 		}
+		if isBatchJob(job) {
+			_, err := s.join.endBatch(db, job.Subject, true, false, reason)
+			return err
+		}
 		return s.join.terminal(db, job.ID, true, false, reason, nil)
 	})
 }
@@ -272,6 +299,14 @@ func (s *SQL) Cancel(ctx context.Context, g Group, reason string) (int, error) {
 		}
 		if group.Expected < 1 || group.Expected > MaxChildren {
 			return errors.New("orchestration: invalid membership count")
+		}
+		if group.Leased {
+			if _, err := s.base.CancelJobsInTransaction(tx, []string{batchJobID(g.ID)}, reason); err != nil {
+				return err
+			}
+			var err error
+			count, err = s.endBatch(tx, g.ID, true, true, reason)
+			return err
 		}
 		ids := make([]string, group.Expected)
 		for i := range ids {
@@ -465,7 +500,7 @@ var (
 func (s *SQL) listTreeGroups(ctx context.Context, parent, after string) ([]treeGroup, error) {
 	var rows []treeGroup
 	err := s.base.DB.WithContext(ctx).Table(s.groups).
-		Select("id", "expected").Where("parent_id = ? AND id > ?", parent, after).
+		Select("id", "expected", "leased AS leaves").Where("parent_id = ? AND id > ?", parent, after).
 		Order("id").Limit(treePageSize).Find(&rows).Error
 	return rows, err
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/workflow"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/postgres"
@@ -369,7 +370,7 @@ func BenchmarkSpawnJoin(b *testing.B) {
 		b.Run("postgres/"+profile.name, func(b *testing.B) {
 			app, ctx := openApp(b, "postgres", 12, profile.resources)
 			child, err := workflow.Flow(record.RecordOptions{}, "bench-child", "1", func(value int) int { return value },
-				workflow.Transform("increment", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
+				workflow.Compute("increment", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -405,6 +406,53 @@ func BenchmarkSpawnJoin(b *testing.B) {
 			reportThroughput(b, result.elapsed, float64(b.N), "joins/s")
 		})
 	}
+}
+
+func BenchmarkSearchRounds(b *testing.B) {
+	const rounds, width = 3, 64
+	b.Run("postgres", func(b *testing.B) {
+		app, ctx := openApp(b, "postgres", 12, scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12})
+		child, err := workflow.Flow(record.RecordOptions{}, "bench-evaluate", "1", func(value int) int { return value },
+			workflow.Compute("evaluate", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
+		if err != nil {
+			b.Fatal(err)
+		}
+		limit := search.Limits{MaxRounds: rounds, MaxPerRound: width, MaxCandidates: rounds * width, RoundTimeout: time.Minute}
+		strategy := search.Strategy[int, int, int]{
+			Generate: func(_ context.Context, start, n int) ([]int, error) {
+				items := make([]int, n)
+				for i := range items {
+					items[i] = start + i
+				}
+				return items, nil
+			},
+			Update: func(_ context.Context, start int, rows []search.Evaluation[int, int]) (int, error) {
+				if len(rows) != width {
+					return 0, fmt.Errorf("got %d evaluations, want %d", len(rows), width)
+				}
+				for i, row := range rows {
+					if row.Index != i || row.Candidate != start+i || row.Value != start+i+1 || row.Failed || row.Cancelled {
+						return 0, fmt.Errorf("incorrect evaluation %d: %+v", i, row)
+					}
+				}
+				return start + width, nil
+			},
+			Stop: func(int) bool { return false },
+		}
+		handle, err := stepharbor.BindSearch(app, "bench-search", "1", limit, strategy, child)
+		if err != nil {
+			b.Fatal(err)
+		}
+		startApp(b, app, ctx)
+		result := runConcurrent(b, 1, func(sequence uint64) error {
+			out, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), int(sequence))
+			if err == nil && (out.Status != search.RoundLimit || out.Round != rounds || out.Issued != rounds*width || out.Data != int(sequence)+rounds*width) {
+				return fmt.Errorf("incomplete search: %+v", out)
+			}
+			return err
+		})
+		reportThroughput(b, result.elapsed, float64(b.N), "searches/s")
+	})
 }
 
 func BenchmarkBatch(b *testing.B) {

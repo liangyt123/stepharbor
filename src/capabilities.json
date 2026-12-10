@@ -271,7 +271,7 @@
     },
     {
       "package": "src/orchestration",
-      "description": "Durable spawn/join, child ownership, tree cancellation and group release",
+      "description": "Durable spawn/join, batch leases, child ownership, tree cancellation and group release",
       "not_for": "DAG dependency topology or a separate queue",
       "keywords": [
         "spawn",

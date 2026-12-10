@@ -140,6 +140,8 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 
 `FanOut(app, name, version, maxItems, timeout, split, child, collect)` 表达一次有界并行分发。split 产生子任务输入，collect 按原顺序接收成功结果；空分片、超限、失败或取消的子任务阻止汇聚。复用原有 Search 的持久化派生与汇聚实现，成功时直接完成，不额外推进轮次检查点。FanOutResult.TimedOut 表示超时，并不意味着外部副作用已停止。见 [群聊](../examples/group-chat/README.zh-CN.md)。
 
+在 PostgreSQL 上，FanOut 和 `BindSearch` 的每轮子计划如果只有一个可安全重放的同步步骤并启用内联，例如 `workflow.Compute`，就使用一份批次租约。配置了子任务执行钩子或包含独立持久步骤的计划使用逐子任务租约。父任务统一按输入顺序读取持久汇聚收据。
+
 ### 单次执行入口
 
 | 函数 | 执行范围 |

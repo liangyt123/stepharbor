@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
@@ -27,6 +28,15 @@ type SpawnPlan struct {
 type SpawnBackend interface {
 	JoinReader
 	SpawnTransition(Group, []queue.Job) SpawnPlan
+}
+
+// BatchLeaseBackend binds WaitAll groups of replay-safe children to one
+// queue lease. WithBatchLease returns nil when the adapter cannot fence
+// batch checkpoints in the same transaction domain as the join.
+type BatchLeaseBackend interface {
+	SpawnBackend
+	dag.RunStorage
+	WithBatchLease(kind, version string) BatchLeaseBackend
 }
 
 func nilSpawnBackend(backend SpawnBackend) bool {

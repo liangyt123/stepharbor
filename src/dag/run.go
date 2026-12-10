@@ -31,7 +31,7 @@ type taskOutcome struct {
 // ExecuteRun advances ready tasks from an owned graph lease. A checkpoint
 // includes all changed predecessors of its results. Until it commits, a
 // takeover may repeat those replay-safe computations.
-func ExecuteRun(ctx context.Context, store RunLeaseStore, lease queue.Job, policy RunPolicy, task RunTask) (queue.Transition, error) {
+func ExecuteRun(ctx context.Context, store RunStorage, lease queue.Job, policy RunPolicy, task RunTask) (queue.Transition, error) {
 	if policy.Resources == nil || policy.Concurrency < 1 || policy.Timeout <= 0 || task == nil {
 		return queue.Transition{}, errors.New("dag: invalid leased run worker")
 	}
@@ -49,7 +49,7 @@ func ExecuteRun(ctx context.Context, store RunLeaseStore, lease queue.Job, polic
 	return change, err
 }
 
-func executeRun(ctx context.Context, store RunLeaseStore, lease queue.Job, policy RunPolicy, task RunTask) (queue.Transition, error) {
+func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy RunPolicy, task RunTask) (queue.Transition, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var state RunState
