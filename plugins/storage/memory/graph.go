@@ -38,8 +38,24 @@ type graphNode struct {
 	Status            model.Status
 	Remaining         int
 	Position          int
-	Job               *queue.Job
+	Job               *stagedJob
 	Error             string
+}
+
+// A DAG node owns its staged input and scheduling metadata until admission.
+type stagedJob struct {
+	Kind, Version, Subject  string
+	TraceParent, TraceState string
+	Payload                 []byte
+	ReadyAt                 time.Time
+}
+
+func (j *stagedJob) job(id string) queue.Job {
+	return queue.Job{
+		ID: id, Kind: j.Kind, Version: j.Version, Subject: j.Subject,
+		TraceParent: j.TraceParent, TraceState: j.TraceState,
+		Payload: j.Payload, ReadyAt: j.ReadyAt,
+	}
 }
 
 type graphEdge struct {
@@ -185,8 +201,12 @@ func (s *GraphStore) append(ctx context.Context, tx *transaction, run *graphRun,
 		if node.Status == model.Blocked {
 			run.Terminal++
 		} else {
-			job := cloneJob(spec.Job)
-			node.Job = &job
+			j := spec.Job
+			node.Job = &stagedJob{
+				Kind: j.Kind, Version: j.Version, Subject: j.Subject,
+				TraceParent: j.TraceParent, TraceState: j.TraceState,
+				Payload: slices.Clone(j.Payload), ReadyAt: j.ReadyAt,
+			}
 		}
 		if err := tx.inner.Insert("dag_nodes", &node); err != nil {
 			return err
@@ -216,7 +236,7 @@ func (s *GraphStore) dispatch(ctx context.Context, tx *transaction, run *graphRu
 			if node.Job == nil {
 				return errors.New("dag memory: eligible node has no staged job")
 			}
-			if err := s.base.Enqueue(ctx, tx, *node.Job); err != nil {
+			if err := s.base.Enqueue(ctx, tx, node.Job.job(node.ID)); err != nil {
 				return err
 			}
 			node.Status, node.Job = model.Queued, nil
@@ -294,6 +314,47 @@ func (s *GraphStore) Snapshot(ctx context.Context, id string) (model.GraphSnapsh
 	return snapshot, err
 }
 
+// LoadGraphResults decodes canonical results in the caller's order.
+// Bound the read snapshot to one batch so callbacks cannot pin older
+// snapshots across the whole operation.
+func (s *GraphStore) LoadGraphResults(ctx context.Context, ids []string, decode func(int, []byte) error) error {
+	const snapshotBatch = 128
+	if decode == nil {
+		return errors.New("dag memory: result decoder is required")
+	}
+	offset := 0
+	for batch := range slices.Chunk(ids, snapshotBatch) {
+		err := func() error {
+			tx := s.base.db.Txn(false)
+			defer tx.Abort()
+			for i, id := range batch {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				r, err := get(tx, id)
+				if errors.Is(err, queue.ErrJobNotFound) {
+					return queue.ErrResultPending
+				}
+				if err != nil {
+					return err
+				}
+				if r.State != queue.JobDone || len(r.Result) == 0 {
+					return queue.ErrResultPending
+				}
+				if err := decode(offset+i, slices.Clone(r.Result)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}()
+		if err != nil {
+			return err
+		}
+		offset += len(batch)
+	}
+	return nil
+}
+
 func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.ParentRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -325,6 +386,10 @@ func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id strin
 	if err != nil {
 		return err
 	}
+	return s.finishNode(ctx, tx, id, status, reason, nil)
+}
+
+func (s *GraphStore) finishNode(ctx context.Context, tx *transaction, id string, status model.Status, reason string, pending map[string]graphNode) error {
 	node, err := loadNode(tx.inner, id)
 	if err != nil {
 		return err
@@ -353,9 +418,12 @@ func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id strin
 		// edge records without copying the adjacency list inside the writer.
 		for raw := edges.Next(); raw != nil; raw = edges.Next() {
 			edge := raw.(*graphEdge)
-			child, err := loadNode(tx.inner, edge.ChildID)
-			if err != nil {
-				return err
+			child, staged := pending[edge.ChildID]
+			if !staged {
+				child, err = loadNode(tx.inner, edge.ChildID)
+				if err != nil {
+					return err
+				}
 			}
 			if child.Status == model.Blocked {
 				continue
@@ -365,6 +433,15 @@ func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id strin
 			}
 			if status == model.Succeeded {
 				child.Remaining--
+				// A still-pending child is invisible to admission. Coalesce
+				// decrements until it becomes ready or the batch commits.
+				if pending != nil {
+					if child.Remaining != 0 {
+						pending[child.ID] = child
+						continue
+					}
+					delete(pending, child.ID)
+				}
 			} else {
 				child.Status, child.Error, child.Job = model.Blocked, "dependency did not succeed", nil
 				run.Terminal++
@@ -477,6 +554,7 @@ func (w graphWorker) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []
 func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyItem, errs []error) {
 	err := w.graph.base.Transact(ctx, func(raw queue.Transaction) error {
 		tx := raw.(*transaction)
+		pending := make(map[string]graphNode)
 		for i, item := range items {
 			if err := item.Transition.Validate(); err != nil {
 				errs[i] = err
@@ -494,7 +572,12 @@ func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyIt
 			if _, err := applyTransition(tx, r, item.Transition, now, 0); err != nil {
 				return err
 			}
-			if err := w.graph.finish(ctx, tx, item.Job.ID, model.Succeeded, ""); err != nil {
+			if err := w.graph.finishNode(ctx, tx, item.Job.ID, model.Succeeded, "", pending); err != nil {
+				return err
+			}
+		}
+		for _, child := range pending {
+			if err := tx.inner.Insert("dag_nodes", &child); err != nil {
 				return err
 			}
 		}

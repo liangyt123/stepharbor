@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -408,5 +409,134 @@ func TestGraphBatchRetriesValidItemsAfterLocalRollback(t *testing.T) {
 	}
 	if status, err := base.InspectJob(ctx, foreign.ID); err != nil || status.State != queue.JobRunning {
 		t.Fatalf("unrelated job status = %+v, error = %v", status, err)
+	}
+}
+
+func TestGraphResultsPreserveOrderAndOwnDecoderBytes(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	spec := model.GraphSpec{ID: "results", MaxNodes: 130, MaxParallel: 130, Sealed: true}
+	nodes := make([]model.NodeSpec, spec.MaxNodes)
+	for i := range nodes {
+		nodes[i] = graphSpecNode(spec.ID, strconv.Itoa(i))
+	}
+	if err := graph.Create(ctx, spec, nodes); err != nil {
+		t.Fatal(err)
+	}
+	worker := graph.WorkerStore()
+	jobs, err := worker.Claim(ctx, "graph.run", "1", len(nodes), time.Minute)
+	if err != nil || len(jobs) != len(nodes) {
+		t.Fatal(len(jobs), err)
+	}
+	for _, job := range jobs {
+		if err := worker.Apply(ctx, job, queue.Transition{Complete: true, Result: []byte(job.ID)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := make([]string, 0, len(nodes)+1)
+	for _, node := range slices.Backward(nodes) {
+		ids = append(ids, node.Job.ID)
+	}
+	ids = append(ids, ids[0])
+	next := 0
+	check := func(i int, raw []byte) error {
+		if i != next || string(raw) != ids[i] {
+			t.Fatalf("result %d returned %q at position %d", i, raw, next)
+		}
+		raw[0] = 'x'
+		next++
+		return nil
+	}
+	if err := graph.LoadGraphResults(ctx, ids, check); err != nil || next != len(ids) {
+		t.Fatalf("read %d/%d results: %v", next, len(ids), err)
+	}
+	ids[129] = model.JobID(spec.ID, "missing")
+	next = 0
+	if err := graph.LoadGraphResults(ctx, ids, check); !errors.Is(err, queue.ErrResultPending) || next != 129 {
+		t.Fatalf("missing result: decoded %d results, err=%v", next, err)
+	}
+}
+
+func TestGraphBatchReleasesSharedDependencyOnce(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	worker := graph.WorkerStore()
+	spec := model.GraphSpec{ID: "fanin", MaxNodes: 4, MaxParallel: 3, Sealed: true}
+	if err := graph.Create(ctx, spec, []model.NodeSpec{
+		graphSpecNode(spec.ID, "a"),
+		graphSpecNode(spec.ID, "b"),
+		graphSpecNode(spec.ID, "c"),
+		graphSpecNode(spec.ID, "join", "a", "b", "c"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := worker.Claim(ctx, "graph.run", "1", 3, time.Minute)
+	if err != nil || len(jobs) != 3 {
+		t.Fatal(jobs, err)
+	}
+	items := make([]queue.ApplyItem, len(jobs))
+	for i, job := range jobs {
+		items[i] = queue.ApplyItem{Job: job, Transition: queue.Transition{Complete: true, Result: []byte(job.ID)}}
+	}
+	for _, err := range worker.(queue.BatchApplier).ApplyBatch(ctx, items) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := graph.Snapshot(ctx, spec.ID)
+	if err != nil || snapshot.Terminal != 3 || snapshot.InFlight != 1 ||
+		snapshot.Nodes[3].Remaining != 0 || snapshot.Nodes[3].Status != model.Queued {
+		t.Fatalf("after completed parents: snapshot = %+v, error = %v", snapshot, err)
+	}
+	jobs, err = worker.Claim(ctx, "graph.run", "1", 3, time.Minute)
+	if err != nil || len(jobs) != 1 || jobs[0].ID != model.JobID(spec.ID, "join") {
+		t.Fatal(jobs, err)
+	}
+}
+
+func TestGraphStagedJobRetainsOwnedPayloadAndMetadata(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	worker := graph.WorkerStore()
+	spec := model.GraphSpec{ID: "staged", MaxNodes: 2, MaxParallel: 1}
+	child := graphSpecNode(spec.ID, "child", "root")
+	child.Job.Kind, child.Job.Version, child.Job.Subject = "graph.child", "v2", "subject"
+	child.Job.TraceParent, child.Job.TraceState = "trace-parent", "trace-state"
+	child.Job.Payload = []byte("input")
+	if err := graph.Create(ctx, spec, []model.NodeSpec{
+		graphSpecNode(spec.ID, "root"), child,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	child.Job.Payload[0] = 'x'
+	roots, err := worker.Claim(ctx, "graph.run", "1", 1, time.Minute)
+	if err != nil || len(roots) != 1 {
+		t.Fatal(roots, err)
+	}
+	if err := worker.Apply(ctx, roots[0], queue.Transition{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	children, err := worker.Claim(ctx, child.Job.Kind, child.Job.Version, 1, time.Minute)
+	if err != nil || len(children) != 1 {
+		t.Fatal(children, err)
+	}
+	job := children[0]
+	if job.ID != child.Job.ID || job.Kind != child.Job.Kind || job.Version != child.Job.Version ||
+		job.Subject != child.Job.Subject || job.TraceParent != child.Job.TraceParent ||
+		job.TraceState != child.Job.TraceState || !job.ReadyAt.Equal(child.Job.ReadyAt) ||
+		string(job.Payload) != "input" {
+		t.Fatalf("unexpected staged job: %+v, payload %q", job, job.Payload)
 	}
 }

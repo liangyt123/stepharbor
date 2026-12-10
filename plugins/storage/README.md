@@ -13,7 +13,7 @@ For an independent application, choose exactly one storage factory and the recor
 
 Memory workers receive local ready hints by claim kind and version. The hints follow transaction commits and support wildcard workflow kinds. Workers still poll for scheduled tasks and expired leases. Memory DAG waiters are notified when a transaction commits a sealed graph with all nodes terminal.
 
-Memory DAGs store declaration order in immutable append blocks. Workers can group effect-free completions according to the existing persistence policy. Result writes and graph accounting share the fenced transaction.
+Memory DAGs store declaration order in immutable append blocks. Workers can group effect-free completions according to the existing persistence policy and coalesce dependency updates for children that are still waiting. Result writes and graph accounting share the fenced transaction. DAGs keep a compact copy of each staged input until admission. DAG consumers read results in bounded snapshots and decode owned bytes in caller order.
 
 Use record.RecordOptions{} from plugins/codec/record for BindTask. For PostgreSQL or MySQL, import only the appropriate GORM dialect. SQL and Redis share internal join traversal and recovery logic without sharing persistence implementations. The Redis JoinStore lives in plugins/storage/redis; SQL join and DAG continue to use the same GORM transaction. SQLite preserves its owned single-connection shutdown semantics.
 
