@@ -83,7 +83,7 @@ STEPHARBOR_POSTGRES_TEST_DSN='postgres://...' \
 ```
 
 Run the Redis lease workloads against a disposable standalone instance with
-`STEPHARBOR_REDIS_TEST_ADDR` set. The [Redis lease results](results/redis-leases.md) include the paired comparison and reproduction commands.
+`STEPHARBOR_REDIS_TEST_ADDR` set. The [Redis lease results](results/redis-leases.md) and [Memory batching results](results/memory-batches.md) include paired comparisons and reproduction commands.
 
 The helper scripts capture the exact revision and machine/runtime settings:
 

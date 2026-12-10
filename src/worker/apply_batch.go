@@ -21,16 +21,17 @@ type applyCall struct {
 }
 
 type applyBatcher struct {
-	store      queue.BatchApplier
-	size       int
-	delay      time.Duration
-	input      chan applyCall
-	resources  *scheduler.Resources
-	adaptive   bool
-	observe    func(PersistenceBatch)
-	shards     []*applyBatcher
-	pending    atomic.Int64
-	controller *persistenceController
+	store         queue.BatchApplier
+	size          int
+	delay         time.Duration
+	input         chan applyCall
+	resources     *scheduler.Resources
+	adaptive      bool
+	opportunistic bool
+	observe       func(PersistenceBatch)
+	shards        []*applyBatcher
+	pending       atomic.Int64
+	controller    *persistenceController
 }
 
 func newApplyBatcher(store queue.BatchApplier, size int, delay time.Duration, capacity int) *applyBatcher {

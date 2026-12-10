@@ -145,6 +145,8 @@ child is a single replay-safe synchronous step such as `workflow.Compute`,
 and inline execution is enabled. Per-child execution hooks and plans with
 independent durable steps use individual child leases. The parent always
 reads the same durable join receipts in input order.
+Memory keeps an individual lease per child. In Auto mode, overlapping
+completions can share a transaction without waiting to fill a batch.
 
 ### Scoped execution entry points
 
@@ -199,7 +201,7 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 
 Submit / Run create sealed graphs; Create / Append / Seal permit bounded append-only expansion. Snapshot reads graph metadata; Await observes persisted results, not scheduling. Done means every node is terminal, not all succeeded. Cancel fences admitted jobs and cancels pending nodes. A timed-out Await does not cancel work. Reattach using the same binding name, version and logical ID.
 
-PostgreSQL and Redis use one graph lease for sealed graphs submitted with a
+Memory, PostgreSQL and Redis use one graph lease for sealed graphs submitted with a
 single replay-safe synchronous step and inline execution enabled. The Worker
 reuses parent results within the graph and saves progress in bounded
 checkpoints. Appendable graphs and plans with per-node hooks or independent

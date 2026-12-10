@@ -140,7 +140,7 @@ Workers 默认每个普通计划或子计划四个 Worker，并为每个 Search 
 
 `FanOut(app, name, version, maxItems, timeout, split, child, collect)` 表达一次有界并行分发。split 产生子任务输入，collect 按原顺序接收成功结果；空分片、超限、失败或取消的子任务阻止汇聚。复用原有 Search 的持久化派生与汇聚实现，成功时直接完成，不额外推进轮次检查点。FanOutResult.TimedOut 表示超时，并不意味着外部副作用已停止。见 [群聊](../examples/group-chat/README.zh-CN.md)。
 
-在 PostgreSQL 和 Redis 上，FanOut 和 `BindSearch` 的每轮子计划如果只有一个可安全重放的同步步骤并启用内联，例如 `workflow.Compute`，就使用一份批次租约。配置了子任务执行钩子或包含独立持久步骤的计划使用逐子任务租约。父任务统一按输入顺序读取持久汇聚收据。
+在 PostgreSQL 和 Redis 上，FanOut 和 `BindSearch` 的每轮子计划如果只有一个可安全重放的同步步骤并启用内联，例如 `workflow.Compute`，就使用一份批次租约。配置了子任务执行钩子或包含独立持久步骤的计划使用逐子任务租约。父任务统一按输入顺序读取持久汇聚收据。Memory 为每个子任务保留独立租约。Auto 模式下，已有多个完成操作在途时可以合并事务，并立即提交已收集的结果。
 
 ### 单次执行入口
 
@@ -195,6 +195,6 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 
 Submit / Run 创建封闭图；Create / Append / Seal 支持有界追加。Snapshot 读取图状态；Await 仅观察结果，不参与调度。Done 表示全部节点终态，不代表全部成功。Cancel 撤销已准入任务租约并取消待执行节点。Await 超时不取消图。重启使用相同绑定名、版本与逻辑 ID。
 
-在 PostgreSQL 和 Redis 上，如果提交时图已封闭，且节点计划只有一个可安全重放的同步步骤并启用内联，系统会为整张图使用一份租约。Worker 在图内复用父节点结果，分批写入检查点。可追加的图、设置了节点执行钩子的图和包含独立持久步骤的图使用逐节点租约。
+在 Memory、PostgreSQL 和 Redis 上，如果提交时图已封闭，且节点计划只有一个可安全重放的同步步骤并启用内联，系统会为整张图使用一份租约。Worker 在图内复用父节点结果，分批写入检查点。可追加的图、设置了节点执行钩子的图和包含独立持久步骤的图使用逐节点租约。
 
 GraphHandle.Submit(ctx, id, nodes, gormqueue.Write(write)) 将 SQL 领域记录和封闭图原子提交。Redis 在执行回调前拒绝该 SQL 专用接口。其中 `gormqueue` 为 `github.com/liangyt123/stepharbor/plugins/storage/gorm` 的导入别名，`write` 类型为 `func(*gorm.DB) error`。详见 [DAG 边界](../src/dag/README.zh-CN.md)。

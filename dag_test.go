@@ -22,6 +22,7 @@ import (
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	memoryqueue "github.com/liangyt123/stepharbor/plugins/storage/memory"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -265,12 +266,30 @@ func TestDAGReplaySafeEntryRetriesWithParentResults(t *testing.T) {
 }
 
 func TestDAGGraphLeaseRestartsFromCheckpoint(t *testing.T) {
+	t.Run("memory", func(t *testing.T) { testDAGGraphLeaseRestartsFromCheckpoint(t, "memory") })
 	testBatchLeaseBackends(t, testDAGGraphLeaseRestartsFromCheckpoint)
 }
 
 func testDAGGraphLeaseRestartsFromCheckpoint(t *testing.T, backend string) {
 	const prefix = "lease_restart"
-	base, _, redisStore := leaseTestStorage(t, backend, prefix)
+	var base stepharbor.Config
+	var inspect queue.JobInspector
+	if backend == "memory" {
+		// Reopen the application over the same process-local transaction domain.
+		store, err := memoryqueue.New()
+		must(t, err)
+		join := store.Joins()
+		base = preset.New(stepharbor.CustomStorage(func(context.Context) (stepharbor.StorageAdapter, error) {
+			return stepharbor.StorageAdapter{Base: store, Child: join.ChildStore(), Join: join, Tree: join, Graph: store.Graphs()}, nil
+		}))
+		inspect = store
+	} else {
+		var redisStore redisqueue.Store
+		base, _, redisStore = leaseTestStorage(t, backend, prefix)
+		if redisStore.Client != nil {
+			inspect = redisStore
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	var firstCalls, childCalls, blockedCalls atomic.Int32
@@ -346,8 +365,8 @@ func testDAGGraphLeaseRestartsFromCheckpoint(t *testing.T, backend string) {
 	if result.Values["child"] != 9 || firstCalls.Load() != 1 || childCalls.Load() != 2 {
 		t.Fatalf("takeover executed the wrong tasks: results=%v root=%d child=%d", result.Values, firstCalls.Load(), childCalls.Load())
 	}
-	if redisStore.Client != nil {
-		_, err := redisStore.InspectJob(ctx, "dag-run:"+h.RunID("restart"))
+	if inspect != nil {
+		_, err := inspect.InspectJob(ctx, "dag-run:"+h.RunID("restart"))
 		must(t, err)
 	}
 	failedResult, err := h.Run(ctx, "failure", []dag.Node[int]{
@@ -357,6 +376,20 @@ func testDAGGraphLeaseRestartsFromCheckpoint(t *testing.T, backend string) {
 	if !failedResult.Done() || failedResult.Nodes[0].Status != dag.Failed || failedResult.Nodes[1].Status != dag.Blocked ||
 		failedResult.Values["independent"] != 4 || blockedCalls.Load() != 0 {
 		t.Fatalf("invalid failure propagation: %+v", failedResult)
+	}
+	must(t, h.Create(ctx, "appendable", []dag.Node[int]{{ID: "root", Input: 2}}))
+	must(t, h.Append(ctx, "appendable", []dag.Node[int]{{ID: "child", Input: 4, DependsOn: []string{"root"}}}))
+	must(t, h.Seal(ctx, "appendable"))
+	appended, err := h.Await(ctx, "appendable")
+	must(t, err)
+	if appended.Values["child"] != 6 {
+		t.Fatal(appended)
+	}
+	if inspect != nil {
+		_, err := inspect.InspectJob(ctx, "dag-run:"+h.RunID("appendable"))
+		if !errors.Is(err, queue.ErrJobNotFound) {
+			t.Fatalf("unexpected graph lease lookup for appendable DAG: %v", err)
+		}
 	}
 }
 

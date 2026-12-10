@@ -189,3 +189,25 @@ func TestPersistenceResultsValidateCountAndOrder(t *testing.T) {
 		t.Fatalf("second result: %+v", result)
 	}
 }
+
+func TestOpportunisticApplyKeepsSparseCompletionsDirect(t *testing.T) {
+	var worker Worker
+	batcher := &applyBatcher{opportunistic: true}
+	for _, want := range []persistenceMode{persistImmediately, persistImmediately, persistInBatch} {
+		route, release := worker.selectPersistenceRoute(queue.Transition{Complete: true}, nil, nil, batcher)
+		if route.mode != want {
+			t.Fatalf("expected %v, got %v", want, route.mode)
+		}
+		defer release()
+	}
+	for _, transition := range []queue.Transition{
+		{Complete: true, Effect: func(queue.Transaction) error { return nil }},
+		{Wait: &queue.Wait{Key: "wait", Deadline: time.Now()}},
+	} {
+		route, release := worker.selectPersistenceRoute(transition, nil, nil, batcher)
+		release()
+		if route.mode != persistImmediately {
+			t.Fatal("effectful or waiting job entered opportunistic batch")
+		}
+	}
+}

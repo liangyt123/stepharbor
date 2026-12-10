@@ -22,7 +22,7 @@ Go 基准位于 `step/benchmark_test.go`。
 | `BenchmarkDAG` | Memory、PostgreSQL 和 Redis；链式/扇出；10/100/500 节点；静态及 Append/Seal | 图准入、调度和结果物化 | `GraphHandle.Await` 在 Memory 下等待提交通知，在 PostgreSQL 和 Redis 下每 100 ms 轮询运行计数。API 耗时包含最终快照和结果读取。 |
 | `BenchmarkDAGCompute` | Memory、PostgreSQL 和 Redis，使用 `workflow.Compute`，链式及扇出，32/128/500 节点 | 可使用图租约的封闭图端到端执行 | 单个生产者，12 个 Worker，默认资源配额 |
 
-使用 `STEPHARBOR_REDIS_TEST_ADDR` 指向可销毁的 Redis 单实例。[Redis 租约结果](results/redis-leases.md)包含配对基准和复现命令。
+使用 `STEPHARBOR_REDIS_TEST_ADDR` 指向可销毁的 Redis 单实例。[Redis 租约结果](results/redis-leases.md)和 [Memory 批次执行结果](results/memory-batches.md)包含配对基准和复现命令。
 
 Memory 是进程内原生事务存储，可用于测量进程内调度和编解码开销，但它**不是持久化后端**。不得将 Memory 数据与 River 或 LangGraph 的 PostgreSQL 持久化结果当作相同可靠性保证进行比较。
 

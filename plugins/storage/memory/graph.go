@@ -18,12 +18,15 @@ import (
 // GraphStore shares the queue's transaction domain and stores staged jobs
 // directly, without serializing the job envelope.
 type GraphStore struct {
-	base *Store
+	base                *Store
+	runKind, runVersion string
 }
 
 type graphRun struct {
 	model.GraphSpec
 	Count, InFlight, Terminal int
+	Leased                    bool
+	Revision                  int64
 }
 
 // Node identity and declaration positions are assigned once at admission.
@@ -81,6 +84,7 @@ type graphWrite struct {
 	read         *graphPage
 	readChildren *graphChildrenPage
 	batchedRuns  map[string]*graphRun // private counters flushed with the completion batch
+	leased       bool                 // graph lease owns readiness in its local executor
 }
 
 func (tx *graphWrite) loadRun(id string) (*graphRun, error) {
@@ -117,6 +121,7 @@ type stagedJob struct {
 	TraceParent, TraceState string
 	Payload                 []byte
 	ReadyAt                 time.Time
+	Retry                   *graphRetry
 }
 
 func (j *stagedJob) job(id string) queue.Job {
@@ -250,7 +255,7 @@ func loadGraphNodeRef(tx *memdb.Txn, id string) (*graphNodeRef, error) {
 		return nil, err
 	}
 	if v == nil {
-		return nil, fmt.Errorf("dag memory: node %q not found", id)
+		return nil, fmt.Errorf("dag memory: node %q: %w", id, model.ErrGraphAbsent)
 	}
 	return v.(*graphNodeRef), nil
 }
@@ -324,6 +329,10 @@ func (tx *graphWrite) putNode(node graphNode) error {
 		}
 	}
 	slot := node.Position % graphPageSize
+	if tx.leased {
+		page.nodes[slot] = &node
+		return nil
+	}
 	bit := uint32(1) << slot
 	ready := page.ready &^ bit
 	if node.Status == nodePending && node.Remaining == 0 {
@@ -378,7 +387,7 @@ func (s *GraphStore) Create(ctx context.Context, spec model.GraphSpec, nodes []m
 		if v != nil {
 			return model.ErrGraphExists
 		}
-		run := graphRun{GraphSpec: spec}
+		run := graphRun{GraphSpec: spec, Leased: spec.Sealed && s.runKind != "" && len(graphRunJobID(spec.ID)) <= 128}
 		return s.append(ctx, tx, &run, nodes)
 	})
 }
@@ -401,7 +410,7 @@ func (s *GraphStore) Append(ctx context.Context, id string, nodes []model.NodeSp
 }
 
 func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun, specs []model.NodeSpec) error {
-	tx := &graphWrite{transaction: raw}
+	tx := &graphWrite{transaction: raw, leased: run.Leased}
 	if len(specs) > run.MaxNodes-run.Count {
 		return errors.New("dag memory: node budget exceeded")
 	}
@@ -446,8 +455,10 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 				node.Status = nodeBlocked
 				node.Error = "dependency did not succeed"
 			default:
-				position := parent.ref.Position
-				children[position] = append(children[position], ref)
+				if !run.Leased {
+					position := parent.ref.Position
+					children[position] = append(children[position], ref)
+				}
 				node.Remaining++
 			}
 		}
@@ -475,6 +486,9 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 		if err := tx.putNode(node); err != nil {
 			return err
 		}
+	}
+	if run.Leased {
+		return s.admitRun(ctx, tx.transaction, run, specs)
 	}
 	return s.dispatch(ctx, tx, run)
 }
@@ -600,13 +614,21 @@ func (s *GraphStore) LoadGraphResults(ctx context.Context, ids []string, decode 
 		err := func() error {
 			tx := s.base.db.Txn(false)
 			defer tx.Abort()
+			graph := &graphWrite{transaction: &transaction{inner: tx}}
 			for i, id := range batch {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
 				r, err := get(tx, id)
 				if errors.Is(err, queue.ErrJobNotFound) {
-					return queue.ErrResultPending
+					node, lookupErr := graph.loadNode(id)
+					if lookupErr != nil && !errors.Is(lookupErr, model.ErrGraphAbsent) {
+						return lookupErr
+					}
+					if node.Completed == nil {
+						return queue.ErrResultPending
+					}
+					r, err = *node.Completed, nil
 				}
 				if err != nil {
 					return err
@@ -836,6 +858,19 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 		if err != nil {
 			return err
 		}
+		if run.Leased {
+			if run.Terminal == run.Count {
+				return nil
+			}
+			cancelled, err := s.base.CancelJobsInTransaction(tx.transaction, []string{graphRunJobID(run.ID)}, reason)
+			if err != nil {
+				return err
+			}
+			if len(cancelled) != 1 {
+				return errors.New("dag memory: missing graph lease on cancellation")
+			}
+			return endGraphRun(tx.transaction, &run, nodeCancelled, reason)
+		}
 		var nodes []graphNode
 		ids := make([]string, 0, run.InFlight)
 		if err := visitGraphNodes(tx.inner, run, func(node graphNode) {
@@ -881,6 +916,19 @@ func (w graphWorker) Apply(ctx context.Context, job queue.Job, change queue.Tran
 	if !change.Complete {
 		return w.graph.base.Apply(ctx, job, change)
 	}
+	if isGraphRunJob(job) {
+		_, err := w.graph.base.apply(ctx, job, change, 0, func(tx *transaction, _ *record) error {
+			run, err := loadGraph(tx.inner, job.Subject)
+			if err != nil {
+				return err
+			}
+			if !run.Leased || run.Terminal != run.Count {
+				return errors.New("dag memory: graph lease completion requires terminal nodes")
+			}
+			return nil
+		})
+		return err
+	}
 	_, err := w.graph.base.apply(ctx, job, change, 0, func(tx *transaction, completed *record) error {
 		return w.graph.finishNode(ctx, &graphWrite{transaction: tx}, job.ID, nodeSucceeded, "", completed, nil)
 	})
@@ -893,7 +941,7 @@ func (w graphWorker) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []
 	const completionBatchSize = 32
 	errs := make([]error, len(items))
 	for start := 0; start < len(items); {
-		if t := items[start].Transition; !t.Complete || t.Effect != nil {
+		if t := items[start].Transition; !t.Complete || t.Effect != nil || isGraphRunJob(items[start].Job) {
 			errs[start] = w.Apply(ctx, items[start].Job, t)
 			start++
 			continue
@@ -901,7 +949,7 @@ func (w graphWorker) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []
 		end := start + 1
 		for end < len(items) && end-start < completionBatchSize {
 			t := items[end].Transition
-			if !t.Complete || t.Effect != nil {
+			if !t.Complete || t.Effect != nil || isGraphRunJob(items[end].Job) {
 				break
 			}
 			end++
@@ -973,6 +1021,17 @@ func (w graphWorker) Fail(ctx context.Context, job queue.Job, cause error) error
 		reason = strings.ToValidUTF8(reason[:2048], "")
 	}
 	return w.graph.base.FailWithEffect(ctx, job, cause, func(tx queue.Transaction) error {
+		if isGraphRunJob(job) {
+			native, err := w.graph.base.transaction(tx)
+			if err != nil {
+				return err
+			}
+			run, err := loadGraph(native.inner, job.Subject)
+			if err != nil {
+				return err
+			}
+			return endGraphRun(native, &run, nodeFailed, reason)
+		}
 		return w.graph.finish(ctx, tx, job.ID, nodeFailed, reason)
 	})
 }

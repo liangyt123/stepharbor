@@ -255,6 +255,60 @@ func (w joinWorker) Apply(ctx context.Context, job queue.Job, change queue.Trans
 	return w.join.base.Apply(ctx, job, composed)
 }
 
+// Memory writes benefit from sharing a transaction under contention. An
+// isolated completion already has a cheaper direct write path.
+func (w joinWorker) OpportunisticBatchApply() bool { return true }
+
+func (w joinWorker) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	errs := make([]error, len(items))
+	for start := 0; start < len(items); {
+		end := start
+		for end < len(items) && end-start < 32 {
+			change := items[end].Transition
+			if !change.Complete || change.Effect != nil || change.Validate() != nil {
+				break
+			}
+			end++
+		}
+		if end <= start+1 {
+			item := items[start]
+			errs[start] = w.Apply(ctx, item.Job, item.Transition)
+			start++
+			continue
+		}
+		err := w.join.base.Transact(ctx, func(raw queue.Transaction) error {
+			tx := raw.(*transaction)
+			for i := start; i < end; i++ {
+				item := items[i]
+				now := time.Now().UTC()
+				r, err := fenced(tx, item.Job, now)
+				if errors.Is(err, queue.ErrLeaseLost) {
+					errs[i] = err
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				_, err = applyTransition(tx, r, item.Transition, now, 0, func(tx *transaction, _ *record) error {
+					return w.join.terminal(ctx, tx, item.Job.ID, false, false, "")
+				})
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			for i := start; i < end; i++ {
+				item := items[i]
+				errs[i] = w.Apply(ctx, item.Job, item.Transition)
+			}
+		}
+		start = end
+	}
+	return errs
+}
+
 func (w joinWorker) Fail(ctx context.Context, job queue.Job, cause error) error {
 	if cause == nil {
 		return errors.New("memory join: failure cause required")
