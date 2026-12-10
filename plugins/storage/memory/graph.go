@@ -30,7 +30,7 @@ type graphRun struct {
 type graphNodeRef struct {
 	ID, RunID, NodeID string
 	Position          int
-	Parents           []model.ParentRef
+	Parents           []*graphNodeRef
 }
 
 type graphNode struct {
@@ -60,9 +60,31 @@ type graphPage struct {
 // copied only for its first update in the transaction.
 type graphWrite struct {
 	*transaction
-	first *graphPage
-	pages map[graphPageKey]*graphPage
-	read  *graphPage
+	first       *graphPage
+	pages       map[graphPageKey]*graphPage
+	read        *graphPage
+	batchedRuns map[string]*graphRun // private counters flushed with the completion batch
+}
+
+func (tx *graphWrite) loadRun(id string) (*graphRun, error) {
+	if run := tx.batchedRuns[id]; run != nil {
+		return run, nil
+	}
+	run, err := loadGraph(tx.inner, id)
+	if err != nil {
+		return nil, err
+	}
+	if tx.batchedRuns != nil {
+		tx.batchedRuns[id] = &run
+	}
+	return &run, nil
+}
+
+func (tx *graphWrite) storeRun(run *graphRun) error {
+	if tx.batchedRuns == nil {
+		return putGraphRun(tx.transaction, run)
+	}
+	return nil
 }
 
 func (tx *graphWrite) writablePage(key graphPageKey) *graphPage {
@@ -316,7 +338,7 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 	// Resolve parents before writing the node index. Keeping the nodes from
 	// this batch here also preserves the rule that parents precede children.
 	type parentState struct {
-		jobID  string
+		ref    *graphNodeRef
 		status model.Status
 	}
 	parents := make(map[string]parentState, len(specs))
@@ -324,7 +346,7 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 	for _, spec := range specs {
 		ref := &graphNodeRef{
 			ID: spec.Job.ID, RunID: run.ID, NodeID: spec.ID, Position: run.Count,
-			Parents: make([]model.ParentRef, len(spec.Parents)),
+			Parents: make([]*graphNodeRef, len(spec.Parents)),
 		}
 		node := graphNode{graphNodeRef: ref, Status: model.Pending}
 		for i, p := range spec.Parents {
@@ -334,17 +356,17 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 				if err != nil {
 					return err
 				}
-				parent = parentState{existing.ID, existing.Status}
+				parent = parentState{existing.graphNodeRef, existing.Status}
 				parents[p] = parent
 			}
-			ref.Parents[i] = model.ParentRef{ID: p, JobID: parent.jobID}
+			ref.Parents[i] = parent.ref
 			switch parent.status {
 			case model.Succeeded:
 			case model.Failed, model.Cancelled, model.Blocked:
 				node.Status = model.Blocked
 				node.Error = "dependency did not succeed"
 			default:
-				if err := tx.inner.Insert("dag_edges", &graphEdge{ParentID: parent.jobID, Child: ref}); err != nil {
+				if err := tx.inner.Insert("dag_edges", &graphEdge{ParentID: parent.ref.ID, Child: ref}); err != nil {
 					return err
 				}
 				node.Remaining++
@@ -361,7 +383,7 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 			}
 		}
 		staged = append(staged, node)
-		parents[spec.ID] = parentState{ref.ID, node.Status}
+		parents[spec.ID] = parentState{ref, node.Status}
 		run.Count++
 	}
 	for _, node := range staged {
@@ -410,12 +432,12 @@ func (s *GraphStore) dispatch(ctx context.Context, tx *graphWrite, run *graphRun
 				}
 				run.InFlight++
 				if run.InFlight == run.MaxParallel {
-					return putGraphRun(tx.transaction, run)
+					return tx.storeRun(run)
 				}
 			}
 		}
 	}
-	return putGraphRun(tx.transaction, run)
+	return tx.storeRun(run)
 }
 
 func putGraphRun(tx *transaction, run *graphRun) error {
@@ -573,7 +595,7 @@ func (s *GraphStore) LoadGraphSnapshotResults(ctx context.Context, snapshot mode
 	return nil
 }
 
-func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.ParentRef, error) {
+func (s *GraphStore) lookupNodeRef(ctx context.Context, run, node string) (*graphNodeRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -582,11 +604,68 @@ func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.Par
 	}
 	tx := s.base.db.Txn(false)
 	defer tx.Abort()
-	ref, err := loadGraphNodeRef(tx, model.JobID(run, node))
+	return loadGraphNodeRef(tx, model.JobID(run, node))
+}
+
+func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.ParentRef, error) {
+	ref, err := s.lookupNodeRef(ctx, run, node)
 	if err != nil {
 		return nil, err
 	}
-	return slices.Clone(ref.Parents), nil
+	parents := make([]model.ParentRef, len(ref.Parents))
+	for i, parent := range ref.Parents {
+		parents[i] = model.ParentRef{ID: parent.NodeID, JobID: parent.ID}
+	}
+	return parents, nil
+}
+
+// LoadGraphParentResults reads committed parents in declared order.
+// The decoder receives an owned byte slice.
+func (s *GraphStore) LoadGraphParentResults(ctx context.Context, run, node string, decode func(index, count int, id string, raw []byte) error) error {
+	if decode == nil {
+		return errors.New("dag memory: result decoder is required")
+	}
+	ref, err := s.lookupNodeRef(ctx, run, node)
+	if err != nil {
+		return err
+	}
+	offset := 0
+	for batch := range slices.Chunk(ref.Parents, graphResultBatchSize) {
+		err := func() error {
+			tx := s.base.db.Txn(false)
+			defer tx.Abort()
+			var page *graphPage
+			for i, parent := range batch {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				number := parent.Position / graphPageSize
+				if page == nil || page.key.number != number {
+					var err error
+					page, err = findGraphPage(tx, graphPageKey{run: run, number: number})
+					if err != nil {
+						return err
+					}
+					if page == nil {
+						return queue.ErrResultPending
+					}
+				}
+				n := page.nodes[parent.Position%graphPageSize]
+				if n == nil || n.graphNodeRef != parent || n.Status != model.Succeeded || n.Completed == nil || len(n.Completed.Result) == 0 {
+					return queue.ErrResultPending
+				}
+				if err := decode(offset+i, len(ref.Parents), parent.NodeID, slices.Clone(n.Completed.Result)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}()
+		if err != nil {
+			return err
+		}
+		offset += len(batch)
+	}
+	return nil
 }
 
 func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id string, status model.Status, reason string) error {
@@ -602,7 +681,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 	if err != nil {
 		return err
 	}
-	run, err := loadGraph(tx.inner, node.RunID)
+	run, err := tx.loadRun(node.RunID)
 	if err != nil {
 		return err
 	}
@@ -659,7 +738,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 			}
 		}
 	}
-	return s.dispatch(ctx, tx, &run)
+	return s.dispatch(ctx, tx, run)
 }
 
 func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
@@ -754,7 +833,7 @@ func (w graphWorker) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []
 
 func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyItem, errs []error) {
 	err := w.graph.base.Transact(ctx, func(raw queue.Transaction) error {
-		tx := &graphWrite{transaction: raw.(*transaction)}
+		tx := &graphWrite{transaction: raw.(*transaction), batchedRuns: make(map[string]*graphRun)}
 		pending := make(map[*graphNodeRef]graphNode)
 		for i, item := range items {
 			if err := item.Transition.Validate(); err != nil {
@@ -778,6 +857,11 @@ func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyIt
 		}
 		for _, child := range pending {
 			if err := tx.putNode(child); err != nil {
+				return err
+			}
+		}
+		for _, run := range tx.batchedRuns {
+			if err := putGraphRun(tx.transaction, run); err != nil {
 				return err
 			}
 		}

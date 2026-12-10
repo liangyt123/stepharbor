@@ -30,6 +30,10 @@ type graphSnapshotResultReader interface {
 	LoadGraphSnapshotResults(context.Context, dag.GraphSnapshot, func(int, []byte) error) error
 }
 
+type graphParentResultReader interface {
+	LoadGraphParentResults(context.Context, string, string, func(int, int, string, []byte) error) error
+}
+
 // BindDAG registers one existing workflow plan as the graph node executor.
 // The entry step reads committed parent results in declaration order. A
 // replay-safe first step can execute in the same attempt. Register before App.Start.
@@ -47,7 +51,23 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 		return nil, err
 	}
 	batchReader, _ := store.(graphResultBatchReader)
+	parentReader, _ := store.(graphParentResultReader)
+	decode := child.RecordCodec().Unmarshal
 	p, err := child.WithReplaySafeEntry(name, version, "dag-parents", func(ctx context.Context, info workflow.StepContext, task dag.Task[Q, R]) (workflow.Outcome[dag.Task[Q, R]], error) {
+		if parentReader != nil {
+			task.Parents = []dag.Parent[R]{}
+			if err := parentReader.LoadGraphParentResults(ctx, info.Subject, task.ID, func(i, count int, id string, raw []byte) error {
+				if i == 0 {
+					task.Parents = make([]dag.Parent[R], count)
+				}
+				parent := &task.Parents[i]
+				parent.ID = id
+				return decode(raw, &parent.Value)
+			}); err != nil {
+				return workflow.Outcome[dag.Task[Q, R]]{}, err
+			}
+			return workflow.Continue(task), nil
+		}
 		refs, err := store.Parents(ctx, info.Subject, task.ID)
 		if err != nil {
 			return workflow.Outcome[dag.Task[Q, R]]{}, err
@@ -59,7 +79,6 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 				ids[i] = ref.JobID
 				task.Parents[i].ID = ref.ID
 			}
-			decode := child.RecordCodec().Unmarshal
 			if err := batchReader.LoadGraphResults(ctx, ids, func(i int, raw []byte) error {
 				return decode(raw, &task.Parents[i].Value)
 			}); err != nil {

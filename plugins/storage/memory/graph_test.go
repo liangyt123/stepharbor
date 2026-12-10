@@ -472,13 +472,26 @@ func TestGraphResultsPreserveOrderAndOwnDecoderBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	graph := base.Graphs()
-	spec := model.GraphSpec{ID: "results", MaxNodes: 130, MaxParallel: 130, Sealed: true}
-	nodes := make([]model.NodeSpec, spec.MaxNodes)
+	spec := model.GraphSpec{ID: "results", MaxNodes: 132, MaxParallel: 130}
+	nodes := make([]model.NodeSpec, 130)
 	for i := range nodes {
 		nodes[i] = graphSpecNode(spec.ID, strconv.Itoa(i))
 	}
 	if err := graph.Create(ctx, spec, nodes); err != nil {
 		t.Fatal(err)
+	}
+	parents := make([]string, 0, len(nodes))
+	for _, node := range slices.Backward(nodes) {
+		parents = append(parents, node.ID)
+	}
+	if err := graph.Append(ctx, spec.ID, []model.NodeSpec{graphSpecNode(spec.ID, "join", parents...)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.LoadGraphParentResults(ctx, spec.ID, "join", func(int, int, string, []byte) error {
+		t.Fatal("decoded an uncommitted parent result")
+		return nil
+	}); !errors.Is(err, queue.ErrResultPending) {
+		t.Fatalf("pending parents: %v", err)
 	}
 	before, err := graph.Snapshot(ctx, spec.ID)
 	if err != nil {
@@ -528,6 +541,20 @@ func TestGraphResultsPreserveOrderAndOwnDecoderBytes(t *testing.T) {
 	}); err != nil || position != len(nodes) {
 		t.Fatalf("positional read decoded %d/%d results: %v", position, len(nodes), err)
 	}
+	if err := graph.Append(ctx, spec.ID, []model.NodeSpec{graphSpecNode(spec.ID, "late", parents...)}); err != nil {
+		t.Fatal(err)
+	}
+	position = 0
+	if err := graph.LoadGraphParentResults(ctx, spec.ID, "late", func(i, count int, id string, raw []byte) error {
+		if count != len(parents) || i != position || id != parents[i] || string(raw) != nodes[len(nodes)-1-i].Job.ID {
+			t.Fatalf("parent %d/%d returned %s with result %q", i, count, id, raw)
+		}
+		raw[0] = 'x'
+		position++
+		return nil
+	}); err != nil || position != len(parents) {
+		t.Fatalf("parent read decoded %d/%d results: %v", position, len(parents), err)
+	}
 	ids := make([]string, 0, len(nodes)+1)
 	for _, node := range slices.Backward(nodes) {
 		ids = append(ids, node.Job.ID)
@@ -560,17 +587,20 @@ func TestGraphBatchReleasesSharedDependencyOnce(t *testing.T) {
 	}
 	graph := base.Graphs()
 	worker := graph.WorkerStore()
-	spec := model.GraphSpec{ID: "fanin", MaxNodes: 4, MaxParallel: 3, Sealed: true}
-	if err := graph.Create(ctx, spec, []model.NodeSpec{
-		graphSpecNode(spec.ID, "a"),
-		graphSpecNode(spec.ID, "b"),
-		graphSpecNode(spec.ID, "c"),
-		graphSpecNode(spec.ID, "join", "a", "b", "c"),
-	}); err != nil {
-		t.Fatal(err)
+	runs := []string{"fanin", "other-fanin"}
+	for _, id := range runs {
+		spec := model.GraphSpec{ID: id, MaxNodes: 4, MaxParallel: 3, Sealed: true}
+		if err := graph.Create(ctx, spec, []model.NodeSpec{
+			graphSpecNode(id, "a"),
+			graphSpecNode(id, "b"),
+			graphSpecNode(id, "c"),
+			graphSpecNode(id, "join", "a", "b", "c"),
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	jobs, err := worker.Claim(ctx, "graph.run", "1", 3, time.Minute)
-	if err != nil || len(jobs) != 3 {
+	jobs, err := worker.Claim(ctx, "graph.run", "1", 6, time.Minute)
+	if err != nil || len(jobs) != 6 {
 		t.Fatal(jobs, err)
 	}
 	items := make([]queue.ApplyItem, len(jobs))
@@ -582,14 +612,43 @@ func TestGraphBatchReleasesSharedDependencyOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot, err := graph.Snapshot(ctx, spec.ID)
-	if err != nil || snapshot.Terminal != 3 || snapshot.InFlight != 1 ||
-		snapshot.Nodes[3].Remaining != 0 || snapshot.Nodes[3].Status != model.Queued {
-		t.Fatalf("after completed parents: snapshot = %+v, error = %v", snapshot, err)
+	for _, id := range runs {
+		snapshot, err := graph.Snapshot(ctx, id)
+		if err != nil || snapshot.Terminal != 3 || snapshot.InFlight != 1 ||
+			snapshot.Nodes[3].Remaining != 0 || snapshot.Nodes[3].Status != model.Queued {
+			t.Fatalf("after completing parents of %q: snapshot = %+v, error = %v", id, snapshot, err)
+		}
 	}
 	jobs, err = worker.Claim(ctx, "graph.run", "1", 3, time.Minute)
-	if err != nil || len(jobs) != 1 || jobs[0].ID != model.JobID(spec.ID, "join") {
+	if err != nil || len(jobs) != 2 || jobs[0].Subject == jobs[1].Subject {
 		t.Fatal(jobs, err)
+	}
+	for _, job := range jobs {
+		if job.ID != model.JobID(job.Subject, "join") {
+			t.Fatal(job)
+		}
+	}
+	signals := make(map[string]<-chan struct{}, len(runs))
+	for _, id := range runs {
+		signal, release := base.graphResults.SubscribeResult(id)
+		defer release()
+		signals[id] = signal
+	}
+	items = items[:0]
+	for _, job := range jobs {
+		items = append(items, queue.ApplyItem{Job: job, Transition: queue.Transition{Complete: true}})
+	}
+	for _, err := range worker.(queue.BatchApplier).ApplyBatch(ctx, items) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range runs {
+		select {
+		case <-signals[id]:
+		default:
+			t.Fatalf("terminal batch did not notify observer of %q", id)
+		}
 	}
 }
 
