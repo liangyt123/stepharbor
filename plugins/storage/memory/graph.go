@@ -76,10 +76,11 @@ type graphPage struct {
 // copied only for its first update in the transaction.
 type graphWrite struct {
 	*transaction
-	first       *graphPage
-	pages       map[graphPageKey]*graphPage
-	read        *graphPage
-	batchedRuns map[string]*graphRun // private counters flushed with the completion batch
+	first        *graphPage
+	pages        map[graphPageKey]*graphPage
+	read         *graphPage
+	readChildren *graphChildrenPage
+	batchedRuns  map[string]*graphRun // private counters flushed with the completion batch
 }
 
 func (tx *graphWrite) loadRun(id string) (*graphRun, error) {
@@ -126,50 +127,71 @@ func (j *stagedJob) job(id string) queue.Job {
 	}
 }
 
-type graphEdge struct {
-	Parent, Child *graphNodeRef
+// Each append publishes a chunk per affected parent. Older chunks and pages
+// stay immutable for readers of the previous graph transaction.
+type graphChildChunk struct {
+	previous *graphChildChunk
+	children []*graphNodeRef
 }
 
-// graphEdgeIndex groups dependents by graph and parent position, then
-// orders them by child position. The graph admission limit bounds both positions.
-type graphEdgeIndex struct{}
+type graphChildrenPage struct {
+	key   graphPageKey
+	lists [graphPageSize]*graphChildChunk
+}
 
-func graphEdgeKey(parent *graphNodeRef, child *graphNodeRef) []byte {
-	run := parent.RunID
-	size := len(run) + 1 + 4
-	if child != nil {
-		size += 4
+func (head *graphChildChunk) visit(yield func(*graphNodeRef) bool) {
+	var recent [4]*graphChildChunk
+	chunks := recent[:0]
+	for chunk := head; chunk != nil; chunk = chunk.previous {
+		chunks = append(chunks, chunk)
 	}
-	key := make([]byte, size)
-	copy(key, run)
-	binary.BigEndian.PutUint32(key[len(run)+1:], uint32(parent.Position))
-	if child != nil {
-		binary.BigEndian.PutUint32(key[len(run)+5:], uint32(child.Position))
-	}
-	return key
-}
-
-func (graphEdgeIndex) FromObject(raw any) (bool, []byte, error) {
-	edge := raw.(*graphEdge)
-	return true, graphEdgeKey(edge.Parent, edge.Child), nil
-}
-
-func (graphEdgeIndex) FromArgs(args ...any) ([]byte, error) {
-	if len(args) == 1 {
-		if edge, ok := args[0].(*graphEdge); ok && edge != nil {
-			return graphEdgeKey(edge.Parent, edge.Child), nil
+	for _, chunk := range slices.Backward(chunks) {
+		for _, child := range chunk.children {
+			if !yield(child) {
+				return
+			}
 		}
 	}
-	return nil, errors.New("dag memory: invalid graph edge key")
 }
 
-func (graphEdgeIndex) PrefixFromArgs(args ...any) ([]byte, error) {
-	if len(args) == 1 {
-		if parent, ok := args[0].(*graphNodeRef); ok && parent != nil {
-			return graphEdgeKey(parent, nil), nil
+func (tx *graphWrite) childrenPage(key graphPageKey) (*graphChildrenPage, error) {
+	if tx.readChildren != nil && tx.readChildren.key == key {
+		return tx.readChildren, nil
+	}
+	v, err := tx.inner.First("dag_children", "id", key)
+	if err != nil || v == nil {
+		return nil, err
+	}
+	tx.readChildren = v.(*graphChildrenPage)
+	return tx.readChildren, nil
+}
+
+func (tx *graphWrite) appendChildren(run string, additions map[int][]*graphNodeRef) error {
+	pages := make(map[int]*graphChildrenPage)
+	for position, children := range additions {
+		pageNum := position / graphPageSize
+		page := pages[pageNum]
+		if page == nil {
+			key := graphPageKey{run: run, number: pageNum}
+			old, err := tx.childrenPage(key)
+			if err != nil {
+				return err
+			}
+			page = &graphChildrenPage{key: key}
+			if old != nil {
+				*page = *old
+			}
+			pages[pageNum] = page
+		}
+		slot := position % graphPageSize
+		page.lists[slot] = &graphChildChunk{previous: page.lists[slot], children: children}
+	}
+	for _, page := range pages {
+		if err := tx.inner.Insert("dag_children", page); err != nil {
+			return err
 		}
 	}
-	return nil, errors.New("dag memory: invalid graph parent key")
+	return nil
 }
 
 // graphPositionIndex keeps each group's records in their original order.
@@ -400,6 +422,7 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 	}
 	parents := make(map[string]parentState, len(specs))
 	staged := make([]graphNode, 0, len(specs))
+	children := make(map[int][]*graphNodeRef)
 	for _, spec := range specs {
 		ref := &graphNodeRef{
 			ID: spec.Job.ID, RunID: run.ID, NodeID: spec.ID, Position: run.Count,
@@ -423,9 +446,8 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 				node.Status = nodeBlocked
 				node.Error = "dependency did not succeed"
 			default:
-				if err := tx.inner.Insert("dag_edges", &graphEdge{Parent: parent.ref, Child: ref}); err != nil {
-					return err
-				}
+				position := parent.ref.Position
+				children[position] = append(children[position], ref)
 				node.Remaining++
 			}
 		}
@@ -442,6 +464,9 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 		staged = append(staged, node)
 		parents[spec.ID] = parentState{ref, node.Status}
 		run.Count++
+	}
+	if err := tx.appendChildren(run.ID, children); err != nil {
+		return err
 	}
 	for _, node := range staged {
 		if err := tx.inner.Insert("dag_nodes", node.graphNodeRef); err != nil {
@@ -754,17 +779,19 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 	run.Terminal++
 	todo := []*graphNodeRef{node.graphNodeRef}
 	for len(todo) > 0 {
-		edges, err := tx.inner.Get("dag_edges", "id_prefix", todo[0])
+		parent := todo[0]
+		todo = todo[1:]
+		page, err := tx.childrenPage(graphPageKey{run: parent.RunID, number: parent.Position / graphPageSize})
 		if err != nil {
 			return err
 		}
-		todo = todo[1:]
-		// Dependency release reads the reverse edge index without copying it.
-		for raw := edges.Next(); raw != nil; raw = edges.Next() {
-			edge := raw.(*graphEdge)
-			child, staged := pending[edge.Child]
+		if page == nil {
+			continue
+		}
+		for ref := range page.lists[parent.Position%graphPageSize].visit {
+			child, staged := pending[ref]
 			if !staged {
-				child, err = tx.node(edge.Child)
+				child, err = tx.node(ref)
 				if err != nil {
 					return err
 				}
@@ -781,10 +808,10 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 				// decrements until it becomes ready or the batch commits.
 				if pending != nil {
 					if child.Remaining != 0 {
-						pending[edge.Child] = child
+						pending[ref] = child
 						continue
 					}
-					delete(pending, edge.Child)
+					delete(pending, ref)
 				}
 			} else {
 				child.Status, child.Error, child.Job = nodeBlocked, "dependency did not succeed", nil

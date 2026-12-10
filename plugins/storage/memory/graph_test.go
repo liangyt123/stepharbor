@@ -760,3 +760,72 @@ func TestGraphPageSnapshotsAreIsolatedAcrossAppendAndCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphChildrenKeepAppendOrderAndRollbackIsolation(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const runID = "adjacency"
+	graph := base.Graphs()
+	spec := model.GraphSpec{ID: runID, MaxNodes: 8, MaxParallel: 8}
+	if err := graph.Create(ctx, spec, []model.NodeSpec{
+		graphSpecNode(runID, "root"), graphSpecNode(runID, "a", "root"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reader := base.db.Txn(false)
+	defer reader.Abort()
+
+	rollback := errors.New("rollback append")
+	if err := base.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		run, err := loadGraph(tx.inner, runID)
+		if err != nil {
+			return err
+		}
+		if err := graph.append(ctx, tx, &run, []model.NodeSpec{graphSpecNode(runID, "rolled-back", "root")}); err != nil {
+			return err
+		}
+		return rollback
+	}); !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	want := []string{"a", "b", "c", "d", "e", "f"}
+	for _, id := range want[1:] {
+		if err := graph.Append(ctx, runID, []model.NodeSpec{graphSpecNode(runID, id, "root")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := graphPageKey{run: runID}
+	old, err := reader.First("dag_children", "id", key)
+	if err != nil || old == nil {
+		t.Fatal(old, err)
+	}
+	if first := old.(*graphChildrenPage).lists[0]; first == nil || first.previous != nil || len(first.children) != 1 || first.children[0].NodeID != "a" {
+		t.Fatalf("past transaction gained children: %+v", first)
+	}
+	worker := graph.WorkerStore()
+	root, err := worker.Claim(ctx, "graph.run", "1", 1, time.Minute)
+	if err != nil || len(root) != 1 || root[0].ID != model.JobID(runID, "root") {
+		t.Fatal(root, err)
+	}
+	if err := worker.Apply(ctx, root[0], queue.Transition{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := base.db.Txn(false)
+	defer fresh.Abort()
+	raw, err := fresh.First("dag_children", "id", key)
+	if err != nil || raw == nil {
+		t.Fatal(raw, err)
+	}
+	var got []string
+	for child := range raw.(*graphChildrenPage).lists[0].visit {
+		got = append(got, child.NodeID)
+	}
+	snapshot, err := graph.Snapshot(ctx, runID)
+	if err != nil || !slices.Equal(got, want) || snapshot.InFlight != len(want) || len(snapshot.Nodes) != len(want)+1 {
+		t.Fatalf("children=%v, snapshot=%+v, err=%v", got, snapshot, err)
+	}
+}

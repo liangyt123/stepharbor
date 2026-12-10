@@ -85,8 +85,10 @@ func New() (*Store, error) {
 				return key.run, key.number
 			}}},
 		}},
-		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
-			"id": {Name: "id", Unique: true, Indexer: graphEdgeIndex{}},
+		"dag_children": {Name: "dag_children", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphChildrenPage]{position: func(p *graphChildrenPage) (string, int) {
+				return p.key.run, p.key.number
+			}}},
 		}},
 		"events": {Name: "events", Indexes: map[string]*memdb.IndexSchema{
 			"id": {Name: "id", Unique: true, Indexer: &stringIndex[receipt]{value: func(r *receipt) string { return r.ID }}},
