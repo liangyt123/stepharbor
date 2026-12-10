@@ -33,10 +33,26 @@ type graphNodeRef struct {
 	Parents           []*graphNodeRef
 }
 
+type nodeStatus uint8
+
+const (
+	nodePending nodeStatus = iota
+	nodeQueued
+	nodeSucceeded
+	nodeFailed
+	nodeCancelled
+	nodeBlocked
+)
+
+var nodeStatuses = [...]model.Status{
+	nodePending: model.Pending, nodeQueued: model.Queued, nodeSucceeded: model.Succeeded,
+	nodeFailed: model.Failed, nodeCancelled: model.Cancelled, nodeBlocked: model.Blocked,
+}
+
 type graphNode struct {
 	*graphNodeRef
-	Status    model.Status
-	Remaining int
+	Status    nodeStatus
+	Remaining uint16 // admission caps the parent count at 1,000
 	Job       *stagedJob
 	Completed *record // canonical queue record published with this node
 	Error     string
@@ -288,7 +304,7 @@ func (tx *graphWrite) putNode(node graphNode) error {
 	slot := node.Position % graphPageSize
 	bit := uint32(1) << slot
 	ready := page.ready &^ bit
-	if node.Status == model.Pending && node.Remaining == 0 {
+	if node.Status == nodePending && node.Remaining == 0 {
 		ready |= bit
 	}
 	// Index the page only while it has at least one ready node.
@@ -380,7 +396,7 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 	// this batch here also preserves the rule that parents precede children.
 	type parentState struct {
 		ref    *graphNodeRef
-		status model.Status
+		status nodeStatus
 	}
 	parents := make(map[string]parentState, len(specs))
 	staged := make([]graphNode, 0, len(specs))
@@ -389,7 +405,7 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 			ID: spec.Job.ID, RunID: run.ID, NodeID: spec.ID, Position: run.Count,
 			Parents: make([]*graphNodeRef, len(spec.Parents)),
 		}
-		node := graphNode{graphNodeRef: ref, Status: model.Pending}
+		node := graphNode{graphNodeRef: ref, Status: nodePending}
 		for i, p := range spec.Parents {
 			parent, ok := parents[p]
 			if !ok {
@@ -402,9 +418,9 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 			}
 			ref.Parents[i] = parent.ref
 			switch parent.status {
-			case model.Succeeded:
-			case model.Failed, model.Cancelled, model.Blocked:
-				node.Status = model.Blocked
+			case nodeSucceeded:
+			case nodeFailed, nodeCancelled, nodeBlocked:
+				node.Status = nodeBlocked
 				node.Error = "dependency did not succeed"
 			default:
 				if err := tx.inner.Insert("dag_edges", &graphEdge{Parent: parent.ref, Child: ref}); err != nil {
@@ -413,7 +429,7 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 				node.Remaining++
 			}
 		}
-		if node.Status == model.Blocked {
+		if node.Status == nodeBlocked {
 			run.Terminal++
 		} else {
 			j := spec.Job
@@ -468,7 +484,7 @@ func (s *GraphStore) dispatch(ctx context.Context, tx *graphWrite, run *graphRun
 				if err := s.base.enqueue(ctx, tx.transaction, node.Job.job(node.ID), true); err != nil {
 					return err
 				}
-				node.Status, node.Job = model.Queued, nil
+				node.Status, node.Job = nodeQueued, nil
 				if err := tx.putNode(node); err != nil {
 					return err
 				}
@@ -542,7 +558,7 @@ func (s *GraphStore) Snapshot(ctx context.Context, id string) (model.GraphSnapsh
 	snapshot.InFlight, snapshot.Terminal = run.InFlight, run.Terminal
 	snapshot.Nodes = make([]model.GraphNode, 0, run.Count)
 	err = visitGraphNodes(tx, run, func(node graphNode) {
-		snapshot.Nodes = append(snapshot.Nodes, model.GraphNode{ID: node.NodeID, JobID: node.ID, Status: node.Status, Remaining: node.Remaining, Error: node.Error})
+		snapshot.Nodes = append(snapshot.Nodes, model.GraphNode{ID: node.NodeID, JobID: node.ID, Status: nodeStatuses[node.Status], Remaining: int(node.Remaining), Error: node.Error})
 	})
 	return snapshot, err
 }
@@ -620,7 +636,7 @@ func (s *GraphStore) LoadGraphSnapshotResults(ctx context.Context, snapshot mode
 					}
 				}
 				current := page.nodes[position%graphPageSize]
-				if current == nil || current.ID != node.JobID || current.Status != model.Succeeded || current.Completed == nil || len(current.Completed.Result) == 0 {
+				if current == nil || current.ID != node.JobID || current.Status != nodeSucceeded || current.Completed == nil || len(current.Completed.Result) == 0 {
 					return queue.ErrResultPending
 				}
 				if err := decode(position, slices.Clone(current.Completed.Result)); err != nil {
@@ -693,7 +709,7 @@ func (s *GraphStore) LoadGraphParentResults(ctx context.Context, run, node strin
 					}
 				}
 				n := page.nodes[parent.Position%graphPageSize]
-				if n == nil || n.graphNodeRef != parent || n.Status != model.Succeeded || n.Completed == nil || len(n.Completed.Result) == 0 {
+				if n == nil || n.graphNodeRef != parent || n.Status != nodeSucceeded || n.Completed == nil || len(n.Completed.Result) == 0 {
 					return queue.ErrResultPending
 				}
 				if err := decode(offset+i, len(ref.Parents), parent.NodeID, slices.Clone(n.Completed.Result)); err != nil {
@@ -710,7 +726,7 @@ func (s *GraphStore) LoadGraphParentResults(ctx context.Context, run, node strin
 	return nil
 }
 
-func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id string, status model.Status, reason string) error {
+func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id string, status nodeStatus, reason string) error {
 	tx, err := s.base.transaction(raw)
 	if err != nil {
 		return err
@@ -718,7 +734,7 @@ func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id strin
 	return s.finishNode(ctx, &graphWrite{transaction: tx}, id, status, reason, nil, nil)
 }
 
-func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, status model.Status, reason string, completed *record, pending map[*graphNodeRef]graphNode) error {
+func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, status nodeStatus, reason string, completed *record, pending map[*graphNodeRef]graphNode) error {
 	node, err := tx.loadNode(id)
 	if err != nil {
 		return err
@@ -727,7 +743,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 	if err != nil {
 		return err
 	}
-	if node.Status != model.Queued || run.InFlight < 1 {
+	if node.Status != nodeQueued || run.InFlight < 1 {
 		return errors.New("dag memory: invalid terminal transition")
 	}
 	node.Status, node.Error, node.Completed = status, reason, completed
@@ -753,13 +769,13 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 					return err
 				}
 			}
-			if child.Status == model.Blocked {
+			if child.Status == nodeBlocked {
 				continue
 			}
-			if child.Status != model.Pending || child.Remaining < 1 {
+			if child.Status != nodePending || child.Remaining < 1 {
 				return errors.New("dag memory: inconsistent dependency state")
 			}
-			if status == model.Succeeded {
+			if status == nodeSucceeded {
 				child.Remaining--
 				// A still-pending child is invisible to admission. Coalesce
 				// decrements until it becomes ready or the batch commits.
@@ -771,7 +787,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 					delete(pending, edge.Child)
 				}
 			} else {
-				child.Status, child.Error, child.Job = model.Blocked, "dependency did not succeed", nil
+				child.Status, child.Error, child.Job = nodeBlocked, "dependency did not succeed", nil
 				run.Terminal++
 				todo = append(todo, child.graphNodeRef)
 			}
@@ -796,10 +812,10 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 		var nodes []graphNode
 		ids := make([]string, 0, run.InFlight)
 		if err := visitGraphNodes(tx.inner, run, func(node graphNode) {
-			if node.Status == model.Queued {
+			if node.Status == nodeQueued {
 				ids = append(ids, node.ID)
 			}
-			if node.Status == model.Pending || node.Status == model.Queued {
+			if node.Status == nodePending || node.Status == nodeQueued {
 				nodes = append(nodes, node)
 			}
 		}); err != nil {
@@ -813,7 +829,7 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 			return errors.New("dag memory: inconsistent cancellation")
 		}
 		for _, node := range nodes {
-			node.Status, node.Error, node.Job = model.Cancelled, reason, nil
+			node.Status, node.Error, node.Job = nodeCancelled, reason, nil
 			if err := tx.putNode(node); err != nil {
 				return err
 			}
@@ -839,7 +855,7 @@ func (w graphWorker) Apply(ctx context.Context, job queue.Job, change queue.Tran
 		return w.graph.base.Apply(ctx, job, change)
 	}
 	_, err := w.graph.base.apply(ctx, job, change, 0, func(tx *transaction, completed *record) error {
-		return w.graph.finishNode(ctx, &graphWrite{transaction: tx}, job.ID, model.Succeeded, "", completed, nil)
+		return w.graph.finishNode(ctx, &graphWrite{transaction: tx}, job.ID, nodeSucceeded, "", completed, nil)
 	})
 	return err
 }
@@ -892,7 +908,7 @@ func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyIt
 				return err
 			}
 			if _, err := applyTransition(tx.transaction, r, item.Transition, now, 0, func(_ *transaction, completed *record) error {
-				return w.graph.finishNode(ctx, tx, item.Job.ID, model.Succeeded, "", completed, pending)
+				return w.graph.finishNode(ctx, tx, item.Job.ID, nodeSucceeded, "", completed, pending)
 			}); err != nil {
 				return err
 			}
@@ -930,7 +946,7 @@ func (w graphWorker) Fail(ctx context.Context, job queue.Job, cause error) error
 		reason = strings.ToValidUTF8(reason[:2048], "")
 	}
 	return w.graph.base.FailWithEffect(ctx, job, cause, func(tx queue.Transaction) error {
-		return w.graph.finish(ctx, tx, job.ID, model.Failed, reason)
+		return w.graph.finish(ctx, tx, job.ID, nodeFailed, reason)
 	})
 }
 

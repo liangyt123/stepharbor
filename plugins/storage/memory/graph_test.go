@@ -325,7 +325,7 @@ func TestGraphTerminalSignalFollowsCommit(t *testing.T) {
 	defer release()
 	rollback := errors.New("rollback")
 	if err := base.Transact(ctx, func(tx queue.Transaction) error {
-		if err := graph.finish(ctx, tx, model.JobID(spec.ID, "a"), model.Succeeded, ""); err != nil {
+		if err := graph.finish(ctx, tx, model.JobID(spec.ID, "a"), nodeSucceeded, ""); err != nil {
 			return err
 		}
 		return rollback
@@ -746,7 +746,7 @@ func TestGraphPageSnapshotsAreIsolatedAcrossAppendAndCompletion(t *testing.T) {
 	if err := visitGraphNodes(reader, oldRun, func(node graphNode) { old = append(old, node) }); err != nil {
 		t.Fatal(err)
 	}
-	if oldRun.Terminal != 0 || len(old) != len(initial) || old[0].Status != model.Queued || old[1].Status != model.Pending {
+	if oldRun.Terminal != 0 || len(old) != len(initial) || old[0].Status != nodeQueued || old[1].Status != nodePending {
 		t.Fatalf("earlier snapshot changed: count=%d, run=%+v", len(old), oldRun)
 	}
 	fresh, err := graph.Snapshot(ctx, runID)
