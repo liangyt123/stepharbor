@@ -23,6 +23,7 @@ The Go benchmarks live in `step/benchmark_test.go`.
 | `BenchmarkSingleTask` | Memory and PostgreSQL; 1/4/8/12/24 workers; no-op/CPU/timer-I/O in Memory | Submit + execute + await for one task | Closed-loop producers; timer-I/O is not real network I/O |
 | `BenchmarkWorkflow` | Memory and PostgreSQL; 3 sequential stages; 12 workers | End-to-end three-stage workflow | Includes all stage checkpoints and result retrieval |
 | `BenchmarkSpawnJoin` | Memory, PostgreSQL and Redis; 128 `workflow.Compute` children; default and parallel resource limits | Spawn, execute, join and read ordered results via `FanOut` | One closed-loop producer and 12 workers. The parallel case uses 12 live, four database and four CPU permits. |
+| `BenchmarkSpawnJoinScale` | Memory with 1 to 1,000 `workflow.Compute` children | FanOut latency and allocations across group sizes | Parallel resource limits with one producer, plus four concurrent producers at width 128 |
 | `BenchmarkSearchRounds` | Memory, PostgreSQL and Redis; three rounds of 64 `workflow.Compute` children | Run `BindSearch` through durable joins and round checkpoints | One closed-loop producer, 12 workers, 12 live, four database and four CPU permits. |
 | `BenchmarkBatch` | Memory and PostgreSQL; batch sizes 1/16/64/128; 12 workers | `SubmitBatch` followed by completion and result reads | Measures the complete batch lifecycle, not enqueue-only latency |
 | `BenchmarkDAG` | Memory, PostgreSQL and Redis; chain/fan-out; 10/100/500 nodes; static and append/seal | End-to-end graph admission, scheduling and result materialization | `GraphHandle.Await` waits for commit notifications in Memory and polls run counters every 100 ms on PostgreSQL and Redis. API latency includes the final snapshot and result reads. |
@@ -83,7 +84,7 @@ STEPHARBOR_POSTGRES_TEST_DSN='postgres://...' \
 ```
 
 Run the Redis lease workloads against a disposable standalone instance with
-`STEPHARBOR_REDIS_TEST_ADDR` set. The [Redis lease results](results/redis-leases.md) and [Memory batching results](results/memory-batches.md) include paired comparisons and reproduction commands.
+`STEPHARBOR_REDIS_TEST_ADDR` set. The [Redis lease results](results/redis-leases.md) and [Memory batching results](results/memory-batches.md) include paired comparisons and reproduction commands. The [Memory FanOut results](results/memory-join-leases.md) include the comparison across batch sizes and concurrent producers.
 
 The helper scripts capture the exact revision and machine/runtime settings:
 

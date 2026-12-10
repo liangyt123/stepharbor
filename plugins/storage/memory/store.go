@@ -210,7 +210,31 @@ func match(kind, actual string) bool {
 }
 func validText(s string, n int) bool { return s != "" && len(s) <= n && !strings.ContainsRune(s, 0) }
 func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job) error {
+	if id, position, ok := joinBatchChildPosition(j.ID); ok {
+		tx, err := s.transaction(raw)
+		if err != nil {
+			return err
+		}
+		v, err := tx.inner.First("join_groups", "id", id)
+		if err != nil {
+			return err
+		}
+		if v != nil && v.(*joinGroup).Batch != nil && position < v.(*joinGroup).Expected {
+			return errors.New("queue memory: duplicate job")
+		}
+	}
 	return s.enqueue(ctx, raw, j, false)
+}
+
+func validEnqueuedJob(j queue.Job) bool {
+	return validText(j.ID, 128) && validText(j.Kind, 255) && validText(j.Version, 128) && validText(j.Subject, 255) &&
+		len(j.TraceParent) <= 128 && len(j.TraceState) <= 512 && !j.ReadyAt.IsZero()
+}
+
+func initialJob(j queue.Job) queue.Job {
+	j.ReadyAt = j.ReadyAt.UTC()
+	j.Attempt, j.Fence, j.LeaseUntil, j.WaitKey, j.WaitUntil = 0, 0, time.Time{}, "", time.Time{}
+	return j
 }
 
 func (s *Store) enqueue(ctx context.Context, raw queue.Transaction, j queue.Job, ownsPayload bool) error {
@@ -221,7 +245,7 @@ func (s *Store) enqueue(ctx context.Context, raw queue.Transaction, j queue.Job,
 	if err != nil {
 		return err
 	}
-	if !validText(j.ID, 128) || !validText(j.Kind, 255) || !validText(j.Version, 128) || !validText(j.Subject, 255) || len(j.TraceParent) > 128 || len(j.TraceState) > 512 || j.ReadyAt.IsZero() {
+	if !validEnqueuedJob(j) {
 		return errors.New("queue memory: invalid job")
 	}
 	if _, err = get(tx.inner, j.ID); err == nil {
@@ -232,9 +256,7 @@ func (s *Store) enqueue(ctx context.Context, raw queue.Transaction, j queue.Job,
 	if !ownsPayload {
 		j = cloneJob(j)
 	}
-	j.ReadyAt = j.ReadyAt.UTC()
-	j.Attempt, j.Fence, j.LeaseUntil, j.WaitKey, j.WaitUntil = 0, 0, time.Time{}, "", time.Time{}
-	return put(tx, &record{Job: j, State: queue.JobReady})
+	return put(tx, &record{Job: initialJob(j), State: queue.JobReady})
 }
 func (s *Store) EnqueueBatch(ctx context.Context, raw queue.Transaction, jobs []queue.Job) error {
 	for _, j := range jobs {

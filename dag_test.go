@@ -22,7 +22,6 @@ import (
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
-	memoryqueue "github.com/liangyt123/stepharbor/plugins/storage/memory"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -275,13 +274,8 @@ func testDAGGraphLeaseRestartsFromCheckpoint(t *testing.T, backend string) {
 	var base stepharbor.Config
 	var inspect queue.JobInspector
 	if backend == "memory" {
-		// Reopen the application over the same process-local transaction domain.
-		store, err := memoryqueue.New()
-		must(t, err)
-		join := store.Joins()
-		base = preset.New(stepharbor.CustomStorage(func(context.Context) (stepharbor.StorageAdapter, error) {
-			return stepharbor.StorageAdapter{Base: store, Child: join.ChildStore(), Join: join, Tree: join, Graph: store.Graphs()}, nil
-		}))
+		cfg, store := memoryLeaseTestStorage(t)
+		base = cfg
 		inspect = store
 	} else {
 		var redisStore redisqueue.Store

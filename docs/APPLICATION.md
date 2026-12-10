@@ -140,13 +140,14 @@ Standalone programs can execute one durable function with `RunTask(ctx, cfg, nam
 
 `FanOut(app, name, version, maxItems, timeout, split, child, collect)` expresses a bounded parallel round. Split produces child inputs; collect receives successful results in original order. Empty or oversized splits and failed or cancelled children prevent collection. It reuses Search's durable spawn/join mechanism and completes directly on success without another round checkpoint. FanOutResult.TimedOut reports timeout and does not imply external effects stopped. See [group chat](../examples/group-chat/README.md).
 
-On PostgreSQL and Redis, FanOut and each `BindSearch` round use one batch lease when the
+On Memory, PostgreSQL and Redis, FanOut and each `BindSearch` round can use one batch lease when the
 child is a single replay-safe synchronous step such as `workflow.Compute`,
 and inline execution is enabled. Per-child execution hooks and plans with
 independent durable steps use individual child leases. The parent always
-reads the same durable join receipts in input order.
-Memory keeps an individual lease per child. In Auto mode, overlapping
-completions can share a transaction without waiting to fill a batch.
+reads join receipts in input order. Memory uses a batch lease for groups with
+multiple members and keeps their checkpoints in the process-local Store. For
+individual child leases, overlapping Memory writes can share a transaction in
+Auto mode and dispatch as soon as the queue is drained.
 
 ### Scoped execution entry points
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,10 +19,13 @@ import (
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
+	memoryqueue "github.com/liangyt123/stepharbor/plugins/storage/memory"
 	"github.com/liangyt123/stepharbor/plugins/storage/preset"
 	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
+	"github.com/liangyt123/stepharbor/src/orchestration"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 	"github.com/liangyt123/stepharbor/src/search"
 	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
@@ -65,13 +69,47 @@ func testBatchLeaseBackends(t *testing.T, run func(*testing.T, string)) {
 	}
 }
 
+func memoryLeaseTestStorage(t *testing.T) (stepharbor.Config, *memoryqueue.Store) {
+	t.Helper()
+	// Reopen the application over the same process-local transaction domain.
+	store, err := memoryqueue.New()
+	must(t, err)
+	join := store.Joins()
+	cfg := preset.New(stepharbor.CustomStorage(func(context.Context) (stepharbor.StorageAdapter, error) {
+		return stepharbor.StorageAdapter{Base: store, Child: join.ChildStore(), Join: join, Tree: join, Graph: store.Graphs()}, nil
+	}))
+	return cfg, store
+}
+
+func joinLeaseTestStorage(t *testing.T, backend, prefix string) (stepharbor.Config, *gorm.DB, redisqueue.Store, *memoryqueue.Store) {
+	t.Helper()
+	if backend == "memory" {
+		cfg, store := memoryLeaseTestStorage(t)
+		return cfg, nil, redisqueue.Store{}, store
+	}
+	cfg, db, store := leaseTestStorage(t, backend, prefix)
+	return cfg, db, store, nil
+}
+
+func memoryWaitGroup(t *testing.T, ctx context.Context, store *memoryqueue.Store, parent string) orchestration.Group {
+	t.Helper()
+	status, err := store.InspectJob(ctx, parent)
+	must(t, err)
+	id, ok := strings.CutPrefix(status.WaitKey, "join:")
+	if !ok || !orchestration.ValidGroupID(id) {
+		t.Fatalf("parent has no join wait: %+v", status)
+	}
+	return orchestration.Group{ParentID: parent, ID: id}
+}
+
 func TestFanOutBatchLeaseRestart(t *testing.T) {
+	t.Run("memory", func(t *testing.T) { testFanOutBatchLeaseRestart(t, "memory") })
 	testBatchLeaseBackends(t, testFanOutBatchLeaseRestart)
 }
 
 func testFanOutBatchLeaseRestart(t *testing.T, backend string) {
 	const prefix = "fanout_lease"
-	base, db, redisStore := leaseTestStorage(t, backend, prefix)
+	base, db, redisStore, memoryStore := joinLeaseTestStorage(t, backend, prefix)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	type state struct{ Items, Results []int }
@@ -107,6 +145,9 @@ func testFanOutBatchLeaseRestart(t *testing.T, backend string) {
 	open := func() (*stepharbor.App, *stepharbor.Handle[state, stepharbor.FanOutResult[state]]) {
 		t.Helper()
 		cfg := base
+		// The deliberately blocked child keeps a CPU slot. Its sibling must
+		// be able to complete independently of the order goroutines start.
+		cfg.Resources = scheduler.ResourceConfig{CPUSlots: 2, DatabaseSlots: 2, LiveSlots: 4}
 		cfg.ConfigureWorker = func(_ stepharbor.WorkerInfo, w *worker.Config) error {
 			w.Lease = 450 * time.Millisecond
 			return nil
@@ -131,12 +172,22 @@ func testFanOutBatchLeaseRestart(t *testing.T, backend string) {
 	case <-ctx.Done():
 		t.Fatal("slow child did not start")
 	}
+	var memoryGroup orchestration.Group
+	if memoryStore != nil {
+		memoryGroup = memoryWaitGroup(t, ctx, memoryStore, h.JobID("restart"))
+		_, err := memoryStore.InspectJob(ctx, "join-run:"+memoryGroup.ID)
+		must(t, err)
+	}
 	for {
 		var acknowledged bool
 		if db != nil {
 			var count int64
 			must(t, db.Table(prefix+"_children").Where("terminal = ? AND position = ?", true, 0).Count(&count).Error)
 			acknowledged = count == 1
+		} else if memoryStore != nil {
+			page, err := memoryStore.Joins().ReceiptsAfter(ctx, memoryGroup, 0)
+			must(t, err)
+			acknowledged = len(page.Receipts) == 1 && page.Receipts[0].Index == 0
 		} else {
 			parent := h.JobID("restart")
 			groups, err := redisStore.TreeGroups(ctx, parent, "", 2)
@@ -181,6 +232,13 @@ func testFanOutBatchLeaseRestart(t *testing.T, backend string) {
 	case <-ctx.Done():
 		t.Fatal("child did not start before cancellation")
 	}
+	if memoryStore != nil {
+		memoryGroup = memoryWaitGroup(t, ctx, memoryStore, h.JobID("stop"))
+		_, err := memoryStore.InspectJob(ctx, "join-run:"+memoryGroup.ID)
+		if !errors.Is(err, queue.ErrJobNotFound) {
+			t.Fatalf("single child used a batch lease: %v", err)
+		}
+	}
 	must(t, h.Cancel(ctx, "stop", "stop batch"))
 	must(t, h.Cancel(ctx, "stop", "stop batch"))
 	status, err := h.Status(ctx, "stop")
@@ -193,6 +251,12 @@ func testFanOutBatchLeaseRestart(t *testing.T, backend string) {
 		must(t, db.Table(prefix+"_children").Where("cancelled = ? AND error = ?", true, "stop batch").Count(&cancelled).Error)
 		if cancelled != 1 {
 			t.Fatalf("cancelled %d leased children", cancelled)
+		}
+	} else if memoryStore != nil {
+		rows, err := memoryStore.Joins().Results(ctx, memoryGroup)
+		must(t, err)
+		if len(rows) != 1 || !rows[0].Cancelled || rows[0].Error != "stop batch" {
+			t.Fatal(rows)
 		}
 	} else {
 		parent := h.JobID("stop")
@@ -210,12 +274,13 @@ func testFanOutBatchLeaseRestart(t *testing.T, backend string) {
 }
 
 func TestSearchUsesBatchLeaseAcrossRounds(t *testing.T) {
+	t.Run("memory", func(t *testing.T) { testSearchUsesBatchLeaseAcrossRounds(t, "memory") })
 	testBatchLeaseBackends(t, testSearchUsesBatchLeaseAcrossRounds)
 }
 
 func testSearchUsesBatchLeaseAcrossRounds(t *testing.T, backend string) {
 	const prefix = "search_lease"
-	cfg, db, redisStore := leaseTestStorage(t, backend, prefix)
+	cfg, db, redisStore, memoryStore := joinLeaseTestStorage(t, backend, prefix)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cfg.ConfigureWorker = func(_ stepharbor.WorkerInfo, w *worker.Config) error {
@@ -266,6 +331,9 @@ func testSearchUsesBatchLeaseAcrossRounds(t *testing.T, backend string) {
 	must(t, err)
 	if result.Status != search.RoundLimit || result.Issued != 6 || result.Data != (state{Round: 3, Sum: 30, Failed: 1}) {
 		t.Fatal(result)
+	}
+	if memoryStore != nil {
+		return
 	}
 	if db == nil {
 		groups, err := redisStore.TreeGroups(ctx, h.JobID("search"), "", 4)

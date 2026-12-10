@@ -18,11 +18,12 @@ Go 基准位于 `step/benchmark_test.go`。
 | `BenchmarkWorkflow` | Memory 和 PostgreSQL；三个串行阶段；12 Worker | 三阶段工作流端到端耗时 | 包含每个阶段的检查点和结果读取 |
 | `BenchmarkBatch` | Memory 和 PostgreSQL；批次大小 1/16/64/128；12 Worker | `SubmitBatch` 到任务完成及结果读取的完整生命周期 | 测量完整批次生命周期，不是单纯入队耗时 |
 | `BenchmarkSpawnJoin` | Memory、PostgreSQL 和 Redis，128 个 `workflow.Compute` 子任务，默认及并行配额 | 通过 `FanOut` 提交、执行、汇聚并读取有序结果 | 单个闭环生产者，12 个 Worker。并行配置使用 12 个在途额度、4 个数据库额度和 4 个 CPU 额度。 |
+| `BenchmarkSpawnJoinScale` | Memory，1 至 1,000 个 `workflow.Compute` 子任务 | 不同组规模下 FanOut 的耗时与分配量 | 使用并行配额和单生产者，128 子任务另测四个并发生产者 |
 | `BenchmarkSearchRounds` | Memory、PostgreSQL 和 Redis，三轮，每轮 64 个 `workflow.Compute` 子任务 | 通过 `BindSearch` 执行持久汇聚和轮次检查点 | 单个闭环生产者，12 个 Worker，12 个在途额度、4 个数据库额度和 4 个 CPU 额度。 |
 | `BenchmarkDAG` | Memory、PostgreSQL 和 Redis；链式/扇出；10/100/500 节点；静态及 Append/Seal | 图准入、调度和结果物化 | `GraphHandle.Await` 在 Memory 下等待提交通知，在 PostgreSQL 和 Redis 下每 100 ms 轮询运行计数。API 耗时包含最终快照和结果读取。 |
 | `BenchmarkDAGCompute` | Memory、PostgreSQL 和 Redis，使用 `workflow.Compute`，链式及扇出，32/128/500 节点 | 可使用图租约的封闭图端到端执行 | 单个生产者，12 个 Worker，默认资源配额 |
 
-使用 `STEPHARBOR_REDIS_TEST_ADDR` 指向可销毁的 Redis 单实例。[Redis 租约结果](results/redis-leases.md)和 [Memory 批次执行结果](results/memory-batches.md)包含配对基准和复现命令。
+使用 `STEPHARBOR_REDIS_TEST_ADDR` 指向可销毁的 Redis 单实例。[Redis 租约结果](results/redis-leases.md)和 [Memory 批次执行结果](results/memory-batches.md)包含配对基准和复现命令。[Memory FanOut 结果](results/memory-join-leases.md)记录组大小与生产者并发的对照。
 
 Memory 是进程内原生事务存储，可用于测量进程内调度和编解码开销，但它**不是持久化后端**。不得将 Memory 数据与 River 或 LangGraph 的 PostgreSQL 持久化结果当作相同可靠性保证进行比较。
 

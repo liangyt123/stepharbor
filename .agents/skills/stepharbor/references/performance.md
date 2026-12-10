@@ -1,8 +1,10 @@
-# Performance investigation
+# Architecture and performance iteration
 
-Use this reference for performance regressions, architectural experiments and
-comparisons with other runtimes. Apply the steps in proportion to the workload
-and the size of the proposed change.
+Use this reference for architecture iteration across the full StepHarbor
+request path, performance regressions and comparisons with other runtimes.
+Apply the steps in proportion to the workload and the size of the proposed
+change. Pick the success signal for this iteration, such as response time,
+overload behavior, recovery time or the amount of state an operation touches.
 
 ## Find the cost and its owner
 
@@ -26,7 +28,20 @@ and the size of the proposed change.
 Write a candidate in terms of the observation, the mechanism to change, the
 counter expected to move, the matched control and the behavior to verify.
 Consider the structural boundary implicated by the evidence as well as settings
-within it. The following are starting points for separate experiments.
+within it. Trace costs across these boundaries and select the layers that
+explain the observed behavior.
+
+| Boundary | Mechanisms to investigate | Signals to compare |
+| --- | --- | --- |
+| Request admission and observation | Backpressure, dispatch windows, targeted notifications and polling | Arrival rate, outstanding work, overload behavior and time from terminal commit to API return |
+| Worker and resource scheduling | Shared or partitioned pools, local queues, stealing, fairness and permit lifetimes | Queue and permit wait, idle capacity, contention and tail latency across routes |
+| Workflow, search and DAG | Execution granularity, fusion, dependency tracking and ready node indexes | Physical work per logical operation, critical path and fan-in coordination |
+| Storage and recovery | Write coalescing, index layout, state ownership, leases and checkpoint cadence | Store round trips, write amplification, duplicate work and recovery time |
+| Data layout and encoding | Compact records, suitable maps or bitmaps, immutable pages and buffer ownership | Allocation per operation, copied bytes, cache locality and peak memory |
+| Go runtime and system | Goroutine lifetime, GC, timers, synchronization and network or disk waits | Runnable delay, timer wakeups, GC work and blocking time from profiles or traces |
+| Multiple processes and nodes | Partition ownership, balancing, leasing and data locality | Network traffic, per-partition skew and failover under the same resource budget |
+
+Turn a signal into a controlled experiment. Common cases include the following.
 
 | Observation | Candidate to test | Control or mechanism check |
 | --- | --- | --- |
@@ -36,11 +51,13 @@ within it. The following are starting points for separate experiments.
 | Completion latency persists after storage gets faster | Split submission, execution, final commit and observation timing | Compare the same workload and results as seen through the public API. |
 
 When another project suggests a candidate, inspect the mechanism in its pinned
-documentation or source. Examples include Spark's partition-local processing
-and stage boundaries, and LangGraph's step checkpoints and pending writes.
-Map the mechanism to an operation count and a StepHarbor experiment. Account
-for differences in delivery, durability, retries and visible state before
-interpreting a cross-framework result.
+documentation or source. Spark suggests partition-local processing, Ray local
+admission and placement, Temporal recovery from event history, River queue
+notification and completion batching, and LangGraph checkpoint boundaries.
+Go runtime traces can test whether a suspected scheduling or GC cost is present.
+Map each borrowed mechanism to an operation count and a StepHarbor experiment.
+Account for differences in delivery, durability, retries and visible state
+before interpreting a cross-framework result.
 
 ## Test, combine and feed back
 
@@ -69,3 +86,7 @@ as its own variable. The [Memory benchmark](../../../../benchmarks/results/memor
 and [Redis benchmark](../../../../benchmarks/results/redis-leases.md) illustrate
 paired lease comparisons and scope controls. Resolve repository paths against
 the pinned framework checkout when using an installed copy of this Skill.
+
+The [Memory FanOut study](../../../../benchmarks/results/memory-join-leases.md)
+shows the same iteration outside DAG execution. It compares queue granularity,
+group width, concurrent producers and checkpoint memory layout separately.

@@ -369,45 +369,63 @@ func BenchmarkSpawnJoin(b *testing.B) {
 			{name: "parallel", resources: scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12}},
 		} {
 			b.Run(backend+"/"+profile.name, func(b *testing.B) {
-				app, ctx := openApp(b, backend, 12, profile.resources)
-				child, err := workflow.Flow(record.RecordOptions{}, "bench-child", "1", func(value int) int { return value },
-					workflow.Compute("increment", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
-				if err != nil {
-					b.Fatal(err)
-				}
-				handle, err := stepharbor.FanOut(app, "bench-join", "1", width, time.Minute,
-					func(_ context.Context, first int) ([]int, error) {
-						items := make([]int, width)
-						for i := range items {
-							items[i] = first + i
-						}
-						return items, nil
-					}, child, func(_ context.Context, first int, results []int) (int, error) {
-						if len(results) != width {
-							return 0, fmt.Errorf("got %d results, want %d", len(results), width)
-						}
-						for i, value := range results {
-							if value != first+i+1 {
-								return 0, fmt.Errorf("result %d: got %d, want %d", i, value, first+i+1)
-							}
-						}
-						return first, nil
-					})
-				if err != nil {
-					b.Fatal(err)
-				}
-				startApp(b, app, ctx)
-				result := runConcurrent(b, 1, func(sequence uint64) error {
-					out, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), int(sequence))
-					if err == nil && (!out.Completed || out.Issued != width || out.Data != int(sequence)) {
-						return fmt.Errorf("incomplete join: %+v", out)
-					}
-					return err
-				})
-				reportThroughput(b, result.elapsed, float64(b.N), "joins/s")
+				benchmarkSpawnJoin(b, backend, profile.resources, width, 1)
 			})
 		}
 	}
+}
+
+// BenchmarkSpawnJoinScale exercises batch size and contention in the Memory adapter.
+func BenchmarkSpawnJoinScale(b *testing.B) {
+	resources := scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12}
+	for _, workload := range []struct {
+		width, producers int
+	}{{1, 1}, {2, 1}, {8, 1}, {32, 1}, {128, 4}, {1000, 1}} {
+		name := fmt.Sprintf("memory/width=%04d/producers=%d", workload.width, workload.producers)
+		b.Run(name, func(b *testing.B) {
+			benchmarkSpawnJoin(b, "memory", resources, workload.width, workload.producers)
+		})
+	}
+}
+
+func benchmarkSpawnJoin(b *testing.B, backend string, resources scheduler.ResourceConfig, width, producers int) {
+	b.Helper()
+	app, ctx := openApp(b, backend, 12, resources)
+	child, err := workflow.Flow(record.RecordOptions{}, "bench-child", "1", func(value int) int { return value },
+		workflow.Compute("increment", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
+	if err != nil {
+		b.Fatal(err)
+	}
+	handle, err := stepharbor.FanOut(app, "bench-join", "1", width, time.Minute,
+		func(_ context.Context, first int) ([]int, error) {
+			items := make([]int, width)
+			for i := range items {
+				items[i] = first + i
+			}
+			return items, nil
+		}, child, func(_ context.Context, first int, results []int) (int, error) {
+			if len(results) != width {
+				return 0, fmt.Errorf("got %d results, want %d", len(results), width)
+			}
+			for i, value := range results {
+				if value != first+i+1 {
+					return 0, fmt.Errorf("result %d: got %d, want %d", i, value, first+i+1)
+				}
+			}
+			return first, nil
+		})
+	if err != nil {
+		b.Fatal(err)
+	}
+	startApp(b, app, ctx)
+	result := runConcurrent(b, producers, func(sequence uint64) error {
+		out, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), int(sequence))
+		if err == nil && (!out.Completed || out.Issued != width || out.Data != int(sequence)) {
+			return fmt.Errorf("incomplete join: %+v", out)
+		}
+		return err
+	})
+	reportThroughput(b, result.elapsed, float64(b.N), "joins/s")
 }
 
 func BenchmarkSearchRounds(b *testing.B) {
