@@ -35,10 +35,10 @@ The PostgreSQL benchmarks require a dedicated disposable database through
 unique table prefixes, and remove their tables during cleanup. Do not point
 them at a production database.
 
-Single-task and workflow latency percentiles are sampled once per 16 completed
-operations. P50/P95/P99 are omitted when fewer than 100 samples exist. The
-batch percentile, when enough samples exist, is batch completion latency, not
-per-item latency. `-benchmem` supplies allocations/op and bytes/op.
+Latency is sampled on every operation in runs of up to 100 operations and on
+every fourth operation in longer runs. P50/P95/P99 require at least 1,000
+samples. Batch percentiles measure the completion of an entire batch.
+`-benchmem` supplies allocations/op and bytes/op.
 
 All current load tests are closed-loop: each producer waits for the submitted
 operation to finish before submitting its next one. This is useful for
@@ -130,6 +130,68 @@ Append/Seal execution within its existing graph limit.
 
 The compact adjacency follows the CSR layout, and dependency release follows
 the ready/done protocol of a topological scheduler. [SciPy CSR](https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csr_matrix.html) · [CPython graphlib](https://docs.python.org/3/library/graphlib.html)
+
+## Memory DAG results from PR 59
+
+The 500-node runs compare the PR base on `main` (`0f36e48`) with the tested PR
+revision (`c84267d`). Both use the same `BenchmarkDAG` source, with 12 workers
+and two closed-loop producers. The table shows the median of seven alternating
+pairs, with 10 completed graphs per sample. Both binaries ran on the same
+Linux/amd64 host (AMD EPYC 9V74), Go 1.25.0, four pinned logical CPUs,
+`GOMAXPROCS=4`, `GOGC=100`, and `GOMEMLIMIT=5GiB`.
+
+| 500-node workload | Graphs/s, main to PR | MiB allocated per graph, main to PR |
+| --- | ---: | ---: |
+| Static chain | 3.36 → 18.74 (5.57×) | 309.80 → 23.36 |
+| Static fan-out and join | 3.74 → 19.52 (5.22×) | 281.50 → 24.00 |
+| Dynamic chain, append and seal | 3.21 → 18.94 (5.89×) | 320.08 → 24.15 |
+
+The figures cover graph admission, execution, waiting and result reads. The
+base polls every 100 ms, and the PR uses commit notifications for Memory DAGs.
+The measurements capture the cumulative effect on the public API path.
+Allocated MiB per graph is the cumulative allocation volume from `-benchmem`.
+There were too few samples per run for tail percentiles.
+
+To reproduce one sample per revision from the repository root, use the same
+Go version and repeat the final loop in alternating order. Adjust the CPU IDs
+to match the host's available cores.
+
+```bash
+baseline=0f36e48adab7805a45315614ced1934b2725eb1b
+candidate=c84267d3c969e73cf39f5752c685f1b821697c8a
+study=$(mktemp -d)
+mkdir -p "$study/main" "$study/candidate"
+git archive "$baseline" | tar -x -C "$study/main"
+git archive "$candidate" | tar -x -C "$study/candidate"
+git archive "$candidate" benchmarks/step | tar -x -C "$study/main"
+for revision in main candidate; do
+  (cd "$study/$revision" && go test -c -o "$study/$revision.test" ./benchmarks/step)
+done
+for revision in main candidate; do
+  GOMAXPROCS=4 GOGC=100 GOMEMLIMIT=5GiB taskset -c 0-3 "$study/$revision.test" \
+    -test.run '^$' -test.bench '^BenchmarkDAG$/^memory$/^(static|dynamic)$/^(chain|fanout)$/^nodes=500$' \
+    -test.benchmem -test.benchtime=10x -test.count=1
+done
+```
+
+The separate adjacency-page experiment compares `fc73ffe` with `0c6c009`.
+The 100,000-node tests ran the actual Memory DAG path with an experimental
+size-limit override, eight workers, graph concurrency of 32, and completion
+batches of eight with a 500 µs wait. Each topology had three alternating
+pairs. The production limit is 1,000 nodes per graph.
+
+| 100,000-node workload | Peak RSS, baseline to candidate | End-to-end, baseline to candidate |
+| --- | ---: | ---: |
+| Layered | 570.89 → 397.64 MiB | 8.007 → 7.442 s |
+| Wide fan-out | 432.52 → 361.07 MiB | 6.483 → 6.240 s |
+| High fan-in | 444.15 → 373.91 MiB | 6.844 → 6.818 s |
+
+At 1,000 nodes, 21 pairs per topology showed little time difference. In the
+wide fan-out case the median paired time ratio was 2.5% slower. The
+100,000-node table measures the adjacency-page change at experimental scale.
+The [sample data](results/pr-59.tsv) includes both comparisons and the stress
+screening runs. GitHub's [benchmark smoke run](https://github.com/liangyt123/stepharbor/actions/runs/48477255458)
+verified correctness on `c84267d` with one iteration per case.
 
 ## Profile protocol
 
