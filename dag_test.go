@@ -265,16 +265,29 @@ func TestDAGReplaySafeEntryRetriesWithParentResults(t *testing.T) {
 }
 
 func TestDAGGraphLeaseRestartsFromCheckpoint(t *testing.T) {
+	testBatchLeaseBackends(t, testDAGGraphLeaseRestartsFromCheckpoint)
+}
+
+func testDAGGraphLeaseRestartsFromCheckpoint(t *testing.T, backend string) {
 	const prefix = "lease_restart"
-	db := scenariotest.Open(t, "postgres", prefix+"_jobs", prefix+"_events", prefix+"_results", prefix+"_groups", prefix+"_children", prefix+"_cancellations", prefix+"_dag_runs", prefix+"_dag_nodes", prefix+"_dag_edges")
+	base, _, redisStore := leaseTestStorage(t, backend, prefix)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	var firstCalls, childCalls atomic.Int32
+	var firstCalls, childCalls, blockedCalls atomic.Int32
 	started := make(chan struct{}, 1)
 	resume := make(chan struct{})
 	type task = dag.Task[int, int]
 	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "lease-node", "1", func(s task) int { return s.Input },
 		workflow.Compute("sum", func(ctx context.Context, s task) (task, error) {
+			switch s.ID {
+			case "reject":
+				return s, recovery.Permanent(errors.New("failed node"))
+			case "blocked":
+				blockedCalls.Add(1)
+				return s, nil
+			case "independent":
+				return s, nil
+			}
 			if s.ID == "root" {
 				firstCalls.Add(1)
 				return s, nil
@@ -292,14 +305,14 @@ func TestDAGGraphLeaseRestartsFromCheckpoint(t *testing.T) {
 		}))
 	must(t, err)
 	open := func() (*stepharbor.App, *stepharbor.GraphHandle[int, int]) {
-		cfg := preset.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: prefix + "_jobs"}}, prefix)
+		cfg := base
 		cfg.ConfigureWorker = func(_ stepharbor.WorkerInfo, w *worker.Config) error {
 			w.Lease = 450 * time.Millisecond
 			return nil
 		}
 		app, err := stepharbor.Open(ctx, cfg)
 		must(t, err)
-		h, err := stepharbor.BindDAG(app, "lease-graph", "1", dag.Limits{MaxNodes: 2, MaxParallel: 1}, plan)
+		h, err := stepharbor.BindDAG(app, "lease-graph", "1", dag.Limits{MaxNodes: 3, MaxParallel: 2}, plan)
 		must(t, err)
 		must(t, app.Start(ctx))
 		return app, h
@@ -332,6 +345,18 @@ func TestDAGGraphLeaseRestartsFromCheckpoint(t *testing.T) {
 	must(t, err)
 	if result.Values["child"] != 9 || firstCalls.Load() != 1 || childCalls.Load() != 2 {
 		t.Fatalf("takeover executed the wrong tasks: results=%v root=%d child=%d", result.Values, firstCalls.Load(), childCalls.Load())
+	}
+	if redisStore.Client != nil {
+		_, err := redisStore.InspectJob(ctx, "dag-run:"+h.RunID("restart"))
+		must(t, err)
+	}
+	failedResult, err := h.Run(ctx, "failure", []dag.Node[int]{
+		{ID: "reject"}, {ID: "blocked", DependsOn: []string{"reject"}}, {ID: "independent", Input: 4},
+	})
+	must(t, err)
+	if !failedResult.Done() || failedResult.Nodes[0].Status != dag.Failed || failedResult.Nodes[1].Status != dag.Blocked ||
+		failedResult.Values["independent"] != 4 || blockedCalls.Load() != 0 {
+		t.Fatalf("invalid failure propagation: %+v", failedResult)
 	}
 }
 

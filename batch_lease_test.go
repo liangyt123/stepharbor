@@ -2,17 +2,24 @@ package stepharbor_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 
 	"github.com/liangyt123/stepharbor"
 	"github.com/liangyt123/stepharbor/internal/scenariotest"
 	recordcodec "github.com/liangyt123/stepharbor/plugins/codec/record"
 	gormqueue "github.com/liangyt123/stepharbor/plugins/storage/gorm"
 	"github.com/liangyt123/stepharbor/plugins/storage/preset"
+	redisqueue "github.com/liangyt123/stepharbor/plugins/storage/redis"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/recovery"
 	"github.com/liangyt123/stepharbor/src/search"
@@ -20,9 +27,51 @@ import (
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
+func leaseTestStorage(t *testing.T, backend, prefix string) (stepharbor.Config, *gorm.DB, redisqueue.Store) {
+	t.Helper()
+	if backend == "postgres" {
+		db := scenariotest.Open(t, backend, prefix+"_jobs", prefix+"_events", prefix+"_results", prefix+"_groups", prefix+"_children",
+			prefix+"_cancellations", prefix+"_dag_runs", prefix+"_dag_nodes", prefix+"_dag_edges")
+		return preset.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: prefix + "_jobs"}}, prefix), db, redisqueue.Store{}
+	}
+	addr := os.Getenv("STEPHARBOR_REDIS_TEST_ADDR")
+	if addr == "" {
+		t.Skip("requires Redis")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	store := redisqueue.Store{Client: client, Prefix: fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())}
+	t.Cleanup(func() {
+		defer client.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		root := "stepharbor:store:v3:" + base64.RawURLEncoding.EncodeToString([]byte(store.Prefix))
+		it := client.Scan(ctx, 0, root+":*", 100).Iterator()
+		var keys []string
+		for it.Next(ctx) {
+			keys = append(keys, it.Val())
+		}
+		must(t, it.Err())
+		if len(keys) > 0 {
+			must(t, client.Unlink(ctx, keys...).Err())
+		}
+	})
+	return preset.Redis(store), nil, store
+}
+
+func testBatchLeaseBackends(t *testing.T, run func(*testing.T, string)) {
+	t.Helper()
+	for _, backend := range []string{"postgres", "redis"} {
+		t.Run(backend, func(t *testing.T) { run(t, backend) })
+	}
+}
+
 func TestFanOutBatchLeaseRestart(t *testing.T) {
+	testBatchLeaseBackends(t, testFanOutBatchLeaseRestart)
+}
+
+func testFanOutBatchLeaseRestart(t *testing.T, backend string) {
 	const prefix = "fanout_lease"
-	db := scenariotest.Open(t, "postgres", prefix+"_jobs", prefix+"_events", prefix+"_results", prefix+"_groups", prefix+"_children", prefix+"_cancellations")
+	base, db, redisStore := leaseTestStorage(t, backend, prefix)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	type state struct{ Items, Results []int }
@@ -57,7 +106,7 @@ func TestFanOutBatchLeaseRestart(t *testing.T) {
 	must(t, err)
 	open := func() (*stepharbor.App, *stepharbor.Handle[state, stepharbor.FanOutResult[state]]) {
 		t.Helper()
-		cfg := preset.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: prefix + "_jobs"}}, prefix)
+		cfg := base
 		cfg.ConfigureWorker = func(_ stepharbor.WorkerInfo, w *worker.Config) error {
 			w.Lease = 450 * time.Millisecond
 			return nil
@@ -83,9 +132,22 @@ func TestFanOutBatchLeaseRestart(t *testing.T) {
 		t.Fatal("slow child did not start")
 	}
 	for {
-		var acknowledged int64
-		must(t, db.Table(prefix+"_children").Where("terminal = ? AND position = ?", true, 0).Count(&acknowledged).Error)
-		if acknowledged == 1 {
+		var acknowledged bool
+		if db != nil {
+			var count int64
+			must(t, db.Table(prefix+"_children").Where("terminal = ? AND position = ?", true, 0).Count(&count).Error)
+			acknowledged = count == 1
+		} else {
+			parent := h.JobID("restart")
+			groups, err := redisStore.TreeGroups(ctx, parent, "", 2)
+			must(t, err)
+			if len(groups) == 1 {
+				_, _, receipts, err := redisStore.JoinReceiptsAfter(ctx, parent, groups[0].ID, 0)
+				must(t, err)
+				acknowledged = len(receipts) == 1 && receipts[0].Index == 0
+			}
+		}
+		if acknowledged {
 			break
 		}
 		select {
@@ -103,10 +165,12 @@ func TestFanOutBatchLeaseRestart(t *testing.T) {
 	if !result.Completed || result.Issued != 2 || !slices.Equal(result.Data.Results, []int{10, 20}) || fastCalls.Load() != 1 || slowCalls.Load() != 2 {
 		t.Fatalf("recovery lost a checkpoint or result order: %+v, calls %d/%d", result, fastCalls.Load(), slowCalls.Load())
 	}
-	var jobs int64
-	must(t, db.Table(prefix+"_jobs").Count(&jobs).Error)
-	if jobs != 2 {
-		t.Fatalf("expected a parent and batch job, got %d queue jobs", jobs)
+	if db != nil {
+		var jobs int64
+		must(t, db.Table(prefix+"_jobs").Count(&jobs).Error)
+		if jobs != 2 {
+			t.Fatalf("expected a parent and batch job, got %d queue jobs", jobs)
+		}
 	}
 	if result, err := h.Run(ctx, "failed-child", state{Items: []int{1, -1}}); err == nil || result.Completed {
 		t.Fatalf("fan-out accepted failed child: result=%+v err=%v", result, err)
@@ -124,19 +188,36 @@ func TestFanOutBatchLeaseRestart(t *testing.T) {
 	if status.State != queue.JobCancelled {
 		t.Fatal(status)
 	}
-	var cancelled int64
-	must(t, db.Table(prefix+"_children").Where("cancelled = ? AND error = ?", true, "stop batch").Count(&cancelled).Error)
-	if cancelled != 1 {
-		t.Fatalf("cancelled %d leased children", cancelled)
+	if db != nil {
+		var cancelled int64
+		must(t, db.Table(prefix+"_children").Where("cancelled = ? AND error = ?", true, "stop batch").Count(&cancelled).Error)
+		if cancelled != 1 {
+			t.Fatalf("cancelled %d leased children", cancelled)
+		}
+	} else {
+		parent := h.JobID("stop")
+		groups, err := redisStore.TreeGroups(ctx, parent, "", 2)
+		must(t, err)
+		if len(groups) != 1 {
+			t.Fatal(groups)
+		}
+		rows, err := redisStore.JoinReceipts(ctx, parent, groups[0].ID)
+		must(t, err)
+		if len(rows) != 1 || !rows[0].Cancelled || rows[0].Error != "stop batch" {
+			t.Fatal(rows)
+		}
 	}
 }
 
 func TestSearchUsesBatchLeaseAcrossRounds(t *testing.T) {
+	testBatchLeaseBackends(t, testSearchUsesBatchLeaseAcrossRounds)
+}
+
+func testSearchUsesBatchLeaseAcrossRounds(t *testing.T, backend string) {
 	const prefix = "search_lease"
-	db := scenariotest.Open(t, "postgres", prefix+"_jobs", prefix+"_events", prefix+"_results", prefix+"_groups", prefix+"_children", prefix+"_cancellations")
+	cfg, db, redisStore := leaseTestStorage(t, backend, prefix)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cfg := preset.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: prefix + "_jobs"}}, prefix)
 	cfg.ConfigureWorker = func(_ stepharbor.WorkerInfo, w *worker.Config) error {
 		w.Recovery.BaseDelay = 5 * time.Millisecond
 		return nil
@@ -185,6 +266,18 @@ func TestSearchUsesBatchLeaseAcrossRounds(t *testing.T) {
 	must(t, err)
 	if result.Status != search.RoundLimit || result.Issued != 6 || result.Data != (state{Round: 3, Sum: 30, Failed: 1}) {
 		t.Fatal(result)
+	}
+	if db == nil {
+		groups, err := redisStore.TreeGroups(ctx, h.JobID("search"), "", 4)
+		must(t, err)
+		if len(groups) != 3 {
+			t.Fatalf("expected three groups, got %v", groups)
+		}
+		for _, group := range groups {
+			_, err := redisStore.InspectJob(ctx, "join-run:"+group.ID)
+			must(t, err)
+		}
+		return
 	}
 	var batches int64
 	must(t, db.Table(prefix+"_groups").Where("leased = ? AND finished = expected", true).Count(&batches).Error)

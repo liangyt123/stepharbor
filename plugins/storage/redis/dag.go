@@ -9,17 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
 // GraphStore shares the base queue's script, namespace and lease fences.
 type GraphStore struct {
-	base    Store
-	results *queue.Wakeup
+	base                Store
+	results             *queue.Wakeup
+	runKind, runVersion string
 }
 
-var _ model.Store = (*GraphStore)(nil)
+var _ dag.RunLeaseStore = (*GraphStore)(nil)
 
 func NewGraphStore(base Store) (*GraphStore, error) {
 	if base.Client == nil || strings.TrimSpace(base.Prefix) == "" {
@@ -42,6 +44,7 @@ type graphRequest struct {
 	Node        string       `json:"node,omitempty"`
 	Reason      string       `json:"reason,omitempty"`
 	Nodes       []graphInput `json:"nodes,omitempty"`
+	Lease       *record      `json:"run_lease,omitempty"`
 	payloads    [][]byte
 }
 
@@ -83,6 +86,22 @@ func (s *GraphStore) add(ctx context.Context, op string, req graphRequest, nodes
 		}
 		req.Nodes = append(req.Nodes, graphInput{Name: node.ID, Job: *u.Job, Parents: parents})
 		req.payloads = append(req.payloads, u.Payload)
+	}
+	if op == "dag_create" && req.Sealed && s.runKind != "" && len(runJobID(req.Run)) <= 128 {
+		lease := queue.Job{ID: runJobID(req.Run), Subject: req.Run, Kind: s.runKind, Version: s.runVersion, ReadyAt: nodes[0].Job.ReadyAt}
+		for _, node := range nodes {
+			if node.Job.Subject != req.Run || node.Job.Version != s.runVersion || node.Job.Kind == s.runKind ||
+				!strings.HasPrefix(node.Job.Kind, strings.TrimSuffix(s.runKind, "~dag-run")) {
+				return errors.New("dag redis: invalid leased node route")
+			}
+			if node.Job.ReadyAt.Before(lease.ReadyAt) {
+				lease.ReadyAt = node.Job.ReadyAt
+			}
+		}
+		if err := s.base.Enqueue(ctx, tx, lease); err != nil {
+			return err
+		}
+		req.Lease = tx.updates[len(tx.updates)-1].Job
 	}
 	_, err := s.graphRun(ctx, op, req)
 	if err == nil {
@@ -234,7 +253,7 @@ type graphWorker struct {
 func (s *GraphStore) WorkerStore() queue.Store { return graphWorker{Store: s.base, graph: s} }
 
 func (w graphWorker) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
-	if !change.Complete {
+	if !change.Complete || job.ID == runJobID(job.Subject) {
 		if change.Spawn != nil {
 			return ErrUnsupportedEffect
 		}
@@ -261,7 +280,11 @@ func (w graphWorker) Fail(ctx context.Context, job queue.Job, cause error) error
 	if len(reason) > 2048 {
 		reason = strings.ToValidUTF8(reason[:2048], "")
 	}
-	reply, err := w.graph.base.updateResult(ctx, "dag_fail", job, request{Cause: reason})
+	op := "dag_fail"
+	if job.ID == runJobID(job.Subject) {
+		op = "dag_run_fail"
+	}
+	reply, err := w.graph.base.updateResult(ctx, op, job, request{Cause: reason})
 	if err == nil {
 		w.graph.notifyTerminal(reply)
 		w.graph.base.Wakeup.Notify()

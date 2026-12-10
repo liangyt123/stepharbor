@@ -360,99 +360,103 @@ func BenchmarkWorkflow(b *testing.B) {
 
 func BenchmarkSpawnJoin(b *testing.B) {
 	const width = 128
-	for _, profile := range []struct {
-		name      string
-		resources scheduler.ResourceConfig
-	}{
-		{name: "default"},
-		{name: "parallel", resources: scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12}},
-	} {
-		b.Run("postgres/"+profile.name, func(b *testing.B) {
-			app, ctx := openApp(b, "postgres", 12, profile.resources)
-			child, err := workflow.Flow(record.RecordOptions{}, "bench-child", "1", func(value int) int { return value },
-				workflow.Compute("increment", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
+	for _, backend := range []string{"memory", "postgres", "redis"} {
+		for _, profile := range []struct {
+			name      string
+			resources scheduler.ResourceConfig
+		}{
+			{name: "default"},
+			{name: "parallel", resources: scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12}},
+		} {
+			b.Run(backend+"/"+profile.name, func(b *testing.B) {
+				app, ctx := openApp(b, backend, 12, profile.resources)
+				child, err := workflow.Flow(record.RecordOptions{}, "bench-child", "1", func(value int) int { return value },
+					workflow.Compute("increment", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
+				if err != nil {
+					b.Fatal(err)
+				}
+				handle, err := stepharbor.FanOut(app, "bench-join", "1", width, time.Minute,
+					func(_ context.Context, first int) ([]int, error) {
+						items := make([]int, width)
+						for i := range items {
+							items[i] = first + i
+						}
+						return items, nil
+					}, child, func(_ context.Context, first int, results []int) (int, error) {
+						if len(results) != width {
+							return 0, fmt.Errorf("got %d results, want %d", len(results), width)
+						}
+						for i, value := range results {
+							if value != first+i+1 {
+								return 0, fmt.Errorf("result %d: got %d, want %d", i, value, first+i+1)
+							}
+						}
+						return first, nil
+					})
+				if err != nil {
+					b.Fatal(err)
+				}
+				startApp(b, app, ctx)
+				result := runConcurrent(b, 1, func(sequence uint64) error {
+					out, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), int(sequence))
+					if err == nil && (!out.Completed || out.Issued != width || out.Data != int(sequence)) {
+						return fmt.Errorf("incomplete join: %+v", out)
+					}
+					return err
+				})
+				reportThroughput(b, result.elapsed, float64(b.N), "joins/s")
+			})
+		}
+	}
+}
+
+func BenchmarkSearchRounds(b *testing.B) {
+	const rounds, width = 3, 64
+	for _, backend := range []string{"memory", "postgres", "redis"} {
+		b.Run(backend, func(b *testing.B) {
+			app, ctx := openApp(b, backend, 12, scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12})
+			child, err := workflow.Flow(record.RecordOptions{}, "bench-evaluate", "1", func(value int) int { return value },
+				workflow.Compute("evaluate", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
 			if err != nil {
 				b.Fatal(err)
 			}
-			handle, err := stepharbor.FanOut(app, "bench-join", "1", width, time.Minute,
-				func(_ context.Context, first int) ([]int, error) {
-					items := make([]int, width)
+			limit := search.Limits{MaxRounds: rounds, MaxPerRound: width, MaxCandidates: rounds * width, RoundTimeout: time.Minute}
+			strategy := search.Strategy[int, int, int]{
+				Generate: func(_ context.Context, start, n int) ([]int, error) {
+					items := make([]int, n)
 					for i := range items {
-						items[i] = first + i
+						items[i] = start + i
 					}
 					return items, nil
-				}, child, func(_ context.Context, first int, results []int) (int, error) {
-					if len(results) != width {
-						return 0, fmt.Errorf("got %d results, want %d", len(results), width)
+				},
+				Update: func(_ context.Context, start int, rows []search.Evaluation[int, int]) (int, error) {
+					if len(rows) != width {
+						return 0, fmt.Errorf("got %d evaluations, want %d", len(rows), width)
 					}
-					for i, value := range results {
-						if value != first+i+1 {
-							return 0, fmt.Errorf("result %d: got %d, want %d", i, value, first+i+1)
+					for i, row := range rows {
+						if row.Index != i || row.Candidate != start+i || row.Value != start+i+1 || row.Failed || row.Cancelled {
+							return 0, fmt.Errorf("incorrect evaluation %d: %+v", i, row)
 						}
 					}
-					return first, nil
-				})
+					return start + width, nil
+				},
+				Stop: func(int) bool { return false },
+			}
+			handle, err := stepharbor.BindSearch(app, "bench-search", "1", limit, strategy, child)
 			if err != nil {
 				b.Fatal(err)
 			}
 			startApp(b, app, ctx)
 			result := runConcurrent(b, 1, func(sequence uint64) error {
 				out, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), int(sequence))
-				if err == nil && (!out.Completed || out.Issued != width || out.Data != int(sequence)) {
-					return fmt.Errorf("incomplete join: %+v", out)
+				if err == nil && (out.Status != search.RoundLimit || out.Round != rounds || out.Issued != rounds*width || out.Data != int(sequence)+rounds*width) {
+					return fmt.Errorf("incomplete search: %+v", out)
 				}
 				return err
 			})
-			reportThroughput(b, result.elapsed, float64(b.N), "joins/s")
+			reportThroughput(b, result.elapsed, float64(b.N), "searches/s")
 		})
 	}
-}
-
-func BenchmarkSearchRounds(b *testing.B) {
-	const rounds, width = 3, 64
-	b.Run("postgres", func(b *testing.B) {
-		app, ctx := openApp(b, "postgres", 12, scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 12})
-		child, err := workflow.Flow(record.RecordOptions{}, "bench-evaluate", "1", func(value int) int { return value },
-			workflow.Compute("evaluate", func(_ context.Context, value int) (int, error) { return value + 1, nil }))
-		if err != nil {
-			b.Fatal(err)
-		}
-		limit := search.Limits{MaxRounds: rounds, MaxPerRound: width, MaxCandidates: rounds * width, RoundTimeout: time.Minute}
-		strategy := search.Strategy[int, int, int]{
-			Generate: func(_ context.Context, start, n int) ([]int, error) {
-				items := make([]int, n)
-				for i := range items {
-					items[i] = start + i
-				}
-				return items, nil
-			},
-			Update: func(_ context.Context, start int, rows []search.Evaluation[int, int]) (int, error) {
-				if len(rows) != width {
-					return 0, fmt.Errorf("got %d evaluations, want %d", len(rows), width)
-				}
-				for i, row := range rows {
-					if row.Index != i || row.Candidate != start+i || row.Value != start+i+1 || row.Failed || row.Cancelled {
-						return 0, fmt.Errorf("incorrect evaluation %d: %+v", i, row)
-					}
-				}
-				return start + width, nil
-			},
-			Stop: func(int) bool { return false },
-		}
-		handle, err := stepharbor.BindSearch(app, "bench-search", "1", limit, strategy, child)
-		if err != nil {
-			b.Fatal(err)
-		}
-		startApp(b, app, ctx)
-		result := runConcurrent(b, 1, func(sequence uint64) error {
-			out, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), int(sequence))
-			if err == nil && (out.Status != search.RoundLimit || out.Round != rounds || out.Issued != rounds*width || out.Data != int(sequence)+rounds*width) {
-				return fmt.Errorf("incomplete search: %+v", out)
-			}
-			return err
-		})
-		reportThroughput(b, result.elapsed, float64(b.N), "searches/s")
-	})
 }
 
 func BenchmarkBatch(b *testing.B) {
@@ -497,16 +501,18 @@ func BenchmarkBatch(b *testing.B) {
 	}
 }
 
-func dagPlan(name string) (*workflow.Plan[dag.Task[int, int], int], error) {
-	return workflow.Flow(record.RecordOptions{}, name, "1",
-		func(task dag.Task[int, int]) int { return task.Input },
-		workflow.Transform("sum-parents", func(_ context.Context, task dag.Task[int, int]) (dag.Task[int, int], error) {
-			for _, parent := range task.Parents {
-				task.Input += parent.Value
-			}
-			return task, nil
-		}),
-	)
+func dagPlan(name string, replaySafe bool) (*workflow.Plan[dag.Task[int, int], int], error) {
+	sum := func(_ context.Context, task dag.Task[int, int]) (dag.Task[int, int], error) {
+		for _, parent := range task.Parents {
+			task.Input += parent.Value
+		}
+		return task, nil
+	}
+	stage := workflow.Transform("sum-parents", sum)
+	if replaySafe {
+		stage = workflow.Compute("sum-parents", sum)
+	}
+	return workflow.Flow(record.RecordOptions{}, name, "1", func(task dag.Task[int, int]) int { return task.Input }, stage)
 }
 
 func dagNodes(shape string, count int) []dag.Node[int] {
@@ -573,29 +579,7 @@ func BenchmarkDAG(b *testing.B) {
 			for _, nodeCount := range []int{10, 100, 500} {
 				name := fmt.Sprintf("%s/static/%s/nodes=%03d", backend, shape, nodeCount)
 				b.Run(name, func(b *testing.B) {
-					const workers = 12
-					app, ctx := openApp(b, backend, workers)
-					plan, err := dagPlan("bench-dag-node-" + backend)
-					if err != nil {
-						b.Fatal(err)
-					}
-					handle, err := stepharbor.BindDAG(app, "bench-dag-"+backend, "1",
-						dag.Limits{MaxNodes: 1000, MaxParallel: workers}, plan)
-					if err != nil {
-						b.Fatal(err)
-					}
-					startApp(b, app, ctx)
-					nodes := dagNodes(shape, nodeCount)
-					result := runConcurrent(b, 2, func(sequence uint64) error {
-						result, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), nodes)
-						if err == nil && len(result.Values) != len(nodes) {
-							return fmt.Errorf("DAG returned %d results for %d nodes", len(result.Values), len(nodes))
-						}
-						return err
-					})
-					reportThroughput(b, result.elapsed, float64(b.N), "graphs/s")
-					reportThroughput(b, result.elapsed, float64(b.N)*float64(nodeCount), "nodes/s")
-					reportLatency(b, result.samples)
+					benchmarkStaticDAG(b, backend, shape, nodeCount, 2, false)
 				})
 			}
 		}
@@ -604,7 +588,7 @@ func BenchmarkDAG(b *testing.B) {
 			b.Run(name, func(b *testing.B) {
 				const workers = 12
 				app, ctx := openApp(b, backend, workers)
-				plan, err := dagPlan("bench-dynamic-dag-node-" + backend)
+				plan, err := dagPlan("bench-dynamic-dag-node-"+backend, false)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -624,4 +608,45 @@ func BenchmarkDAG(b *testing.B) {
 			})
 		}
 	}
+}
+
+// BenchmarkDAGCompute isolates the replay-safe graph lease path.
+func BenchmarkDAGCompute(b *testing.B) {
+	for _, backend := range []string{"memory", "postgres", "redis"} {
+		for _, shape := range []string{"chain", "fanout"} {
+			for _, nodeCount := range []int{32, 128, 500} {
+				name := fmt.Sprintf("%s/%s/nodes=%03d", backend, shape, nodeCount)
+				b.Run(name, func(b *testing.B) {
+					benchmarkStaticDAG(b, backend, shape, nodeCount, 1, true)
+				})
+			}
+		}
+	}
+}
+
+func benchmarkStaticDAG(b *testing.B, backend, shape string, nodeCount, producers int, replaySafe bool) {
+	b.Helper()
+	const workers = 12
+	app, ctx := openApp(b, backend, workers)
+	plan, err := dagPlan("bench-dag-node-"+backend, replaySafe)
+	if err != nil {
+		b.Fatal(err)
+	}
+	handle, err := stepharbor.BindDAG(app, "bench-dag-"+backend, "1",
+		dag.Limits{MaxNodes: 1000, MaxParallel: workers}, plan)
+	if err != nil {
+		b.Fatal(err)
+	}
+	startApp(b, app, ctx)
+	nodes := dagNodes(shape, nodeCount)
+	result := runConcurrent(b, producers, func(sequence uint64) error {
+		result, err := handle.Run(ctx, strconv.FormatUint(sequence+1, 10), nodes)
+		if err == nil && len(result.Values) != len(nodes) {
+			return fmt.Errorf("DAG returned %d results for %d nodes", len(result.Values), len(nodes))
+		}
+		return err
+	})
+	reportThroughput(b, result.elapsed, float64(b.N), "graphs/s")
+	reportThroughput(b, result.elapsed, float64(b.N)*float64(nodeCount), "nodes/s")
+	reportLatency(b, result.samples)
 }

@@ -85,6 +85,9 @@ type Spawn struct {
 	Quorum   int
 	GroupID  string
 	Children []Job
+	// BatchKind is the lease route for a backend-native replay-safe WaitAll batch.
+	// An empty route admits individual child jobs.
+	BatchKind string
 }
 type ChildReceipt struct {
 	ID        string
@@ -139,6 +142,9 @@ func (t Transition) Validate() error {
 	if t.Spawn != nil {
 		if _, err := JoinThreshold(t.Spawn.Policy, t.Spawn.Quorum, len(t.Spawn.Children)); err != nil {
 			return err
+		}
+		if kind := t.Spawn.BatchKind; kind != "" && (t.Spawn.Policy != WaitAll || len(kind) > 255 || !strings.HasSuffix(kind, ".~join-run")) {
+			return errors.New("queue: invalid spawn batch route")
 		}
 	}
 	if choices != 1 {

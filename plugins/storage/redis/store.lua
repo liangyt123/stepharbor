@@ -91,6 +91,14 @@ end
 local joinGroups = root .. ':join:groups'
 local joinMembers = root .. ':join:members'
 local joinReceipts = root .. ':join:receipts'
+local batchMembers = root .. ':join:batch_members'
+local function batchJobID(gid) return 'join-run:' .. gid end
+local function childID(gid,i) return 'child:' .. gid .. ':' .. i end
+local function ownsLease(id)
+    local job = read(arg.id)
+    return job and job.id == id and job.subject == arg.subject and job.state == 'running'
+        and job.fence == arg.fence and job.lease_until > now
+end
 local function parentGroups(id) return root .. ':join:parent:' .. id end
 local function readGroup(id)
     local raw = redis.call('HGET', joinGroups, id)
@@ -157,7 +165,7 @@ local function recordTerminal(child, failed, reason, payload)
     local gid = redis.call('HGET', joinMembers, child.id)
     if not gid then return redis.error_reply('SH_JOIN_MEMBER_MISSING') end
     local g = readGroup(gid)
-    if not g or g.finished >= g.expected or redis.call('HEXISTS',joinReceipts,child.id)==1 then
+    if not g or g.revision or g.finished >= g.expected or redis.call('HEXISTS',joinReceipts,child.id)==1 then
         return redis.error_reply('SH_JOIN_INCONSISTENT')
     end
     g.finished = g.finished + 1
@@ -177,6 +185,71 @@ local function cancelJob(job, reason)
     stage(payloads,'hash','HDEL',job.id)
 end
 
+local function saveBatch(gid,g)
+    g.revision = g.revision+1
+    local notify = markDecision(g)
+    stage(joinGroups,'hash','HSET',gid,cjson.encode(g))
+    if notify then return wakeJoin(gid,g) end
+end
+
+local function batchTerminal(g,id,failed,cancelled,reason,payload)
+    g.finished = g.finished+1
+    if not failed then g.successes = g.successes+1 end
+    stage(joinReceipts,'hash','HSET',id,cmsgpack.pack({failed=failed,cancelled=cancelled,reason=reason,payload=payload,sequence=g.finished}))
+    stage(batchMembers,'hash','HDEL',id)
+end
+
+local function endBatch(gid,g,cancelled,reason)
+    if g.finished == g.expected then return 0 end
+    local initial = g.finished
+    for i=0,g.expected-1 do
+        local id = childID(gid,i)
+        local pending = redis.call('HEXISTS',batchMembers,id)==1
+        local terminal = redis.call('HEXISTS',joinReceipts,id)==1
+        if pending == terminal then return nil,redis.error_reply('SH_JOIN_INCONSISTENT') end
+        if pending then batchTerminal(g,id,true,cancelled,reason,'') end
+    end
+    if g.finished ~= g.expected then return nil,redis.error_reply('SH_JOIN_INCONSISTENT') end
+    return g.finished-initial,saveBatch(gid,g)
+end
+
+if op == 'join_batch_load' or op == 'join_batch_checkpoint' then
+    local gid = arg.subject
+    if not ownsLease(batchJobID(gid)) then return redis.error_reply('SH_LEASE_LOST') end
+    local g = readGroup(gid)
+    if not g or not g.revision then return redis.error_reply('SH_LEASE_LOST') end
+    if op == 'join_batch_load' then
+        local ids, rows = {}, {}
+        for i=0,g.expected-1 do ids[#ids+1] = childID(gid,i) end
+        local members = redis.call('HMGET',batchMembers,unpack(ids))
+        for _,raw in ipairs(members) do
+            if raw then rows[#rows+1] = cmsgpack.unpack(raw) end
+        end
+        if #rows+g.finished ~= g.expected then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        return {g.expected,g.revision,rows}
+    end
+    if (arg.revision or 0) ~= g.revision then return redis.error_reply('SH_LEASE_LOST') end
+    local seen = {}
+    for i,change in ipairs(arg.changes) do
+        local id = change.id
+        if seen[id] or redis.call('HGET',joinMembers,id) ~= gid then return redis.error_reply('SH_LEASE_LOST') end
+        seen[id] = true
+        local raw = redis.call('HGET',batchMembers,id)
+        if not raw or redis.call('HEXISTS',joinReceipts,id)==1 then return redis.error_reply('SH_LEASE_LOST') end
+        if change.status == 'pending' then
+            local member = cmsgpack.unpack(raw)
+            member[3],member[4] = change.attempts,change.retry_at
+            stage(batchMembers,'hash','HSET',id,cmsgpack.pack(member))
+        else
+            batchTerminal(g,id,change.status=='failed',false,change.error or '',ARGV[2+i])
+        end
+    end
+    if g.finished > g.expected then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    local err = saveBatch(gid,g)
+    if err then return err end
+    return flush() or (g.finished==g.expected and 1 or 0)
+end
+
 -- Independent graph persistence. All mutations share the same staged
 -- writes and type checks as ordinary queue transitions.
 local dagRuns = root .. ':dag:runs'
@@ -186,6 +259,7 @@ local dagParents = root .. ':dag:parents'
 local dagChildren = root .. ':dag:children'
 local function dagOrder(run) return root .. ':dag:order:' .. run end
 local function dagReady(run) return root .. ':dag:ready:' .. run end
+local function runJobID(run) return 'dag-run:' .. run end
 
 local function dagRead(hash,id)
     local raw=redis.call('HGET',hash,id)
@@ -292,9 +366,11 @@ local function graphAppend(g,specs)
             elseif p.status~='succeeded' then
                 n.remaining=n.remaining+1
             end
-            local children=changedChildren[pid] or dagRead(dagChildren,pid) or {}
-            children[#children+1]=id
-            changedChildren[pid]=children
+            if not g.revision then
+                local children=changedChildren[pid] or dagRead(dagChildren,pid) or {}
+                children[#children+1]=id
+                changedChildren[pid]=children
+            end
         end
         dagWrite(dagParents,id,spec.parents)
         stage(dagOrder(g.id),'zset','ZADD',n.position,id)
@@ -304,12 +380,17 @@ local function graphAppend(g,specs)
         else
             newPayloads[id]=ARGV[2+i]
             stage(dagJobs,'hash','HSET',id,ARGV[2+i])
-            if n.remaining==0 then graphReady(g.id,n) end
+            if not g.revision and n.remaining==0 then graphReady(g.id,n) end
         end
         graphSave(n)
         g.count=g.count+1
     end
     for id,children in pairs(changedChildren) do dagWrite(dagChildren,id,children) end
+    if g.revision then
+        dagWrite(dagRuns,g.id,g)
+        graphStageNodes()
+        return
+    end
     return graphDispatch(g)
 end
 
@@ -353,6 +434,12 @@ if op=='dag_create' or op=='dag_append' then
     if op=='dag_create' then
         if g then return redis.error_reply('SH_DAG_EXISTS') end
         g={id=arg.run,max_nodes=arg.max_nodes,max_parallel=arg.max_parallel,sealed=arg.sealed or false,count=0,in_flight=0,terminal=0}
+        if arg.run_lease then
+            if read(arg.run_lease.id) then return redis.error_reply('SH_JOB_EXISTS') end
+            g.revision=0
+            stage(payloads,'hash','HSET',arg.run_lease.id,'')
+            save(arg.run_lease)
+        end
     elseif not g then
         return redis.error_reply('SH_DAG_ABSENT')
     elseif g.sealed then
@@ -361,6 +448,51 @@ if op=='dag_create' or op=='dag_append' then
     local err=graphAppend(g,arg.nodes)
     if err then return err end
     return flush() or 'OK'
+end
+
+if op=='dag_run_load' or op=='dag_run_checkpoint' then
+    if not ownsLease(runJobID(arg.subject)) then return redis.error_reply('SH_LEASE_LOST') end
+    local g=dagRead(dagRuns,arg.subject)
+    if not g or not g.revision then return redis.error_reply('SH_LEASE_LOST') end
+    if op=='dag_run_load' then
+        local ids=redis.call('ZRANGE',dagOrder(g.id),0,-1)
+        if #ids~=g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
+        local rows={}
+        for start=1,#ids,graphBatchSize do
+            local chunk={}
+            for i=start,math.min(start+graphBatchSize-1,#ids) do chunk[#chunk+1]=ids[i] end
+            local nodes=redis.call('HMGET',dagNodes,unpack(chunk))
+            local inputs=redis.call('HMGET',dagJobs,unpack(chunk))
+            local outputs=redis.call('HMGET',results,unpack(chunk))
+            local parents=redis.call('HMGET',dagParents,unpack(chunk))
+            for i,raw in ipairs(nodes) do
+                if not raw or not parents[i] then return redis.error_reply('SH_DAG_INCONSISTENT') end
+                rows[#rows+1]={raw,inputs[i],outputs[i],parents[i]}
+            end
+        end
+        return {g.max_parallel,g.revision,rows}
+    end
+    if (arg.revision or 0)~=g.revision then return redis.error_reply('SH_LEASE_LOST') end
+    for i,change in ipairs(arg.changes) do
+        local n=graphNode(change.id)
+        if not n or n.run~=g.id or n.status~='pending' then return redis.error_reply('SH_LEASE_LOST') end
+        n.status,n.remaining,n.attempts,n.retry_at,n.error=change.status,change.remaining or 0,change.attempts,change.retry_at,change.error or ''
+        if n.status~='pending' then
+            g.terminal=g.terminal+1
+            n.job=nil
+            stage(dagJobs,'hash','HDEL',n.id)
+        end
+        if n.status=='succeeded' then
+            if redis.call('HEXISTS',results,n.id)==1 then return redis.error_reply('SH_DAG_INCONSISTENT') end
+            stage(results,'hash','HSET',n.id,ARGV[2+i])
+        end
+        graphSave(n)
+    end
+    if g.terminal>g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
+    g.revision=g.revision+1
+    dagWrite(dagRuns,g.id,g)
+    graphStageNodes()
+    return flush() or (graphDone(g) and g.id) or 'OK'
 end
 
 if op=='dag_seal' or op=='dag_snapshot' or op=='dag_snapshot_if_done' or op=='dag_parents' then
@@ -395,9 +527,7 @@ if op=='dag_seal' or op=='dag_snapshot' or op=='dag_snapshot_if_done' or op=='da
     return cjson.encode({ID=g.id,MaxNodes=g.max_nodes,MaxParallel=g.max_parallel,Sealed=g.sealed,InFlight=g.in_flight,Terminal=g.terminal,Nodes=nodes})
 end
 
-if op=='dag_cancel' then
-    local g=dagRead(dagRuns,arg.run)
-    if not g then return redis.error_reply('SH_DAG_ABSENT') end
+local function endGraph(g,status,reason)
     local ids=redis.call('ZRANGE',dagOrder(g.id),0,-1)
     if #ids~=g.count then return redis.error_reply('SH_DAG_INCONSISTENT') end
     local active,terminal=0,0
@@ -408,13 +538,13 @@ if op=='dag_cancel' then
             if n.status=='queued' then
                 local job=read(id)
                 if not job or (job.state~='ready' and job.state~='running') then return redis.error_reply('SH_DAG_INCONSISTENT') end
-                cancelJob(job,arg.reason)
+                cancelJob(job,reason)
                 active=active+1
             else
                 stage(dagJobs,'hash','HDEL',id)
-                stage(dagReady(g.id),'zset','ZREM',id)
+                if not g.revision then stage(dagReady(g.id),'zset','ZREM',id) end
             end
-            n.status,n.error,n.job='cancelled',arg.reason,nil
+            n.status,n.error,n.job=status,reason,nil
             graphSave(n)
         else
             terminal=terminal+1
@@ -424,7 +554,18 @@ if op=='dag_cancel' then
     g.sealed,g.in_flight,g.terminal=true,0,g.count
     dagWrite(dagRuns,g.id,g)
     graphStageNodes()
-    return flush() or 'OK'
+end
+
+if op=='dag_cancel' then
+    local g=dagRead(dagRuns,arg.run)
+    if not g then return redis.error_reply('SH_DAG_ABSENT') end
+    if g.revision and not graphDone(g) then
+        local lease=read(runJobID(g.id))
+        if not lease or (lease.state~='ready' and lease.state~='running') then return redis.error_reply('SH_DAG_INCONSISTENT') end
+        cancelJob(lease,arg.reason)
+    end
+    local err=endGraph(g,'cancelled',arg.reason)
+    return err or flush() or g.id
 end
 
 local cancellations = root .. ':tree:cancellations'
@@ -509,6 +650,14 @@ if op == 'cancel_group' then
     local g = readGroup(arg.group_id)
     if not g or g.parent ~= arg.id then return redis.error_reply('SH_JOB_MISSING') end
     if g.expected < 1 or g.expected > 1000 then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+    if g.revision then
+        if g.finished == g.expected then return 0 end
+        local lease = read(batchJobID(arg.group_id))
+        if not lease or (lease.state ~= 'ready' and lease.state ~= 'running') then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+        cancelJob(lease,arg.cause)
+        local count,err = endBatch(arg.group_id,g,true,arg.cause)
+        return err or flush() or count
+    end
     local count, notify = 0, false
     local initialFinished = g.finished
     for i=0,g.expected-1 do
@@ -549,6 +698,10 @@ if op == 'release_group' then
     -- a spawned parent exists and only completed jobs can be purged.
     local parent=read(g.parent)
     if parent and parent.state~='done' then return redis.error_reply('SH_JOIN_BUSY') end
+    if g.revision then
+        local lease = read(batchJobID(arg.group_id))
+        if lease and (lease.state=='ready' or lease.state=='running') then return redis.error_reply('SH_JOIN_BUSY') end
+    end
     for i=0,g.expected-1 do
         local id='child:' .. arg.group_id .. ':' .. i
         if redis.call('HGET',joinMembers,id)~=arg.group_id then return redis.error_reply('SH_JOIN_INCONSISTENT') end
@@ -647,7 +800,10 @@ if op == 'commit' then
         local id = item.id
         local job = changed[id] or read(id)
         if item.job then
-            if job then return redis.error_reply('SH_JOB_EXISTS') end
+            if job or (id:sub(1,6)=='child:' and redis.call('HEXISTS',joinMembers,id)==1)
+                   or (id:sub(1,4)=='dag:' and redis.call('HEXISTS',dagNodes,id)==1) then
+                return redis.error_reply('SH_JOB_EXISTS')
+            end
             changed[id] = item.job
             stage(payloads, 'hash', 'HSET', id, payload)
         else
@@ -809,14 +965,26 @@ else
             if op == 'spawn' then
                 if event or arg.deadline <= now or readGroup(arg.group_id) then return redis.error_reply('SH_JOIN_INCONSISTENT') end
                 local seen = {}
+                local lease = arg.batch_job
+                if lease and read(lease.id) then return redis.error_reply('SH_JOB_EXISTS') end
                 for i,child in ipairs(arg.children) do
                     if seen[child.id] or read(child.id) or redis.call('HEXISTS',joinMembers,child.id)==1 then return redis.error_reply('SH_JOB_EXISTS') end
                     seen[child.id]=true
-                    stage(payloads,'hash','HSET',child.id,ARGV[4+i])
                     stage(joinMembers,'hash','HSET',child.id,arg.group_id)
-                    save(child)
+                    if lease then
+                        stage(batchMembers,'hash','HSET',child.id,cmsgpack.pack({cjson.encode(child),ARGV[4+i],0,0}))
+                    else
+                        stage(payloads,'hash','HSET',child.id,ARGV[4+i])
+                        save(child)
+                    end
                 end
-                stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode({parent=job.id,deadline=arg.deadline,expected=#arg.children,finished=0,policy=arg.policy or 0,quorum=arg.quorum or 0,successes=0}))
+                local revision
+                if lease then
+                    stage(payloads,'hash','HSET',lease.id,'')
+                    save(lease)
+                    revision = 0
+                end
+                stage(joinGroups,'hash','HSET',arg.group_id,cjson.encode({parent=job.id,deadline=arg.deadline,expected=#arg.children,finished=0,policy=arg.policy or 0,quorum=arg.quorum or 0,successes=0,revision=revision}))
                 stage(parentGroups(job.id),'zset','ZADD',0,arg.group_id)
             end
         else
@@ -825,8 +993,13 @@ else
             stage(payloads, 'hash', 'HDEL', job.id)
             if op ~= 'child_apply' and ARGV[4] ~= '' then stage(results, 'hash', 'HSET', job.id, ARGV[4]) end
             if op == 'child_apply' then
-                local err = recordTerminal(job,false,'',ARGV[4])
-                if err then return err end
+                if job.id == batchJobID(job.subject) then
+                    local g = readGroup(job.subject)
+                    if not g or not g.revision or g.finished ~= g.expected then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+                else
+                    local err = recordTerminal(job,false,'',ARGV[4])
+                    if err then return err end
+                end
             elseif op == 'dag_apply' then
                 local err
                 err,terminalGraph=graphFinish(job.id,'succeeded','')
@@ -835,19 +1008,32 @@ else
                 return redis.error_reply('SH_DAG_ROUTE')
             end
         end
-    elseif op == 'retry' or op == 'fail' or op == 'child_fail' or op == 'dag_fail' then
+    elseif op == 'retry' or op == 'fail' or op == 'child_fail' or op == 'dag_fail' or op == 'dag_run_fail' then
         job.lease_until, job.last_error = nil, arg.cause
         if op == 'retry' then
             job.state, job.ready_at = 'ready', arg.ready_at
         else
             job.state = 'failed'
             if op == 'child_fail' then
-                local err = recordTerminal(job,true,arg.cause,'')
-                if err then return err end
+                if job.id == batchJobID(job.subject) then
+                    local g = readGroup(job.subject)
+                    if not g or not g.revision then return redis.error_reply('SH_JOIN_INCONSISTENT') end
+                    local _,err = endBatch(job.subject,g,false,arg.cause)
+                    if err then return err end
+                else
+                    local err = recordTerminal(job,true,arg.cause,'')
+                    if err then return err end
+                end
             elseif op == 'dag_fail' then
                 local err
                 err,terminalGraph=graphFinish(job.id,'failed',arg.cause)
                 if err then return err end
+            elseif op == 'dag_run_fail' then
+                local g=dagRead(dagRuns,job.subject)
+                if not g or not g.revision or job.id~=runJobID(g.id) then return redis.error_reply('SH_DAG_INCONSISTENT') end
+                local err=endGraph(g,'failed',arg.cause)
+                if err then return err end
+                terminalGraph=g.id
             elseif job.id:sub(1,4)=='dag:' then
                 return redis.error_reply('SH_DAG_ROUTE')
             end
