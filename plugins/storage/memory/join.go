@@ -15,13 +15,15 @@ import (
 )
 
 type JoinStore struct {
-	base *Store
+	base                    *Store
+	batchKind, batchVersion string
 }
 
 type joinGroup struct {
 	orchestration.Group
 	Expected, Finished, Successes, Threshold, DecisionAt int
 	Satisfied                                            bool
+	Batch                                                *joinBatch
 }
 
 type joinChild struct {
@@ -86,6 +88,10 @@ func (s *JoinStore) Spawn(raw queue.Transaction, g orchestration.Group, jobs []q
 		}
 	}
 	group := joinGroup{Group: g, Expected: len(jobs), Threshold: threshold}
+	// The batch lease amortizes setup across multiple children.
+	if s.batchKind != "" && g.Policy == queue.WaitAll && len(jobs) > 1 {
+		return s.spawnLeasedBatch(tx, group, jobs)
+	}
 	if err := tx.inner.Insert("join_groups", &group); err != nil {
 		return err
 	}
@@ -94,7 +100,7 @@ func (s *JoinStore) Spawn(raw queue.Transaction, g orchestration.Group, jobs []q
 		if err := tx.inner.Insert("join_children", &child); err != nil {
 			return err
 		}
-		if err := s.base.Enqueue(context.Background(), tx, job); err != nil {
+		if err := s.base.enqueue(context.Background(), tx, job, false); err != nil {
 			return err
 		}
 	}
@@ -148,6 +154,9 @@ func (s *JoinStore) Results(ctx context.Context, g orchestration.Group) ([]orche
 	if group.Finished != group.Expected {
 		return nil, orchestration.ErrPending
 	}
+	if group.Batch != nil {
+		return batchReceipts(group, 0, false)
+	}
 	rows, err := joinMembers(tx, g.ID)
 	if err != nil {
 		return nil, err
@@ -195,6 +204,10 @@ func (s *JoinStore) terminal(ctx context.Context, raw queue.Transaction, id stri
 	if err := tx.inner.Insert("join_children", &child); err != nil {
 		return err
 	}
+	return s.saveJoinProgress(ctx, tx, &group, cursor)
+}
+
+func (s *JoinStore) saveJoinProgress(ctx context.Context, tx *transaction, group *joinGroup, cursor int) error {
 	newDecision := false
 	if group.DecisionAt == 0 {
 		if ready, satisfied := orchestration.EvaluateJoin(group.Policy, group.Threshold, group.Expected, group.Finished, group.Successes); ready {
@@ -202,7 +215,7 @@ func (s *JoinStore) terminal(ctx context.Context, raw queue.Transaction, id stri
 			newDecision = true
 		}
 	}
-	if err := tx.inner.Insert("join_groups", &group); err != nil {
+	if err := tx.inner.Insert("join_groups", group); err != nil {
 		return err
 	}
 	if !time.Now().Before(group.Deadline) || (!newDecision && group.Policy != queue.WaitProgress) {
@@ -246,6 +259,16 @@ func (w joinWorker) Apply(ctx context.Context, job queue.Job, change queue.Trans
 	if !change.Complete {
 		return w.join.base.Apply(ctx, job, change)
 	}
+	if isJoinBatchJob(job) {
+		_, err := w.join.base.apply(ctx, job, change, 0, func(tx *transaction, _ *record) error {
+			group, err := readJoinBatch(tx.inner, job.Subject)
+			if err == nil && group.Finished != group.Expected {
+				return errors.New("memory join: batch lease completion requires terminal members")
+			}
+			return err
+		})
+		return err
+	}
 	composed, err := change.WithTerminalEffect(func(tx queue.Transaction) error {
 		return w.join.terminal(ctx, tx, job.ID, false, false, "")
 	})
@@ -255,16 +278,86 @@ func (w joinWorker) Apply(ctx context.Context, job queue.Job, change queue.Trans
 	return w.join.base.Apply(ctx, job, composed)
 }
 
+// Memory writes benefit from sharing a transaction under contention. An
+// isolated completion already has a cheaper direct write path.
+func (w joinWorker) OpportunisticBatchApply() bool { return true }
+
+func (w joinWorker) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	errs := make([]error, len(items))
+	for start := 0; start < len(items); {
+		end := start
+		for end < len(items) && end-start < 32 {
+			change := items[end].Transition
+			if !change.Complete || change.Effect != nil || isJoinBatchJob(items[end].Job) || change.Validate() != nil {
+				break
+			}
+			end++
+		}
+		if end <= start+1 {
+			item := items[start]
+			errs[start] = w.Apply(ctx, item.Job, item.Transition)
+			start++
+			continue
+		}
+		err := w.join.base.Transact(ctx, func(raw queue.Transaction) error {
+			tx := raw.(*transaction)
+			for i := start; i < end; i++ {
+				item := items[i]
+				now := time.Now().UTC()
+				r, err := fenced(tx, item.Job, now)
+				if errors.Is(err, queue.ErrLeaseLost) {
+					errs[i] = err
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				_, err = applyTransition(tx, r, item.Transition, now, 0, func(tx *transaction, _ *record) error {
+					return w.join.terminal(ctx, tx, item.Job.ID, false, false, "")
+				})
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			for i := start; i < end; i++ {
+				item := items[i]
+				errs[i] = w.Apply(ctx, item.Job, item.Transition)
+			}
+		}
+		start = end
+	}
+	return errs
+}
+
 func (w joinWorker) Fail(ctx context.Context, job queue.Job, cause error) error {
 	if cause == nil {
 		return errors.New("memory join: failure cause required")
 	}
 	return w.join.base.FailWithEffect(ctx, job, cause, func(tx queue.Transaction) error {
+		if isJoinBatchJob(job) {
+			native, err := w.join.base.transaction(tx)
+			if err != nil {
+				return err
+			}
+			group, err := readJoinBatch(native.inner, job.Subject)
+			if err != nil {
+				return err
+			}
+			_, err = w.join.endJoinBatch(ctx, native, group, false, cause.Error())
+			return err
+		}
 		return w.join.terminal(ctx, tx, job.ID, true, false, cause.Error())
 	})
 }
 
 func (w joinWorker) ReadySignal() <-chan struct{} { return w.join.base.ReadySignal() }
+
+func (w joinWorker) SubscribeReady(kind, version string) (func() <-chan struct{}, func()) {
+	return w.join.base.SubscribeReady(kind, version)
+}
 
 var (
 	_ orchestration.DecisionReader = (*JoinStore)(nil)
@@ -283,6 +376,10 @@ func (s *JoinStore) Decision(ctx context.Context, g orchestration.Group) (orches
 	}
 	if group.DecisionAt == 0 {
 		return orchestration.Decision{}, orchestration.ErrPending
+	}
+	if group.Batch != nil {
+		receipts, err := batchReceipts(group, 0, false)
+		return orchestration.Decision{Satisfied: group.Satisfied, Receipts: receipts}, err
 	}
 	rows, err := joinMembers(tx, g.ID)
 	if err != nil {
@@ -321,6 +418,10 @@ func (s *JoinStore) ReceiptsAfter(ctx context.Context, g orchestration.Group, af
 	page := orchestration.ReceiptPage{Cursor: group.Finished, Finished: group.Finished == group.Expected}
 	if after == page.Cursor {
 		return page, nil
+	}
+	if group.Batch != nil {
+		page.Receipts, err = batchReceipts(group, after, true)
+		return page, err
 	}
 	rows, err := joinMembers(tx, g.ID)
 	if err != nil {
@@ -374,6 +475,19 @@ func (s *JoinStore) Cancel(ctx context.Context, g orchestration.Group, reason st
 }
 
 func (s *JoinStore) cancelGroup(ctx context.Context, tx *transaction, group joinGroup, reason string) (int, error) {
+	if group.Batch != nil {
+		if group.Finished == group.Expected {
+			return 0, nil
+		}
+		cancelled, err := s.base.CancelJobsInTransaction(tx, []string{joinBatchJobID(group.ID)}, reason)
+		if err != nil {
+			return 0, err
+		}
+		if len(cancelled) != 1 {
+			return 0, errors.New("memory join: missing active batch lease")
+		}
+		return s.endJoinBatch(ctx, tx, group, true, reason)
+	}
 	rows, err := joinMembers(tx.inner, group.ID)
 	if err != nil {
 		return 0, err
@@ -430,6 +544,20 @@ func (s *JoinStore) ReleaseGroup(ctx context.Context, g orchestration.Group) (bo
 		}
 		if parent.State != queue.JobDone {
 			return orchestration.ErrGroupBusy
+		}
+		if group.Batch != nil {
+			lease, err := get(tx.inner, joinBatchJobID(g.ID))
+			if err != nil {
+				return err
+			}
+			if lease.State == queue.JobReady || lease.State == queue.JobRunning {
+				return orchestration.ErrGroupBusy
+			}
+			if err := tx.inner.Delete("join_groups", group); err != nil {
+				return err
+			}
+			released = true
+			return nil
 		}
 		rows, err := joinMembers(tx.inner, g.ID)
 		if err != nil {
@@ -516,6 +644,10 @@ func (s *JoinStore) CancelTree(ctx context.Context, id, kind, version, reason st
 			for _, group := range groups {
 				if _, err := s.cancelGroup(ctx, tx, group, reason); err != nil {
 					return err
+				}
+				if group.Batch != nil {
+					// Replay-safe batch members cannot own descendants.
+					continue
 				}
 				for i := 0; i < group.Expected; i++ {
 					child := group.ChildID(i)

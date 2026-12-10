@@ -33,10 +33,10 @@ func run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// Declare the ordered transformations: trim whitespace, then add a greeting.
+	// These deterministic transformations can share one durable checkpoint.
 	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "greeting", "1", func(s string) string { return s },
-		workflow.Transform("normalize", func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }),
-		workflow.Transform("greet", func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }),
+		workflow.Compute("normalize", func(_ context.Context, s string) (string, error) { return strings.TrimSpace(s), nil }),
+		workflow.Compute("greet", func(_ context.Context, s string) (string, error) { return "Hello, " + s + "!", nil }),
 	)
 	if err != nil {
 		return err

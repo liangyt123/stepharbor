@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -33,9 +34,15 @@ func NewGroup(parentID string, generation uint64, replay int, deadline time.Time
 	id := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q:%d:%d", parentID, generation, replay))))
 	return Group{ID: id, ParentID: parentID, Deadline: deadline.UTC()}
 }
-func (g Group) Key() string              { return "join:" + g.ID }
-func (g Group) ChildID(index int) string { return fmt.Sprintf("child:%s:%d", g.ID, index) }
-func (g Group) Wait() *queue.Wait        { return &queue.Wait{Key: g.Key(), Deadline: g.Deadline} }
+func (g Group) Key() string { return "join:" + g.ID }
+
+func (g Group) ChildID(index int) string {
+	var digits [20]byte // Long enough for any signed int64, including its sign.
+	suffix := strconv.AppendInt(digits[:0], int64(index), 10)
+	return "child:" + g.ID + ":" + string(suffix)
+}
+
+func (g Group) Wait() *queue.Wait { return &queue.Wait{Key: g.Key(), Deadline: g.Deadline} }
 
 // Spawn constructs the structured transition for an atomic fan-out.
 func (g Group) Spawn(children []queue.Job) *queue.Spawn {

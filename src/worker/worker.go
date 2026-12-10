@@ -309,18 +309,35 @@ func (w *Worker) startOutbox(ctx context.Context, workers *sync.WaitGroup) {
 	}()
 }
 
+const opportunisticDirectCompletions = 2
+
 func (w *Worker) startApplyBatcher(ctx context.Context, workers *sync.WaitGroup) *applyBatcher {
 	store, ok := w.cfg.Store.(queue.BatchApplier)
 	if !ok || (w.cfg.Persistence.ApplyBatch <= 1 && !w.autoPersistence) {
 		return nil
 	}
 	size := w.cfg.Persistence.ApplyBatch
+	opportunistic := false
 	if w.autoPersistence {
 		size = min(16, w.cfg.Concurrency)
+		if local, ok := store.(interface{ OpportunisticBatchApply() bool }); ok {
+			opportunistic = local.OpportunisticBatchApply()
+			if opportunistic && (w.cfg.Concurrency <= opportunisticDirectCompletions ||
+				w.cfg.Resources != nil && w.cfg.Resources.Stats().LiveLimit <= opportunisticDirectCompletions) {
+				return nil
+			}
+		}
 	}
 	applier := newApplyBatcher(store, size, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
 	if w.autoPersistence {
-		applier.controller = newPersistenceController(false)
+		// An adapter can amortize a shared transaction effect across jobs.
+		// Use its preferred starting route until Auto measures both paths.
+		if opportunistic {
+			applier.opportunistic, applier.delay = true, 0
+		} else {
+			preference, ok := store.(interface{ PreferBatchApply() bool })
+			applier.controller = newPersistenceController(ok && preference.PreferBatchApply())
+		}
 	}
 	applier.shards = make([]*applyBatcher, w.cfg.Persistence.PersistenceShards)
 	for i := range applier.shards {
@@ -329,7 +346,7 @@ func (w *Worker) startApplyBatcher(ctx context.Context, workers *sync.WaitGroup)
 			lane = newApplyBatcher(store, w.cfg.Persistence.ApplyBatch, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
 		}
 		lane.resources = w.cfg.Resources
-		lane.adaptive = w.cfg.Persistence.AdaptiveApply || w.autoPersistence
+		lane.adaptive = !applier.opportunistic && (w.cfg.Persistence.AdaptiveApply || w.autoPersistence)
 		lane.observe = w.cfg.ObservePersistence
 		applier.shards[i] = lane
 		workers.Add(1)
@@ -361,6 +378,12 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 	idleDelay := w.cfg.Scheduling.PollMin
 	idle := false
 	probe, _ := w.cfg.Store.(queue.ReadyProbe)
+	readySignal := w.readySignal
+	if source, ok := w.cfg.Store.(queue.RoutedReadySource); ok && w.cfg.Notifier == nil {
+		var release func()
+		readySignal, release = source.SubscribeReady(w.cfg.Kind, w.cfg.Version)
+		defer release()
+	}
 
 	for ctx.Err() == nil {
 		inFlight = drainFinished(finished, inFlight)
@@ -379,7 +402,7 @@ func (w *Worker) loop(ctx, executionCtx context.Context, drain <-chan struct{}, 
 			continue
 		}
 
-		ready := w.readySignal()
+		ready := readySignal()
 		limit := min(w.cfg.Scheduling.ClaimBatch, w.cfg.Concurrency-inFlight)
 		jobs, err := w.claimJobs(ctx, idle, ready, limit, probe)
 		if err != nil {
@@ -661,6 +684,17 @@ type persistenceRoute struct {
 
 func (w *Worker) selectPersistenceRoute(transition queue.Transition, runErr error, advance queue.ContinuationStore, applier *applyBatcher) (persistenceRoute, func()) {
 	route := persistenceRoute{willAdvance: w.willAdvance(runErr, transition, advance)}
+	if applier != nil && applier.opportunistic {
+		if runErr == nil && transition.Complete && transition.Effect == nil {
+			// Two writers can proceed without a dispatcher hop. Additional
+			// arrivals share the dispatcher, which drains without a timer.
+			if applier.pending.Add(1) > opportunisticDirectCompletions {
+				route.mode = persistInBatch
+			}
+			return route, func() { applier.pending.Add(-1) }
+		}
+		return route, func() {}
+	}
 	isolated, release := w.beginAdaptiveAdvance(runErr, applier)
 	supportsBatchAdvance := w.setFixedBatchRoute(&route, transition, runErr, applier, isolated)
 	w.setAutomaticBatchRoute(&route, transition, runErr, applier, supportsBatchAdvance)

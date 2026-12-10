@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +26,8 @@ import (
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/scheduler"
+	"github.com/liangyt123/stepharbor/src/worker"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -52,6 +56,7 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			type task = dag.Task[int, int]
 			slow := make(chan struct{})
+			unblockSlow := sync.OnceFunc(func() { close(slow) })
 			fast := make(chan struct{}, 1)
 			child, err := workflow.Flow(recordcodec.RecordOptions{}, "original-node", "1", func(s task) int { return s.Input },
 				workflow.Transform("sum", func(ctx context.Context, s task) (task, error) {
@@ -82,7 +87,12 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			open := func() (*stepharbor.App, *stepharbor.GraphHandle[int, int]) {
 				t.Helper()
-				app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
+				app, err := stepharbor.Open(ctx, stepharbor.Config{
+					Storage:     storage,
+					Workers:     2,
+					Resources:   scheduler.ResourceConfig{CPUSlots: 2},
+					RecordCodec: recordcodec.RecordOptions{},
+				})
 				must(t, err)
 				h, err := bind(app)
 				if err != nil {
@@ -94,6 +104,7 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			app, h := open()
 			defer app.Close()
+			defer unblockSlow()
 			if backend == "redis" {
 				called := false
 				err := h.Submit(ctx, "unsupported", []dag.Node[int]{{ID: "a"}}, gormqueue.Write(func(*gorm.DB) error {
@@ -114,9 +125,14 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("C waited for unrelated B")
 			}
+			partial, err := h.PartialResult(ctx, "graph")
+			must(t, err)
+			if _, readBlocked := partial.Values["b"]; partial.Done() || partial.Values["a"] != 1 || readBlocked {
+				t.Fatalf("unexpected partial results: %+v", partial)
+			}
 			must(t, h.Append(ctx, "graph", []dag.Node[int]{{ID: "d", Input: 4, DependsOn: []string{"c", "b"}}}))
 			must(t, h.Seal(ctx, "graph"))
-			close(slow)
+			unblockSlow()
 			got, err := h.Await(ctx, "graph")
 			must(t, err)
 			if !got.Done() || len(got.Nodes) != 4 || got.Values["d"] != 10 {
@@ -155,6 +171,222 @@ func TestDAGBindingAllBackends(t *testing.T) {
 	}
 }
 
+func TestDAGReplaySafeEntryRetriesWithParentResults(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cfg := preset.Memory()
+			var db *gorm.DB
+			if backend == "sqlite" {
+				cfg = preset.SQLite(filepath.Join(t.TempDir(), "inline.db"))
+			} else if backend == "postgres" {
+				const prefix = "graph_inline"
+				db = scenariotest.Open(t, backend, prefix+"_jobs", prefix+"_events", prefix+"_results", prefix+"_groups", prefix+"_children", prefix+"_cancellations", prefix+"_dag_runs", prefix+"_dag_nodes", prefix+"_dag_edges")
+				cfg = preset.SQL(gormqueue.Store{DB: db, Tables: queue.TableNames{Jobs: prefix + "_jobs"}}, prefix)
+			}
+			cfg.Resources = scheduler.ResourceConfig{CPUSlots: 2, LiveSlots: 3}
+			cfg.ConfigureWorker = func(_ stepharbor.WorkerInfo, w *worker.Config) error {
+				w.Recovery.BaseDelay = 5 * time.Millisecond
+				return nil
+			}
+			app, err := stepharbor.Open(ctx, cfg)
+			must(t, err)
+			defer app.Abort()
+			slow := make(chan struct{})
+			fast := make(chan struct{}, 1)
+			unblock := sync.OnceFunc(func() { close(slow) })
+			defer unblock()
+			type task = dag.Task[int, int]
+			child, err := workflow.Build(workflow.Spec[task, int]{
+				Codec: recordcodec.RecordOptions{}, Name: "inline-child", Version: "1", Start: "add",
+				Result: func(s task) int { return s.Input },
+				Steps: map[string]workflow.Step[task]{"add": {
+					ReplaySafe: true,
+					Run: func(ctx context.Context, info workflow.StepContext, s task) (workflow.Outcome[task], error) {
+						if s.GraphID == "rolling" && s.ID == "slow" {
+							select {
+							case <-slow:
+							case <-ctx.Done():
+								return workflow.Outcome[task]{}, ctx.Err()
+							}
+						}
+						if s.GraphID == "rolling" && s.ID == "child" {
+							fast <- struct{}{}
+						}
+						if s.Input < 0 || info.Generation != 0 {
+							return workflow.Outcome[task]{}, recovery.Permanent(errors.New("invalid input or separate checkpoint"))
+						}
+						for _, parent := range s.Parents {
+							s.Input += parent.Value
+						}
+						if s.ID == "sum" && info.Attempt == 1 {
+							return workflow.Outcome[task]{}, errors.New("transient test failure")
+						}
+						return workflow.Complete(s), nil
+					},
+				}},
+			})
+			must(t, err)
+			h, err := stepharbor.BindDAG(app, "inline-graph", "1", dag.Limits{MaxNodes: 4, MaxParallel: 2}, child)
+			must(t, err)
+			must(t, app.Start(ctx))
+			out, err := h.Run(ctx, "graph", []dag.Node[int]{
+				{ID: "ok", Input: 4}, {ID: "bad", Input: -1},
+				{ID: "blocked", Input: 9, DependsOn: []string{"ok", "bad"}},
+				{ID: "sum", Input: 5, DependsOn: []string{"ok"}},
+			})
+			must(t, err)
+			if !out.Done() || out.InFlight != 0 || out.Values["sum"] != 9 || len(out.Values) != 2 ||
+				out.Nodes[1].Status != dag.Failed || out.Nodes[2].Status != dag.Blocked {
+				t.Fatalf("outcome after retry: %+v", out)
+			}
+			if db != nil {
+				var queued int64
+				must(t, db.Table("graph_inline_jobs").Count(&queued).Error)
+				if queued != 1 {
+					t.Fatalf("leased graph created %d queue jobs", queued)
+				}
+				must(t, h.Submit(ctx, "rolling", []dag.Node[int]{{ID: "slow"}, {ID: "first", Input: 4}, {ID: "child", Input: 5, DependsOn: []string{"first"}}}))
+				select {
+				case <-fast:
+				case <-ctx.Done():
+					t.Fatal("ready branch waited for an unrelated running task")
+				}
+				unblock()
+				result, err := h.Await(ctx, "rolling")
+				must(t, err)
+				if !result.Done() || result.Values["child"] != 9 {
+					t.Fatal(result)
+				}
+			}
+		})
+	}
+}
+
+func TestDAGGraphLeaseRestartsFromCheckpoint(t *testing.T) {
+	t.Run("memory", func(t *testing.T) { testDAGGraphLeaseRestartsFromCheckpoint(t, "memory") })
+	testBatchLeaseBackends(t, testDAGGraphLeaseRestartsFromCheckpoint)
+}
+
+func testDAGGraphLeaseRestartsFromCheckpoint(t *testing.T, backend string) {
+	const prefix = "lease_restart"
+	var base stepharbor.Config
+	var inspect queue.JobInspector
+	if backend == "memory" {
+		cfg, store := memoryLeaseTestStorage(t)
+		base = cfg
+		inspect = store
+	} else {
+		var redisStore redisqueue.Store
+		base, _, redisStore = leaseTestStorage(t, backend, prefix)
+		if redisStore.Client != nil {
+			inspect = redisStore
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	var firstCalls, childCalls, blockedCalls atomic.Int32
+	started := make(chan struct{}, 1)
+	resume := make(chan struct{})
+	type task = dag.Task[int, int]
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "lease-node", "1", func(s task) int { return s.Input },
+		workflow.Compute("sum", func(ctx context.Context, s task) (task, error) {
+			switch s.ID {
+			case "reject":
+				return s, recovery.Permanent(errors.New("failed node"))
+			case "blocked":
+				blockedCalls.Add(1)
+				return s, nil
+			case "independent":
+				return s, nil
+			}
+			if s.ID == "root" {
+				firstCalls.Add(1)
+				return s, nil
+			}
+			if childCalls.Add(1) == 1 {
+				started <- struct{}{}
+			}
+			select {
+			case <-ctx.Done():
+				return s, ctx.Err()
+			case <-resume:
+			}
+			s.Input += s.Parents[0].Value
+			return s, nil
+		}))
+	must(t, err)
+	open := func() (*stepharbor.App, *stepharbor.GraphHandle[int, int]) {
+		cfg := base
+		cfg.ConfigureWorker = func(_ stepharbor.WorkerInfo, w *worker.Config) error {
+			w.Lease = 450 * time.Millisecond
+			return nil
+		}
+		app, err := stepharbor.Open(ctx, cfg)
+		must(t, err)
+		h, err := stepharbor.BindDAG(app, "lease-graph", "1", dag.Limits{MaxNodes: 3, MaxParallel: 2}, plan)
+		must(t, err)
+		must(t, app.Start(ctx))
+		return app, h
+	}
+	first, h := open()
+	defer first.Abort()
+	must(t, h.Submit(ctx, "restart", []dag.Node[int]{{ID: "root", Input: 3}, {ID: "child", Input: 6, DependsOn: []string{"root"}}}))
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("unfinished child did not start")
+	}
+	for {
+		partial, err := h.PartialResult(ctx, "restart")
+		must(t, err)
+		if partial.Values["root"] == 3 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("completed root was not checkpointed")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	must(t, first.Abort())
+	close(resume)
+	second, h := open()
+	defer second.Abort()
+	result, err := h.Await(ctx, "restart")
+	must(t, err)
+	if result.Values["child"] != 9 || firstCalls.Load() != 1 || childCalls.Load() != 2 {
+		t.Fatalf("takeover executed the wrong tasks: results=%v root=%d child=%d", result.Values, firstCalls.Load(), childCalls.Load())
+	}
+	if inspect != nil {
+		_, err := inspect.InspectJob(ctx, "dag-run:"+h.RunID("restart"))
+		must(t, err)
+	}
+	failedResult, err := h.Run(ctx, "failure", []dag.Node[int]{
+		{ID: "reject"}, {ID: "blocked", DependsOn: []string{"reject"}}, {ID: "independent", Input: 4},
+	})
+	must(t, err)
+	if !failedResult.Done() || failedResult.Nodes[0].Status != dag.Failed || failedResult.Nodes[1].Status != dag.Blocked ||
+		failedResult.Values["independent"] != 4 || blockedCalls.Load() != 0 {
+		t.Fatalf("invalid failure propagation: %+v", failedResult)
+	}
+	must(t, h.Create(ctx, "appendable", []dag.Node[int]{{ID: "root", Input: 2}}))
+	must(t, h.Append(ctx, "appendable", []dag.Node[int]{{ID: "child", Input: 4, DependsOn: []string{"root"}}}))
+	must(t, h.Seal(ctx, "appendable"))
+	appended, err := h.Await(ctx, "appendable")
+	must(t, err)
+	if appended.Values["child"] != 6 {
+		t.Fatal(appended)
+	}
+	if inspect != nil {
+		_, err := inspect.InspectJob(ctx, "dag-run:"+h.RunID("appendable"))
+		if !errors.Is(err, queue.ErrJobNotFound) {
+			t.Fatalf("unexpected graph lease lookup for appendable DAG: %v", err)
+		}
+	}
+}
+
 type graphAdmission struct {
 	ID string `gorm:"primaryKey"`
 }
@@ -170,7 +402,7 @@ func TestDAGSubmitSQLAtomic(t *testing.T) {
 			must(t, err)
 			defer app.Close()
 			type task = dag.Task[int, int]
-			child, err := workflow.Flow(recordcodec.RecordOptions{}, "admission-child", "1", func(s task) int { return s.Input }, workflow.Transform("run", func(_ context.Context, s task) (task, error) { return s, nil }))
+			child, err := workflow.Flow(recordcodec.RecordOptions{}, "admission-child", "1", func(s task) int { return s.Input }, workflow.Compute("run", func(_ context.Context, s task) (task, error) { return s, nil }))
 			must(t, err)
 			h, err := stepharbor.BindDAG(app, "admission-graph", "1", dag.Limits{MaxNodes: 4, MaxParallel: 1}, child)
 			must(t, err)

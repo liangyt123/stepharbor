@@ -127,6 +127,9 @@ func NewResources(cfg ResourceConfig) *Resources {
 		sharded:     cfg.ShardedCPU,
 		computeOnly: cfg.ComputeOnly,
 	}
+	for range cfg.LiveSlots {
+		r.live <- struct{}{}
+	}
 	if cfg.ShardedCPU {
 		r.cpuShards = NewShardedCPU(cfg.CPUSlots)
 	}
@@ -154,20 +157,43 @@ func acquirePermit(ctx context.Context, sem chan struct{}) bool {
 }
 
 // Reserve obtains one live-job permit, blocking until available or canceled.
-func (r *Resources) Reserve(ctx context.Context) bool { return acquirePermit(ctx, r.live) }
+func (r *Resources) Reserve(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if ctx.Done() == nil {
+		<-r.live
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-r.live:
+		if ctx.Err() != nil {
+			r.Release()
+			return false
+		}
+		return true
+	}
+}
 
 // TryReserve obtains a live-job permit without waiting.
 func (r *Resources) TryReserve() bool {
 	select {
-	case r.live <- struct{}{}:
+	case <-r.live:
 		return true
 	default:
 		return false
 	}
 }
 
+// LivePermits allows selecting on live capacity alongside other events.
+// Receiving a value reserves a permit. The caller must consume it with
+// RunReserved or return it through Release, including after cancellation.
+func (r *Resources) LivePermits() <-chan struct{} { return r.live }
+
 // Release returns one live-job permit.
-func (r *Resources) Release() { <-r.live }
+func (r *Resources) Release() { r.live <- struct{}{} }
 
 // ClaimReserved reserves capacity before fetching work. The callback can
 // expand its budget lazily, without acquiring permits for a single recovery.
@@ -390,7 +416,7 @@ func (r *Resources) Stats() ResourceStats {
 		NetworkPeak: r.peakInflight.Load(), NetworkCalls: r.networkCalls.Load(),
 		NetworkWait: time.Duration(r.networkWaitUS.Load()) * time.Microsecond,
 		NetworkTime: time.Duration(r.networkTimeUS.Load()) * time.Microsecond,
-		LiveLimit:   cap(r.live), LiveUsed: len(r.live), CPULimit: cap(r.cpu),
+		LiveLimit:   cap(r.live), LiveUsed: cap(r.live) - len(r.live), CPULimit: cap(r.cpu),
 		CPUSharded: r.sharded, CPUWait: time.Duration(r.cpuWaitUS.Load()) * time.Microsecond,
 		FreshCPUWait:     time.Duration(r.freshWaitUS.Load()) * time.Microsecond,
 		ResumeCPUWait:    time.Duration(r.resumeWaitUS.Load()) * time.Microsecond,

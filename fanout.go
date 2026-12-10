@@ -28,7 +28,7 @@ func FanOut[S, C, R any](a *App, name, version string, maxItems int, timeout tim
 	if a == nil || split == nil || collect == nil {
 		return nil, errors.New("stepharbor: fan-out requires application, split and collect")
 	}
-	p, err := search.Build(name, version, search.Limits{
+	h, err := bindSearchPlan(a, name, version, search.Limits{
 		MaxRounds: 1, MaxPerRound: maxItems, MaxCandidates: maxItems, RoundTimeout: timeout,
 	}, search.Strategy[S, C, R]{
 		Generate: func(ctx context.Context, s S, limit int) ([]C, error) {
@@ -52,11 +52,7 @@ func FanOut[S, C, R any](a *App, name, version string, maxItems int, timeout tim
 			return collect(ctx, s, results)
 		},
 		Stop: func(S) bool { return false },
-	}, child, a.backend.join, search.WithSingleRound())
-	if err != nil {
-		return nil, err
-	}
-	h, err := bindJoined(a, p, child, func(s S) search.State[S, C] { return search.State[S, C]{Data: s} })
+	}, child, search.WithSingleRound())
 	if err != nil {
 		return nil, err
 	}

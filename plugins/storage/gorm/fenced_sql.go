@@ -52,12 +52,14 @@ func execFixed(tx *gorm.DB, query string, args ...any) (rows int64, err error) {
 	return rows, err
 }
 
+const liveFence = " WHERE id = ? AND state = ? AND fence = ? AND lease_until > ?"
+
 func fencedUpdate(tx *gorm.DB, table, set string, values []any, job queue.Job, now time.Time) (int64, error) {
 	args := make([]any, 0, len(values)+5)
 	args = append(args, clause.Table{Name: table})
 	args = append(args, values...)
 	args = append(args, job.ID, "running", job.Fence, now)
-	return execFixed(tx, "UPDATE ? SET "+set+" WHERE id = ? AND state = ? AND fence = ? AND lease_until > ?", args...)
+	return execFixed(tx, "UPDATE ? SET "+set+liveFence, args...)
 }
 
 func bulkFencedUpdate(tx *gorm.DB, table, set string, values []any, items []queue.ApplyItem, ids []int, now time.Time) (int64, error) {

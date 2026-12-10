@@ -228,21 +228,25 @@ func (a *App) beginOperation(ctx context.Context, callback bool) (context.Contex
 		return nil, nil, errors.New("stepharbor: context is required")
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if !a.started || a.closed || (a.draining && !callback) || a.ctx.Err() != nil {
+		a.mu.Unlock()
 		return nil, nil, ErrNotRunning
 	}
 	select {
 	case <-a.ready:
 	default:
+		a.mu.Unlock()
 		return nil, nil, ErrNotRunning
 	}
 	if err := ctx.Err(); err != nil {
+		a.mu.Unlock()
 		return nil, nil, err
 	}
+	appCtx := a.ctx
 	a.ops.Add(1)
+	a.mu.Unlock()
 	op, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(a.ctx, cancel)
+	stop := context.AfterFunc(appCtx, cancel)
 	return op, func() { stop(); cancel(); a.ops.Done() }, nil
 }
 

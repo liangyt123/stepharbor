@@ -14,6 +14,9 @@ import (
 
 var _ queue.BatchApplier = ChildStore{}
 
+// PreferBatchApply starts Auto on the route that shares the join lock.
+func (s ChildStore) PreferBatchApply() bool { return !s.base.EnableOutbox }
+
 // childGroup is only a grouping hint. The transaction verifies membership
 // against the persisted group before acknowledging any terminal result.
 func childGroup(id string) string {
@@ -145,7 +148,7 @@ func (s *SQL) recordTerminals(tx *gorm.DB, group groupRow, receipts []terminalRe
 				}
 			}
 		}
-		updates := map[string]any{"terminal": true, "failed": failed, "cancelled": cancelled, "error": reason, "payload": nil, "sequence": finished, "result_size": 0}
+		updates := map[string]any{"terminal": true, "failed": failed, "cancelled": cancelled, "error": reason, "payload": nil, "job": nil, "sequence": finished, "result_size": 0}
 		if len(chunk) == 1 {
 			if success {
 				updates["result_size"] = chunk[0].size

@@ -1,6 +1,6 @@
 ---
 name: stepharbor
-description: Develop Go applications with StepHarbor using the pinned public contracts, typed execution APIs, optional plugins and focused validation. Also use for framework maintenance and configured service operations.
+description: Develop Go applications with StepHarbor using the pinned public contracts, typed execution APIs, optional plugins and focused validation. Also use for framework maintenance, performance investigation and configured service operations.
 ---
 
 # StepHarbor — choose the shortest verified path
@@ -23,6 +23,12 @@ or publish private code without authorization.
 - **Service operation:** use [operator reference](references/operator.md).
   For mathematical research load [math research](references/math-research.md).
   Do not load unrelated development rules for a service invocation.
+
+For improvements that need investigation, from a defect or a confusing API
+to an architecture change, use the [iteration guide](references/iteration.md).
+Choose evidence that fits the goal and use the results to decide what to change
+next. For timing, resource use or scaling, also use the
+[performance investigation reference](references/performance.md).
 
 ## Consumer fast path
 

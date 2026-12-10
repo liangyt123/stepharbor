@@ -93,6 +93,7 @@ type request struct {
 	Quorum        int              `json:"quorum,omitempty"`
 	Children      []record         `json:"children,omitempty"`
 	ChildPayloads [][]byte         `json:"-"`
+	BatchJob      *record          `json:"batch_job,omitempty"`
 
 	ClaimID     string  `json:"claim_id,omitempty"`
 	ID          string  `json:"id,omitempty"`
@@ -135,6 +136,10 @@ func (s Store) run(ctx context.Context, op string, arg any) (any, error) {
 	// Binary arguments bypass JSON and base64. Transaction items each have
 	// one payload argument; an apply carries the checkpoint and result.
 	switch value := arg.(type) {
+	case leasedRunRequest:
+		for _, change := range value.Changes {
+			args = append(args, change.result)
+		}
 	case graphRequest:
 		for _, payload := range value.payloads {
 			args = append(args, payload)
@@ -334,12 +339,16 @@ func applyRequest(job queue.Job, change queue.Transition) (request, error) {
 }
 
 func (s Store) update(ctx context.Context, op string, job queue.Job, req request) error {
+	_, err := s.updateResult(ctx, op, job, req)
+	return err
+}
+
+func (s Store) updateResult(ctx context.Context, op string, job queue.Job, req request) (any, error) {
 	if !validText(job.ID, 128) || job.Fence == 0 {
-		return errors.New("queue redis: invalid leased job")
+		return nil, errors.New("queue redis: invalid leased job")
 	}
 	req.ID, req.Fence = job.ID, job.Fence
-	_, err := s.run(ctx, op, req)
-	return err
+	return s.run(ctx, op, req)
 }
 
 func (s Store) ReleaseUnstarted(ctx context.Context, job queue.Job) error {
@@ -605,10 +614,27 @@ func (s Store) applySpawn(ctx context.Context, job queue.Job, change queue.Trans
 		if err := s.Enqueue(ctx, tx, child); err != nil {
 			return err
 		}
+		if spawn.BatchKind != "" && (child.Version != spawn.Children[0].Version || child.Kind == spawn.BatchKind ||
+			!strings.HasPrefix(child.Kind, strings.TrimSuffix(spawn.BatchKind, "~join-run"))) {
+			return errors.New("queue redis: invalid leased child route")
+		}
 	}
 	for _, u := range tx.updates {
 		req.Children = append(req.Children, *u.Job)
 		req.ChildPayloads = append(req.ChildPayloads, u.Payload)
+	}
+	if spawn.BatchKind != "" {
+		lease := queue.Job{ID: batchJobID(spawn.GroupID), Subject: spawn.GroupID, Kind: spawn.BatchKind,
+			Version: spawn.Children[0].Version, ReadyAt: spawn.Children[0].ReadyAt}
+		for _, child := range spawn.Children[1:] {
+			if child.ReadyAt.Before(lease.ReadyAt) {
+				lease.ReadyAt = child.ReadyAt
+			}
+		}
+		if err := s.Enqueue(ctx, tx, lease); err != nil {
+			return err
+		}
+		req.BatchJob = tx.updates[len(tx.updates)-1].Job
 	}
 	_, err = s.run(ctx, "spawn", req)
 	if err == nil {

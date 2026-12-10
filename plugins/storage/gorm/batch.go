@@ -7,28 +7,27 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/liangyt123/stepharbor/src/queue"
 )
 
-// applyDirect uses a single conditional UPDATE as the fence and row lock.
-// It must run in a transaction; the caller inserts the result and invokes
-// any application effect before committing. Wait/outbox transitions use the
-// existing locked read path because they depend on current inbox metadata.
+const transitionAssignment = "state = ?, lease_until = NULL, attempt = 0, last_error = ?, wait_key = ?, wait_until = NULL"
+
+const completeAssignment = transitionAssignment + ", payload = ?"
+
+// applyDirect fences the row. Callers with a result or an effect also keep
+// those writes in the same transaction.
 func applyDirect(tx *gorm.DB, t queue.TableNames, job queue.Job, change queue.Transition) (*resultRow, error) {
 	now := time.Now().UTC()
-	set := "state = ?, lease_until = NULL, attempt = 0, last_error = ?, wait_key = ?, wait_until = NULL"
-	state := "ready"
+	set := transitionAssignment
+	var args []any
 	if change.Complete {
-		state = "done"
-	}
-	args := []any{state, "", ""}
-	if change.Complete {
-		set += ", payload = ?"
-		args = append(args, []byte{})
+		set = completeAssignment
+		args = []any{"done", "", "", []byte{}}
 	} else {
 		set += ", kind = ?, generation = generation + 1, ready_at = ?, fence = fence + 1"
-		args = append(args, change.Next, now)
+		args = []any{"ready", "", "", change.Next, now}
 		if !change.KeepPayload {
 			set += ", payload = ?"
 			args = append(args, change.Payload)
@@ -127,6 +126,13 @@ func finishBatch(tx *gorm.DB, items []queue.ApplyItem, ids []int, errs []error, 
 }
 
 func (s Store) applyChunk(ctx context.Context, t queue.TableNames, items []queue.ApplyItem, ids []int, errs []error) {
+	if len(ids) == 1 {
+		i := ids[0]
+		if items[i].Transition.Effect == nil {
+			errs[i] = s.apply(ctx, items[i].Job, items[i].Transition)
+			return
+		}
+	}
 	s.applyChunkWithEffect(ctx, t, items, ids, errs, nil)
 }
 
@@ -138,6 +144,17 @@ func (s Store) applyChunkWithEffect(ctx context.Context, t queue.TableNames, ite
 	if len(ids) > 1 {
 		fenceMismatch := false
 		err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if effect != nil && tx.Dialector.Name() != "sqlite" {
+				// Cancellation locks jobs by primary key before running its
+				// graph effect. An UPDATE plan need not honor predicate order.
+				keys := make([]string, len(ids))
+				for i, id := range ids {
+					keys[i] = items[id].Job.ID
+				}
+				if err := tx.Table(t.Jobs).Where("id IN ?", keys).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Pluck("id", &keys).Error; err != nil {
+					return err
+				}
+			}
 			if err := applyBulk(tx, t, items, ids); err != nil {
 				fenceMismatch = errors.Is(err, errBulkFenceMismatch)
 				return err

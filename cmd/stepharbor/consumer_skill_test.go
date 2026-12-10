@@ -28,12 +28,15 @@ func TestConsumerSkillFastPath(t *testing.T) {
 	if len(skill) > 8*1024 {
 		t.Fatalf("consumer entry grew to %d bytes; move maintainer detail into references", len(skill))
 	}
-	for _, marker := range []string{"## Consumer fast path", "## Escalate only on evidence", "references/maintainer.md", "Stop discovery"} {
+	for _, marker := range []string{
+		"## Consumer fast path", "## Escalate only on evidence", "Stop discovery",
+		"references/maintainer.md", "references/iteration.md", "references/performance.md",
+	} {
 		if !bytes.Contains(skill, []byte(marker)) {
 			t.Errorf("consumer guidance missing %q", marker)
 		}
 	}
-	for _, ref := range []string{"maintainer.md", "development.md", "operator.md", "math-research.md"} {
+	for _, ref := range []string{"maintainer.md", "development.md", "operator.md", "math-research.md", "iteration.md", "performance.md"} {
 		if data, err := os.ReadFile(filepath.Join(installed, "references", ref)); err != nil || len(data) == 0 {
 			t.Fatalf("installed reference %s missing: %v", ref, err)
 		}
@@ -61,6 +64,15 @@ func TestConsumerSkillFastPath(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(legacyRoot, filepath.FromSlash(skillPath), "SKILL.md"))
 	if err != nil || !bytes.Equal(got, skill) {
 		t.Fatal("synchronized consumer entry differs", err)
+	}
+	iteration := filepath.Join("references", "iteration.md")
+	got, err = os.ReadFile(filepath.Join(legacyRoot, filepath.FromSlash(skillPath), iteration))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(installed, iteration))
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatal("synchronized iteration reference differs", err)
 	}
 	got, err = os.ReadFile(legacyAgents)
 	if err != nil || !bytes.Equal(got, legacy) {

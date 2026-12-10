@@ -59,6 +59,65 @@ func TestInlineSteps(t *testing.T) {
 	}
 }
 
+func TestReplaySafeEntryHonorsPlanBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		limit                int
+		startSafe, entrySafe bool
+		wantInline           bool
+	}{
+		{"both replay safe", 2, true, true, true},
+		{"checkpoint entry", 2, true, false, false},
+		{"checkpoint start", 2, false, true, false},
+		{"inline disabled", 1, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, err := Build(Spec[int, int]{
+				Codec: codec.RecordOptions{}, Name: "original", Version: "1", Start: "child",
+				Result: func(n int) int { return n }, MaxInlineSteps: tc.limit,
+				Steps: map[string]Step[int]{"child": {ReplaySafe: tc.startSafe, Run: func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
+					return Complete(n * 2), nil
+				}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bind := plan.WithEntry
+			if tc.entrySafe {
+				bind = plan.WithReplaySafeEntry
+			}
+			bound, err := bind("bound", "1", "load", func(_ context.Context, _ StepContext, n int) (Outcome[int], error) {
+				return Continue(n + 1), nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, err := bound.Handler(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := h(context.Background(), queue.Job{Kind: "bound.load", Payload: []byte("3")})
+			if err != nil || out.Complete != tc.wantInline {
+				t.Fatalf("unexpected transition: %+v, err=%v", out, err)
+			}
+			if tc.wantInline {
+				var value int
+				if err := codec.UnmarshalRecord(out.Result, &value); err != nil || value != 8 {
+					t.Fatalf("result=%d, err=%v", value, err)
+				}
+			} else {
+				var value int
+				if err := codec.UnmarshalRecord(out.Payload, &value); out.Next != "bound.child" || err != nil || value != 4 {
+					t.Fatalf("expected persisted parent state: transition=%+v, value=%d, err=%v", out, value, err)
+				}
+			}
+			if plan.execution.canInline("load", "child") || len(plan.ExecutionPlan().Edges) != 0 {
+				t.Fatal("binding modified the original plan")
+			}
+		})
+	}
+}
+
 func TestInlineStopsAtEffectAndUnsafeStep(t *testing.T) {
 	for _, effect := range []bool{false, true} {
 		calls := 0

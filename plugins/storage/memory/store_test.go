@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -82,6 +83,48 @@ func TestRollbackAndCheckpointOwnership(t *testing.T) {
 	var result int
 	if err := s.LoadResult(ctx, "a", &result, recordcodec.UnmarshalRecord); err != nil || result != 42 {
 		t.Fatal(result, err)
+	}
+}
+
+func TestClaimKeepsReadyOrderAcrossBatchSizes(t *testing.T) {
+	for _, limit := range []int{1, 8, 40} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			ctx := context.Background()
+			store, err := New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			err = store.Transact(ctx, func(tx queue.Transaction) error {
+				for i := 47; i >= 0; i-- {
+					id := fmt.Sprintf("%02d", i)
+					kind := fmt.Sprintf("work.%d", i%2)
+					ready := now.Add(-time.Hour)
+					if i >= 24 {
+						ready = ready.Add(-time.Minute)
+					}
+					if err := store.Enqueue(ctx, tx, queue.Job{ID: id, Kind: kind, Version: "1", Subject: id, ReadyAt: ready}); err != nil {
+						return err
+					}
+				}
+				if err := store.Enqueue(ctx, tx, queue.Job{ID: "future", Kind: "work.0", Version: "1", Subject: "s", ReadyAt: now.Add(time.Hour)}); err != nil {
+					return err
+				}
+				return store.Enqueue(ctx, tx, queue.Job{ID: "other-version", Kind: "work.0", Version: "2", Subject: "s", ReadyAt: now.Add(-2 * time.Hour)})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			jobs, err := store.Claim(ctx, "work.*", "1", limit, time.Minute)
+			if err != nil || len(jobs) != limit {
+				t.Fatalf("claimed %d, want %d: %v", len(jobs), limit, err)
+			}
+			for i, job := range jobs {
+				if want := fmt.Sprintf("%02d", (i+24)%48); job.ID != want {
+					t.Fatalf("job %d = %q, want %q", i, job.ID, want)
+				}
+			}
+		})
 	}
 }
 

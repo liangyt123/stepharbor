@@ -13,3 +13,6 @@ __pycache__/
 /architecture-report.overview.mmd
 /examples/*/architecture/
 /stepharbor-reports/
+
+# Local benchmark and profile artifacts
+/benchmark-results/

@@ -121,8 +121,8 @@
     },
     {
       "package": "src/dag",
-      "description": "Durable dependency graphs, parent results, admission and terminal state; includes model and SQL store",
-      "not_for": "HTTP, agent policy or a separate scheduler",
+      "description": "Durable dependency graphs, graph lease execution, parent results and terminal state",
+      "not_for": "HTTP, agent policy or a separate worker runtime",
       "keywords": [
         "dag",
         "graph",
@@ -136,6 +136,7 @@
       "sources": [
         "src/dag/dag.go",
         "src/dag/store.go",
+        "src/dag/run.go",
         "src/dag/model/model.go"
       ],
       "documentation": [
@@ -270,7 +271,7 @@
     },
     {
       "package": "src/orchestration",
-      "description": "Durable spawn/join, child ownership, tree cancellation and group release",
+      "description": "Durable spawn/join, batch leases, child ownership, tree cancellation and group release",
       "not_for": "DAG dependency topology or a separate queue",
       "keywords": [
         "spawn",
@@ -326,6 +327,7 @@
         "Store",
         "Transition",
         "Wakeup",
+        "RoutedReadySource",
         "BatchApplier",
         "BatchAdvancer"
       ]

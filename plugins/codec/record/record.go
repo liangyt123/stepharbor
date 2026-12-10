@@ -41,9 +41,10 @@ type RecordOptions struct {
 }
 
 const (
-	headerSize       = 10
-	maxRecordSize    = 64 << 20
-	defaultThreshold = 1024
+	headerSize                = 10
+	maxRecordSize             = 64 << 20
+	defaultThreshold          = 1024
+	maxPooledMessagePackBytes = 64 << 10
 )
 
 var recordMagic = [4]byte{'S', 'H', 'R', 1}
@@ -54,6 +55,10 @@ var msgpackHandle = func() *msgpack.MsgpackHandle {
 	h.MapType = reflect.TypeOf(map[string]any{})
 	return h
 }()
+
+var msgpackDecoders = sync.Pool{New: func() any {
+	return msgpack.NewDecoderBytes(nil, msgpackHandle)
+}}
 
 // EncodeAll and DecodeAll support concurrent callers. One shared encoder
 // and decoder avoid rebuilding compression tables for every checkpoint.
@@ -185,12 +190,23 @@ func UnmarshalRecord(record []byte, target any) error {
 	if encoding == JSON {
 		return json.Unmarshal(raw, target)
 	}
-	d := msgpack.NewDecoderBytes(raw, msgpackHandle)
+	var d *msgpack.Decoder
+	pooled := cap(raw) <= maxPooledMessagePackBytes
+	if pooled {
+		d = msgpackDecoders.Get().(*msgpack.Decoder)
+		d.ResetBytes(raw)
+	} else {
+		d = msgpack.NewDecoderBytes(raw, msgpackHandle)
+	}
 	if err := d.Decode(target); err != nil {
 		return err
 	}
 	if d.NumBytesRead() != len(raw) {
 		return errors.New("codec: trailing MessagePack data")
+	}
+	if pooled {
+		d.ResetBytes(nil)
+		msgpackDecoders.Put(d)
 	}
 	return nil
 }

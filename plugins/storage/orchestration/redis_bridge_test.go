@@ -23,7 +23,7 @@ func (s redisTreeTest) listTreeGroups(ctx context.Context, parent, after string)
 	}
 	out := make([]treeGroup, len(rows))
 	for i, row := range rows {
-		out[i] = treeGroup(row)
+		out[i] = treeGroup{ID: row.ID, Expected: row.Expected}
 	}
 	return out, nil
 }

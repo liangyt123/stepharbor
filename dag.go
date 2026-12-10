@@ -12,7 +12,7 @@ import (
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
-// GraphHandle uses the graph store, never a coordinator job or join wave.
+// GraphHandle uses the graph store for admission and checkpoints.
 // A graph is sealed on Submit or Run. Create/Append/Seal allow runtime
 // expansion with explicit, durable topology boundaries.
 type GraphHandle[Q, R any] struct {
@@ -22,9 +22,21 @@ type GraphHandle[Q, R any] struct {
 	limits dag.Limits
 }
 
+type graphResultBatchReader interface {
+	LoadGraphResults(context.Context, []string, func(int, []byte) error) error
+}
+
+type graphSnapshotResultReader interface {
+	LoadGraphSnapshotResults(context.Context, dag.GraphSnapshot, func(int, []byte) error) error
+}
+
+type graphParentResultReader interface {
+	LoadGraphParentResults(context.Context, string, string, func(int, int, string, []byte) error) error
+}
+
 // BindDAG registers one existing workflow plan as the graph node executor.
-// Dependencies are hydrated at a separate durable entry step, using the
-// ordinary result store. Register before App.Start.
+// The entry step reads committed parent results in declaration order. A
+// replay-safe first step can execute in the same attempt. Register before App.Start.
 func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *workflow.Plan[dag.Task[Q, R], R]) (*GraphHandle[Q, R], error) {
 	if a == nil || child == nil || a.backend.graph == nil {
 		return nil, errors.New("stepharbor: graph-capable storage and child plan required")
@@ -38,10 +50,41 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 	if err != nil {
 		return nil, err
 	}
-	p, err := child.WithEntry(name, version, "dag-parents", func(ctx context.Context, info workflow.StepContext, task dag.Task[Q, R]) (workflow.Outcome[dag.Task[Q, R]], error) {
+	batchReader, _ := store.(graphResultBatchReader)
+	parentReader, _ := store.(graphParentResultReader)
+	decode := child.RecordCodec().Unmarshal
+	p, err := child.WithReplaySafeEntry(name, version, "dag-parents", func(ctx context.Context, info workflow.StepContext, task dag.Task[Q, R]) (workflow.Outcome[dag.Task[Q, R]], error) {
+		if parentReader != nil {
+			task.Parents = []dag.Parent[R]{}
+			if err := parentReader.LoadGraphParentResults(ctx, info.Subject, task.ID, func(i, count int, id string, raw []byte) error {
+				if i == 0 {
+					task.Parents = make([]dag.Parent[R], count)
+				}
+				parent := &task.Parents[i]
+				parent.ID = id
+				return decode(raw, &parent.Value)
+			}); err != nil {
+				return workflow.Outcome[dag.Task[Q, R]]{}, err
+			}
+			return workflow.Continue(task), nil
+		}
 		refs, err := store.Parents(ctx, info.Subject, task.ID)
 		if err != nil {
 			return workflow.Outcome[dag.Task[Q, R]]{}, err
+		}
+		if batchReader != nil && len(refs) > 1 {
+			ids := make([]string, len(refs))
+			task.Parents = make([]dag.Parent[R], len(refs))
+			for i, ref := range refs {
+				ids[i] = ref.JobID
+				task.Parents[i].ID = ref.ID
+			}
+			if err := batchReader.LoadGraphResults(ctx, ids, func(i int, raw []byte) error {
+				return decode(raw, &task.Parents[i].Value)
+			}); err != nil {
+				return workflow.Outcome[dag.Task[Q, R]]{}, err
+			}
+			return workflow.Continue(task), nil
 		}
 		task.Parents = make([]dag.Parent[R], 0, len(refs))
 		for _, ref := range refs {
@@ -60,6 +103,7 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 	if err != nil {
 		return nil, err
 	}
+	store = bindGraphLease(store, child, p.Kind("~dag-run"), p.Version(), &cfg)
 	w, err := p.NewWorker(store.WorkerStore(), a.backend.base, cfg)
 	if err != nil {
 		return nil, err
@@ -187,6 +231,50 @@ func (h *GraphHandle[Q, R]) PartialResult(ctx context.Context, id string) (dag.R
 }
 
 func (h *GraphHandle[Q, R]) loadResults(ctx context.Context, snapshot dag.GraphSnapshot) (dag.Result[R], error) {
+	if reader, ok := h.store.(graphSnapshotResultReader); ok && len(snapshot.Nodes) > 1 {
+		count := 0
+		for _, node := range snapshot.Nodes {
+			if node.Status == dag.Succeeded {
+				count++
+			}
+		}
+		values := make(map[string]R, count)
+		decode := h.plan.RecordCodec().Unmarshal
+		if err := reader.LoadGraphSnapshotResults(ctx, snapshot, func(i int, raw []byte) error {
+			var value R
+			if err := decode(raw, &value); err != nil {
+				return err
+			}
+			values[snapshot.Nodes[i].ID] = value
+			return nil
+		}); err != nil {
+			return dag.Result[R]{}, err
+		}
+		return dag.Result[R]{GraphSnapshot: snapshot, Values: values}, nil
+	}
+	if reader, ok := h.store.(graphResultBatchReader); ok && len(snapshot.Nodes) > 1 {
+		jobIDs := make([]string, 0, len(snapshot.Nodes))
+		nodeIDs := make([]string, 0, len(snapshot.Nodes))
+		for _, node := range snapshot.Nodes {
+			if node.Status == dag.Succeeded {
+				jobIDs = append(jobIDs, node.JobID)
+				nodeIDs = append(nodeIDs, node.ID)
+			}
+		}
+		values := make(map[string]R, len(jobIDs))
+		decode := h.plan.RecordCodec().Unmarshal
+		if err := reader.LoadGraphResults(ctx, jobIDs, func(i int, raw []byte) error {
+			var value R
+			if err := decode(raw, &value); err != nil {
+				return err
+			}
+			values[nodeIDs[i]] = value
+			return nil
+		}); err != nil {
+			return dag.Result[R]{}, err
+		}
+		return dag.Result[R]{GraphSnapshot: snapshot, Values: values}, nil
+	}
 	result := dag.Result[R]{GraphSnapshot: snapshot, Values: make(map[string]R)}
 	for _, node := range snapshot.Nodes {
 		if node.Status == dag.Succeeded {
@@ -200,24 +288,41 @@ func (h *GraphHandle[Q, R]) loadResults(ctx context.Context, snapshot dag.GraphS
 	return result, nil
 }
 
-// Await is observation only, not scheduling. Polling is bounded by the
-// caller/application context and does not occupy a worker or create events.
-// A cancelled wait does not cancel the graph.
+// Await observes terminal state without occupying a worker. It uses store
+// notifications when available. A cancelled wait does not cancel the graph.
 func (h *GraphHandle[Q, R]) Await(ctx context.Context, id string) (dag.Result[R], error) {
 	ctx, end, err := h.begin(ctx, id)
 	if err != nil {
 		return dag.Result[R]{}, err
 	}
 	defer end()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
 	run := h.RunID(id)
-	for {
-		snapshot, err := h.store.Snapshot(ctx, run)
+	if store, ok := h.store.(interface {
+		AwaitGraph(context.Context, string) (dag.GraphSnapshot, error)
+	}); ok {
+		snapshot, err := store.AwaitGraph(ctx, run)
 		if err != nil {
 			return dag.Result[R]{}, err
 		}
-		if snapshot.Done() {
+		return h.loadResults(ctx, snapshot)
+	}
+	poll := func(ctx context.Context, id string) (dag.GraphSnapshot, bool, error) {
+		snapshot, err := h.store.Snapshot(ctx, id)
+		return snapshot, snapshot.Done(), err
+	}
+	if store, ok := h.store.(interface {
+		SnapshotIfDone(context.Context, string) (dag.GraphSnapshot, bool, error)
+	}); ok {
+		poll = store.SnapshotIfDone
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		snapshot, done, err := poll(ctx, run)
+		if err != nil {
+			return dag.Result[R]{}, err
+		}
+		if done {
 			return h.loadResults(ctx, snapshot)
 		}
 		select {

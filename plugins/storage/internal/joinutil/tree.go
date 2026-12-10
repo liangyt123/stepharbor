@@ -31,6 +31,7 @@ const TreePageSize = 64
 type TreeGroup struct {
 	ID       string
 	Expected int
+	Leaves   bool // A replay-safe batch cannot spawn descendant groups.
 }
 
 // TreeIntent is the retained first cancellation request, independent of schema.
@@ -88,7 +89,7 @@ func (s Groups) CancelDescendants(ctx context.Context, root, reason string) erro
 				return err
 			}
 		}
-		if f.child == row.Expected {
+		if row.Leaves || f.child == row.Expected {
 			f.after = row.ID
 			f.next++
 			f.child = 0

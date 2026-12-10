@@ -140,6 +140,15 @@ Standalone programs can execute one durable function with `RunTask(ctx, cfg, nam
 
 `FanOut(app, name, version, maxItems, timeout, split, child, collect)` expresses a bounded parallel round. Split produces child inputs; collect receives successful results in original order. Empty or oversized splits and failed or cancelled children prevent collection. It reuses Search's durable spawn/join mechanism and completes directly on success without another round checkpoint. FanOutResult.TimedOut reports timeout and does not imply external effects stopped. See [group chat](../examples/group-chat/README.md).
 
+On Memory, PostgreSQL and Redis, FanOut and each `BindSearch` round can use one batch lease when the
+child is a single replay-safe synchronous step such as `workflow.Compute`,
+and inline execution is enabled. Per-child execution hooks and plans with
+independent durable steps use individual child leases. The parent always
+reads join receipts in input order. Memory uses a batch lease for groups with
+multiple members and keeps their checkpoints in the process-local Store. For
+individual child leases, overlapping Memory writes can share a transaction in
+Auto mode and dispatch as soon as the queue is drained.
+
 ### Scoped execution entry points
 
 | Function | Scope |
@@ -192,5 +201,11 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 ```
 
 Submit / Run create sealed graphs; Create / Append / Seal permit bounded append-only expansion. Snapshot reads graph metadata; Await observes persisted results, not scheduling. Done means every node is terminal, not all succeeded. Cancel fences admitted jobs and cancels pending nodes. A timed-out Await does not cancel work. Reattach using the same binding name, version and logical ID.
+
+Memory, PostgreSQL and Redis use one graph lease for sealed graphs submitted with a
+single replay-safe synchronous step and inline execution enabled. The Worker
+reuses parent results within the graph and saves progress in bounded
+checkpoints. Appendable graphs and plans with per-node hooks or independent
+durable steps use node leases.
 
 GraphHandle.Submit(ctx, id, nodes, gormqueue.Write(write)) atomically commits SQL domain records and a sealed graph. Redis rejects this SQL-only operation before the callback. Here `gormqueue` is the alias for `github.com/liangyt123/stepharbor/plugins/storage/gorm`, and `write` is a `func(*gorm.DB) error`. See [DAG limits](../src/dag/README.md).

@@ -2,7 +2,11 @@
 
 [简体中文](PERFORMANCE.zh-CN.md)
 
-[Validation](SCENARIOS.md)
+[Validation](SCENARIOS.md) · [Reproducible benchmark suite](../benchmarks/README.md)
+
+## Current reproducible benchmarks
+
+Use the dedicated [benchmark suite](../benchmarks/README.md) for current, repeatable measurements. The historical observations below are not current performance guarantees and must not be presented as measurements of the current main revision.
 
 ## Historical baseline
 

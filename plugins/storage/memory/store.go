@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/hashicorp/go-memdb"
 	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/rank"
 )
 
 type record struct {
@@ -32,45 +32,74 @@ type receipt struct {
 // Records are immutable after insertion. Payloads are copied at ownership
 // boundaries so retries cannot observe mutations from an earlier attempt.
 type Store struct {
-	db     *memdb.MemDB
-	writer chan struct{}
-	wake   queue.Wakeup
+	db           *memdb.MemDB
+	writer       chan struct{}
+	wake         queue.Wakeup
+	ready        readyRoutes
+	graphResults queue.Wakeup
+}
+
+type stringIndex[T any] struct {
+	memdb.StringFieldIndex
+	value func(*T) string
+}
+
+func (idx stringIndex[T]) FromObject(raw any) (bool, []byte, error) {
+	value := idx.value(raw.(*T))
+	if value == "" {
+		return false, nil, nil
+	}
+	// Match StringFieldIndex's NUL-terminated encoding for exact lookups.
+	key := make([]byte, len(value)+1)
+	copy(key, value)
+	return true, key, nil
 }
 
 func New() (*Store, error) {
 	db, err := memdb.NewMemDB(&memdb.DBSchema{Tables: map[string]*memdb.TableSchema{
 		"jobs": {Name: "jobs", Indexes: map[string]*memdb.IndexSchema{
-			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"active": {Name: "active", AllowMissing: true, Indexer: &memdb.StringFieldIndex{Field: "ActiveKind"}},
+			"id":     {Name: "id", Unique: true, Indexer: &stringIndex[record]{value: func(r *record) string { return r.ID }}},
+			"active": {Name: "active", AllowMissing: true, Indexer: &stringIndex[record]{value: func(r *record) string { return r.ActiveKind }}},
 		}},
 		"join_groups": {Name: "join_groups", Indexes: map[string]*memdb.IndexSchema{
-			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"parent": {Name: "parent", Indexer: &memdb.StringFieldIndex{Field: "ParentID"}},
+			"id":     {Name: "id", Unique: true, Indexer: &stringIndex[joinGroup]{value: func(g *joinGroup) string { return g.ID }}},
+			"parent": {Name: "parent", Indexer: &stringIndex[joinGroup]{value: func(g *joinGroup) string { return g.ParentID }}},
 		}},
 		"join_children": {Name: "join_children", Indexes: map[string]*memdb.IndexSchema{
-			"id":    {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"group": {Name: "group", Indexer: &memdb.StringFieldIndex{Field: "GroupID"}},
+			"id":    {Name: "id", Unique: true, Indexer: &stringIndex[joinChild]{value: func(c *joinChild) string { return c.ID }}},
+			"group": {Name: "group", Indexer: &stringIndex[joinChild]{value: func(c *joinChild) string { return c.GroupID }}},
 		}},
 		"dag_runs": {Name: "dag_runs", Indexes: map[string]*memdb.IndexSchema{
-			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphRun]{value: func(r *graphRun) string { return r.ID }}},
 		}},
 		"dag_nodes": {Name: "dag_nodes", Indexes: map[string]*memdb.IndexSchema{
-			"id":  {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"run": {Name: "run", Indexer: &memdb.StringFieldIndex{Field: "RunID"}},
+			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphNodeRef]{value: func(n *graphNodeRef) string { return n.ID }}},
 		}},
-		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
-			"id":     {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
-			"parent": {Name: "parent", Indexer: &memdb.StringFieldIndex{Field: "ParentID"}},
-			"child":  {Name: "child", Indexer: &memdb.StringFieldIndex{Field: "ChildID"}},
+		"dag_pages": {Name: "dag_pages", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphPage]{position: func(p *graphPage) (string, int) {
+				return p.key.run, p.key.number
+			}}},
+		}},
+		"dag_ready": {Name: "dag_ready", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphPageKey]{position: func(key *graphPageKey) (string, int) {
+				return key.run, key.number
+			}}},
+		}},
+		"dag_children": {Name: "dag_children", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphChildrenPage]{position: func(p *graphChildrenPage) (string, int) {
+				return p.key.run, p.key.number
+			}}},
 		}},
 		"events": {Name: "events", Indexes: map[string]*memdb.IndexSchema{
-			"id": {Name: "id", Unique: true, Indexer: &memdb.StringFieldIndex{Field: "ID"}},
+			"id": {Name: "id", Unique: true, Indexer: &stringIndex[receipt]{value: func(r *receipt) string { return r.ID }}},
 		}},
 	}})
 	if err != nil {
 		return nil, err
 	}
-	return &Store{db: db, writer: make(chan struct{}, 1)}, nil
+	// The queue and graph waits use commit notifications maintained by this
+	// store. Keep the private copy without memdb's per-index mutation watches.
+	return &Store{db: db.Snapshot(), writer: make(chan struct{}, 1)}, nil
 }
 
 var (
@@ -86,11 +115,24 @@ var (
 )
 
 type transaction struct {
-	inner   *memdb.Txn
-	owner   *Store
-	live    bool
-	notify  bool
-	results []string
+	inner        *memdb.Txn
+	owner        *Store
+	live         bool
+	ready        *record
+	more         map[readyRoute]struct{}
+	results      []string
+	graphResults []string
+}
+
+func (tx *transaction) noteReady(r *record) {
+	if tx.ready == nil {
+		tx.ready = r
+	} else if r.Kind != tx.ready.Kind || r.Version != tx.ready.Version {
+		if tx.more == nil {
+			tx.more = make(map[readyRoute]struct{})
+		}
+		tx.more[readyRoute{r.Kind, r.Version}] = struct{}{}
+	}
 }
 
 func (s *Store) Transact(ctx context.Context, fn func(queue.Transaction) error) error {
@@ -118,7 +160,11 @@ func (s *Store) Transact(ctx context.Context, fn func(queue.Transaction) error) 
 	for _, id := range tx.results {
 		s.wake.NotifyResult(id)
 	}
-	if tx.notify {
+	for _, id := range tx.graphResults {
+		s.graphResults.NotifyResult(id)
+	}
+	if tx.ready != nil {
+		s.ready.notify(readyRoute{tx.ready.Kind, tx.ready.Version}, tx.more)
 		s.wake.Notify()
 	}
 	return nil
@@ -141,12 +187,18 @@ func get(tx *memdb.Txn, id string) (record, error) {
 	}
 	return *v.(*record), nil
 }
-func put(tx *transaction, r record) error {
+func put(tx *transaction, r *record) error {
 	r.ActiveKind = ""
 	if r.State == queue.JobReady || r.State == queue.JobRunning {
 		r.ActiveKind = r.Kind
 	}
-	return tx.inner.Insert("jobs", &r)
+	if err := tx.inner.Insert("jobs", r); err != nil {
+		return err
+	}
+	if r.State == queue.JobReady {
+		tx.noteReady(r)
+	}
+	return nil
 }
 func cloneJob(j queue.Job) queue.Job  { j.Payload = slices.Clone(j.Payload); return j }
 func leaseValid(d time.Duration) bool { return d >= time.Millisecond && d <= 24*time.Hour }
@@ -158,6 +210,34 @@ func match(kind, actual string) bool {
 }
 func validText(s string, n int) bool { return s != "" && len(s) <= n && !strings.ContainsRune(s, 0) }
 func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job) error {
+	if id, position, ok := joinBatchChildPosition(j.ID); ok {
+		tx, err := s.transaction(raw)
+		if err != nil {
+			return err
+		}
+		v, err := tx.inner.First("join_groups", "id", id)
+		if err != nil {
+			return err
+		}
+		if v != nil && v.(*joinGroup).Batch != nil && position < v.(*joinGroup).Expected {
+			return errors.New("queue memory: duplicate job")
+		}
+	}
+	return s.enqueue(ctx, raw, j, false)
+}
+
+func validEnqueuedJob(j queue.Job) bool {
+	return validText(j.ID, 128) && validText(j.Kind, 255) && validText(j.Version, 128) && validText(j.Subject, 255) &&
+		len(j.TraceParent) <= 128 && len(j.TraceState) <= 512 && !j.ReadyAt.IsZero()
+}
+
+func initialJob(j queue.Job) queue.Job {
+	j.ReadyAt = j.ReadyAt.UTC()
+	j.Attempt, j.Fence, j.LeaseUntil, j.WaitKey, j.WaitUntil = 0, 0, time.Time{}, "", time.Time{}
+	return j
+}
+
+func (s *Store) enqueue(ctx context.Context, raw queue.Transaction, j queue.Job, ownsPayload bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -165,7 +245,7 @@ func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job)
 	if err != nil {
 		return err
 	}
-	if !validText(j.ID, 128) || !validText(j.Kind, 255) || !validText(j.Version, 128) || !validText(j.Subject, 255) || len(j.TraceParent) > 128 || len(j.TraceState) > 512 || j.ReadyAt.IsZero() {
+	if !validEnqueuedJob(j) {
 		return errors.New("queue memory: invalid job")
 	}
 	if _, err = get(tx.inner, j.ID); err == nil {
@@ -173,11 +253,10 @@ func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job)
 	} else if !errors.Is(err, queue.ErrJobNotFound) {
 		return err
 	}
-	j = cloneJob(j)
-	j.ReadyAt = j.ReadyAt.UTC()
-	j.Attempt, j.Fence, j.LeaseUntil, j.WaitKey, j.WaitUntil = 0, 0, time.Time{}, "", time.Time{}
-	tx.notify = true
-	return put(tx, record{Job: j, State: queue.JobReady})
+	if !ownsPayload {
+		j = cloneJob(j)
+	}
+	return put(tx, &record{Job: initialJob(j), State: queue.JobReady})
 }
 func (s *Store) EnqueueBatch(ctx context.Context, raw queue.Transaction, jobs []queue.Job) error {
 	for _, j := range jobs {
@@ -190,6 +269,13 @@ func (s *Store) EnqueueBatch(ctx context.Context, raw queue.Transaction, jobs []
 func (s *Store) ReadySignal() <-chan struct{} { return s.wake.ReadySignal() }
 func (s *Store) SubscribeResult(id string) (<-chan struct{}, func()) {
 	return s.wake.SubscribeResult(id)
+}
+
+func claimBefore(a, b *record) bool {
+	if a.ReadyAt.Equal(b.ReadyAt) {
+		return a.ID < b.ID
+	}
+	return a.ReadyAt.Before(b.ReadyAt)
 }
 
 func (s *Store) Claim(ctx context.Context, kind, version string, limit int, lease time.Duration) ([]queue.Job, error) {
@@ -208,25 +294,33 @@ func (s *Store) Claim(ctx context.Context, kind, version string, limit int, leas
 		if err != nil {
 			return err
 		}
-		var ready []record
+		// Keep small claims bounded while scanning. For large claims sort
+		// pointers once instead of repeatedly inserting into a long list.
+		const streamingClaimLimit = 32
+		var ready []*record
 		for v := it.Next(); v != nil; v = it.Next() {
 			r := v.(*record)
 			if r.Version == version && ((r.State == queue.JobReady && !r.ReadyAt.After(now)) || (r.State == queue.JobRunning && !r.LeaseUntil.After(now))) {
-				ready = append(ready, *r)
+				if limit <= streamingClaimLimit {
+					ready = rank.InsertTopK(ready, r, limit, claimBefore)
+				} else {
+					ready = append(ready, r)
+				}
 			}
 		}
-		sort.Slice(ready, func(i, j int) bool {
-			if ready[i].ReadyAt.Equal(ready[j].ReadyAt) {
-				return ready[i].ID < ready[j].ID
-			}
-			return ready[i].ReadyAt.Before(ready[j].ReadyAt)
-		})
-		for _, r := range ready[:min(limit, len(ready))] {
+		if limit > streamingClaimLimit {
+			ready = rank.TopK(ready, limit, claimBefore)
+		}
+		if len(ready) > 0 {
+			jobs = make([]queue.Job, 0, len(ready))
+		}
+		for _, candidate := range ready {
+			r := *candidate
 			r.State = queue.JobRunning
 			r.Fence++
 			r.Attempt++
 			r.LeaseUntil = now.Add(lease)
-			if err := put(tx, r); err != nil {
+			if err := put(tx, &r); err != nil {
 				return err
 			}
 			jobs = append(jobs, cloneJob(r.Job))
@@ -263,7 +357,10 @@ func (s *Store) Renew(ctx context.Context, j queue.Job, lease time.Duration) err
 	if !leaseValid(lease) {
 		return errors.New("queue memory: invalid renewal")
 	}
-	return s.change(ctx, j, func(tx *transaction, r record, now time.Time) error { r.LeaseUntil = now.Add(lease); return put(tx, r) })
+	return s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
+		r.LeaseUntil = now.Add(lease)
+		return put(tx, &r)
+	})
 }
 func (s *Store) ReleaseUnstarted(ctx context.Context, j queue.Job) error {
 	return s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
@@ -275,12 +372,11 @@ func (s *Store) ReleaseUnstarted(ctx context.Context, j queue.Job) error {
 		r.LeaseUntil = time.Time{}
 		r.Fence++
 		r.Attempt--
-		tx.notify = true
-		return put(tx, r)
+		return put(tx, &r)
 	})
 }
 func (s *Store) Apply(ctx context.Context, j queue.Job, t queue.Transition) error {
-	_, err := s.apply(ctx, j, t, 0)
+	_, err := s.apply(ctx, j, t, 0, nil)
 	return err
 }
 func (s *Store) SupportsContinuation() bool { return true }
@@ -288,9 +384,9 @@ func (s *Store) Advance(ctx context.Context, j queue.Job, t queue.Transition, le
 	if !leaseValid(lease) || t.Next == "" {
 		return queue.Job{}, errors.New("queue memory: invalid continuation")
 	}
-	return s.apply(ctx, j, t, lease)
+	return s.apply(ctx, j, t, lease, nil)
 }
-func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, lease time.Duration) (queue.Job, error) {
+func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, lease time.Duration, finished func(*transaction, *record) error) (queue.Job, error) {
 	if err := t.Validate(); err != nil {
 		return queue.Job{}, err
 	}
@@ -299,66 +395,75 @@ func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, leas
 	}
 	var next queue.Job
 	err := s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
-		r.State = queue.JobReady
-		r.LeaseUntil = time.Time{}
-		r.Attempt = 0
-		r.LastError = ""
-		r.WaitKey = ""
-		r.WaitUntil = time.Time{}
-		if !t.KeepPayload && !t.Complete {
-			r.Payload = slices.Clone(t.Payload)
-		}
-		switch {
-		case t.Next != "":
-			r.Kind = t.Next
-			r.Generation++
-			r.Fence++
-			r.ReadyAt = now
-			if lease != 0 {
-				r.State = queue.JobRunning
-				r.Attempt = 1
-				r.Fence++
-				r.LeaseUntil = now.Add(lease)
-			} else {
-				tx.notify = true
-			}
-		case t.Wait != nil:
-			r.WaitKey = t.Wait.Key
-			r.WaitUntil = t.Wait.Deadline.UTC()
-			r.ReadyAt = r.WaitUntil
-			r.Fence++
-			tx.notify = true
-			event, err := tx.inner.First("events", "id", eventID(j.ID, r.WaitKey))
-			if err != nil {
-				return err
-			}
-			if event != nil && !event.(*receipt).Received.After(r.WaitUntil) {
-				r.ReadyAt = now
-			}
-		case t.Complete:
-			r.State = queue.JobDone
-			r.Payload = nil
-			r.Result = slices.Clone(t.Result)
-			tx.results = append(tx.results, j.ID)
-		}
-		if err := put(tx, r); err != nil {
-			return err
-		}
-		if t.Effect != nil {
-			if err := t.Effect(tx); err != nil {
-				return err
-			}
-		}
-		if lease != 0 {
-			next = cloneJob(r.Job)
-		}
-		return nil
+		var err error
+		next, err = applyTransition(tx, r, t, now, lease, finished)
+		return err
 	})
 	if err != nil {
 		return queue.Job{}, err
 	}
 	return next, nil
 }
+
+func applyTransition(tx *transaction, r record, t queue.Transition, now time.Time, lease time.Duration, finished func(*transaction, *record) error) (queue.Job, error) {
+	r.State = queue.JobReady
+	r.LeaseUntil = time.Time{}
+	r.Attempt = 0
+	r.LastError = ""
+	r.WaitKey = ""
+	r.WaitUntil = time.Time{}
+	if !t.KeepPayload && !t.Complete {
+		r.Payload = slices.Clone(t.Payload)
+	}
+	switch {
+	case t.Next != "":
+		r.Kind = t.Next
+		r.Generation++
+		r.Fence++
+		r.ReadyAt = now
+		if lease != 0 {
+			r.State = queue.JobRunning
+			r.Attempt = 1
+			r.Fence++
+			r.LeaseUntil = now.Add(lease)
+		}
+	case t.Wait != nil:
+		r.WaitKey = t.Wait.Key
+		r.WaitUntil = t.Wait.Deadline.UTC()
+		r.ReadyAt = r.WaitUntil
+		r.Fence++
+		event, err := tx.inner.First("events", "id", eventID(r.ID, r.WaitKey))
+		if err != nil {
+			return queue.Job{}, err
+		}
+		if event != nil && !event.(*receipt).Received.After(r.WaitUntil) {
+			r.ReadyAt = now
+		}
+	case t.Complete:
+		r.State = queue.JobDone
+		r.Payload = nil
+		r.Result = slices.Clone(t.Result)
+		tx.results = append(tx.results, r.ID)
+	}
+	if err := put(tx, &r); err != nil {
+		return queue.Job{}, err
+	}
+	if t.Effect != nil {
+		if err := t.Effect(tx); err != nil {
+			return queue.Job{}, err
+		}
+	}
+	if finished != nil {
+		if err := finished(tx, &r); err != nil {
+			return queue.Job{}, err
+		}
+	}
+	if lease != 0 {
+		return cloneJob(r.Job), nil
+	}
+	return queue.Job{}, nil
+}
+
 func (s *Store) Retry(ctx context.Context, j queue.Job, at time.Time, cause error) error {
 	if at.IsZero() || cause == nil {
 		return errors.New("queue memory: invalid retry")
@@ -368,8 +473,7 @@ func (s *Store) Retry(ctx context.Context, j queue.Job, at time.Time, cause erro
 		r.ReadyAt = at.UTC()
 		r.LeaseUntil = time.Time{}
 		r.LastError = cause.Error()
-		tx.notify = true
-		return put(tx, r)
+		return put(tx, &r)
 	})
 }
 func (s *Store) Fail(ctx context.Context, j queue.Job, cause error) error {
@@ -386,7 +490,7 @@ func (s *Store) FailWithEffect(ctx context.Context, j queue.Job, cause error, ef
 		r.LeaseUntil = time.Time{}
 		r.LastError = cause.Error()
 		tx.results = append(tx.results, j.ID)
-		if err := put(tx, r); err != nil {
+		if err := put(tx, &r); err != nil {
 			return err
 		}
 		if effect != nil {
@@ -441,8 +545,7 @@ func (s *Store) EmitEvent(ctx context.Context, raw queue.Transaction, id, key st
 	}
 	if r.State == queue.JobReady && r.WaitKey == key {
 		r.ReadyAt = now
-		tx.notify = true
-		return put(tx, r)
+		return put(tx, &r)
 	}
 	return nil
 }
@@ -486,7 +589,7 @@ func (s *Store) LoadResult(ctx context.Context, id string, target any, decode fu
 	if r.State != queue.JobDone || len(r.Result) == 0 {
 		return queue.ErrResultPending
 	}
-	return decode(r.Result, target)
+	return decode(slices.Clone(r.Result), target)
 }
 func (s *Store) InspectJob(ctx context.Context, id string) (queue.JobStatus, error) {
 	r, err := s.read(ctx, id)
@@ -539,8 +642,7 @@ func (s *Store) ReplayFailed(ctx context.Context, kind, version, id string, at t
 		r.LastError = ""
 		r.WaitKey = ""
 		r.WaitUntil = time.Time{}
-		tx.notify = true
-		return put(tx, r)
+		return put(tx, &r)
 	})
 }
 func (s *Store) CancelTask(ctx context.Context, kind, version, id, reason string) error {
@@ -570,7 +672,7 @@ func (s *Store) CancelTask(ctx context.Context, kind, version, id, reason string
 		r.WaitKey = ""
 		r.WaitUntil = time.Time{}
 		tx.results = append(tx.results, id)
-		return put(tx, r)
+		return put(tx, &r)
 	})
 }
 
@@ -603,7 +705,7 @@ func (s *Store) CancelJobsInTransaction(raw queue.Transaction, ids []string, rea
 		r.Payload = nil
 		r.WaitKey = ""
 		r.WaitUntil = time.Time{}
-		if err := put(tx, r); err != nil {
+		if err := put(tx, &r); err != nil {
 			return nil, err
 		}
 		tx.results = append(tx.results, id)

@@ -60,6 +60,23 @@ func TestIndependentDAG(t *testing.T) {
 				}
 			}
 			s := open()
+			poll := func(id string) (dag.GraphSnapshot, bool, error) {
+				t.Helper()
+				poller, ok := s.(interface {
+					SnapshotIfDone(context.Context, string) (dag.GraphSnapshot, bool, error)
+				})
+				if !ok {
+					t.Fatal("durable adapter does not support terminal snapshot polling")
+				}
+				return poller.SnapshotIfDone(ctx, id)
+			}
+			expectPending := func(id string) {
+				t.Helper()
+				snapshot, done, err := poll(id)
+				if err != nil || done || len(snapshot.Nodes) != 0 {
+					t.Fatalf("unfinished graph %q: done=%v snapshot=%+v err=%v", id, done, snapshot, err)
+				}
+			}
 			node := func(run, id string, parents ...string) dag.NodeSpec {
 				return dag.NodeSpec{ID: id, Parents: parents, Job: queue.Job{ID: model.JobID(run, id), Kind: "dag-node", Version: "1", Subject: run, Payload: []byte("0"), ReadyAt: time.Now()}}
 			}
@@ -84,8 +101,12 @@ func TestIndependentDAG(t *testing.T) {
 				must(s.WorkerStore().Apply(ctx, job, queue.Transition{Complete: true, Result: []byte("42")}))
 			}
 			run := "diamond"
+			if _, done, err := poll(run); done || !errors.Is(err, dag.ErrGraphAbsent) {
+				t.Fatalf("missing graph: done=%v err=%v", done, err)
+			}
 			spec := dag.GraphSpec{ID: run, MaxNodes: 5, MaxParallel: 2}
 			must(s.Create(ctx, spec, []dag.NodeSpec{node(run, "a"), node(run, "b"), node(run, "c", "a"), node(run, "d", "b", "c")}))
+			expectPending(run)
 			initial := claim(2)
 			a, b := byID(initial, model.JobID(run, "a")), byID(initial, model.JobID(run, "b"))
 			if jobs := claim(1); len(jobs) != 0 {
@@ -105,6 +126,7 @@ func TestIndependentDAG(t *testing.T) {
 			}
 			must(s.Append(ctx, run, []dag.NodeSpec{node(run, "e", "d")}))
 			must(s.Seal(ctx, run))
+			expectPending(run)
 			if err := s.Append(ctx, run, []dag.NodeSpec{node(run, "f")}); !errors.Is(err, dag.ErrGraphSealed) {
 				t.Fatal(err)
 			}
@@ -115,9 +137,9 @@ func TestIndependentDAG(t *testing.T) {
 			finish(b)
 			finish(byID(claim(1), model.JobID(run, "d")))
 			finish(byID(claim(1), model.JobID(run, "e")))
-			snap, err := s.Snapshot(ctx, run)
+			snap, done, err := poll(run)
 			must(err)
-			if !snap.Done() || snap.InFlight != 0 || snap.Terminal != 5 {
+			if !done || !snap.Done() || snap.InFlight != 0 || snap.Terminal != 5 {
 				t.Fatal(snap)
 			}
 			var result int
@@ -133,6 +155,9 @@ func TestIndependentDAG(t *testing.T) {
 			if err := s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "a"), node(run, "c", "unknown")}); err == nil {
 				t.Fatal("invalid append accepted")
 			}
+			if err := s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "c"), node(run, "c", "a")}); err == nil {
+				t.Fatal("forward dependency accepted")
+			}
 			snap, err = s.Snapshot(ctx, run)
 			must(err)
 			if len(snap.Nodes) != 1 || snap.InFlight != 1 {
@@ -143,6 +168,7 @@ func TestIndependentDAG(t *testing.T) {
 			}
 			finish(byID(claim(1), model.JobID(run, "a")))
 			// Append after the graph temporarily becomes idle.
+			expectPending(run)
 			must(s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "a")}))
 			must(s.Seal(ctx, run))
 			finish(byID(claim(1), model.JobID(run, "b")))
@@ -214,6 +240,83 @@ func TestIndependentDAG(t *testing.T) {
 			must(err)
 			if !snap.Done() || snap.InFlight != 0 || snap.Nodes[0].Status != dag.Failed || snap.Nodes[2].Status != dag.Blocked || snap.Nodes[3].Status != dag.Blocked || snap.Nodes[4].Status != dag.Succeeded {
 				t.Fatal(snap)
+			}
+
+			// A wide release crosses the storage batch boundaries but only
+			// admits the graph's available permits, in declared order.
+			run = "wide-release"
+			const children, permits = 260, 200
+			spec = dag.GraphSpec{ID: run, MaxNodes: children + 2, MaxParallel: permits, Sealed: true}
+			nodes := []dag.NodeSpec{node(run, "a"), node(run, "b")}
+			for i := 0; i < children-1; i++ {
+				nodes = append(nodes, node(run, fmt.Sprintf("child-%03d", i), "a"))
+			}
+			nodes = append(nodes, node(run, "blocked", "a", "b"))
+			must(s.Create(ctx, spec, nodes))
+			initial = claim(2)
+			a = byID(initial, model.JobID(run, "a"))
+			must(s.WorkerStore().Fail(ctx, byID(initial, model.JobID(run, "b")), errors.New("failure")))
+			finish(a)
+			if err := s.WorkerStore().Apply(ctx, a, queue.Transition{Complete: true, Result: []byte("42")}); !errors.Is(err, queue.ErrLeaseLost) {
+				t.Fatalf("wide-release duplicate completion: %v", err)
+			}
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if snap.InFlight != permits || snap.Terminal != 3 || len(snap.Nodes) != len(nodes) {
+				t.Fatalf("wide-release counters: in-flight=%d terminal=%d nodes=%d", snap.InFlight, snap.Terminal, len(snap.Nodes))
+			}
+			for i, child := range snap.Nodes[2 : len(snap.Nodes)-1] {
+				want := dag.Pending
+				if i < permits {
+					want = dag.Queued
+				}
+				if child.Status != want || child.Remaining != 0 {
+					t.Fatalf("child %s: status=%s remaining=%d, want %s and zero", child.ID, child.Status, child.Remaining, want)
+				}
+			}
+			if last := snap.Nodes[len(snap.Nodes)-1]; last.Status != dag.Blocked {
+				t.Fatalf("failed dependency was released: %+v", last)
+			}
+			must(s.Cancel(ctx, run, "stop"))
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if !snap.Done() || snap.InFlight != 0 {
+				t.Fatal("wide-release cancellation did not converge")
+			}
+
+			run = "batched-parents"
+			spec = dag.GraphSpec{ID: run, MaxNodes: 265, MaxParallel: 2}
+			nodes = nodes[:0]
+			var parents []string
+			for i := 129; i >= 0; i-- {
+				id := fmt.Sprintf("input-%03d", i)
+				parents = append(parents, id)
+				nodes = append(nodes, node(run, id))
+			}
+			must(s.Create(ctx, spec, nodes))
+			invalid := make([]dag.NodeSpec, 129)
+			for i := range invalid[:128] {
+				invalid[i] = node(run, fmt.Sprintf("extra-%03d", i))
+			}
+			invalid[128] = nodes[0]
+			if err := s.Append(ctx, run, invalid); err == nil {
+				t.Fatal("duplicate in second insert batch accepted")
+			}
+			must(s.Append(ctx, run, []dag.NodeSpec{node(run, "join", parents...), node(run, "final", "join", parents[0])}))
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if len(snap.Nodes) != 132 || snap.Nodes[130].Remaining != 130 || snap.Nodes[131].Remaining != 2 {
+				t.Fatalf("incorrect bulk append: node count=%d", len(snap.Nodes))
+			}
+			refs, err = s.Parents(ctx, run, "join")
+			must(err)
+			if len(refs) != len(parents) {
+				t.Fatalf("parent count = %d, want %d", len(refs), len(parents))
+			}
+			for i, parent := range parents {
+				if refs[i].ID != parent || refs[i].JobID != model.JobID(run, parent) {
+					t.Fatalf("parent %d: %+v, want %s", i, refs[i], parent)
+				}
 			}
 		})
 	}

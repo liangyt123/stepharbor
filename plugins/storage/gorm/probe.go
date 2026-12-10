@@ -24,7 +24,7 @@ func (s Store) HasReady(ctx context.Context, kind, version string) (bool, error)
 	predicate, arg := kindPredicate(kind)
 	var rows []struct{ ID string }
 	err = s.DB.WithContext(ctx).Table(t.Jobs).Select("id").
-		Where(predicate+" AND version = ? AND ((state = ? AND ready_at <= ?) OR (state = ? AND lease_until <= ?))", arg, version, "ready", now, "running", now).
+		Where(predicate+claimable, arg, version, "ready", now, "running", now).
 		Limit(1).Find(&rows).Error
 	return len(rows) > 0, err
 }

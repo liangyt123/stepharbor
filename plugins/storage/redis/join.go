@@ -128,7 +128,7 @@ func (s JoinStore) tree() joinutil.Tree {
 				}
 				out := make([]joinutil.TreeGroup, len(rows))
 				for i, row := range rows {
-					out[i] = joinutil.TreeGroup(row)
+					out[i] = joinutil.TreeGroup{ID: row.ID, Expected: row.Expected}
 				}
 				return out, nil
 			},
