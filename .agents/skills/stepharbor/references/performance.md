@@ -1,0 +1,71 @@
+# Performance investigation
+
+Use this reference for performance regressions, architectural experiments and
+comparisons with other runtimes. Apply the steps in proportion to the workload
+and the size of the proposed change.
+
+## Find the cost and its owner
+
+1. Reproduce the workload through its normal entry point. Record the revision,
+   topology or request mix, resource limits, backend and persistence settings.
+   Make the timing boundary explicit, including admission and result reads when
+   they are part of the reported latency.
+2. Pair an outcome with a mechanism counter. For DAGs, count physical jobs,
+   claims, commits or storage calls per logical graph. Separate queue and
+   permit wait from handler time and storage service time when evidence points
+   there. Use CPU, allocation, mutex or block profiles as needed. Record
+   cumulative allocation separately from peak RSS and cumulative goroutine
+   wait separately from wall time.
+3. Follow the hot operation to its caller and authoritative state owner.
+   Inventory what the benchmark can actually vary. Check plan eligibility,
+   configuration and the observed runtime path. Fixed plan types or a missing
+   execution mode can exclude an architecture from an entire search.
+
+## Make the bottleneck a variable
+
+Write a candidate in terms of the observation, the mechanism to change, the
+counter expected to move, the matched control and the behavior to verify.
+Consider the structural boundary implicated by the evidence as well as settings
+within it. The following are starting points for separate experiments.
+
+| Observation | Candidate to test | Control or mechanism check |
+| --- | --- | --- |
+| Each tiny node pays for a claim and a commit | Compare node leases with a batch or graph lease for eligible work | Keep topology, code and input fixed. Verify which route ran and count claims and commits per graph. |
+| Several dependent calculations share the same partition | Fuse or chunk work inside the partition | Keep logical output fixed. Measure physical jobs and check intermediate results and retry scope. |
+| Completion writes contend, yet batches fill slowly | Batch queued completions and dispatch immediately under sparse load | Test sparse and saturated workloads with matching resources. Compare flush wait, batch size, latency and allocation. |
+| Completion latency persists after storage gets faster | Split submission, execution, final commit and observation timing | Compare the same workload and results as seen through the public API. |
+
+When another project suggests a candidate, inspect the mechanism in its pinned
+documentation or source. Examples include Spark's partition-local processing
+and stage boundaries, and LangGraph's step checkpoints and pending writes.
+Map the mechanism to an operation count and a StepHarbor experiment. Account
+for differences in delivery, durability, retries and visible state before
+interpreting a cross-framework result.
+
+## Test, combine and feed back
+
+Use isolated candidates and the same fixture and resource budget. Alternate
+baseline and candidate order across repeated samples. Hold one boundary fixed
+when testing another, then retest compatible winners together. Compare paired
+latency or throughput, tail latency with enough samples, and the mechanism
+counter. Repeat on a representative shape or load level that did not drive
+candidate selection. For changes to execution or persistence boundaries,
+exercise affected output, ordering, cancellation, retry and recovery semantics.
+
+Keep wins, failures and tradeoffs with the raw samples in the existing
+experiment report. Use the remaining hot operation, or a counter that failed
+to move, to propose the next candidate. A search can rank only the modes it
+executes. Feed newly evidenced architecture candidates back into the next
+round and keep timing trials isolated when trial generation is parallel. Stop
+when the performance goal is met, the experiment budget is exhausted or the
+remaining candidates cannot be tested within the applicable contract.
+
+The [DAG recipe optimizer](../../../../benchmarks/optimizer/README.md) searches
+Worker and admission limits, chunking and fusion. Its fixture uses
+`workflow.Transform`. To test graph-level execution, use the same sealed,
+replay-safe compute fixture against a revision or configuration that keeps
+per-node scheduling and one that admits a graph lease. Keep topology fusion
+as its own variable. The [Memory benchmark](../../../../benchmarks/results/memory-batches.md)
+and [Redis benchmark](../../../../benchmarks/results/redis-leases.md) illustrate
+paired lease comparisons and scope controls. Resolve repository paths against
+the pinned framework checkout when using an installed copy of this Skill.

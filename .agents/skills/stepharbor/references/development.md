@@ -103,6 +103,9 @@ A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. B
 
 For candidate subgraphs inspect plugins/search.IterationPlan before creating a new orchestration abstraction. It owns the generic iteration using src/search.Strategy. Candidate data belongs in the planning result; branch nodes read their inputs from authoritative parents. Domain-specific validation and final composition remain explicit. Use native DAG directly when a template is unsuitable. Deterministic expansion reconciliation assumes stable node identities and payloads. Automatic terminal sealing is only valid for node-owned expansion, not external producers. Runtime failure is different from a valid negative result. A display fingerprint is not proof of semantic equivalence.
 
+For DAG, Worker or storage performance work, use the [performance investigation
+reference](performance.md) to turn measured costs into architecture experiments.
+
 ## Parameter-first API review
 
 Apply the Skill's parameter-first rule to each actual business path, not only the package currently being edited. For a framework-wide audit, enumerate the core and plugin capability indexes at the target commit. For each supported business responsibility, trace the documented recommended entry point, actual application callers, policy/configuration inputs, execution and state owners, lifecycle and failure boundaries, and representative tests. Compare direct reuse, a typed policy at the canonical entry point, and a separate contract. Record dispositions in the PR: reuse, extend, retire, retain with a concrete invariant, or unresolved with a blocker. Do not create a parallel inventory or a new approval system.

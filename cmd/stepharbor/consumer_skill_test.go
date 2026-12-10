@@ -28,12 +28,12 @@ func TestConsumerSkillFastPath(t *testing.T) {
 	if len(skill) > 8*1024 {
 		t.Fatalf("consumer entry grew to %d bytes; move maintainer detail into references", len(skill))
 	}
-	for _, marker := range []string{"## Consumer fast path", "## Escalate only on evidence", "references/maintainer.md", "Stop discovery"} {
+	for _, marker := range []string{"## Consumer fast path", "## Escalate only on evidence", "references/maintainer.md", "references/performance.md", "Stop discovery"} {
 		if !bytes.Contains(skill, []byte(marker)) {
 			t.Errorf("consumer guidance missing %q", marker)
 		}
 	}
-	for _, ref := range []string{"maintainer.md", "development.md", "operator.md", "math-research.md"} {
+	for _, ref := range []string{"maintainer.md", "development.md", "operator.md", "math-research.md", "performance.md"} {
 		if data, err := os.ReadFile(filepath.Join(installed, "references", ref)); err != nil || len(data) == 0 {
 			t.Fatalf("installed reference %s missing: %v", ref, err)
 		}
