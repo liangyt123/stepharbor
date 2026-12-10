@@ -87,11 +87,24 @@ type report struct {
 
 func main() {
 	path := flag.String("proposals", "", "JSON file with up to three typed proposals per team")
+	previous := flag.String("expand", "", "optimizer report containing an accepted recipe to revalidate at larger scope")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	if *previous != "" {
+		if *path != "" {
+			log.Fatal("choose either -expand or -proposals")
+		}
+		selected, err := loadPromotedRecipe(*previous)
+		if err != nil {
+			log.Fatal(err)
+		}
+		result, err := expand(ctx, selected)
+		writeReport(result, err)
+		return
+	}
 	proposals, err := loadProposals(*path)
 	if err != nil {
 		log.Fatal(err)
@@ -102,6 +115,10 @@ func main() {
 		Baseline: baseline, Status: result.Status, Rounds: result.Round, Trials: result.Issued,
 		Elapsed: time.Since(start).Nanoseconds(), Board: result.Data,
 	}
+	writeReport(summary, err)
+}
+
+func writeReport(summary any, err error) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	if writeErr := enc.Encode(summary); writeErr != nil {

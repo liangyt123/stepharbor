@@ -149,8 +149,12 @@ func graph(r recipe, f fixture) ([]dag.Node[unit], []uint64) {
 type runner struct {
 	app      *stepharbor.App
 	handle   *stepharbor.GraphHandle[unit, []uint64]
-	sequence int
+	sequence atomic.Uint64
 }
+
+var localBudget = scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, NetworkSlots: 1, LiveSlots: 16}
+
+const maxGraphJobs = 1000
 
 func closeApp(ctx context.Context, app *stepharbor.App) error {
 	if ctx.Err() != nil {
@@ -160,8 +164,12 @@ func closeApp(ctx context.Context, app *stepharbor.App) error {
 }
 
 func startRunner(ctx context.Context, r recipe, hook func(context.Context, input) error) (*runner, error) {
+	return startRunnerWithBudget(ctx, r, localBudget, hook)
+}
+
+func startRunnerWithBudget(ctx context.Context, r recipe, budget scheduler.ResourceConfig, hook func(context.Context, input) error) (*runner, error) {
 	cfg := preset.Memory(preset.WithWorkers(r.Workers))
-	cfg.Resources = scheduler.ResourceConfig{CPUSlots: 4, DatabaseSlots: 4, LiveSlots: 16}
+	cfg.Resources = budget
 	cfg.ConfigureWorker = func(_ stepharbor.WorkerInfo, c *worker.Config) error {
 		c.Poll = 10 * time.Millisecond
 		c.Recovery = recovery.Policy{MaxAttempts: 2, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
@@ -185,7 +193,7 @@ func startRunner(ctx context.Context, r recipe, hook func(context.Context, input
 	if err != nil {
 		return nil, errors.Join(err, closeApp(ctx, app))
 	}
-	handle, err := stepharbor.BindDAG(app, "measure", "1", dag.Limits{MaxNodes: 256, MaxParallel: r.Parallel}, plan)
+	handle, err := stepharbor.BindDAG(app, "measure", "1", dag.Limits{MaxNodes: maxGraphJobs, MaxParallel: r.Parallel}, plan)
 	if err == nil {
 		err = app.Start(ctx)
 	}
@@ -196,8 +204,7 @@ func startRunner(ctx context.Context, r recipe, hook func(context.Context, input
 }
 
 func (r *runner) sample(ctx context.Context, nodes []dag.Node[unit], expected []uint64) (int64, error) {
-	r.sequence++
-	id := strconv.Itoa(r.sequence)
+	id := strconv.FormatUint(r.sequence.Add(1), 10)
 	start := time.Now()
 	result, err := r.handle.Run(ctx, id, nodes)
 	elapsed := time.Since(start).Nanoseconds()

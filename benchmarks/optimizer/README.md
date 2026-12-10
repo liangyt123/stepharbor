@@ -33,3 +33,24 @@ A planner or model can submit a complete proposal array with `-proposals file.js
 ```
 
 Teams are `workers`, `admission`, `chunk` and `stage`. The baseline uses four Workers, four graph permits, one item per chunk, and both stage switches off. Integer settings are bounded to 1–16. Each team may submit up to three distinct proposals.
+
+## Expand an accepted recipe
+
+```sh
+GOMAXPROCS=4 go run -buildvcs=false ./benchmarks/optimizer -expand optimizer-report.json > optimizer-expansion.json
+```
+
+Expansion verifies the report contains a completed acceptance receipt for the selected recipe. It pairs that recipe with the original baseline on a skewed 320-item graph and batches of eight concurrent 96-item graphs. Each wave starts all its graphs together. The report includes wave makespan and per-graph P95 from that common start. A recipe is applied to these pure workloads after both scopes pass the latency gates and retry and cancellation checks pass again.
+
+The transaction-domain trials then keep the recipe and the total Worker, CPU, database and live-job budgets fixed. They compare one Store with two independent Stores. Each wave mixes four 96-item graphs with four 320-item skewed graphs. The comparison covers even placement, putting the four heavier graphs in one domain, and a tenant whose eight graphs are pinned to one domain. Each Store has its own application resource coordinator. Rebalancing and cross-domain scheduling are outside this comparison. When graph sizes differ, `jobs_per_graph` is the minimum and `max_jobs_per_graph` is the maximum. Placement trials provide evidence for a deployment decision.
+
+### Which layer owns each change
+
+| Evidence | Boundary |
+| --- | --- |
+| Worker count and graph admission limits | Application configuration within the existing Worker, Scheduler and graph-store contracts. |
+| Fusion and chunking | Application DAG topology, persisted job identities and retry units. The pure-workload comparison checks every final item, and the checkpoint trial separately checks original intermediate IDs and values. The program retains the original checkpoint layout when those receipts are required. |
+| Independent Stores | Transaction ownership and placement. The experiment places whole graphs in a Store and verifies that append succeeds in that Store while the same run is absent from the other Store. An application adopting this layout needs stable routing for create, append, reads, retries and cancellation. |
+| One graph spanning domains | A separate coordination design with explicit commit, dependency delivery, idempotency and recovery guarantees. These measurements cover one owner per graph. |
+
+A topology with already published checkpoint IDs should use a versioned rollout. Width 320 keeps the original graph at 961 physical nodes, within the existing 1,000-node limit. A separate 2,048-item probe checks whether the original shape is rejected without leaving a run, then verifies every output of the rewritten shape if it fits the same limit. All expansion measurements in this command use local Memory Stores.
