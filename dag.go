@@ -27,8 +27,8 @@ type graphResultBatchReader interface {
 }
 
 // BindDAG registers one existing workflow plan as the graph node executor.
-// Dependencies are hydrated at a separate durable entry step, using the
-// ordinary result store. Register before App.Start.
+// The entry step reads committed parent results in declaration order. A
+// replay-safe first step can execute in the same attempt. Register before App.Start.
 func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *workflow.Plan[dag.Task[Q, R], R]) (*GraphHandle[Q, R], error) {
 	if a == nil || child == nil || a.backend.graph == nil {
 		return nil, errors.New("stepharbor: graph-capable storage and child plan required")
@@ -43,7 +43,7 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 		return nil, err
 	}
 	batchReader, _ := store.(graphResultBatchReader)
-	p, err := child.WithEntry(name, version, "dag-parents", func(ctx context.Context, info workflow.StepContext, task dag.Task[Q, R]) (workflow.Outcome[dag.Task[Q, R]], error) {
+	p, err := child.WithReplaySafeEntry(name, version, "dag-parents", func(ctx context.Context, info workflow.StepContext, task dag.Task[Q, R]) (workflow.Outcome[dag.Task[Q, R]], error) {
 		refs, err := store.Parents(ctx, info.Subject, task.ID)
 		if err != nil {
 			return workflow.Outcome[dag.Task[Q, R]]{}, err

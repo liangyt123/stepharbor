@@ -10,8 +10,8 @@ without a coordinator worker, search waves or per-node wakeup events.
 
 ```go
 type Task = dag.Task[int, int]
-child, err := workflow.Flow("node", "1", func(s Task) int { return s.Input },
-    workflow.Transform("sum", func(_ context.Context, s Task) (Task, error) {
+child, err := workflow.Flow(record.RecordOptions{}, "node", "1", func(s Task) int { return s.Input },
+    workflow.Compute("sum", func(_ context.Context, s Task) (Task, error) {
         for _, parent := range s.Parents {
             s.Input += parent.Value
         }
@@ -38,8 +38,12 @@ Expansion is explicit rather than an arbitrary user callback inside the
 storage transaction. An external caller must reconcile an ambiguous
 Append response using Snapshot before resubmitting. Node IDs are lower-case
 ASCII letters/digits, underscore or hyphen, and are unique per graph.
-The supplied child workflow is cloned under the graph binding name/version
-with a durable entry stage that loads parent results in declared order.
+The supplied child workflow is cloned under the graph binding name/version.
+Its entry step loads committed parent results in declared order. An initial
+`workflow.Compute` can share the same attempt. A retry reads the same
+committed parent results again before computing. `workflow.Do` and
+`workflow.Transform` preserve the entry checkpoint,
+as does setting the plan's inline limit to one.
 Bump the binding version if child semantics or input encoding changes.
 
 `Cancel` atomically seals the graph, revokes admitted node fences and

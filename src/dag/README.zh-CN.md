@@ -10,8 +10,8 @@ DAG 连接多个 Workflow 实例，复用 Worker、Queue、租约、重试、检
 
 ```go
 type Task = dag.Task[int, int]
-child, err := workflow.Flow("node", "1", func(t Task) int { return t.Input },
-    workflow.Transform("sum", func(_ context.Context, t Task) (Task, error) {
+child, err := workflow.Flow(record.RecordOptions{}, "node", "1", func(t Task) int { return t.Input },
+    workflow.Compute("sum", func(_ context.Context, t Task) (Task, error) {
         for _, p := range t.Parents {
             t.Input += p.Value
         }
@@ -29,6 +29,8 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 })
 // Check err and node statuses; result.Values["d"] == 11 on success.
 ```
+
+节点的入口步骤按声明顺序读取已提交的父节点结果。如果第一个业务步骤用 `workflow.Compute` 声明，入口读取和计算可以共用一次尝试。重试时会重新读取父结果。`workflow.Do`、`workflow.Transform` 和将计划的内联步数设为 1 都会保留入口检查点。
 
 ## 生命周期
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
 	"strings"
 	"time"
 
@@ -448,6 +449,17 @@ func (p *Plan[S, R]) Mermaid() string {
 // The added step is always a checkpoint boundary and runs before the
 // original entry. Use a distinct name/version for incompatible state.
 func (p *Plan[S, R]) WithEntry(name, version, entry string, run func(context.Context, StepContext, S) (Outcome[S], error)) (*Plan[S, R], error) {
+	return p.withEntry(name, version, entry, run, false)
+}
+
+// WithReplaySafeEntry binds an entry that satisfies Step.ReplaySafe. The
+// entry may run in the same attempt as an explicitly replay-safe start step.
+// The plan's existing inline limit and checkpoint edges still apply.
+func (p *Plan[S, R]) WithReplaySafeEntry(name, version, entry string, run func(context.Context, StepContext, S) (Outcome[S], error)) (*Plan[S, R], error) {
+	return p.withEntry(name, version, entry, run, true)
+}
+
+func (p *Plan[S, R]) withEntry(name, version, entry string, run func(context.Context, StepContext, S) (Outcome[S], error), replaySafe bool) (*Plan[S, R], error) {
 	if p == nil || !validName(name) || len(name) > 64 || version == "" || len(version) > 128 || !validName(entry) || run == nil {
 		return nil, errors.New("workflow: invalid entry binding")
 	}
@@ -460,8 +472,16 @@ func (p *Plan[S, R]) WithEntry(name, version, entry string, run func(context.Con
 	for key, step := range p.steps {
 		copy.steps[key] = step
 	}
-	copy.steps[entry] = Step[S]{Run: run, Next: []string{p.start}}
-	copy.execution.plan.Edges = append(p.ExecutionPlan().Edges, ExecutionEdge{From: entry, To: p.start})
+	copy.steps[entry] = Step[S]{Run: run, Next: []string{p.start}, ReplaySafe: replaySafe}
+	inline := replaySafe && p.steps[p.start].ReplaySafe && p.execution.plan.MaxInlineSteps > 1
+	copy.execution.plan.Edges = append(p.ExecutionPlan().Edges, ExecutionEdge{From: entry, To: p.start, InlineEligible: inline})
+	if inline {
+		copy.execution.inline = maps.Clone(p.execution.inline)
+		if copy.execution.inline == nil {
+			copy.execution.inline = make(map[edgeKey]struct{})
+		}
+		copy.execution.inline[edgeKey{from: entry, to: p.start}] = struct{}{}
+	}
 	return &copy, nil
 }
 

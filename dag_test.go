@@ -164,6 +164,56 @@ func TestDAGBindingAllBackends(t *testing.T) {
 	}
 }
 
+func TestDAGReplaySafeEntryRetriesWithParentResults(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cfg := preset.Memory()
+			if backend == "sqlite" {
+				cfg = preset.SQLite(filepath.Join(t.TempDir(), "inline.db"))
+			}
+			app, err := stepharbor.Open(ctx, cfg)
+			must(t, err)
+			defer app.Abort()
+			type task = dag.Task[int, int]
+			child, err := workflow.Build(workflow.Spec[task, int]{
+				Codec: recordcodec.RecordOptions{}, Name: "inline-child", Version: "1", Start: "add",
+				Result: func(s task) int { return s.Input },
+				Steps: map[string]workflow.Step[task]{"add": {
+					ReplaySafe: true,
+					Run: func(_ context.Context, info workflow.StepContext, s task) (workflow.Outcome[task], error) {
+						if s.Input < 0 || info.Generation != 0 {
+							return workflow.Outcome[task]{}, recovery.Permanent(errors.New("invalid input or separate checkpoint"))
+						}
+						for _, parent := range s.Parents {
+							s.Input += parent.Value
+						}
+						if s.ID == "sum" && info.Attempt == 1 {
+							return workflow.Outcome[task]{}, errors.New("transient test failure")
+						}
+						return workflow.Complete(s), nil
+					},
+				}},
+			})
+			must(t, err)
+			h, err := stepharbor.BindDAG(app, "inline-graph", "1", dag.Limits{MaxNodes: 4, MaxParallel: 2}, child)
+			must(t, err)
+			must(t, app.Start(ctx))
+			out, err := h.Run(ctx, "graph", []dag.Node[int]{
+				{ID: "ok", Input: 4}, {ID: "bad", Input: -1},
+				{ID: "blocked", Input: 9, DependsOn: []string{"ok", "bad"}},
+				{ID: "sum", Input: 5, DependsOn: []string{"ok"}},
+			})
+			must(t, err)
+			if !out.Done() || out.InFlight != 0 || out.Values["sum"] != 9 || len(out.Values) != 2 ||
+				out.Nodes[1].Status != dag.Failed || out.Nodes[2].Status != dag.Blocked {
+				t.Fatalf("outcome after retry: %+v", out)
+			}
+		})
+	}
+}
+
 type graphAdmission struct {
 	ID string `gorm:"primaryKey"`
 }
