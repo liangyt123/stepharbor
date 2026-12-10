@@ -1,0 +1,631 @@
+shape,nodes,framework,configuration,round,position,sample,milliseconds
+chain,32,LangGraph,lang,1,2,1,71.46847
+chain,32,LangGraph,lang,1,2,2,65.989836
+chain,32,LangGraph,lang,1,2,3,64.895307
+chain,32,LangGraph,lang,1,2,4,67.705621
+chain,32,LangGraph,lang,1,2,5,70.797524
+chain,32,LangGraph,lang,2,1,1,68.280249
+chain,32,LangGraph,lang,2,1,2,77.310748
+chain,32,LangGraph,lang,2,1,3,97.590718
+chain,32,LangGraph,lang,2,1,4,81.600993
+chain,32,LangGraph,lang,2,1,5,74.580137
+chain,32,LangGraph,lang,3,3,1,70.729537
+chain,32,LangGraph,lang,3,3,2,70.060766
+chain,32,LangGraph,lang,3,3,3,65.641118
+chain,32,LangGraph,lang,3,3,4,58.804149
+chain,32,LangGraph,lang,3,3,5,63.626125
+chain,32,LangGraph,lang,4,2,1,71.838478
+chain,32,LangGraph,lang,4,2,2,72.20369
+chain,32,LangGraph,lang,4,2,3,74.206156
+chain,32,LangGraph,lang,4,2,4,78.217917
+chain,32,LangGraph,lang,4,2,5,85.994816
+chain,32,LangGraph,lang,5,1,1,65.68633
+chain,32,LangGraph,lang,5,1,2,65.38993
+chain,32,LangGraph,lang,5,1,3,66.361075
+chain,32,LangGraph,lang,5,1,4,63.739901
+chain,32,LangGraph,lang,5,1,5,68.573508
+chain,32,LangGraph,lang,6,3,1,81.979442
+chain,32,LangGraph,lang,6,3,2,85.398394
+chain,32,LangGraph,lang,6,3,3,69.349094
+chain,32,LangGraph,lang,6,3,4,65.009481
+chain,32,LangGraph,lang,6,3,5,68.493699
+chain,32,LangGraph,lang,7,2,1,66.030892
+chain,32,LangGraph,lang,7,2,2,71.955582
+chain,32,LangGraph,lang,7,2,3,71.463547
+chain,32,LangGraph,lang,7,2,4,69.745969
+chain,32,LangGraph,lang,7,2,5,67.737769
+chain,32,StepHarbor,step,1,1,1,13.510461
+chain,32,StepHarbor,step,1,1,2,13.19669
+chain,32,StepHarbor,step,1,1,3,13.322558
+chain,32,StepHarbor,step,1,1,4,17.381789
+chain,32,StepHarbor,step,1,1,5,13.032217
+chain,32,StepHarbor,step,2,3,1,16.362388
+chain,32,StepHarbor,step,2,3,2,12.592875
+chain,32,StepHarbor,step,2,3,3,12.250336
+chain,32,StepHarbor,step,2,3,4,15.495221
+chain,32,StepHarbor,step,2,3,5,13.023088
+chain,32,StepHarbor,step,3,2,1,12.275598
+chain,32,StepHarbor,step,3,2,2,14.614433
+chain,32,StepHarbor,step,3,2,3,12.265187
+chain,32,StepHarbor,step,3,2,4,18.521665
+chain,32,StepHarbor,step,3,2,5,12.285713
+chain,32,StepHarbor,step,4,1,1,13.56873
+chain,32,StepHarbor,step,4,1,2,10.960021
+chain,32,StepHarbor,step,4,1,3,12.875473
+chain,32,StepHarbor,step,4,1,4,13.003733
+chain,32,StepHarbor,step,4,1,5,16.753927
+chain,32,StepHarbor,step,5,3,1,15.13139
+chain,32,StepHarbor,step,5,3,2,11.142155
+chain,32,StepHarbor,step,5,3,3,11.966239
+chain,32,StepHarbor,step,5,3,4,11.282269
+chain,32,StepHarbor,step,5,3,5,11.315378
+chain,32,StepHarbor,step,6,2,1,15.708581
+chain,32,StepHarbor,step,6,2,2,14.420134
+chain,32,StepHarbor,step,6,2,3,11.197141
+chain,32,StepHarbor,step,6,2,4,12.174323
+chain,32,StepHarbor,step,6,2,5,10.911138
+chain,32,StepHarbor,step,7,1,1,15.797346
+chain,32,StepHarbor,step,7,1,2,12.045435
+chain,32,StepHarbor,step,7,1,3,11.402031
+chain,32,StepHarbor,step,7,1,4,10.276942
+chain,32,StepHarbor,step,7,1,5,10.539922
+chain,32,StepHarbor,step_parallel,1,3,1,16.244152
+chain,32,StepHarbor,step_parallel,1,3,2,13.962737
+chain,32,StepHarbor,step_parallel,1,3,3,11.226202
+chain,32,StepHarbor,step_parallel,1,3,4,12.73492
+chain,32,StepHarbor,step_parallel,1,3,5,11.99711
+chain,32,StepHarbor,step_parallel,2,2,1,15.706364
+chain,32,StepHarbor,step_parallel,2,2,2,13.721363
+chain,32,StepHarbor,step_parallel,2,2,3,12.276139
+chain,32,StepHarbor,step_parallel,2,2,4,16.062136
+chain,32,StepHarbor,step_parallel,2,2,5,17.990123
+chain,32,StepHarbor,step_parallel,3,1,1,14.823077
+chain,32,StepHarbor,step_parallel,3,1,2,10.21078
+chain,32,StepHarbor,step_parallel,3,1,3,11.698957
+chain,32,StepHarbor,step_parallel,3,1,4,11.799416
+chain,32,StepHarbor,step_parallel,3,1,5,11.287667
+chain,32,StepHarbor,step_parallel,4,3,1,14.649264
+chain,32,StepHarbor,step_parallel,4,3,2,13.921504
+chain,32,StepHarbor,step_parallel,4,3,3,11.804563
+chain,32,StepHarbor,step_parallel,4,3,4,10.551289
+chain,32,StepHarbor,step_parallel,4,3,5,12.776611
+chain,32,StepHarbor,step_parallel,5,2,1,14.107395
+chain,32,StepHarbor,step_parallel,5,2,2,11.049774
+chain,32,StepHarbor,step_parallel,5,2,3,10.810369
+chain,32,StepHarbor,step_parallel,5,2,4,13.054437
+chain,32,StepHarbor,step_parallel,5,2,5,10.352099
+chain,32,StepHarbor,step_parallel,6,1,1,14.771806
+chain,32,StepHarbor,step_parallel,6,1,2,12.316143
+chain,32,StepHarbor,step_parallel,6,1,3,16.154618
+chain,32,StepHarbor,step_parallel,6,1,4,12.221313
+chain,32,StepHarbor,step_parallel,6,1,5,14.497734
+chain,32,StepHarbor,step_parallel,7,3,1,13.331253
+chain,32,StepHarbor,step_parallel,7,3,2,12.444256
+chain,32,StepHarbor,step_parallel,7,3,3,10.249351
+chain,32,StepHarbor,step_parallel,7,3,4,10.239786
+chain,32,StepHarbor,step_parallel,7,3,5,11.543085
+fanout,128,LangGraph,lang,1,2,1,137.391566
+fanout,128,LangGraph,lang,1,2,2,198.846274
+fanout,128,LangGraph,lang,1,2,3,127.296809
+fanout,128,LangGraph,lang,1,2,4,128.829037
+fanout,128,LangGraph,lang,1,2,5,124.135172
+fanout,128,LangGraph,lang,2,1,1,115.345977
+fanout,128,LangGraph,lang,2,1,2,114.844658
+fanout,128,LangGraph,lang,2,1,3,115.419751
+fanout,128,LangGraph,lang,2,1,4,116.415768
+fanout,128,LangGraph,lang,2,1,5,110.335488
+fanout,128,LangGraph,lang,3,3,1,160.885803
+fanout,128,LangGraph,lang,3,3,2,108.07468
+fanout,128,LangGraph,lang,3,3,3,116.954069
+fanout,128,LangGraph,lang,3,3,4,116.884445
+fanout,128,LangGraph,lang,3,3,5,120.07239
+fanout,128,LangGraph,lang,4,2,1,122.961747
+fanout,128,LangGraph,lang,4,2,2,122.254317
+fanout,128,LangGraph,lang,4,2,3,119.095205
+fanout,128,LangGraph,lang,4,2,4,114.698662
+fanout,128,LangGraph,lang,4,2,5,110.812346
+fanout,128,LangGraph,lang,5,1,1,115.435599
+fanout,128,LangGraph,lang,5,1,2,118.969652
+fanout,128,LangGraph,lang,5,1,3,109.163058
+fanout,128,LangGraph,lang,5,1,4,120.466347
+fanout,128,LangGraph,lang,5,1,5,120.585995
+fanout,128,LangGraph,lang,6,3,1,145.476879
+fanout,128,LangGraph,lang,6,3,2,131.806922
+fanout,128,LangGraph,lang,6,3,3,113.679804
+fanout,128,LangGraph,lang,6,3,4,123.000476
+fanout,128,LangGraph,lang,6,3,5,113.959118
+fanout,128,LangGraph,lang,7,2,1,138.96156
+fanout,128,LangGraph,lang,7,2,2,118.543769
+fanout,128,LangGraph,lang,7,2,3,116.360696
+fanout,128,LangGraph,lang,7,2,4,123.568754
+fanout,128,LangGraph,lang,7,2,5,107.652961
+fanout,128,StepHarbor,step,1,1,1,34.078398
+fanout,128,StepHarbor,step,1,1,2,40.460948
+fanout,128,StepHarbor,step,1,1,3,36.806966
+fanout,128,StepHarbor,step,1,1,4,37.430191
+fanout,128,StepHarbor,step,1,1,5,38.179739
+fanout,128,StepHarbor,step,2,3,1,35.348485
+fanout,128,StepHarbor,step,2,3,2,29.29928
+fanout,128,StepHarbor,step,2,3,3,39.684127
+fanout,128,StepHarbor,step,2,3,4,43.648855
+fanout,128,StepHarbor,step,2,3,5,87.950357
+fanout,128,StepHarbor,step,3,2,1,34.629003
+fanout,128,StepHarbor,step,3,2,2,35.299823
+fanout,128,StepHarbor,step,3,2,3,35.803469
+fanout,128,StepHarbor,step,3,2,4,35.598106
+fanout,128,StepHarbor,step,3,2,5,39.062465
+fanout,128,StepHarbor,step,4,1,1,39.693476
+fanout,128,StepHarbor,step,4,1,2,83.368765
+fanout,128,StepHarbor,step,4,1,3,35.976371
+fanout,128,StepHarbor,step,4,1,4,87.907664
+fanout,128,StepHarbor,step,4,1,5,34.447058
+fanout,128,StepHarbor,step,5,3,1,36.86229
+fanout,128,StepHarbor,step,5,3,2,83.956936
+fanout,128,StepHarbor,step,5,3,3,33.376969
+fanout,128,StepHarbor,step,5,3,4,55.534818
+fanout,128,StepHarbor,step,5,3,5,31.892891
+fanout,128,StepHarbor,step,6,2,1,47.739198
+fanout,128,StepHarbor,step,6,2,2,38.196709
+fanout,128,StepHarbor,step,6,2,3,37.36063
+fanout,128,StepHarbor,step,6,2,4,39.120991
+fanout,128,StepHarbor,step,6,2,5,46.701558
+fanout,128,StepHarbor,step,7,1,1,43.131108
+fanout,128,StepHarbor,step,7,1,2,34.084282
+fanout,128,StepHarbor,step,7,1,3,35.369259
+fanout,128,StepHarbor,step,7,1,4,52.131421
+fanout,128,StepHarbor,step,7,1,5,35.768435
+fanout,128,StepHarbor,step_parallel,1,3,1,44.210241
+fanout,128,StepHarbor,step_parallel,1,3,2,39.974416
+fanout,128,StepHarbor,step_parallel,1,3,3,40.970484
+fanout,128,StepHarbor,step_parallel,1,3,4,37.179625
+fanout,128,StepHarbor,step_parallel,1,3,5,41.564921
+fanout,128,StepHarbor,step_parallel,2,2,1,37.884132
+fanout,128,StepHarbor,step_parallel,2,2,2,36.755596
+fanout,128,StepHarbor,step_parallel,2,2,3,35.659517
+fanout,128,StepHarbor,step_parallel,2,2,4,35.641715
+fanout,128,StepHarbor,step_parallel,2,2,5,36.368692
+fanout,128,StepHarbor,step_parallel,3,1,1,32.370031
+fanout,128,StepHarbor,step_parallel,3,1,2,35.762725
+fanout,128,StepHarbor,step_parallel,3,1,3,33.285034
+fanout,128,StepHarbor,step_parallel,3,1,4,33.181795
+fanout,128,StepHarbor,step_parallel,3,1,5,38.910625
+fanout,128,StepHarbor,step_parallel,4,3,1,32.477875
+fanout,128,StepHarbor,step_parallel,4,3,2,32.387026
+fanout,128,StepHarbor,step_parallel,4,3,3,52.965822
+fanout,128,StepHarbor,step_parallel,4,3,4,41.44235
+fanout,128,StepHarbor,step_parallel,4,3,5,36.070556
+fanout,128,StepHarbor,step_parallel,5,2,1,34.75841
+fanout,128,StepHarbor,step_parallel,5,2,2,40.654245
+fanout,128,StepHarbor,step_parallel,5,2,3,33.810173
+fanout,128,StepHarbor,step_parallel,5,2,4,35.683726
+fanout,128,StepHarbor,step_parallel,5,2,5,35.194461
+fanout,128,StepHarbor,step_parallel,6,1,1,32.406979
+fanout,128,StepHarbor,step_parallel,6,1,2,35.921034
+fanout,128,StepHarbor,step_parallel,6,1,3,36.60284
+fanout,128,StepHarbor,step_parallel,6,1,4,46.455779
+fanout,128,StepHarbor,step_parallel,6,1,5,39.756289
+fanout,128,StepHarbor,step_parallel,7,3,1,33.546524
+fanout,128,StepHarbor,step_parallel,7,3,2,38.265605
+fanout,128,StepHarbor,step_parallel,7,3,3,38.241305
+fanout,128,StepHarbor,step_parallel,7,3,4,36.7897
+fanout,128,StepHarbor,step_parallel,7,3,5,33.592107
+task,1,River OSS,river,1,2,1,251.937366
+task,1,River OSS,river,1,2,2,247.59492
+task,1,River OSS,river,1,2,3,249.985341
+task,1,River OSS,river,1,2,4,249.729408
+task,1,River OSS,river,1,2,5,250.728215
+task,1,River OSS,river,1,2,6,249.394926
+task,1,River OSS,river,1,2,7,251.024886
+task,1,River OSS,river,1,2,8,249.598334
+task,1,River OSS,river,1,2,9,255.205406
+task,1,River OSS,river,1,2,10,245.107331
+task,1,River OSS,river,1,2,11,253.647215
+task,1,River OSS,river,1,2,12,248.076461
+task,1,River OSS,river,1,2,13,247.613843
+task,1,River OSS,river,1,2,14,249.447274
+task,1,River OSS,river,1,2,15,251.725243
+task,1,River OSS,river,1,2,16,249.938778
+task,1,River OSS,river,1,2,17,268.501442
+task,1,River OSS,river,1,2,18,231.872798
+task,1,River OSS,river,1,2,19,249.053826
+task,1,River OSS,river,1,2,20,249.721514
+task,1,River OSS,river,1,2,21,249.76967
+task,1,River OSS,river,1,2,22,249.68322
+task,1,River OSS,river,1,2,23,250.724916
+task,1,River OSS,river,1,2,24,251.326847
+task,1,River OSS,river,1,2,25,270.34361
+task,1,River OSS,river,1,2,26,228.084281
+task,1,River OSS,river,1,2,27,249.911813
+task,1,River OSS,river,1,2,28,249.368779
+task,1,River OSS,river,1,2,29,249.680942
+task,1,River OSS,river,1,2,30,250.826253
+task,1,River OSS,river,2,1,1,250.406776
+task,1,River OSS,river,2,1,2,249.996729
+task,1,River OSS,river,2,1,3,250.219682
+task,1,River OSS,river,2,1,4,271.785037
+task,1,River OSS,river,2,1,5,229.107304
+task,1,River OSS,river,2,1,6,248.640351
+task,1,River OSS,river,2,1,7,252.102672
+task,1,River OSS,river,2,1,8,248.593469
+task,1,River OSS,river,2,1,9,249.459792
+task,1,River OSS,river,2,1,10,250.667795
+task,1,River OSS,river,2,1,11,250.344776
+task,1,River OSS,river,2,1,12,267.677673
+task,1,River OSS,river,2,1,13,231.623328
+task,1,River OSS,river,2,1,14,250.377074
+task,1,River OSS,river,2,1,15,249.68854
+task,1,River OSS,river,2,1,16,250.457937
+task,1,River OSS,river,2,1,17,249.244169
+task,1,River OSS,river,2,1,18,249.685843
+task,1,River OSS,river,2,1,19,250.656869
+task,1,River OSS,river,2,1,20,267.136573
+task,1,River OSS,river,2,1,21,232.597398
+task,1,River OSS,river,2,1,22,250.175329
+task,1,River OSS,river,2,1,23,250.034642
+task,1,River OSS,river,2,1,24,250.455596
+task,1,River OSS,river,2,1,25,249.230585
+task,1,River OSS,river,2,1,26,250.590587
+task,1,River OSS,river,2,1,27,249.694061
+task,1,River OSS,river,2,1,28,266.124578
+task,1,River OSS,river,2,1,29,234.179253
+task,1,River OSS,river,2,1,30,249.528268
+task,1,River OSS,river,3,2,1,250.338385
+task,1,River OSS,river,3,2,2,250.050777
+task,1,River OSS,river,3,2,3,249.849635
+task,1,River OSS,river,3,2,4,250.317486
+task,1,River OSS,river,3,2,5,249.438857
+task,1,River OSS,river,3,2,6,257.278983
+task,1,River OSS,river,3,2,7,243.461183
+task,1,River OSS,river,3,2,8,249.68905
+task,1,River OSS,river,3,2,9,252.503273
+task,1,River OSS,river,3,2,10,247.672811
+task,1,River OSS,river,3,2,11,249.901987
+task,1,River OSS,river,3,2,12,249.505543
+task,1,River OSS,river,3,2,13,249.887958
+task,1,River OSS,river,3,2,14,254.138244
+task,1,River OSS,river,3,2,15,247.253221
+task,1,River OSS,river,3,2,16,249.545493
+task,1,River OSS,river,3,2,17,251.607177
+task,1,River OSS,river,3,2,18,248.104423
+task,1,River OSS,river,3,2,19,250.961971
+task,1,River OSS,river,3,2,20,248.667432
+task,1,River OSS,river,3,2,21,250.409367
+task,1,River OSS,river,3,2,22,255.684635
+task,1,River OSS,river,3,2,23,244.392868
+task,1,River OSS,river,3,2,24,249.79109
+task,1,River OSS,river,3,2,25,250.604733
+task,1,River OSS,river,3,2,26,249.167226
+task,1,River OSS,river,3,2,27,250.433745
+task,1,River OSS,river,3,2,28,249.367434
+task,1,River OSS,river,3,2,29,250.675231
+task,1,River OSS,river,3,2,30,249.926597
+task,1,River OSS,river,4,1,1,249.561978
+task,1,River OSS,river,4,1,2,264.717336
+task,1,River OSS,river,4,1,3,235.936099
+task,1,River OSS,river,4,1,4,250.796704
+task,1,River OSS,river,4,1,5,249.593276
+task,1,River OSS,river,4,1,6,249.562529
+task,1,River OSS,river,4,1,7,249.762577
+task,1,River OSS,river,4,1,8,250.41817
+task,1,River OSS,river,4,1,9,250.14898
+task,1,River OSS,river,4,1,10,270.922897
+task,1,River OSS,river,4,1,11,229.237621
+task,1,River OSS,river,4,1,12,249.368395
+task,1,River OSS,river,4,1,13,250.413897
+task,1,River OSS,river,4,1,14,249.279176
+task,1,River OSS,river,4,1,15,250.996375
+task,1,River OSS,river,4,1,16,250.855951
+task,1,River OSS,river,4,1,17,248.713116
+task,1,River OSS,river,4,1,18,249.372746
+task,1,River OSS,river,4,1,19,263.877029
+task,1,River OSS,river,4,1,20,238.904333
+task,1,River OSS,river,4,1,21,248.390212
+task,1,River OSS,river,4,1,22,249.342494
+task,1,River OSS,river,4,1,23,251.323682
+task,1,River OSS,river,4,1,24,249.502755
+task,1,River OSS,river,4,1,25,249.383585
+task,1,River OSS,river,4,1,26,249.783339
+task,1,River OSS,river,4,1,27,263.69043
+task,1,River OSS,river,4,1,28,237.218221
+task,1,River OSS,river,4,1,29,249.085117
+task,1,River OSS,river,4,1,30,250.248669
+task,1,River OSS,river,5,2,1,249.84953
+task,1,River OSS,river,5,2,2,250.147088
+task,1,River OSS,river,5,2,3,263.663616
+task,1,River OSS,river,5,2,4,236.978352
+task,1,River OSS,river,5,2,5,249.459931
+task,1,River OSS,river,5,2,6,249.839355
+task,1,River OSS,river,5,2,7,249.956656
+task,1,River OSS,river,5,2,8,249.922585
+task,1,River OSS,river,5,2,9,250.645684
+task,1,River OSS,river,5,2,10,249.754328
+task,1,River OSS,river,5,2,11,263.253705
+task,1,River OSS,river,5,2,12,236.693009
+task,1,River OSS,river,5,2,13,257.858307
+task,1,River OSS,river,5,2,14,242.645318
+task,1,River OSS,river,5,2,15,248.687572
+task,1,River OSS,river,5,2,16,250.65397
+task,1,River OSS,river,5,2,17,250.813162
+task,1,River OSS,river,5,2,18,249.373649
+task,1,River OSS,river,5,2,19,260.660674
+task,1,River OSS,river,5,2,20,240.076772
+task,1,River OSS,river,5,2,21,248.524707
+task,1,River OSS,river,5,2,22,250.096177
+task,1,River OSS,river,5,2,23,250.219719
+task,1,River OSS,river,5,2,24,250.179505
+task,1,River OSS,river,5,2,25,250.935522
+task,1,River OSS,river,5,2,26,249.116968
+task,1,River OSS,river,5,2,27,249.780319
+task,1,River OSS,river,5,2,28,250.393102
+task,1,River OSS,river,5,2,29,250.567938
+task,1,River OSS,river,5,2,30,249.529341
+task,1,River OSS,river,6,1,1,250.487388
+task,1,River OSS,river,6,1,2,249.396069
+task,1,River OSS,river,6,1,3,250.210098
+task,1,River OSS,river,6,1,4,249.839523
+task,1,River OSS,river,6,1,5,263.464147
+task,1,River OSS,river,6,1,6,237.008719
+task,1,River OSS,river,6,1,7,248.956261
+task,1,River OSS,river,6,1,8,250.204773
+task,1,River OSS,river,6,1,9,250.180894
+task,1,River OSS,river,6,1,10,249.945505
+task,1,River OSS,river,6,1,11,249.85076
+task,1,River OSS,river,6,1,12,250.342556
+task,1,River OSS,river,6,1,13,253.123993
+task,1,River OSS,river,6,1,14,246.645088
+task,1,River OSS,river,6,1,15,250.561609
+task,1,River OSS,river,6,1,16,249.257729
+task,1,River OSS,river,6,1,17,250.523453
+task,1,River OSS,river,6,1,18,250.166162
+task,1,River OSS,river,6,1,19,250.138235
+task,1,River OSS,river,6,1,20,249.838167
+task,1,River OSS,river,6,1,21,254.85074
+task,1,River OSS,river,6,1,22,247.322588
+task,1,River OSS,river,6,1,23,247.907569
+task,1,River OSS,river,6,1,24,250.400129
+task,1,River OSS,river,6,1,25,249.555304
+task,1,River OSS,river,6,1,26,251.35402
+task,1,River OSS,river,6,1,27,249.043487
+task,1,River OSS,river,6,1,28,249.273238
+task,1,River OSS,river,6,1,29,249.731475
+task,1,River OSS,river,6,1,30,249.440427
+task,1,River OSS,river,7,2,1,248.932444
+task,1,River OSS,river,7,2,2,250.609448
+task,1,River OSS,river,7,2,3,251.219958
+task,1,River OSS,river,7,2,4,251.690379
+task,1,River OSS,river,7,2,5,246.453143
+task,1,River OSS,river,7,2,6,250.496625
+task,1,River OSS,river,7,2,7,249.48594
+task,1,River OSS,river,7,2,8,250.802523
+task,1,River OSS,river,7,2,9,250.338894
+task,1,River OSS,river,7,2,10,252.701319
+task,1,River OSS,river,7,2,11,247.293012
+task,1,River OSS,river,7,2,12,249.430091
+task,1,River OSS,river,7,2,13,249.922656
+task,1,River OSS,river,7,2,14,251.889827
+task,1,River OSS,river,7,2,15,247.21506
+task,1,River OSS,river,7,2,16,250.512166
+task,1,River OSS,river,7,2,17,253.042354
+task,1,River OSS,river,7,2,18,248.43134
+task,1,River OSS,river,7,2,19,249.386208
+task,1,River OSS,river,7,2,20,250.212995
+task,1,River OSS,river,7,2,21,249.978196
+task,1,River OSS,river,7,2,22,249.152596
+task,1,River OSS,river,7,2,23,249.713683
+task,1,River OSS,river,7,2,24,250.424794
+task,1,River OSS,river,7,2,25,250.436465
+task,1,River OSS,river,7,2,26,249.347459
+task,1,River OSS,river,7,2,27,249.621361
+task,1,River OSS,river,7,2,28,250.43426
+task,1,River OSS,river,7,2,29,250.385137
+task,1,River OSS,river,7,2,30,249.749555
+task,1,StepHarbor,step,1,1,1,3.344056
+task,1,StepHarbor,step,1,1,2,2.927443
+task,1,StepHarbor,step,1,1,3,2.515146
+task,1,StepHarbor,step,1,1,4,2.421337
+task,1,StepHarbor,step,1,1,5,3.161526
+task,1,StepHarbor,step,1,1,6,3.091376
+task,1,StepHarbor,step,1,1,7,2.953602
+task,1,StepHarbor,step,1,1,8,2.576778
+task,1,StepHarbor,step,1,1,9,2.836033
+task,1,StepHarbor,step,1,1,10,3.924818
+task,1,StepHarbor,step,1,1,11,2.839738
+task,1,StepHarbor,step,1,1,12,3.469327
+task,1,StepHarbor,step,1,1,13,3.303461
+task,1,StepHarbor,step,1,1,14,3.267072
+task,1,StepHarbor,step,1,1,15,3.121136
+task,1,StepHarbor,step,1,1,16,2.552437
+task,1,StepHarbor,step,1,1,17,2.669866
+task,1,StepHarbor,step,1,1,18,25.663309
+task,1,StepHarbor,step,1,1,19,14.098546
+task,1,StepHarbor,step,1,1,20,8.200186
+task,1,StepHarbor,step,1,1,21,9.090862
+task,1,StepHarbor,step,1,1,22,23.051769
+task,1,StepHarbor,step,1,1,23,10.75447
+task,1,StepHarbor,step,1,1,24,4.577761
+task,1,StepHarbor,step,1,1,25,3.860358
+task,1,StepHarbor,step,1,1,26,4.189946
+task,1,StepHarbor,step,1,1,27,3.791685
+task,1,StepHarbor,step,1,1,28,8.440438
+task,1,StepHarbor,step,1,1,29,3.90294
+task,1,StepHarbor,step,1,1,30,5.866839
+task,1,StepHarbor,step,2,2,1,2.737326
+task,1,StepHarbor,step,2,2,2,2.903337
+task,1,StepHarbor,step,2,2,3,3.283391
+task,1,StepHarbor,step,2,2,4,2.508712
+task,1,StepHarbor,step,2,2,5,2.756374
+task,1,StepHarbor,step,2,2,6,2.932341
+task,1,StepHarbor,step,2,2,7,2.980607
+task,1,StepHarbor,step,2,2,8,3.176698
+task,1,StepHarbor,step,2,2,9,2.982319
+task,1,StepHarbor,step,2,2,10,2.550614
+task,1,StepHarbor,step,2,2,11,3.712713
+task,1,StepHarbor,step,2,2,12,3.070976
+task,1,StepHarbor,step,2,2,13,3.073125
+task,1,StepHarbor,step,2,2,14,2.807545
+task,1,StepHarbor,step,2,2,15,2.70263
+task,1,StepHarbor,step,2,2,16,2.61561
+task,1,StepHarbor,step,2,2,17,2.640222
+task,1,StepHarbor,step,2,2,18,2.804371
+task,1,StepHarbor,step,2,2,19,2.135839
+task,1,StepHarbor,step,2,2,20,2.400902
+task,1,StepHarbor,step,2,2,21,3.672404
+task,1,StepHarbor,step,2,2,22,2.690225
+task,1,StepHarbor,step,2,2,23,2.68529
+task,1,StepHarbor,step,2,2,24,2.679891
+task,1,StepHarbor,step,2,2,25,2.667578
+task,1,StepHarbor,step,2,2,26,2.611834
+task,1,StepHarbor,step,2,2,27,2.487917
+task,1,StepHarbor,step,2,2,28,2.303973
+task,1,StepHarbor,step,2,2,29,3.403512
+task,1,StepHarbor,step,2,2,30,2.376717
+task,1,StepHarbor,step,3,1,1,2.511356
+task,1,StepHarbor,step,3,1,2,3.119908
+task,1,StepHarbor,step,3,1,3,2.711808
+task,1,StepHarbor,step,3,1,4,3.194023
+task,1,StepHarbor,step,3,1,5,3.871797
+task,1,StepHarbor,step,3,1,6,3.299448
+task,1,StepHarbor,step,3,1,7,3.025383
+task,1,StepHarbor,step,3,1,8,2.856782
+task,1,StepHarbor,step,3,1,9,3.290635
+task,1,StepHarbor,step,3,1,10,2.576838
+task,1,StepHarbor,step,3,1,11,2.312236
+task,1,StepHarbor,step,3,1,12,2.555206
+task,1,StepHarbor,step,3,1,13,2.23407
+task,1,StepHarbor,step,3,1,14,3.10419
+task,1,StepHarbor,step,3,1,15,2.557249
+task,1,StepHarbor,step,3,1,16,2.566583
+task,1,StepHarbor,step,3,1,17,2.758717
+task,1,StepHarbor,step,3,1,18,2.610328
+task,1,StepHarbor,step,3,1,19,2.783835
+task,1,StepHarbor,step,3,1,20,3.09423
+task,1,StepHarbor,step,3,1,21,2.937112
+task,1,StepHarbor,step,3,1,22,2.892896
+task,1,StepHarbor,step,3,1,23,2.772738
+task,1,StepHarbor,step,3,1,24,2.683251
+task,1,StepHarbor,step,3,1,25,3.333074
+task,1,StepHarbor,step,3,1,26,3.010451
+task,1,StepHarbor,step,3,1,27,2.792317
+task,1,StepHarbor,step,3,1,28,2.696916
+task,1,StepHarbor,step,3,1,29,2.762103
+task,1,StepHarbor,step,3,1,30,2.25454
+task,1,StepHarbor,step,4,2,1,3.293506
+task,1,StepHarbor,step,4,2,2,3.22539
+task,1,StepHarbor,step,4,2,3,3.059624
+task,1,StepHarbor,step,4,2,4,2.88479
+task,1,StepHarbor,step,4,2,5,3.09706
+task,1,StepHarbor,step,4,2,6,3.365998
+task,1,StepHarbor,step,4,2,7,2.999795
+task,1,StepHarbor,step,4,2,8,2.749764
+task,1,StepHarbor,step,4,2,9,3.252796
+task,1,StepHarbor,step,4,2,10,3.240778
+task,1,StepHarbor,step,4,2,11,3.120449
+task,1,StepHarbor,step,4,2,12,3.451721
+task,1,StepHarbor,step,4,2,13,2.677582
+task,1,StepHarbor,step,4,2,14,2.723751
+task,1,StepHarbor,step,4,2,15,2.592371
+task,1,StepHarbor,step,4,2,16,3.155932
+task,1,StepHarbor,step,4,2,17,3.22519
+task,1,StepHarbor,step,4,2,18,3.473403
+task,1,StepHarbor,step,4,2,19,5.858206
+task,1,StepHarbor,step,4,2,20,5.498713
+task,1,StepHarbor,step,4,2,21,3.322034
+task,1,StepHarbor,step,4,2,22,3.412382
+task,1,StepHarbor,step,4,2,23,3.079439
+task,1,StepHarbor,step,4,2,24,3.217964
+task,1,StepHarbor,step,4,2,25,2.88175
+task,1,StepHarbor,step,4,2,26,3.647305
+task,1,StepHarbor,step,4,2,27,4.953483
+task,1,StepHarbor,step,4,2,28,4.884892
+task,1,StepHarbor,step,4,2,29,3.256842
+task,1,StepHarbor,step,4,2,30,3.064095
+task,1,StepHarbor,step,5,1,1,2.593502
+task,1,StepHarbor,step,5,1,2,3.049679
+task,1,StepHarbor,step,5,1,3,2.615274
+task,1,StepHarbor,step,5,1,4,2.688744
+task,1,StepHarbor,step,5,1,5,3.193974
+task,1,StepHarbor,step,5,1,6,2.646511
+task,1,StepHarbor,step,5,1,7,3.084806
+task,1,StepHarbor,step,5,1,8,2.66245
+task,1,StepHarbor,step,5,1,9,2.339861
+task,1,StepHarbor,step,5,1,10,2.159704
+task,1,StepHarbor,step,5,1,11,3.126909
+task,1,StepHarbor,step,5,1,12,2.908085
+task,1,StepHarbor,step,5,1,13,2.870878
+task,1,StepHarbor,step,5,1,14,2.680286
+task,1,StepHarbor,step,5,1,15,2.452479
+task,1,StepHarbor,step,5,1,16,2.820885
+task,1,StepHarbor,step,5,1,17,2.773856
+task,1,StepHarbor,step,5,1,18,2.909326
+task,1,StepHarbor,step,5,1,19,2.926342
+task,1,StepHarbor,step,5,1,20,2.879972
+task,1,StepHarbor,step,5,1,21,2.607117
+task,1,StepHarbor,step,5,1,22,2.93227
+task,1,StepHarbor,step,5,1,23,3.006179
+task,1,StepHarbor,step,5,1,24,2.44391
+task,1,StepHarbor,step,5,1,25,2.819543
+task,1,StepHarbor,step,5,1,26,3.239566
+task,1,StepHarbor,step,5,1,27,2.304689
+task,1,StepHarbor,step,5,1,28,3.143733
+task,1,StepHarbor,step,5,1,29,2.512082
+task,1,StepHarbor,step,5,1,30,3.964205
+task,1,StepHarbor,step,6,2,1,2.863769
+task,1,StepHarbor,step,6,2,2,3.218595
+task,1,StepHarbor,step,6,2,3,3.262025
+task,1,StepHarbor,step,6,2,4,2.954789
+task,1,StepHarbor,step,6,2,5,2.863538
+task,1,StepHarbor,step,6,2,6,2.879887
+task,1,StepHarbor,step,6,2,7,2.669926
+task,1,StepHarbor,step,6,2,8,3.158286
+task,1,StepHarbor,step,6,2,9,2.863487
+task,1,StepHarbor,step,6,2,10,3.692607
+task,1,StepHarbor,step,6,2,11,2.506748
+task,1,StepHarbor,step,6,2,12,3.003095
+task,1,StepHarbor,step,6,2,13,2.715323
+task,1,StepHarbor,step,6,2,14,2.277263
+task,1,StepHarbor,step,6,2,15,3.688477
+task,1,StepHarbor,step,6,2,16,3.438636
+task,1,StepHarbor,step,6,2,17,3.195071
+task,1,StepHarbor,step,6,2,18,2.727351
+task,1,StepHarbor,step,6,2,19,3.107575
+task,1,StepHarbor,step,6,2,20,2.955134
+task,1,StepHarbor,step,6,2,21,2.478432
+task,1,StepHarbor,step,6,2,22,4.810015
+task,1,StepHarbor,step,6,2,23,3.153818
+task,1,StepHarbor,step,6,2,24,2.509013
+task,1,StepHarbor,step,6,2,25,2.332115
+task,1,StepHarbor,step,6,2,26,2.502748
+task,1,StepHarbor,step,6,2,27,5.187255
+task,1,StepHarbor,step,6,2,28,3.982448
+task,1,StepHarbor,step,6,2,29,3.11016
+task,1,StepHarbor,step,6,2,30,2.597223
+task,1,StepHarbor,step,7,1,1,2.931083
+task,1,StepHarbor,step,7,1,2,3.042254
+task,1,StepHarbor,step,7,1,3,3.537358
+task,1,StepHarbor,step,7,1,4,5.464307
+task,1,StepHarbor,step,7,1,5,3.7412
+task,1,StepHarbor,step,7,1,6,3.246656
+task,1,StepHarbor,step,7,1,7,2.922596
+task,1,StepHarbor,step,7,1,8,2.890633
+task,1,StepHarbor,step,7,1,9,3.114431
+task,1,StepHarbor,step,7,1,10,3.798034
+task,1,StepHarbor,step,7,1,11,3.137023
+task,1,StepHarbor,step,7,1,12,2.797846
+task,1,StepHarbor,step,7,1,13,2.614007
+task,1,StepHarbor,step,7,1,14,2.763745
+task,1,StepHarbor,step,7,1,15,2.771531
+task,1,StepHarbor,step,7,1,16,2.983656
+task,1,StepHarbor,step,7,1,17,2.984557
+task,1,StepHarbor,step,7,1,18,2.884985
+task,1,StepHarbor,step,7,1,19,2.26836
+task,1,StepHarbor,step,7,1,20,2.827119
+task,1,StepHarbor,step,7,1,21,2.764165
+task,1,StepHarbor,step,7,1,22,3.125877
+task,1,StepHarbor,step,7,1,23,3.043135
+task,1,StepHarbor,step,7,1,24,3.080545
+task,1,StepHarbor,step,7,1,25,3.071316
+task,1,StepHarbor,step,7,1,26,2.413895
+task,1,StepHarbor,step,7,1,27,3.248739
+task,1,StepHarbor,step,7,1,28,3.300651
+task,1,StepHarbor,step,7,1,29,3.311127
+task,1,StepHarbor,step,7,1,30,2.596506
