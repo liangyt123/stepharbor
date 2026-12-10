@@ -106,6 +106,33 @@ func TestAwaitGraphCommits(t *testing.T) {
 				}()
 			}
 
+			run := "batch-commit"
+			nodes := make([]dag.NodeSpec, 0, 2)
+			for _, id := range []string{"first", "second"} {
+				nodes = append(nodes, dag.NodeSpec{ID: id, Job: queue.Job{
+					ID: model.JobID(run, id), Kind: "node", Version: "1", Subject: run, Payload: []byte("0"), ReadyAt: time.Now(),
+				}})
+			}
+			must(writer.Create(ctx, dag.GraphSpec{ID: run, MaxNodes: 2, MaxParallel: 2, Sealed: true}, nodes))
+			jobs, err := worker.Claim(ctx, "node", "1", 2, time.Minute)
+			must(err)
+			if len(jobs) != 2 {
+				t.Fatalf("claimed jobs: %+v", jobs)
+			}
+			hint, release := reader.results.SubscribeResult(run)
+			defer release()
+			items := []queue.ApplyItem{{Job: jobs[0], Transition: complete}, {Job: jobs[1], Transition: complete}}
+			checkHint(hint, false)
+			for _, err := range worker.(queue.BatchApplier).ApplyBatch(ctx, items) {
+				must(err)
+			}
+			checkHint(hint, true)
+			snapshot, err := reader.AwaitGraph(ctx, run)
+			must(err)
+			if !snapshot.Done() || snapshot.Terminal != 2 {
+				t.Fatalf("batch terminal snapshot: %+v", snapshot)
+			}
+
 			if backend == "postgres" {
 				must(db.Exec(`CREATE TABLE wake_bad_effect (parent varchar(128) REFERENCES wake_dag_runs(id) DEFERRABLE INITIALLY DEFERRED)`).Error)
 				job := create("rollback", true, false)

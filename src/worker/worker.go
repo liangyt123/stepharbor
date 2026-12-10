@@ -320,7 +320,10 @@ func (w *Worker) startApplyBatcher(ctx context.Context, workers *sync.WaitGroup)
 	}
 	applier := newApplyBatcher(store, size, w.cfg.Persistence.ApplyDelay, w.cfg.Concurrency)
 	if w.autoPersistence {
-		applier.controller = newPersistenceController(false)
+		// An adapter can amortize a shared transaction effect across jobs.
+		// Use its preferred starting route until Auto measures both paths.
+		preference, ok := store.(interface{ PreferBatchApply() bool })
+		applier.controller = newPersistenceController(ok && preference.PreferBatchApply())
 	}
 	applier.shards = make([]*applyBatcher, w.cfg.Persistence.PersistenceShards)
 	for i := range applier.shards {

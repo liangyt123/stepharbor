@@ -177,9 +177,9 @@ func (s *Store) Seal(ctx context.Context, id string) error {
 	return err
 }
 
-// All writers serialize per graph. SQLite needs a write lock before reading
-// in an append/seal transaction; a terminal queue update already has one.
-func (s *Store) lockRun(tx *gorm.DB, id string) (runRow, error) {
+// All writers serialize per graph. id is a graph ID or a scalar query of
+// immutable node membership. SQLite needs a write lock before reading.
+func (s *Store) lockRun(tx *gorm.DB, id any) (runRow, error) {
 	var run runRow
 	if tx.Dialector.Name() == "sqlite" {
 		if err := tx.Table(s.runs).Where("id = ?", id).UpdateColumn("in_flight", gorm.Expr("in_flight")).Error; err != nil {
@@ -302,7 +302,7 @@ func (s *Store) dispatch(tx *gorm.DB, run *runRow) error {
 	if free < 0 {
 		return errors.New("dag sql: invalid in-flight count")
 	}
-	if free > 0 {
+	if free > 0 && run.InFlight+run.Terminal < run.Count {
 		var ready []nodeRow
 		err := tx.Table(s.nodes).Clauses(clause.Locking{Strength: "UPDATE"}).Where("run_id = ? AND status = ? AND remaining = 0", run.ID, dag.Pending).Order("position").Limit(free).Find(&ready).Error
 		if err != nil {
@@ -346,12 +346,32 @@ func (s *Store) dispatch(tx *gorm.DB, run *runRow) error {
 
 // The caller holds the graph lock. Locking reads still matter under MySQL
 // repeatable-read, where an append can commit while we wait for that lock.
-func (s *Store) releaseChildren(tx *gorm.DB, runID, parentID string) error {
+func (s *Store) releaseChildren(tx *gorm.DB, runID string, parents []string) error {
 	var ids []string
-	if err := tx.Table(s.edges).Clauses(clause.Locking{Strength: "UPDATE"}).Where("parent_id = ?", parentID).
+	if err := tx.Table(s.edges).Clauses(clause.Locking{Strength: "UPDATE"}).Where("parent_id IN ?", parents).
 		Pluck("child_id", &ids).Error; err != nil {
 		return err
 	}
+	if len(parents) == 1 || len(ids) < 2 {
+		return s.decrementChildren(tx, runID, ids, 1)
+	}
+	counts := make(map[string]int, len(ids))
+	for _, id := range ids {
+		counts[id]++
+	}
+	byCount := make([][]string, len(parents)+1)
+	for id, count := range counts {
+		byCount[count] = append(byCount[count], id)
+	}
+	for count, children := range byCount {
+		if err := s.decrementChildren(tx, runID, children, count); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) decrementChildren(tx *gorm.DB, runID string, ids []string, count int) error {
 	for batch := range slices.Chunk(ids, nodeBatchSize) {
 		var children []nodeRow
 		if err := tx.Table(s.nodes).Select("id", "status", "remaining").Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -366,14 +386,14 @@ func (s *Store) releaseChildren(tx *gorm.DB, runID, parentID string) error {
 			if child.Status == dag.Blocked {
 				continue
 			}
-			if child.Status != dag.Pending || child.Remaining < 1 {
+			if child.Status != dag.Pending || child.Remaining < count {
 				return errors.New("dag sql: inconsistent dependency state")
 			}
 			eligible = append(eligible, child.ID)
 		}
 		if len(eligible) != 0 {
-			result := tx.Table(s.nodes).Where("run_id = ? AND status = ? AND remaining > 0 AND id IN ?", runID, dag.Pending, eligible).
-				UpdateColumn("remaining", gorm.Expr("remaining - 1"))
+			result := tx.Table(s.nodes).Where("run_id = ? AND status = ? AND remaining >= ? AND id IN ?", runID, dag.Pending, count, eligible).
+				UpdateColumn("remaining", gorm.Expr("remaining - ?", count))
 			if result.Error != nil {
 				return result.Error
 			}
@@ -399,31 +419,39 @@ func (s *Store) updatePending(tx *gorm.DB, id string, updates map[string]any) er
 // Called only as part of an accepted fenced queue completion/failure.
 // The canonical result belongs to the ordinary queue result store.
 func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string) (string, error) {
-	var identity nodeRow
-	if err := tx.Table(s.nodes).Select("run_id").Where("id = ?", id).Take(&identity).Error; err != nil {
-		return "", err
+	membership := tx.Table(s.nodes).Select("run_id").Where("id = ?", id)
+	run, err := s.lockRun(tx, gorm.Expr("(?)", membership))
+	if errors.Is(err, dag.ErrGraphAbsent) {
+		// Retain the distinction between a missing node and a missing run.
+		if lookupErr := membership.Take(&nodeRow{}).Error; lookupErr != nil {
+			return "", lookupErr
+		}
 	}
-	run, err := s.lockRun(tx, identity.RunID)
 	if err != nil {
 		return "", err
 	}
-	result := tx.Table(s.nodes).Where("id = ? AND run_id = ? AND status = ?", id, run.ID, dag.Queued).Updates(map[string]any{"status": status, "error": reason})
+	return s.finishNodes(tx, &run, []string{id}, status, reason)
+}
+
+// The queue transaction has already fenced every job in ids.
+func (s *Store) finishNodes(tx *gorm.DB, run *runRow, ids []string, status dag.Status, reason string) (string, error) {
+	result := tx.Table(s.nodes).Where("run_id = ? AND status = ? AND id IN ?", run.ID, dag.Queued, ids).Updates(map[string]any{"status": status, "error": reason})
 	if result.Error != nil {
 		return "", result.Error
 	}
-	if result.RowsAffected != 1 || run.InFlight < 1 {
+	if result.RowsAffected != int64(len(ids)) || run.InFlight < len(ids) {
 		return "", errors.New("dag sql: invalid terminal transition")
 	}
-	run.InFlight--
-	run.Terminal++
+	run.InFlight -= len(ids)
+	run.Terminal += len(ids)
 	if status == dag.Succeeded {
-		if err := s.releaseChildren(tx, run.ID, id); err != nil {
+		if err := s.releaseChildren(tx, run.ID, ids); err != nil {
 			return "", err
 		}
-	} else if err := s.blockDescendants(tx, &run, id); err != nil {
+	} else if err := s.blockDescendants(tx, run, ids[0]); err != nil {
 		return "", err
 	}
-	if err := s.dispatch(tx, &run); err != nil {
+	if err := s.dispatch(tx, run); err != nil {
 		return "", err
 	}
 	if run.Sealed && run.Terminal == run.Count {
@@ -544,22 +572,31 @@ func (s *Store) Parents(ctx context.Context, run, node string) ([]dag.ParentRef,
 		return nil, errors.New("dag sql: invalid node identity")
 	}
 	db := s.base.DB.WithContext(ctx)
-	id := model.JobID(run, node)
-	var member nodeRow
-	if err := db.Table(s.nodes).Select("id").Where("id = ? AND run_id = ?", id, run).Take(&member).Error; err != nil {
+	var rows []struct {
+		ParentID *string
+		JobID    *string
+		NodeID   *string
+	}
+	err := db.Table("? AS child", clause.Table{Name: s.nodes}).
+		Select("edge.parent_id, parent.id AS job_id, parent.node_id").
+		Joins("LEFT JOIN ? AS edge ON edge.child_id = child.id", clause.Table{Name: s.edges}).
+		Joins("LEFT JOIN ? AS parent ON parent.id = edge.parent_id AND parent.run_id = child.run_id", clause.Table{Name: s.nodes}).
+		Where("child.id = ? AND child.run_id = ?", model.JobID(run, node), run).Order("edge.position").Find(&rows).Error
+	if err != nil {
 		return nil, err
 	}
-	var edges []edgeRow
-	if err := db.Table(s.edges).Where("child_id = ?", id).Order("position").Find(&edges).Error; err != nil {
-		return nil, err
+	if len(rows) == 0 {
+		return nil, gorm.ErrRecordNotFound
 	}
-	out := make([]dag.ParentRef, 0, len(edges))
-	for _, edge := range edges {
-		var parent nodeRow
-		if err := db.Table(s.nodes).Select("id", "node_id").Where("id = ? AND run_id = ?", edge.ParentID, run).Take(&parent).Error; err != nil {
-			return nil, err
+	out := make([]dag.ParentRef, 0, len(rows))
+	for _, row := range rows {
+		if row.ParentID == nil {
+			continue
 		}
-		out = append(out, dag.ParentRef{ID: parent.NodeID, JobID: parent.ID})
+		if row.JobID == nil || row.NodeID == nil {
+			return nil, gorm.ErrRecordNotFound
+		}
+		out = append(out, dag.ParentRef{ID: *row.NodeID, JobID: *row.JobID})
 	}
 	return out, nil
 }
@@ -570,13 +607,23 @@ func (s *Store) LoadGraphResults(ctx context.Context, ids []string, decode func(
 }
 
 // The wrapper deliberately embeds only the required queue.Store contract.
-// No concrete batch/continuation/cancellation methods can bypass finish.
+// Its completion paths keep queue and graph writes in the same transaction.
 type workerStore struct {
 	queue.Store
 	graph *Store
 }
 
+var _ queue.ContinuationStore = workerStore{}
+
 func (s *Store) WorkerStore() queue.Store { return workerStore{Store: s.base, graph: s} }
+
+func (w workerStore) SupportsContinuation() bool { return w.graph.base.SupportsContinuation() }
+
+// Advance only accepts a Next checkpoint. The node already holds a graph
+// permit and retains it until its fenced terminal transition.
+func (w workerStore) Advance(ctx context.Context, job queue.Job, change queue.Transition, lease time.Duration) (queue.Job, error) {
+	return w.graph.base.Advance(ctx, job, change, lease)
+}
 
 func (w workerStore) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
 	if err := change.Validate(); err != nil {

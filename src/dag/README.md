@@ -68,9 +68,11 @@ lists and per-run ready/position sorted sets inside the existing queue
 Lua script. Staged opaque input payloads are moved into the existing
 queue when admitted. The queue owns canonical output values. SQL batches
 graph inserts, dependency updates after a successful node, and ready-node
-admission within the graph transaction. SQL and Redis fetch canonical results
-in bounded requests for parent hydration and graph result reads. Parent order
-follows the graph declaration.
+admission within the graph transaction. Eligible SQL completions from the same
+run share the run lock and refill permits once per transaction. A SQL worker
+can keep the lease when it commits a `Next` checkpoint for its own route.
+SQL loads ordered parent references in one query. SQL and Redis fetch canonical
+results in bounded requests for parent hydration and graph result reads.
 
 Terminal accounting, dependency release, in-flight permit refill and
 downstream enqueue commit atomically with the fenced queue transition.

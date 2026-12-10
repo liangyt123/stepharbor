@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/liangyt123/stepharbor/src/queue"
 )
@@ -138,6 +139,17 @@ func (s Store) applyChunkWithEffect(ctx context.Context, t queue.TableNames, ite
 	if len(ids) > 1 {
 		fenceMismatch := false
 		err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if effect != nil && tx.Dialector.Name() != "sqlite" {
+				// Cancellation locks jobs by primary key before running its
+				// graph effect. An UPDATE plan need not honor predicate order.
+				keys := make([]string, len(ids))
+				for i, id := range ids {
+					keys[i] = items[id].Job.ID
+				}
+				if err := tx.Table(t.Jobs).Where("id IN ?", keys).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Pluck("id", &keys).Error; err != nil {
+					return err
+				}
+			}
 			if err := applyBulk(tx, t, items, ids); err != nil {
 				fenceMismatch = errors.Is(err, errBulkFenceMismatch)
 				return err
