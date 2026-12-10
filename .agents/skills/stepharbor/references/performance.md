@@ -1,10 +1,10 @@
-# Architecture and performance iteration
+# Performance investigation
 
-Use this reference for architecture iteration across the full StepHarbor
-request path, performance regressions and comparisons with other runtimes.
-Apply the steps in proportion to the workload and the size of the proposed
-change. Pick the success signal for this iteration, such as response time,
-overload behavior, recovery time or the amount of state an operation touches.
+Use this reference with the [iteration guide](iteration.md) for changes to
+latency, throughput, resource use and scalability, including comparisons with
+other runtimes. Pick the signal that matches the workload, such as response
+time, overload behavior, recovery time or the amount of state an operation
+touches.
 
 ## Find the cost and its owner
 
@@ -59,23 +59,18 @@ Map each borrowed mechanism to an operation count and a StepHarbor experiment.
 Account for differences in delivery, durability, retries and visible state
 before interpreting a cross-framework result.
 
-## Test, combine and feed back
+## Compare performance
 
-Use isolated candidates and the same fixture and resource budget. Alternate
-baseline and candidate order across repeated samples. Hold one boundary fixed
-when testing another, then retest compatible winners together. Compare paired
-latency or throughput, tail latency with enough samples, and the mechanism
-counter. Repeat on a representative shape or load level that did not drive
-candidate selection. For changes to execution or persistence boundaries,
-exercise affected output, ordering, cancellation, retry and recovery semantics.
+Use the same fixture and resource budget for each candidate. Alternate baseline
+and candidate order across repeated samples. Compare paired latency or
+throughput, tail latency with enough samples, and the mechanism counter.
+Repeat at a representative topology or load level when selecting a design
+based on a particular workload.
 
-Keep wins, failures and tradeoffs with the raw samples in the existing
-experiment report. Use the remaining hot operation, or a counter that failed
-to move, to propose the next candidate. A search can rank only the modes it
-executes. Feed newly evidenced architecture candidates back into the next
-round and keep timing trials isolated when trial generation is parallel. Stop
-when the performance goal is met, the experiment budget is exhausted or the
-remaining candidates cannot be tested within the applicable contract.
+Keep raw samples with the results. Use the hot operation that remains, or a
+counter that failed to move, to propose the next candidate. A search can rank
+only the modes it executes. Keep timing trials isolated when candidate
+generation is parallel.
 
 The [DAG recipe optimizer](../../../../benchmarks/optimizer/README.md) searches
 Worker and admission limits, chunking and fusion. Its fixture uses

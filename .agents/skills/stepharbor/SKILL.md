@@ -24,10 +24,11 @@ or publish private code without authorization.
   For mathematical research load [math research](references/math-research.md).
   Do not load unrelated development rules for a service invocation.
 
-For architecture iteration, performance diagnosis or regression analysis, use
-the [performance investigation reference](references/performance.md). Trace the
-full request path and carry the measured bottleneck into the next experiment as
-a variable that can change.
+For improvements that need investigation, from a defect or a confusing API
+to an architecture change, use the [iteration guide](references/iteration.md).
+Choose evidence that fits the goal and use the results to decide what to change
+next. For timing, resource use or scaling, also use the
+[performance investigation reference](references/performance.md).
 
 ## Consumer fast path
 

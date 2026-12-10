@@ -103,8 +103,10 @@ A DAG node receives dag.Task[Q,R] with ID, GraphID, Input and ordered Parents. B
 
 For candidate subgraphs inspect plugins/search.IterationPlan before creating a new orchestration abstraction. It owns the generic iteration using src/search.Strategy. Candidate data belongs in the planning result; branch nodes read their inputs from authoritative parents. Domain-specific validation and final composition remain explicit. Use native DAG directly when a template is unsuitable. Deterministic expansion reconciliation assumes stable node identities and payloads. Automatic terminal sealing is only valid for node-owned expansion, not external producers. Runtime failure is different from a valid negative result. A display fingerprint is not proof of semantic equivalence.
 
-For DAG, Worker or storage performance work, use the [performance investigation
-reference](performance.md) to turn measured costs into architecture experiments.
+For architecture changes, regressions and other improvements, use the
+[iteration guide](iteration.md) to choose evidence and check the result.
+Use the [performance investigation reference](performance.md) when the goal
+involves timing, resource use or scale.
 
 ## Parameter-first API review
 
