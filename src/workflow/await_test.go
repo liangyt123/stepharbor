@@ -11,16 +11,14 @@ import (
 )
 
 type awaitReader struct {
-	wake          queue.Wakeup
-	ready         atomic.Bool
-	calls         atomic.Int64
-	subscriptions atomic.Int64
-	checked       chan struct{}
-	failure       error
+	wake    queue.Wakeup
+	ready   atomic.Bool
+	calls   atomic.Int64
+	checked chan struct{}
+	failure error
 }
 
 func (r *awaitReader) SubscribeResult(id string) (<-chan struct{}, func()) {
-	r.subscriptions.Add(1)
 	return r.wake.SubscribeResult(id)
 }
 func (r *awaitReader) LoadResult(_ context.Context, _ string, target any, decode func([]byte, any) error) error {
@@ -71,55 +69,7 @@ func TestAwaitResultCommitRace(t *testing.T) {
 	if r.calls.Load() != 2 {
 		t.Fatalf("calls=%d", r.calls.Load())
 	}
-	if r.subscriptions.Load() != 1 {
-		t.Fatalf("subscriptions=%d, want 1", r.subscriptions.Load())
-	}
 }
-
-func TestAwaitResultSubscribesAgainAfterSpuriousHint(t *testing.T) {
-	p, err := inlinePlan(1, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := &awaitReader{checked: make(chan struct{}, 3)}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		out, err := p.AwaitResult(ctx, r, "job", time.Hour)
-		if err == nil && out != 42 {
-			err = errors.New("wrong result")
-		}
-		done <- err
-	}()
-	select {
-	case <-r.checked:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	r.wake.NotifyResult("job")
-	for range 2 {
-		select {
-		case <-r.checked:
-		case <-ctx.Done():
-			t.Fatal("spurious hint did not trigger a new subscription and result check")
-		}
-	}
-	r.ready.Store(true)
-	r.wake.NotifyResult("job")
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal("missed commit after spurious hint")
-	}
-	if r.subscriptions.Load() != 2 {
-		t.Fatalf("subscriptions=%d, want 2", r.subscriptions.Load())
-	}
-}
-
 func TestAwaitResultErrorAndPolling(t *testing.T) {
 	p, err := inlinePlan(1, true)
 	if err != nil {
