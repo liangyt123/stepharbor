@@ -587,7 +587,7 @@ func TestGraphBatchReleasesSharedDependencyOnce(t *testing.T) {
 	}
 	graph := base.Graphs()
 	worker := graph.WorkerStore()
-	runs := []string{"fanin", "other-fanin"}
+	runs := []string{"fanin", "fanin-other"}
 	for _, id := range runs {
 		spec := model.GraphSpec{ID: id, MaxNodes: 4, MaxParallel: 3, Sealed: true}
 		if err := graph.Create(ctx, spec, []model.NodeSpec{
@@ -688,6 +688,14 @@ func TestGraphStagedJobRetainsOwnedPayloadAndMetadata(t *testing.T) {
 		job.TraceState != child.Job.TraceState || !job.ReadyAt.Equal(child.Job.ReadyAt) ||
 		string(job.Payload) != "input" {
 		t.Fatalf("unexpected staged job: %+v, payload %q", job, job.Payload)
+	}
+	job.Payload[0] = 'y'
+	if err := worker.Retry(ctx, job, time.Now(), errors.New("try again")); err != nil {
+		t.Fatal(err)
+	}
+	retried, err := worker.Claim(ctx, job.Kind, job.Version, 1, time.Minute)
+	if err != nil || len(retried) != 1 || retried[0].ID != job.ID || string(retried[0].Payload) != "input" {
+		t.Fatalf("retry lost ownership of the staged input: %v, err=%v", retried, err)
 	}
 }
 

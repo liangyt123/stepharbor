@@ -111,8 +111,49 @@ func (j *stagedJob) job(id string) queue.Job {
 }
 
 type graphEdge struct {
-	ParentID string
-	Child    *graphNodeRef
+	Parent, Child *graphNodeRef
+}
+
+// graphEdgeIndex groups dependents by graph and parent position, then
+// orders them by child position. The graph admission limit bounds both positions.
+type graphEdgeIndex struct{}
+
+func graphEdgeKey(parent *graphNodeRef, child *graphNodeRef) []byte {
+	run := parent.RunID
+	size := len(run) + 1 + 4
+	if child != nil {
+		size += 4
+	}
+	key := make([]byte, size)
+	copy(key, run)
+	binary.BigEndian.PutUint32(key[len(run)+1:], uint32(parent.Position))
+	if child != nil {
+		binary.BigEndian.PutUint32(key[len(run)+5:], uint32(child.Position))
+	}
+	return key
+}
+
+func (graphEdgeIndex) FromObject(raw any) (bool, []byte, error) {
+	edge := raw.(*graphEdge)
+	return true, graphEdgeKey(edge.Parent, edge.Child), nil
+}
+
+func (graphEdgeIndex) FromArgs(args ...any) ([]byte, error) {
+	if len(args) == 1 {
+		if edge, ok := args[0].(*graphEdge); ok && edge != nil {
+			return graphEdgeKey(edge.Parent, edge.Child), nil
+		}
+	}
+	return nil, errors.New("dag memory: invalid graph edge key")
+}
+
+func (graphEdgeIndex) PrefixFromArgs(args ...any) ([]byte, error) {
+	if len(args) == 1 {
+		if parent, ok := args[0].(*graphNodeRef); ok && parent != nil {
+			return graphEdgeKey(parent, nil), nil
+		}
+	}
+	return nil, errors.New("dag memory: invalid graph parent key")
 }
 
 // graphPositionIndex keeps each group's records in their original order.
@@ -366,7 +407,7 @@ func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun
 				node.Status = model.Blocked
 				node.Error = "dependency did not succeed"
 			default:
-				if err := tx.inner.Insert("dag_edges", &graphEdge{ParentID: parent.ref.ID, Child: ref}); err != nil {
+				if err := tx.inner.Insert("dag_edges", &graphEdge{Parent: parent.ref, Child: ref}); err != nil {
 					return err
 				}
 				node.Remaining++
@@ -423,7 +464,8 @@ func (s *GraphStore) dispatch(ctx context.Context, tx *graphWrite, run *graphRun
 				if node.Job == nil {
 					return errors.New("dag memory: eligible node has no staged job")
 				}
-				if err := s.base.Enqueue(ctx, tx.transaction, node.Job.job(node.ID)); err != nil {
+				// Append already copied this payload into the store's ownership.
+				if err := s.base.enqueue(ctx, tx.transaction, node.Job.job(node.ID), true); err != nil {
 					return err
 				}
 				node.Status, node.Job = model.Queued, nil
@@ -694,7 +736,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 	}
 	run.InFlight--
 	run.Terminal++
-	todo := []string{id}
+	todo := []*graphNodeRef{node.graphNodeRef}
 	for len(todo) > 0 {
 		edges, err := tx.inner.Get("dag_edges", "id_prefix", todo[0])
 		if err != nil {
@@ -731,7 +773,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, 
 			} else {
 				child.Status, child.Error, child.Job = model.Blocked, "dependency did not succeed", nil
 				run.Terminal++
-				todo = append(todo, child.ID)
+				todo = append(todo, child.graphNodeRef)
 			}
 			if err := tx.putNode(child); err != nil {
 				return err

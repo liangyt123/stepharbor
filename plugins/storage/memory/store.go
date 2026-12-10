@@ -86,9 +86,7 @@ func New() (*Store, error) {
 			}}},
 		}},
 		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
-			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphEdge]{position: func(e *graphEdge) (string, int) {
-				return e.ParentID, e.Child.Position
-			}}},
+			"id": {Name: "id", Unique: true, Indexer: graphEdgeIndex{}},
 		}},
 		"events": {Name: "events", Indexes: map[string]*memdb.IndexSchema{
 			"id": {Name: "id", Unique: true, Indexer: &stringIndex[receipt]{value: func(r *receipt) string { return r.ID }}},
@@ -210,6 +208,10 @@ func match(kind, actual string) bool {
 }
 func validText(s string, n int) bool { return s != "" && len(s) <= n && !strings.ContainsRune(s, 0) }
 func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job) error {
+	return s.enqueue(ctx, raw, j, false)
+}
+
+func (s *Store) enqueue(ctx context.Context, raw queue.Transaction, j queue.Job, ownsPayload bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -225,7 +227,9 @@ func (s *Store) Enqueue(ctx context.Context, raw queue.Transaction, j queue.Job)
 	} else if !errors.Is(err, queue.ErrJobNotFound) {
 		return err
 	}
-	j = cloneJob(j)
+	if !ownsPayload {
+		j = cloneJob(j)
+	}
 	j.ReadyAt = j.ReadyAt.UTC()
 	j.Attempt, j.Fence, j.LeaseUntil, j.WaitKey, j.WaitUntil = 0, 0, time.Time{}, "", time.Time{}
 	return put(tx, &record{Job: j, State: queue.JobReady})
