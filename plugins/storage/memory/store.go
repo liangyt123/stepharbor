@@ -75,9 +75,6 @@ func New() (*Store, error) {
 		}},
 		"dag_nodes": {Name: "dag_nodes", Indexes: map[string]*memdb.IndexSchema{
 			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphNode]{value: func(n *graphNode) string { return n.ID }}},
-			"run": {Name: "run", Unique: true, Indexer: &graphPositionIndex[graphNode]{position: func(n *graphNode) (string, int) {
-				return n.RunID, n.Position
-			}}},
 			"ready": {Name: "ready", Unique: true, AllowMissing: true, Indexer: &graphPositionIndex[graphNode]{position: func(n *graphNode) (string, int) {
 				if n.Status != model.Pending || n.Remaining != 0 {
 					return "", 0
@@ -365,63 +362,70 @@ func (s *Store) apply(ctx context.Context, j queue.Job, t queue.Transition, leas
 	}
 	var next queue.Job
 	err := s.change(ctx, j, func(tx *transaction, r record, now time.Time) error {
-		r.State = queue.JobReady
-		r.LeaseUntil = time.Time{}
-		r.Attempt = 0
-		r.LastError = ""
-		r.WaitKey = ""
-		r.WaitUntil = time.Time{}
-		if !t.KeepPayload && !t.Complete {
-			r.Payload = slices.Clone(t.Payload)
-		}
-		switch {
-		case t.Next != "":
-			r.Kind = t.Next
-			r.Generation++
-			r.Fence++
-			r.ReadyAt = now
-			if lease != 0 {
-				r.State = queue.JobRunning
-				r.Attempt = 1
-				r.Fence++
-				r.LeaseUntil = now.Add(lease)
-			}
-		case t.Wait != nil:
-			r.WaitKey = t.Wait.Key
-			r.WaitUntil = t.Wait.Deadline.UTC()
-			r.ReadyAt = r.WaitUntil
-			r.Fence++
-			event, err := tx.inner.First("events", "id", eventID(j.ID, r.WaitKey))
-			if err != nil {
-				return err
-			}
-			if event != nil && !event.(*receipt).Received.After(r.WaitUntil) {
-				r.ReadyAt = now
-			}
-		case t.Complete:
-			r.State = queue.JobDone
-			r.Payload = nil
-			r.Result = slices.Clone(t.Result)
-			tx.results = append(tx.results, j.ID)
-		}
-		if err := put(tx, r); err != nil {
-			return err
-		}
-		if t.Effect != nil {
-			if err := t.Effect(tx); err != nil {
-				return err
-			}
-		}
-		if lease != 0 {
-			next = cloneJob(r.Job)
-		}
-		return nil
+		var err error
+		next, err = applyTransition(tx, r, t, now, lease)
+		return err
 	})
 	if err != nil {
 		return queue.Job{}, err
 	}
 	return next, nil
 }
+
+func applyTransition(tx *transaction, r record, t queue.Transition, now time.Time, lease time.Duration) (queue.Job, error) {
+	r.State = queue.JobReady
+	r.LeaseUntil = time.Time{}
+	r.Attempt = 0
+	r.LastError = ""
+	r.WaitKey = ""
+	r.WaitUntil = time.Time{}
+	if !t.KeepPayload && !t.Complete {
+		r.Payload = slices.Clone(t.Payload)
+	}
+	switch {
+	case t.Next != "":
+		r.Kind = t.Next
+		r.Generation++
+		r.Fence++
+		r.ReadyAt = now
+		if lease != 0 {
+			r.State = queue.JobRunning
+			r.Attempt = 1
+			r.Fence++
+			r.LeaseUntil = now.Add(lease)
+		}
+	case t.Wait != nil:
+		r.WaitKey = t.Wait.Key
+		r.WaitUntil = t.Wait.Deadline.UTC()
+		r.ReadyAt = r.WaitUntil
+		r.Fence++
+		event, err := tx.inner.First("events", "id", eventID(r.ID, r.WaitKey))
+		if err != nil {
+			return queue.Job{}, err
+		}
+		if event != nil && !event.(*receipt).Received.After(r.WaitUntil) {
+			r.ReadyAt = now
+		}
+	case t.Complete:
+		r.State = queue.JobDone
+		r.Payload = nil
+		r.Result = slices.Clone(t.Result)
+		tx.results = append(tx.results, r.ID)
+	}
+	if err := put(tx, r); err != nil {
+		return queue.Job{}, err
+	}
+	if t.Effect != nil {
+		if err := t.Effect(tx); err != nil {
+			return queue.Job{}, err
+		}
+	}
+	if lease != 0 {
+		return cloneJob(r.Job), nil
+	}
+	return queue.Job{}, nil
+}
+
 func (s *Store) Retry(ctx context.Context, j queue.Job, at time.Time, cause error) error {
 	if at.IsZero() || cause == nil {
 		return errors.New("queue memory: invalid retry")

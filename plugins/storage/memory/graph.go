@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,14 @@ type GraphStore struct {
 type graphRun struct {
 	model.GraphSpec
 	Count, InFlight, Terminal int
+	order                     *graphOrder
+}
+
+// graphOrder keeps immutable declaration order in append-sized blocks. A
+// node status update touches only the identity and ready indexes.
+type graphOrder struct {
+	previous *graphOrder
+	ids      []string
 }
 
 type graphNode struct {
@@ -86,16 +95,21 @@ func loadNode(tx *memdb.Txn, id string) (graphNode, error) {
 	return *v.(*graphNode), nil
 }
 
-func graphNodes(tx *memdb.Txn, id string) ([]graphNode, error) {
-	it, err := tx.Get("dag_nodes", "run_prefix", id)
-	if err != nil {
-		return nil, err
+func visitGraphNodes(tx *memdb.Txn, run graphRun, visit func(graphNode)) error {
+	var blocks []*graphOrder
+	for block := run.order; block != nil; block = block.previous {
+		blocks = append(blocks, block)
 	}
-	var nodes []graphNode
-	for v := it.Next(); v != nil; v = it.Next() {
-		nodes = append(nodes, *v.(*graphNode))
+	for _, block := range slices.Backward(blocks) {
+		for _, id := range block.ids {
+			node, err := loadNode(tx, id)
+			if err != nil {
+				return err
+			}
+			visit(node)
+		}
 	}
-	return nodes, nil
+	return nil
 }
 
 func (s *GraphStore) Create(ctx context.Context, spec model.GraphSpec, nodes []model.NodeSpec) error {
@@ -140,6 +154,7 @@ func (s *GraphStore) append(ctx context.Context, tx *transaction, run *graphRun,
 	if len(specs) > run.MaxNodes-run.Count {
 		return errors.New("dag memory: node budget exceeded")
 	}
+	order := &graphOrder{previous: run.order, ids: make([]string, 0, len(specs))}
 	for _, spec := range specs {
 		v, err := tx.inner.First("dag_nodes", "id", spec.Job.ID)
 		if err != nil {
@@ -176,8 +191,10 @@ func (s *GraphStore) append(ctx context.Context, tx *transaction, run *graphRun,
 		if err := tx.inner.Insert("dag_nodes", &node); err != nil {
 			return err
 		}
+		order.ids = append(order.ids, node.ID)
 		run.Count++
 	}
+	run.order = order
 	return s.dispatch(ctx, tx, run)
 }
 
@@ -268,18 +285,13 @@ func (s *GraphStore) Snapshot(ctx context.Context, id string) (model.GraphSnapsh
 	if err != nil {
 		return snapshot, err
 	}
-	nodes, err := tx.Get("dag_nodes", "run_prefix", id)
-	if err != nil {
-		return snapshot, err
-	}
 	snapshot.GraphSpec = run.GraphSpec
 	snapshot.InFlight, snapshot.Terminal = run.InFlight, run.Terminal
 	snapshot.Nodes = make([]model.GraphNode, 0, run.Count)
-	for raw := nodes.Next(); raw != nil; raw = nodes.Next() {
-		node := raw.(*graphNode)
+	err = visitGraphNodes(tx, run, func(node graphNode) {
 		snapshot.Nodes = append(snapshot.Nodes, model.GraphNode{ID: node.NodeID, JobID: node.ID, Status: node.Status, Remaining: node.Remaining, Error: node.Error})
-	}
-	return snapshot, nil
+	})
+	return snapshot, err
 }
 
 func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.ParentRef, error) {
@@ -376,15 +388,17 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 		if err != nil {
 			return err
 		}
-		nodes, err := graphNodes(tx.inner, id)
-		if err != nil {
-			return err
-		}
-		var ids []string
-		for _, node := range nodes {
+		var nodes []graphNode
+		ids := make([]string, 0, run.InFlight)
+		if err := visitGraphNodes(tx.inner, run, func(node graphNode) {
 			if node.Status == model.Queued {
 				ids = append(ids, node.ID)
 			}
+			if node.Status == model.Pending || node.Status == model.Queued {
+				nodes = append(nodes, node)
+			}
+		}); err != nil {
+			return err
 		}
 		cancelled, err := s.base.CancelJobsInTransaction(tx, ids, reason)
 		if err != nil {
@@ -394,11 +408,9 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 			return errors.New("dag memory: inconsistent cancellation")
 		}
 		for _, node := range nodes {
-			if node.Status == model.Pending || node.Status == model.Queued {
-				node.Status, node.Error, node.Job = model.Cancelled, reason, nil
-				if err := tx.inner.Insert("dag_nodes", &node); err != nil {
-					return err
-				}
+			node.Status, node.Error, node.Job = model.Cancelled, reason, nil
+			if err := tx.inner.Insert("dag_nodes", &node); err != nil {
+				return err
 			}
 		}
 		run.Sealed, run.InFlight, run.Terminal = true, 0, run.Count
@@ -431,6 +443,73 @@ func (w graphWorker) Apply(ctx context.Context, job queue.Job, change queue.Tran
 		return err
 	}
 	return w.graph.base.Apply(ctx, job, composed)
+}
+
+// ApplyBatch groups effect-free completions in one in-memory transaction.
+// Other transitions keep their ordinary fenced, isolated path.
+func (w graphWorker) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []error {
+	const completionBatchSize = 32
+	errs := make([]error, len(items))
+	for start := 0; start < len(items); {
+		if t := items[start].Transition; !t.Complete || t.Effect != nil {
+			errs[start] = w.Apply(ctx, items[start].Job, t)
+			start++
+			continue
+		}
+		end := start + 1
+		for end < len(items) && end-start < completionBatchSize {
+			t := items[end].Transition
+			if !t.Complete || t.Effect != nil {
+				break
+			}
+			end++
+		}
+		if end == start+1 {
+			errs[start] = w.Apply(ctx, items[start].Job, items[start].Transition)
+		} else {
+			w.applyCompletions(ctx, items[start:end], errs[start:end])
+		}
+		start = end
+	}
+	return errs
+}
+
+func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyItem, errs []error) {
+	err := w.graph.base.Transact(ctx, func(raw queue.Transaction) error {
+		tx := raw.(*transaction)
+		for i, item := range items {
+			if err := item.Transition.Validate(); err != nil {
+				errs[i] = err
+				continue
+			}
+			now := time.Now().UTC()
+			r, err := fenced(tx, item.Job, now)
+			if errors.Is(err, queue.ErrLeaseLost) {
+				errs[i] = err
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := applyTransition(tx, r, item.Transition, now, 0); err != nil {
+				return err
+			}
+			if err := w.graph.finish(ctx, tx, item.Job.ID, model.Succeeded, ""); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		return
+	}
+	// Memory returns an error only before commit. Retry individual
+	// completions so a bad item cannot roll back its valid neighbours.
+	for i, item := range items {
+		if errs[i] == nil {
+			errs[i] = w.Apply(ctx, item.Job, item.Transition)
+		}
+	}
 }
 
 func (w graphWorker) Fail(ctx context.Context, job queue.Job, cause error) error {

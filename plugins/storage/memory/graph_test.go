@@ -177,7 +177,7 @@ func TestGraphReadsNodesAndParentsInDeclaredOrder(t *testing.T) {
 	}
 	graph := base.Graphs()
 	for _, run := range []string{"run-other", "run"} {
-		spec := model.GraphSpec{ID: run, MaxNodes: 3, MaxParallel: 1}
+		spec := model.GraphSpec{ID: run, MaxNodes: 5, MaxParallel: 1}
 		if err := graph.Create(ctx, spec, []model.NodeSpec{
 			graphSpecNode(run, "z"), graphSpecNode(run, "a"),
 		}); err != nil {
@@ -186,6 +186,12 @@ func TestGraphReadsNodesAndParentsInDeclaredOrder(t *testing.T) {
 		if err := graph.Append(ctx, run, []model.NodeSpec{graphSpecNode(run, "join", "a", "z")}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := graph.Append(ctx, "run", []model.NodeSpec{
+		graphSpecNode("run", "extra"),
+		graphSpecNode("run", "invalid", "missing"),
+	}); err == nil {
+		t.Fatal("invalid append accepted")
 	}
 	snapshot, err := graph.Snapshot(ctx, "run")
 	if err != nil {
@@ -288,5 +294,119 @@ func TestGraphTerminalSignalFollowsCommit(t *testing.T) {
 	snapshot, err := graph.AwaitGraph(ctx, spec.ID)
 	if err != nil || !snapshot.Done() || snapshot.Nodes[0].Status != model.Cancelled {
 		t.Fatal(snapshot, err)
+	}
+}
+
+func TestGraphBatchCompletionsPreserveFencesAndEffects(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	worker := graph.WorkerStore()
+	batcher := worker.(queue.BatchApplier)
+	spec := model.GraphSpec{ID: "run", MaxNodes: 4, MaxParallel: 3, Sealed: true}
+	if err := graph.Create(ctx, spec, []model.NodeSpec{
+		graphSpecNode(spec.ID, "a"),
+		graphSpecNode(spec.ID, "b"),
+		graphSpecNode(spec.ID, "c"),
+		graphSpecNode(spec.ID, "join", "a", "b", "c"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := worker.Claim(ctx, "graph.run", "1", 3, time.Minute)
+	if err != nil || len(jobs) != 3 {
+		t.Fatal(jobs, err)
+	}
+	stale := jobs[1]
+	stale.Fence++
+	rollback := errors.New("effect failed")
+	success := queue.Transition{Complete: true, Result: []byte("done")}
+	items := []queue.ApplyItem{
+		{Job: jobs[0], Transition: queue.Transition{Complete: true, Next: "invalid"}},
+		{Job: jobs[0], Transition: success},
+		{Job: stale, Transition: success},
+		{Job: jobs[1], Transition: success},
+		{Job: jobs[0], Transition: success},
+		{Job: jobs[2], Transition: queue.Transition{Complete: true, Effect: func(queue.Transaction) error {
+			return rollback
+		}}},
+	}
+	outcomes := batcher.ApplyBatch(ctx, items)
+	if len(outcomes) != len(items) || outcomes[0] == nil || outcomes[1] != nil ||
+		!errors.Is(outcomes[2], queue.ErrLeaseLost) || outcomes[3] != nil ||
+		!errors.Is(outcomes[4], queue.ErrLeaseLost) || !errors.Is(outcomes[5], rollback) {
+		t.Fatalf("batch errors = %v", outcomes)
+	}
+	snapshot, err := graph.Snapshot(ctx, spec.ID)
+	if err != nil || snapshot.InFlight != 1 || snapshot.Terminal != 2 ||
+		snapshot.Nodes[3].Status != model.Pending || snapshot.Nodes[3].Remaining != 1 {
+		t.Fatalf("after isolated effects: snapshot = %+v, error = %v", snapshot, err)
+	}
+	if err := worker.Apply(ctx, jobs[2], success); err != nil {
+		t.Fatal(err)
+	}
+	join, err := worker.Claim(ctx, "graph.run", "1", 3, time.Minute)
+	if err != nil || len(join) != 1 || join[0].ID != model.JobID(spec.ID, "join") {
+		t.Fatal(join, err)
+	}
+	if err := worker.Apply(ctx, join[0], success); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = graph.AwaitGraph(ctx, spec.ID)
+	if err != nil || !snapshot.Done() || snapshot.InFlight != 0 || snapshot.Terminal != 4 {
+		t.Fatal(snapshot, err)
+	}
+	for _, node := range snapshot.Nodes {
+		var value string
+		if err := base.LoadResult(ctx, node.JobID, &value, func(raw []byte, target any) error {
+			*target.(*string) = string(raw)
+			return nil
+		}); err != nil || value != "done" {
+			t.Fatalf("%s = %q, err %v", node.ID, value, err)
+		}
+	}
+}
+
+func TestGraphBatchRetriesValidItemsAfterLocalRollback(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	worker := graph.WorkerStore()
+	spec := model.GraphSpec{ID: "run", MaxNodes: 1, MaxParallel: 1, Sealed: true}
+	node := graphSpecNode(spec.ID, "a")
+	if err := graph.Create(ctx, spec, []model.NodeSpec{node}); err != nil {
+		t.Fatal(err)
+	}
+	foreign := node.Job
+	foreign.ID = "other-workflow"
+	if err := base.Transact(ctx, func(tx queue.Transaction) error { return base.Enqueue(ctx, tx, foreign) }); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := worker.Claim(ctx, "graph.run", "1", 2, time.Minute)
+	if err != nil || len(jobs) != 2 {
+		t.Fatal(jobs, err)
+	}
+	if jobs[0].ID == foreign.ID {
+		jobs[0], jobs[1] = jobs[1], jobs[0]
+	}
+	change := queue.Transition{Complete: true}
+	errs := worker.(queue.BatchApplier).ApplyBatch(ctx, []queue.ApplyItem{
+		{Job: jobs[0], Transition: change},
+		{Job: jobs[1], Transition: change},
+	})
+	if len(errs) != 2 || errs[0] != nil || errs[1] == nil {
+		t.Fatalf("batch errors = %v", errs)
+	}
+	snapshot, err := graph.Snapshot(ctx, spec.ID)
+	if err != nil || !snapshot.Done() || snapshot.Terminal != 1 {
+		t.Fatal(snapshot, err)
+	}
+	if status, err := base.InspectJob(ctx, foreign.ID); err != nil || status.State != queue.JobRunning {
+		t.Fatalf("unrelated job status = %+v, error = %v", status, err)
 	}
 }
