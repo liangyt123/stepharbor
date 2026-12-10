@@ -309,3 +309,9 @@ procedure, not a guarantee of 95% throughput; long-run tests must verify it.
 ## DAG persistence
 
 SQL uses `<prefix>_dag_runs`, `<prefix>_dag_nodes`, `<prefix>_dag_edges`; a composite ready index replaces a separate ready table. Redis uses native hashes, ordered adjacency and per-run sorted sets inside the existing staged-write queue Lua script. Fenced completion, dependency release, permits and downstream enqueue share one transaction. Canonical outputs remain in ordinary result storage. Graph worker routes must not be claimed by ordinary workers. SQL outbox and explicit graph retention/release are not implemented; Redis graph results are excluded from ordinary purge. No DAG-specific throughput measurement is claimed. See [DAG contract](../src/dag/README.md).
+
+Eligible sealed PostgreSQL runs use one queue job for execution ownership.
+A checkpoint checks the lease and graph revision, commits all changed node
+rows and writes canonical results in the same SQL statement. Queue lease
+renewal, retry and cancellation use the existing Worker and adapter. Open
+graphs and plans with independent node checkpoints use ordinary DAG jobs.

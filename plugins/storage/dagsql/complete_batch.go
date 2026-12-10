@@ -56,7 +56,7 @@ func (w workerStore) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []
 
 func canGroupCompletion(item queue.ApplyItem) bool {
 	change := item.Transition
-	return item.Job.ID != "" && item.Job.Fence != 0 && change.Complete && change.Effect == nil && change.Validate() == nil
+	return item.Job.ID != "" && item.Job.Fence != 0 && !isRunJob(item.Job) && change.Complete && change.Effect == nil && change.Validate() == nil
 }
 
 func (w workerStore) applyCompletions(ctx context.Context, items []queue.ApplyItem, ids []string, outcomes []error) {

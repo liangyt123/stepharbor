@@ -12,7 +12,7 @@ import (
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
-// GraphHandle uses the graph store, never a coordinator job or join wave.
+// GraphHandle uses the graph store for admission and checkpoints.
 // A graph is sealed on Submit or Run. Create/Append/Seal allow runtime
 // expansion with explicit, durable topology boundaries.
 type GraphHandle[Q, R any] struct {
@@ -103,6 +103,7 @@ func BindDAG[Q, R any](a *App, name, version string, limits dag.Limits, child *w
 	if err != nil {
 		return nil, err
 	}
+	store = bindGraphLease(store, child, p.Kind("~dag-run"), p.Version(), &cfg)
 	w, err := p.NewWorker(store.WorkerStore(), a.backend.base, cfg)
 	if err != nil {
 		return nil, err

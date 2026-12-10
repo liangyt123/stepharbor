@@ -16,7 +16,6 @@ import (
 // Store is the independent, event-driven graph persistence contract.
 // A backend must commit graph terminal accounting and queue transitions
 // together. A completed node must never release a dependency twice.
-// No coordinator job, event inbox or additional scheduler is required.
 type Store interface {
 	Create(context.Context, GraphSpec, []NodeSpec) error
 	Append(context.Context, string, []NodeSpec) error

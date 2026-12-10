@@ -22,10 +22,12 @@ import (
 )
 
 type Store struct {
-	base               gormqueue.Store
-	runs, nodes, edges string
-	resultTable        string
-	results            *queue.Wakeup // shared by copies of the same Store
+	base                gormqueue.Store
+	runs, nodes, edges  string
+	resultTable         string
+	jobTable            string
+	runKind, runVersion string
+	results             *queue.Wakeup // shared by copies of the same Store
 }
 
 type runRow struct {
@@ -36,6 +38,8 @@ type runRow struct {
 	InFlight    int
 	Terminal    int
 	Sealed      bool
+	Leased      bool  `gorm:"not null;default:false"`
+	Revision    int64 `gorm:"not null;default:0"`
 }
 
 type nodeRow struct {
@@ -47,6 +51,8 @@ type nodeRow struct {
 	Position  int        `gorm:"not null;index:,composite:dag_ready,priority:4;uniqueIndex:,composite:dag_position,priority:2"`
 	Job       []byte
 	Error     string `gorm:"type:text"`
+	Attempts  int    `gorm:"not null;default:0"`
+	RetryAt   *time.Time
 }
 
 type edgeRow struct {
@@ -91,7 +97,7 @@ func New(base gormqueue.Store, prefix string) (*Store, error) {
 			return nil, errors.New("dag sql: table collision")
 		}
 	}
-	s.resultTable = t.Results
+	s.resultTable, s.jobTable = t.Results, t.Jobs
 	return s, nil
 }
 
@@ -130,7 +136,7 @@ func (s *Store) CreateWithEffect(ctx context.Context, spec dag.GraphSpec, nodes 
 				return err
 			}
 		}
-		run := runRow{ID: spec.ID, MaxNodes: spec.MaxNodes, MaxParallel: spec.MaxParallel, Sealed: spec.Sealed}
+		run := runRow{ID: spec.ID, MaxNodes: spec.MaxNodes, MaxParallel: spec.MaxParallel, Sealed: spec.Sealed, Leased: spec.Sealed && s.runKind != ""}
 		result := tx.Table(s.runs).Clauses(clause.OnConflict{DoNothing: true}).Create(&run)
 		if result.Error != nil {
 			return result.Error
@@ -138,7 +144,14 @@ func (s *Store) CreateWithEffect(ctx context.Context, spec dag.GraphSpec, nodes 
 		if result.RowsAffected != 1 {
 			return dag.ErrGraphExists
 		}
-		return s.append(tx, &run, nodes)
+		if err := s.append(tx, &run, nodes); err != nil {
+			return err
+		}
+		if run.Leased {
+			return s.base.Enqueue(ctx, tx, queue.Job{ID: runJobID(run.ID), Kind: s.runKind, Version: s.runVersion,
+				Subject: run.ID, Payload: []byte{}, ReadyAt: time.Now()})
+		}
+		return nil
 	})
 }
 
@@ -238,6 +251,9 @@ func (s *Store) append(tx *gorm.DB, run *runRow, specs []dag.NodeSpec) error {
 		return err
 	}
 	run.Count += len(rows)
+	if run.Leased {
+		return tx.Table(s.runs).Where("id = ?", run.ID).UpdateColumn("count", run.Count).Error
+	}
 	return s.dispatch(tx, run)
 }
 
@@ -669,7 +685,7 @@ func (w workerStore) Apply(ctx context.Context, job queue.Job, change queue.Tran
 	if err := change.Validate(); err != nil {
 		return err
 	}
-	if !change.Complete {
+	if !change.Complete || isRunJob(job) {
 		return w.graph.base.Apply(ctx, job, change)
 	}
 	var terminal string
@@ -698,6 +714,11 @@ func (w workerStore) Fail(ctx context.Context, job queue.Job, cause error) error
 	}
 	var terminal string
 	err := w.graph.base.FailWithEffect(ctx, job, cause, func(transaction queue.Transaction) error {
+		if isRunJob(job) {
+			var err error
+			terminal, err = w.graph.endRun(transaction.(*gorm.DB), job.Subject, dag.Failed, dag.RunFailureReason(cause))
+			return err
+		}
 		reason := cause.Error()
 		if len(reason) > 2048 {
 			reason = strings.ToValidUTF8(reason[:2048], "")
@@ -736,6 +757,15 @@ var errGraphChanged = errors.New("dag sql: concurrent graph admission changed ca
 func (s *Store) Cancel(ctx context.Context, id, reason string) error {
 	if err := model.ValidateCancel(id, reason); err != nil {
 		return err
+	}
+	var mode runRow
+	if err := s.base.DB.WithContext(ctx).Table(s.runs).Select("leased").Where("id = ?", id).Take(&mode).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		return dag.ErrGraphAbsent
+	} else if err != nil {
+		return err
+	}
+	if mode.Leased {
+		return s.cancelRun(ctx, id, reason)
 	}
 	for attempt := 0; attempt < 8; attempt++ {
 		snap, err := s.Snapshot(ctx, id)

@@ -2,7 +2,7 @@
 
 [English](README.md) · [架构](../../ARCHITECTURE.zh-CN.md) · [应用 API](../../docs/APPLICATION.zh-CN.md)
 
-DAG 连接多个 Workflow 实例，复用 Worker、Queue、租约、重试、检查点和结果，不新增协调器或逐节点唤醒事件。
+DAG 连接多个 Workflow 实例，复用现有 Worker 和 Queue 管理租约、重试和持久结果。
 
 ## 使用方式
 
@@ -32,6 +32,10 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 
 节点的入口步骤按声明顺序读取已提交的父节点结果。如果第一个业务步骤用 `workflow.Compute` 声明，入口读取和计算可以共用一次尝试。重试时会重新读取父结果。`workflow.Do`、`workflow.Transform` 和将计划的内联步数设为 1 都会保留入口检查点。
 
+在 PostgreSQL 上，`Submit` 和 `Run` 提交的封闭图可使用图级租约。节点计划需由一个允许安全重放的同步步骤组成，并启用内联执行。`workflow.Compute` 默认声明这种步骤。开放图、带独立持久步骤的计划以及配置了节点中间件、尝试观测、跟踪或自定义通知器的新图使用逐节点租约。两种路径复用同一个 Worker。
+
+拥有图租约的 Worker 在内存维护就绪节点和依赖计数，在一笔事务提交批量结果、依赖更新和重试进度。租约围栏和检查点序号保护提交。同一批中，子节点可以使用已经计算的父结果。接管者读取已提交结果，重跑未完成的计算。`Snapshot` 中尚未提交的本地工作仍显示为 `pending`，尝试次数以持久化的重试进度为准。
+
 ## 生命周期
 
 | 接口 | 语义 |
@@ -43,7 +47,7 @@ result, err := h.Run(ctx, "graph-001", []dag.Node[int]{
 | Seal | 封闭拓扑 |
 | Snapshot | 读取图状态 |
 | Await | 观察持久化结果，不参与调度 |
-| Cancel | 原子封闭并撤销在途节点租约 |
+| Cancel | 原子封闭并撤销执行租约 |
 | Submit + gormqueue.Write | SQL 领域记录与封闭图原子提交 |
 
 开放图空闲后仍可追加。节点 ID 只允许小写 ASCII 字母、数字、下划线和连字符；依赖必须先声明。响应不确定时先 Snapshot 对账。重启使用相同绑定名、版本、逻辑 ID；不兼容的计划语义或编码需提升版本。父节点结果按声明顺序加载。Done 表示封闭且全部终态，不保证全部成功。

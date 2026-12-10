@@ -2,9 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
-DAG is a dependency graph over ordinary StepHarbor workflow executions.
-It uses the same Worker, Queue, leases, retries, checkpoints and results,
-without a coordinator worker, search waves or per-node wakeup events.
+DAG is a dependency graph over StepHarbor workflow executions.
+It uses the existing Worker and Queue for durable ownership and retries.
 
 ## Typed binding
 
@@ -46,7 +45,24 @@ committed parent results again before computing. `workflow.Do` and
 as does setting the plan's inline limit to one.
 Bump the binding version if child semantics or input encoding changes.
 
-`Cancel` atomically seals the graph, revokes admitted node fences and
+On PostgreSQL, `Submit` and `Run` use one graph queue lease when the node
+plan has one replay-safe synchronous step and inline execution is enabled.
+`workflow.Compute` declares such a step.
+Per-node middleware, attempt observers, custom notifiers and tracing select
+individual node leases for new runs. Open graphs and plans with their own
+durable steps also use individual node leases. The same Worker handles both
+modes.
+
+The graph lease owner keeps ready nodes and dependency counters in memory.
+It publishes a batch of results, dependency updates and retry positions in
+one transaction guarded by the lease fence and checkpoint revision. Ready
+children can use computed parents in the same batch. A takeover reads the
+committed results and can rerun the unfinished computation. In a leased
+graph, local work awaiting a checkpoint appears pending in `Snapshot`.
+Node attempt numbers track committed retry outcomes. Use `Compute` for
+deterministic code that can safely replay.
+
+`Cancel` atomically seals the graph, revokes its execution leases and
 cancels pending nodes. Already terminal nodes remain unchanged. This is
 durable cancellation, not a promise to interrupt external side effects.
 `Await` observes without driving scheduling. SQL and Redis wake local waiters

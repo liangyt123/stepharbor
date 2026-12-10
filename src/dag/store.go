@@ -2,6 +2,7 @@ package dag
 
 import (
 	"context"
+	"time"
 
 	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/queue"
@@ -26,4 +27,36 @@ const Queued = model.Queued
 type EffectStore interface {
 	Store
 	CreateWithEffect(context.Context, GraphSpec, []NodeSpec, func(queue.Transaction) error) error
+}
+
+// RunLeaseStore executes sealed, replay-safe graphs under one queue lease.
+// An adapter returns nil from WithRunLease when it cannot fence checkpoints.
+type RunLeaseStore interface {
+	Store
+	WithRunLease(kind, version string) RunLeaseStore
+	LoadRun(context.Context, queue.Job) (RunState, error)
+	CheckpointRun(context.Context, queue.Job, int64, []RunCheckpoint) error
+}
+
+type RunState struct {
+	MaxParallel int
+	Revision    int64
+	Nodes       []RunNode
+}
+
+type RunNode struct {
+	ID      string
+	Job     queue.Job
+	Parents []int // positions in RunState.Nodes, in declaration order
+	RunCheckpoint
+}
+
+type RunCheckpoint struct {
+	JobID     string    `json:"id"`
+	Status    Status    `json:"status"`
+	Remaining int       `json:"remaining"`
+	Result    []byte    `json:"result"`
+	Error     string    `json:"error"`
+	Attempts  int       `json:"attempts"`
+	RetryAt   time.Time `json:"retry_at"`
 }

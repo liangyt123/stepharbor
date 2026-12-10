@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liangyt123/stepharbor/src/queue"
+	"github.com/liangyt123/stepharbor/src/tracing"
 	"github.com/liangyt123/stepharbor/src/worker"
 )
 
@@ -58,6 +59,32 @@ func (p *Plan[S, R]) LoadResult(ctx context.Context, store queue.ResultReader, j
 // require a durable event inbox from the same store transaction domain.
 func (p *Plan[S, R]) Handler(events queue.Events) (worker.Handler, error) {
 	return p.handler(events, nil)
+}
+
+// ReplaySafeTask exposes the existing single synchronous step for a caller
+// that owns durable retry and checkpoint boundaries.
+func (p *Plan[S, R]) ReplaySafeTask() (func(context.Context, queue.Job, S) ([]byte, error), bool) {
+	step := p.steps[p.start]
+	if len(p.steps) != 1 || !step.ReplaySafe || step.Async != nil || len(step.Next) != 0 || p.execution.plan.MaxInlineSteps == 1 {
+		return nil, false
+	}
+	return func(ctx context.Context, job queue.Job, state S) ([]byte, error) {
+		if p.propagator != nil {
+			ctx = p.propagator.Extract(ctx, tracing.Carrier{TraceParent: job.TraceParent, TraceState: job.TraceState})
+		}
+		info, _, err := resolveStepContext(ctx, job, nil)
+		if err != nil {
+			return nil, err
+		}
+		outcome, err := p.executeStep(ctx, p.start, info, state)
+		if err != nil {
+			return nil, err
+		}
+		if !outcome.Complete || requiresQueuedExecution(outcome) {
+			return nil, errors.New("workflow: replay-safe graph task must return a plain completion")
+		}
+		return p.encoding.Marshal(p.result(outcome.State))
+	}, true
 }
 
 // A single-use candidate scoped to one worker continuation window. It is
