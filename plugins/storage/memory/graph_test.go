@@ -540,3 +540,65 @@ func TestGraphStagedJobRetainsOwnedPayloadAndMetadata(t *testing.T) {
 		t.Fatalf("unexpected staged job: %+v, payload %q", job, job.Payload)
 	}
 }
+
+func TestGraphPageSnapshotsAreIsolatedAcrossAppendAndCompletion(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	worker := graph.WorkerStore()
+	const runID = "pages"
+	initial := make([]model.NodeSpec, graphPageSize-1)
+	for i := range initial {
+		initial[i] = graphSpecNode(runID, strconv.Itoa(i))
+	}
+	spec := model.GraphSpec{ID: runID, MaxNodes: len(initial) + 3, MaxParallel: 1}
+	if err := graph.Create(ctx, spec, initial); err != nil {
+		t.Fatal(err)
+	}
+	reader := base.db.Txn(false)
+	defer reader.Abort()
+	oldRun, err := loadGraph(reader, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	jobs, err := worker.Claim(ctx, "graph.run", "1", 1, time.Minute)
+	if err != nil || len(jobs) != 1 {
+		t.Fatal(jobs, err)
+	}
+	if err := worker.Apply(ctx, jobs[0], queue.Transition{Complete: true}); err != nil {
+		t.Fatal(err)
+	}
+	extra := []model.NodeSpec{
+		graphSpecNode(runID, "edge", "0"),
+		graphSpecNode(runID, "next", "edge"),
+		graphSpecNode(runID, "tail", "next"),
+	}
+	if err := graph.Append(ctx, runID, extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.Cancel(ctx, runID, "stop"); err != nil {
+		t.Fatal(err)
+	}
+
+	var old []graphNode
+	if err := visitGraphNodes(reader, oldRun, func(node graphNode) { old = append(old, node) }); err != nil {
+		t.Fatal(err)
+	}
+	if oldRun.Terminal != 0 || len(old) != len(initial) || old[0].Status != model.Queued || old[1].Status != model.Pending {
+		t.Fatalf("earlier snapshot changed: count=%d, run=%+v", len(old), oldRun)
+	}
+	fresh, err := graph.Snapshot(ctx, runID)
+	if err != nil || !fresh.Done() || len(fresh.Nodes) != spec.MaxNodes || fresh.Nodes[0].Status != model.Succeeded {
+		t.Fatalf("committed snapshot: %+v, error=%v", fresh, err)
+	}
+	for i, node := range extra {
+		got := fresh.Nodes[len(initial)+i]
+		if got.ID != node.ID || got.Status != model.Cancelled {
+			t.Fatalf("node %d after append and cancellation: %+v", i, got)
+		}
+	}
+}

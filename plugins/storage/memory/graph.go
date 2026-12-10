@@ -23,23 +23,48 @@ type GraphStore struct {
 type graphRun struct {
 	model.GraphSpec
 	Count, InFlight, Terminal int
-	order                     *graphOrder
 }
 
-// graphOrder keeps immutable declaration order in append-sized blocks. A
-// node status update touches only the identity and ready indexes.
-type graphOrder struct {
-	previous *graphOrder
-	ids      []string
+// Node identity and declaration positions are assigned once at admission.
+type graphNodeRef struct {
+	ID, RunID, NodeID string
+	Position          int
 }
 
 type graphNode struct {
-	ID, RunID, NodeID string
-	Status            model.Status
-	Remaining         int
-	Position          int
-	Job               *stagedJob
-	Error             string
+	*graphNodeRef
+	Status    model.Status
+	Remaining int
+	Job       *stagedJob
+	Error     string
+}
+
+const graphPageSize = 32
+
+type graphPageKey struct {
+	run    string
+	number int
+}
+
+type graphPage struct {
+	key   graphPageKey
+	nodes [graphPageSize]*graphNode
+}
+
+// Writable pages belong to a single transaction until commit. A page is
+// copied only for its first update in the transaction.
+type graphWrite struct {
+	*transaction
+	first *graphPage
+	pages map[graphPageKey]*graphPage
+	read  *graphPage
+}
+
+func (tx *graphWrite) writablePage(key graphPageKey) *graphPage {
+	if tx.first != nil && tx.first.key == key {
+		return tx.first
+	}
+	return tx.pages[key]
 }
 
 // A DAG node owns its staged input and scheduling metadata until admission.
@@ -74,10 +99,23 @@ func (idx graphPositionIndex[T]) FromObject(raw any) (bool, []byte, error) {
 	if group == "" {
 		return false, nil, nil
 	}
+	return true, graphPositionKey(group, position), nil
+}
+
+func graphPositionKey(group string, position int) []byte {
 	key := make([]byte, len(group)+1+8)
 	copy(key, group)
 	binary.BigEndian.PutUint64(key[len(group)+1:], uint64(position))
-	return true, key, nil
+	return key
+}
+
+func (idx graphPositionIndex[T]) FromArgs(args ...any) ([]byte, error) {
+	if len(args) == 1 {
+		if key, ok := args[0].(graphPageKey); ok {
+			return graphPositionKey(key.run, key.number), nil
+		}
+	}
+	return idx.StringFieldIndex.FromArgs(args...)
 }
 
 func (idx graphPositionIndex[T]) PrefixFromArgs(args ...any) ([]byte, error) {
@@ -100,29 +138,115 @@ func loadGraph(tx *memdb.Txn, id string) (graphRun, error) {
 	return *v.(*graphRun), nil
 }
 
-func loadNode(tx *memdb.Txn, id string) (graphNode, error) {
+func loadGraphNodeRef(tx *memdb.Txn, id string) (*graphNodeRef, error) {
 	v, err := tx.First("dag_nodes", "id", id)
+	if err != nil {
+		return nil, err
+	}
+	if v == nil {
+		return nil, fmt.Errorf("dag memory: node %q not found", id)
+	}
+	return v.(*graphNodeRef), nil
+}
+
+func findGraphPage(tx *memdb.Txn, key graphPageKey) (*graphPage, error) {
+	v, err := tx.First("dag_pages", "id", key)
+	if err != nil || v == nil {
+		return nil, err
+	}
+	return v.(*graphPage), nil
+}
+
+func (tx *graphWrite) readPage(key graphPageKey) (*graphPage, error) {
+	if tx.read != nil && tx.read.key == key {
+		return tx.read, nil
+	}
+	page, err := findGraphPage(tx.inner, key)
+	if err == nil {
+		tx.read = page
+	}
+	return page, err
+}
+
+func (tx *graphWrite) loadNode(id string) (graphNode, error) {
+	ref, err := loadGraphNodeRef(tx.inner, id)
 	if err != nil {
 		return graphNode{}, err
 	}
-	if v == nil {
-		return graphNode{}, fmt.Errorf("dag memory: node %q not found", id)
+	return tx.node(ref)
+}
+
+func (tx *graphWrite) node(ref *graphNodeRef) (graphNode, error) {
+	key := graphPageKey{run: ref.RunID, number: ref.Position / graphPageSize}
+	page := tx.writablePage(key)
+	if page == nil {
+		var err error
+		page, err = tx.readPage(key)
+		if err != nil {
+			return graphNode{}, err
+		}
 	}
-	return *v.(*graphNode), nil
+	slot := ref.Position % graphPageSize
+	if page == nil || page.nodes[slot] == nil || page.nodes[slot].graphNodeRef != ref {
+		return graphNode{}, errors.New("dag memory: node state missing")
+	}
+	return *page.nodes[slot], nil
+}
+
+func (tx *graphWrite) putNode(node graphNode) error {
+	key := graphPageKey{run: node.RunID, number: node.Position / graphPageSize}
+	page := tx.writablePage(key)
+	if page == nil {
+		old, err := tx.readPage(key)
+		if err != nil {
+			return err
+		}
+		page = &graphPage{key: key}
+		if old != nil {
+			*page = *old
+		}
+		if err := tx.inner.Insert("dag_pages", page); err != nil {
+			return err
+		}
+		if tx.first == nil {
+			tx.first = page
+		} else {
+			if tx.pages == nil {
+				tx.pages = make(map[graphPageKey]*graphPage)
+			}
+			tx.pages[key] = page
+		}
+	}
+	index := node.Position % graphPageSize
+	old := page.nodes[index]
+	wasReady := old != nil && old.Status == model.Pending && old.Remaining == 0
+	isReady := node.Status == model.Pending && node.Remaining == 0
+	if isReady && !wasReady {
+		if err := tx.inner.Insert("dag_ready", &node); err != nil {
+			return err
+		}
+	} else if wasReady && !isReady {
+		if err := tx.inner.Delete("dag_ready", old); err != nil {
+			return err
+		}
+	}
+	page.nodes[index] = &node
+	return nil
 }
 
 func visitGraphNodes(tx *memdb.Txn, run graphRun, visit func(graphNode)) error {
-	var blocks []*graphOrder
-	for block := run.order; block != nil; block = block.previous {
-		blocks = append(blocks, block)
+	pages, err := tx.Get("dag_pages", "id_prefix", run.ID)
+	if err != nil {
+		return err
 	}
-	for _, block := range slices.Backward(blocks) {
-		for _, id := range block.ids {
-			node, err := loadNode(tx, id)
-			if err != nil {
-				return err
+	for raw := pages.Next(); raw != nil; raw = pages.Next() {
+		page := raw.(*graphPage)
+		for i := range page.nodes {
+			node := page.nodes[i]
+			if node == nil {
+				break
 			}
-			visit(node)
+			visit(*node)
 		}
 	}
 	return nil
@@ -166,11 +290,11 @@ func (s *GraphStore) Append(ctx context.Context, id string, nodes []model.NodeSp
 	})
 }
 
-func (s *GraphStore) append(ctx context.Context, tx *transaction, run *graphRun, specs []model.NodeSpec) error {
+func (s *GraphStore) append(ctx context.Context, raw *transaction, run *graphRun, specs []model.NodeSpec) error {
+	tx := &graphWrite{transaction: raw}
 	if len(specs) > run.MaxNodes-run.Count {
 		return errors.New("dag memory: node budget exceeded")
 	}
-	order := &graphOrder{previous: run.order, ids: make([]string, 0, len(specs))}
 	for _, spec := range specs {
 		v, err := tx.inner.First("dag_nodes", "id", spec.Job.ID)
 		if err != nil {
@@ -179,9 +303,10 @@ func (s *GraphStore) append(ctx context.Context, tx *transaction, run *graphRun,
 		if v != nil {
 			return errors.New("dag memory: duplicate node")
 		}
-		node := graphNode{ID: spec.Job.ID, RunID: run.ID, NodeID: spec.ID, Status: model.Pending, Position: run.Count}
+		ref := &graphNodeRef{ID: spec.Job.ID, RunID: run.ID, NodeID: spec.ID, Position: run.Count}
+		node := graphNode{graphNodeRef: ref, Status: model.Pending}
 		for i, p := range spec.Parents {
-			parent, err := loadNode(tx.inner, model.JobID(run.ID, p))
+			parent, err := tx.loadNode(model.JobID(run.ID, p))
 			if err != nil {
 				return err
 			}
@@ -208,22 +333,23 @@ func (s *GraphStore) append(ctx context.Context, tx *transaction, run *graphRun,
 				Payload: slices.Clone(j.Payload), ReadyAt: j.ReadyAt,
 			}
 		}
-		if err := tx.inner.Insert("dag_nodes", &node); err != nil {
+		if err := tx.inner.Insert("dag_nodes", ref); err != nil {
 			return err
 		}
-		order.ids = append(order.ids, node.ID)
+		if err := tx.putNode(node); err != nil {
+			return err
+		}
 		run.Count++
 	}
-	run.order = order
 	return s.dispatch(ctx, tx, run)
 }
 
-func (s *GraphStore) dispatch(ctx context.Context, tx *transaction, run *graphRun) error {
+func (s *GraphStore) dispatch(ctx context.Context, tx *graphWrite, run *graphRun) error {
 	if run.InFlight < 0 || run.InFlight > run.MaxParallel || run.Terminal < 0 || run.Terminal+run.InFlight > run.Count {
 		return errors.New("dag memory: invalid graph counters")
 	}
 	if run.InFlight < run.MaxParallel {
-		ready, err := tx.inner.Get("dag_nodes", "ready_prefix", run.ID)
+		ready, err := tx.inner.Get("dag_ready", "id_prefix", run.ID)
 		if err != nil {
 			return err
 		}
@@ -236,17 +362,17 @@ func (s *GraphStore) dispatch(ctx context.Context, tx *transaction, run *graphRu
 			if node.Job == nil {
 				return errors.New("dag memory: eligible node has no staged job")
 			}
-			if err := s.base.Enqueue(ctx, tx, node.Job.job(node.ID)); err != nil {
+			if err := s.base.Enqueue(ctx, tx.transaction, node.Job.job(node.ID)); err != nil {
 				return err
 			}
 			node.Status, node.Job = model.Queued, nil
-			if err := tx.inner.Insert("dag_nodes", &node); err != nil {
+			if err := tx.putNode(node); err != nil {
 				return err
 			}
 			run.InFlight++
 		}
 	}
-	return putGraphRun(tx, run)
+	return putGraphRun(tx.transaction, run)
 }
 
 func putGraphRun(tx *transaction, run *graphRun) error {
@@ -365,7 +491,7 @@ func (s *GraphStore) Parents(ctx context.Context, run, node string) ([]model.Par
 	tx := s.base.db.Txn(false)
 	defer tx.Abort()
 	id := model.JobID(run, node)
-	if _, err := loadNode(tx, id); err != nil {
+	if _, err := loadGraphNodeRef(tx, id); err != nil {
 		return nil, err
 	}
 	// The edge primary key orders a child's parents by their declared position.
@@ -386,11 +512,11 @@ func (s *GraphStore) finish(ctx context.Context, raw queue.Transaction, id strin
 	if err != nil {
 		return err
 	}
-	return s.finishNode(ctx, tx, id, status, reason, nil)
+	return s.finishNode(ctx, &graphWrite{transaction: tx}, id, status, reason, nil)
 }
 
-func (s *GraphStore) finishNode(ctx context.Context, tx *transaction, id string, status model.Status, reason string, pending map[string]graphNode) error {
-	node, err := loadNode(tx.inner, id)
+func (s *GraphStore) finishNode(ctx context.Context, tx *graphWrite, id string, status model.Status, reason string, pending map[string]graphNode) error {
+	node, err := tx.loadNode(id)
 	if err != nil {
 		return err
 	}
@@ -402,7 +528,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *transaction, id string,
 		return errors.New("dag memory: invalid terminal transition")
 	}
 	node.Status, node.Error = status, reason
-	if err := tx.inner.Insert("dag_nodes", &node); err != nil {
+	if err := tx.putNode(node); err != nil {
 		return err
 	}
 	run.InFlight--
@@ -420,7 +546,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *transaction, id string,
 			edge := raw.(*graphEdge)
 			child, staged := pending[edge.ChildID]
 			if !staged {
-				child, err = loadNode(tx.inner, edge.ChildID)
+				child, err = tx.loadNode(edge.ChildID)
 				if err != nil {
 					return err
 				}
@@ -447,7 +573,7 @@ func (s *GraphStore) finishNode(ctx context.Context, tx *transaction, id string,
 				run.Terminal++
 				todo = append(todo, child.ID)
 			}
-			if err := tx.inner.Insert("dag_nodes", &child); err != nil {
+			if err := tx.putNode(child); err != nil {
 				return err
 			}
 		}
@@ -460,7 +586,7 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 		return err
 	}
 	return s.base.Transact(ctx, func(raw queue.Transaction) error {
-		tx := raw.(*transaction)
+		tx := &graphWrite{transaction: raw.(*transaction)}
 		run, err := loadGraph(tx.inner, id)
 		if err != nil {
 			return err
@@ -477,7 +603,7 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 		}); err != nil {
 			return err
 		}
-		cancelled, err := s.base.CancelJobsInTransaction(tx, ids, reason)
+		cancelled, err := s.base.CancelJobsInTransaction(tx.transaction, ids, reason)
 		if err != nil {
 			return err
 		}
@@ -486,12 +612,12 @@ func (s *GraphStore) Cancel(ctx context.Context, id, reason string) error {
 		}
 		for _, node := range nodes {
 			node.Status, node.Error, node.Job = model.Cancelled, reason, nil
-			if err := tx.inner.Insert("dag_nodes", &node); err != nil {
+			if err := tx.putNode(node); err != nil {
 				return err
 			}
 		}
 		run.Sealed, run.InFlight, run.Terminal = true, 0, run.Count
-		return putGraphRun(tx, &run)
+		return putGraphRun(tx.transaction, &run)
 	})
 }
 
@@ -553,7 +679,7 @@ func (w graphWorker) ApplyBatch(ctx context.Context, items []queue.ApplyItem) []
 
 func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyItem, errs []error) {
 	err := w.graph.base.Transact(ctx, func(raw queue.Transaction) error {
-		tx := raw.(*transaction)
+		tx := &graphWrite{transaction: raw.(*transaction)}
 		pending := make(map[string]graphNode)
 		for i, item := range items {
 			if err := item.Transition.Validate(); err != nil {
@@ -561,7 +687,7 @@ func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyIt
 				continue
 			}
 			now := time.Now().UTC()
-			r, err := fenced(tx, item.Job, now)
+			r, err := fenced(tx.transaction, item.Job, now)
 			if errors.Is(err, queue.ErrLeaseLost) {
 				errs[i] = err
 				continue
@@ -569,7 +695,7 @@ func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyIt
 			if err != nil {
 				return err
 			}
-			if _, err := applyTransition(tx, r, item.Transition, now, 0); err != nil {
+			if _, err := applyTransition(tx.transaction, r, item.Transition, now, 0); err != nil {
 				return err
 			}
 			if err := w.graph.finishNode(ctx, tx, item.Job.ID, model.Succeeded, "", pending); err != nil {
@@ -577,7 +703,7 @@ func (w graphWorker) applyCompletions(ctx context.Context, items []queue.ApplyIt
 			}
 		}
 		for _, child := range pending {
-			if err := tx.inner.Insert("dag_nodes", &child); err != nil {
+			if err := tx.putNode(child); err != nil {
 				return err
 			}
 		}

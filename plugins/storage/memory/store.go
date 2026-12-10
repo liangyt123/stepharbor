@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/hashicorp/go-memdb"
-	"github.com/liangyt123/stepharbor/src/dag/model"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/rank"
 )
@@ -74,11 +73,15 @@ func New() (*Store, error) {
 			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphRun]{value: func(r *graphRun) string { return r.ID }}},
 		}},
 		"dag_nodes": {Name: "dag_nodes", Indexes: map[string]*memdb.IndexSchema{
-			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphNode]{value: func(n *graphNode) string { return n.ID }}},
-			"ready": {Name: "ready", Unique: true, AllowMissing: true, Indexer: &graphPositionIndex[graphNode]{position: func(n *graphNode) (string, int) {
-				if n.Status != model.Pending || n.Remaining != 0 {
-					return "", 0
-				}
+			"id": {Name: "id", Unique: true, Indexer: &stringIndex[graphNodeRef]{value: func(n *graphNodeRef) string { return n.ID }}},
+		}},
+		"dag_pages": {Name: "dag_pages", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphPage]{position: func(p *graphPage) (string, int) {
+				return p.key.run, p.key.number
+			}}},
+		}},
+		"dag_ready": {Name: "dag_ready", Indexes: map[string]*memdb.IndexSchema{
+			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphNode]{position: func(n *graphNode) (string, int) {
 				return n.RunID, n.Position
 			}}},
 		}},
