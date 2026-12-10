@@ -81,15 +81,14 @@ func New() (*Store, error) {
 			}}},
 		}},
 		"dag_ready": {Name: "dag_ready", Indexes: map[string]*memdb.IndexSchema{
-			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphNode]{position: func(n *graphNode) (string, int) {
-				return n.RunID, n.Position
+			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphPageKey]{position: func(key *graphPageKey) (string, int) {
+				return key.run, key.number
 			}}},
 		}},
 		"dag_edges": {Name: "dag_edges", Indexes: map[string]*memdb.IndexSchema{
 			"id": {Name: "id", Unique: true, Indexer: &graphPositionIndex[graphEdge]{position: func(e *graphEdge) (string, int) {
-				return e.ChildID, e.Position
+				return e.ParentID, e.Child.Position
 			}}},
-			"parent": {Name: "parent", Indexer: &stringIndex[graphEdge]{value: func(e *graphEdge) string { return e.ParentID }}},
 		}},
 		"events": {Name: "events", Indexes: map[string]*memdb.IndexSchema{
 			"id": {Name: "id", Unique: true, Indexer: &stringIndex[receipt]{value: func(r *receipt) string { return r.ID }}},

@@ -213,6 +213,59 @@ func TestGraphReadsNodesAndParentsInDeclaredOrder(t *testing.T) {
 	if err != nil || !slices.Equal(parents, want) {
 		t.Fatalf("parents=%v, err=%v, want %v", parents, err, want)
 	}
+	parents[0] = model.ParentRef{}
+	parents, err = graph.Parents(ctx, "run", "join")
+	if err != nil || !slices.Equal(parents, want) {
+		t.Fatalf("parent lookup shared caller-owned storage: parents=%v, err=%v", parents, err)
+	}
+}
+
+func TestGraphDispatchesAcrossReadyPageBoundaries(t *testing.T) {
+	ctx := context.Background()
+	base, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph := base.Graphs()
+	worker := graph.WorkerStore()
+	const run = "ready-pages"
+	nodes := make([]model.NodeSpec, 2*graphPageSize+1)
+	nodes[0] = graphSpecNode(run, "root")
+	for i := 1; i < len(nodes); i++ {
+		if i%graphPageSize == 0 {
+			nodes[i] = graphSpecNode(run, strconv.Itoa(i))
+		} else {
+			nodes[i] = graphSpecNode(run, strconv.Itoa(i), "root")
+		}
+	}
+	spec := model.GraphSpec{ID: run, MaxNodes: len(nodes) + 1, MaxParallel: 1}
+	if err := graph.Create(ctx, spec, nodes); err != nil {
+		t.Fatal(err)
+	}
+	complete := func(node model.NodeSpec) {
+		t.Helper()
+		jobs, err := worker.Claim(ctx, node.Job.Kind, node.Job.Version, 2, time.Minute)
+		if err != nil || len(jobs) != 1 || jobs[0].ID != node.Job.ID {
+			t.Fatalf("claim %q: jobs=%v, err=%v", node.ID, jobs, err)
+		}
+		if err := worker.Apply(ctx, jobs[0], queue.Transition{Complete: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, node := range nodes {
+		complete(node)
+	}
+	late := graphSpecNode(run, "late", nodes[len(nodes)-1].ID, nodes[0].ID)
+	if err := graph.Append(ctx, run, []model.NodeSpec{late}); err != nil {
+		t.Fatal(err)
+	}
+	complete(late)
+	if err := graph.Seal(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if snap, err := graph.Snapshot(ctx, run); err != nil || !snap.Done() || snap.InFlight != 0 {
+		t.Fatal(snap, err)
+	}
 }
 
 func TestAwaitGraphWaitsForSeal(t *testing.T) {
