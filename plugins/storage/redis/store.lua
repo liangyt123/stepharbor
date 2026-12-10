@@ -274,6 +274,10 @@ local function graphDispatch(g)
     graphStageNodes()
 end
 
+local function graphDone(g)
+    return g.sealed and g.terminal==g.count
+end
+
 local function graphAppend(g,specs)
     if #specs<1 or g.count+#specs>g.max_nodes then return redis.error_reply('SH_DAG_BUDGET') end
     for i,spec in ipairs(specs) do
@@ -339,7 +343,9 @@ local function graphFinish(id,status,reason)
             end
         end
     end
-    return graphDispatch(g)
+    local err=graphDispatch(g)
+    if err then return err end
+    if graphDone(g) then return nil,g.id end
 end
 
 if op=='dag_create' or op=='dag_append' then
@@ -363,7 +369,7 @@ if op=='dag_seal' or op=='dag_snapshot' or op=='dag_snapshot_if_done' or op=='da
     if op=='dag_seal' then
         g.sealed=true
         dagWrite(dagRuns,g.id,g)
-        return flush() or 'OK'
+        return flush() or (graphDone(g) and g.id) or 'OK'
     end
     if op=='dag_parents' then
         local n=graphNode(arg.node)
@@ -376,7 +382,7 @@ if op=='dag_seal' or op=='dag_snapshot' or op=='dag_snapshot_if_done' or op=='da
         if #refs==0 then return '[]' end
         return cjson.encode(refs)
     end
-    if op=='dag_snapshot_if_done' and (not g.sealed or g.terminal~=g.count) then
+    if op=='dag_snapshot_if_done' and not graphDone(g) then
         return 0
     end
     local ids=redis.call('ZRANGE',dagOrder(g.id),0,-1)
@@ -767,7 +773,7 @@ end
 
 local job = read(arg.id)
 
-local before
+local before, terminalGraph
 if job then before = {kind = job.kind, version = job.version, state = job.state} end
 if op == 'replay' then
     if arg.id:sub(1,4)=='dag:' then return redis.error_reply('SH_JOB_NOT_FAILED') end
@@ -822,7 +828,8 @@ else
                 local err = recordTerminal(job,false,'',ARGV[4])
                 if err then return err end
             elseif op == 'dag_apply' then
-                local err=graphFinish(job.id,'succeeded','')
+                local err
+                err,terminalGraph=graphFinish(job.id,'succeeded','')
                 if err then return err end
             elseif job.id:sub(1,4)=='dag:' then
                 return redis.error_reply('SH_DAG_ROUTE')
@@ -838,7 +845,8 @@ else
                 local err = recordTerminal(job,true,arg.cause,'')
                 if err then return err end
             elseif op == 'dag_fail' then
-                local err=graphFinish(job.id,'failed',arg.cause)
+                local err
+                err,terminalGraph=graphFinish(job.id,'failed',arg.cause)
                 if err then return err end
             elseif job.id:sub(1,4)=='dag:' then
                 return redis.error_reply('SH_DAG_ROUTE')
@@ -847,4 +855,4 @@ else
     end
 end
 save(job, before)
-return flush() or 'OK'
+return flush() or terminalGraph or 'OK'

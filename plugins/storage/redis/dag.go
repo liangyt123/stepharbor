@@ -14,7 +14,10 @@ import (
 )
 
 // GraphStore shares the base queue's script, namespace and lease fences.
-type GraphStore struct{ base Store }
+type GraphStore struct {
+	base    Store
+	results *queue.Wakeup
+}
 
 var _ model.Store = (*GraphStore)(nil)
 
@@ -22,7 +25,7 @@ func NewGraphStore(base Store) (*GraphStore, error) {
 	if base.Client == nil || strings.TrimSpace(base.Prefix) == "" {
 		return nil, errors.New("dag redis: invalid store")
 	}
-	return &GraphStore{base: base}, nil
+	return &GraphStore{base: base, results: &queue.Wakeup{}}, nil
 }
 
 type graphInput struct {
@@ -103,8 +106,19 @@ func (s *GraphStore) Seal(ctx context.Context, run string) error {
 	if !model.ValidID(run) {
 		return model.ErrGraphAbsent
 	}
-	_, err := s.graphRun(ctx, "dag_seal", graphRequest{Run: run})
+	reply, err := s.graphRun(ctx, "dag_seal", graphRequest{Run: run})
+	if err == nil {
+		s.notifyTerminal(reply)
+	}
 	return err
+}
+
+func (s *GraphStore) notifyTerminal(reply any) {
+	// Mutations return "OK" for progress or the canonical graph ID on completion.
+	// Graph IDs use lowercase letters, digits, underscores and hyphens.
+	if run, ok := reply.(string); ok && run != "OK" {
+		s.results.NotifyResult(run)
+	}
 }
 
 func (s *GraphStore) Snapshot(ctx context.Context, run string) (model.GraphSnapshot, error) {
@@ -115,6 +129,27 @@ func (s *GraphStore) Snapshot(ctx context.Context, run string) (model.GraphSnaps
 // SnapshotIfDone materializes nodes only when the run is sealed and terminal.
 func (s *GraphStore) SnapshotIfDone(ctx context.Context, run string) (model.GraphSnapshot, bool, error) {
 	return s.snapshot(ctx, run, "dag_snapshot_if_done")
+}
+
+// AwaitGraph uses local commit hints and polls durable state for external writes.
+func (s *GraphStore) AwaitGraph(ctx context.Context, run string) (model.GraphSnapshot, error) {
+	terminal, release := s.results.SubscribeResult(run)
+	defer release()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		snapshot, done, err := s.SnapshotIfDone(ctx, run)
+		if err != nil || done {
+			return snapshot, err
+		}
+		select {
+		case <-ctx.Done():
+			return model.GraphSnapshot{}, ctx.Err()
+		case <-terminal:
+			terminal = nil
+		case <-ticker.C:
+		}
+	}
 }
 
 func (s *GraphStore) snapshot(ctx context.Context, run, op string) (model.GraphSnapshot, bool, error) {
@@ -193,26 +228,27 @@ func (s *GraphStore) LoadGraphResults(ctx context.Context, ids []string, decode 
 // methods: each terminal graph transition must traverse the graph script.
 type graphWorker struct {
 	queue.Store
-	base Store
+	graph *GraphStore
 }
 
-func (s *GraphStore) WorkerStore() queue.Store { return graphWorker{Store: s.base, base: s.base} }
+func (s *GraphStore) WorkerStore() queue.Store { return graphWorker{Store: s.base, graph: s} }
 
 func (w graphWorker) Apply(ctx context.Context, job queue.Job, change queue.Transition) error {
 	if !change.Complete {
 		if change.Spawn != nil {
 			return ErrUnsupportedEffect
 		}
-		return w.base.Apply(ctx, job, change)
+		return w.graph.base.Apply(ctx, job, change)
 	}
 	req, err := applyRequest(job, change)
 	if err != nil {
 		return err
 	}
-	_, err = w.base.run(ctx, "dag_apply", req)
+	reply, err := w.graph.base.run(ctx, "dag_apply", req)
 	if err == nil {
-		w.base.Wakeup.NotifyResult(job.ID)
-		w.base.Wakeup.Notify()
+		w.graph.notifyTerminal(reply)
+		w.graph.base.Wakeup.NotifyResult(job.ID)
+		w.graph.base.Wakeup.Notify()
 	}
 	return err
 }
@@ -225,21 +261,22 @@ func (w graphWorker) Fail(ctx context.Context, job queue.Job, cause error) error
 	if len(reason) > 2048 {
 		reason = strings.ToValidUTF8(reason[:2048], "")
 	}
-	err := w.base.update(ctx, "dag_fail", job, request{Cause: reason})
+	reply, err := w.graph.base.updateResult(ctx, "dag_fail", job, request{Cause: reason})
 	if err == nil {
-		w.base.Wakeup.Notify()
+		w.graph.notifyTerminal(reply)
+		w.graph.base.Wakeup.Notify()
 	}
 	return err
 }
 
-func (w graphWorker) ReadySignal() <-chan struct{} { return w.base.ReadySignal() }
+func (w graphWorker) ReadySignal() <-chan struct{} { return w.graph.base.ReadySignal() }
 
 func (w graphWorker) ReleaseUnstarted(ctx context.Context, job queue.Job) error {
-	return w.base.ReleaseUnstarted(ctx, job)
+	return w.graph.base.ReleaseUnstarted(ctx, job)
 }
 
 func (w graphWorker) RenewBatch(ctx context.Context, jobs []queue.Job, lease time.Duration) []error {
-	return w.base.RenewBatch(ctx, jobs, lease)
+	return w.graph.base.RenewBatch(ctx, jobs, lease)
 }
 
 func (s *GraphStore) Cancel(ctx context.Context, run, reason string) error {
@@ -248,6 +285,7 @@ func (s *GraphStore) Cancel(ctx context.Context, run, reason string) error {
 	}
 	_, err := s.graphRun(ctx, "dag_cancel", graphRequest{Run: run, Reason: reason})
 	if err == nil {
+		s.results.NotifyResult(run)
 		s.base.Wakeup.Notify()
 	}
 	return err

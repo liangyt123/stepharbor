@@ -334,12 +334,16 @@ func applyRequest(job queue.Job, change queue.Transition) (request, error) {
 }
 
 func (s Store) update(ctx context.Context, op string, job queue.Job, req request) error {
+	_, err := s.updateResult(ctx, op, job, req)
+	return err
+}
+
+func (s Store) updateResult(ctx context.Context, op string, job queue.Job, req request) (any, error) {
 	if !validText(job.ID, 128) || job.Fence == 0 {
-		return errors.New("queue redis: invalid leased job")
+		return nil, errors.New("queue redis: invalid leased job")
 	}
 	req.ID, req.Fence = job.ID, job.Fence
-	_, err := s.run(ctx, op, req)
-	return err
+	return s.run(ctx, op, req)
 }
 
 func (s Store) ReleaseUnstarted(ctx context.Context, job queue.Job) error {

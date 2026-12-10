@@ -45,9 +45,11 @@ Bump the binding version if child semantics or input encoding changes.
 `Cancel` atomically seals the graph, revokes admitted node fences and
 cancels pending nodes. Already terminal nodes remain unchanged. This is
 durable cancellation, not a promise to interrupt external side effects.
-`Await` observes without driving scheduling. SQL and Redis poll the run
-counters until the sealed graph is terminal, then load node metadata and
-canonical results. A timed-out caller can reattach to the same logical graph ID.
+`Await` observes without driving scheduling. Redis wakes local waiters after
+the adapter acknowledges a sealed terminal commit. SQL and Redis can observe
+external commits by polling the run counters. Both load node metadata and
+canonical results from the store. A timed-out caller can reattach to the same
+logical graph ID.
 
 ## Storage contract
 
