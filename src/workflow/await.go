@@ -42,16 +42,26 @@ func (p *Plan[S, R]) AwaitResult(ctx context.Context, store queue.ResultReader, 
 			return out, err
 		}
 		timer.Reset(poll)
+		notified := false
 		select {
 		case <-ctx.Done():
-			timer.Stop()
-			release()
-			return zero, ctx.Err()
 		case <-signal:
+			notified = true
 		case <-timer.C:
 		}
 		timer.Stop()
 		release()
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		if notified {
+			// Read the durable result directly after a notification. A hint
+			// without a result falls back to subscribing before checking.
+			out, err := p.LoadResult(ctx, store, id)
+			if !errors.Is(err, queue.ErrResultPending) {
+				return out, err
+			}
+		}
 	}
 }
 
