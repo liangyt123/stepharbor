@@ -24,7 +24,7 @@ import (
 type Store struct {
 	base               gormqueue.Store
 	runs, nodes, edges string
-	results            queue.Wakeup
+	results            *queue.Wakeup // shared by copies of the same Store
 }
 
 type runRow struct {
@@ -64,7 +64,10 @@ func New(base gormqueue.Store, prefix string) (*Store, error) {
 	if base.DB == nil || base.EnableOutbox || !prefixPattern.MatchString(prefix) {
 		return nil, errors.New("dag sql: invalid store, prefix or unsupported outbox")
 	}
-	s := &Store{base: base, runs: prefix + "_dag_runs", nodes: prefix + "_dag_nodes", edges: prefix + "_dag_edges"}
+	s := &Store{
+		base: base, runs: prefix + "_dag_runs", nodes: prefix + "_dag_nodes", edges: prefix + "_dag_edges",
+		results: &queue.Wakeup{},
+	}
 	t := base.Tables
 	if t.Jobs == "" {
 		t.Jobs = "workflow_jobs"

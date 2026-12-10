@@ -33,6 +33,10 @@ func TestAwaitGraphCommits(t *testing.T) {
 			writer, err := New(base, "wake")
 			must(err)
 			must(writer.EnsureTables(ctx))
+			reader := *writer
+			if reader != *writer {
+				t.Fatal("a Store copy must compare equal to the original")
+			}
 			worker := writer.WorkerStore()
 			complete := queue.Transition{Complete: true, Result: []byte("42")}
 			create := func(run string, sealed, child bool) queue.Job {
@@ -72,7 +76,7 @@ func TestAwaitGraphCommits(t *testing.T) {
 					t.Log(mode)
 					run := "run-" + mode
 					job := create(run, mode == "complete" || mode == "failure", mode == "failure")
-					hint, release := writer.results.SubscribeResult(run)
+					hint, release := reader.results.SubscribeResult(run)
 					defer release()
 					switch mode {
 					case "complete":
@@ -94,7 +98,7 @@ func TestAwaitGraphCommits(t *testing.T) {
 						}
 					}
 					checkHint(hint, true)
-					snapshot, err := writer.AwaitGraph(ctx, run)
+					snapshot, err := reader.AwaitGraph(ctx, run)
 					must(err)
 					if !snapshot.Done() || snapshot.Terminal == 0 {
 						t.Fatalf("terminal snapshot: %+v", snapshot)
