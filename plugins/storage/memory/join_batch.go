@@ -16,6 +16,10 @@ import (
 
 var _ orchestration.BatchLeaseBackend = (*JoinStore)(nil)
 
+// Each checkpoint copies the group's slot array. A wider batch amortizes
+// large copies while the executor still bounds the write age and result bytes.
+const joinBatchCheckpointOutcomes = 128
+
 // A leased group owns its member states in declaration order. A write copies
 // the slot array and replaces changed members in the same transaction as the
 // join counters and event. Published work and receipts remain immutable.
@@ -134,7 +138,12 @@ func (s *JoinStore) LoadRun(ctx context.Context, lease queue.Job) (dag.RunState,
 		return dag.RunState{}, err
 	}
 	pending := group.Expected - group.Finished
-	state := dag.RunState{MaxParallel: group.Expected, Revision: group.Batch.revision, Nodes: make([]dag.RunNode, 0, pending)}
+	state := dag.RunState{
+		MaxParallel:        group.Expected,
+		Revision:           group.Batch.revision,
+		Nodes:              make([]dag.RunNode, 0, pending),
+		CheckpointOutcomes: joinBatchCheckpointOutcomes,
+	}
 	for _, member := range group.Batch.members {
 		if work := member.work; work != nil {
 			state.Nodes = append(state.Nodes, dag.RunNode{ID: work.job.ID, Job: cloneJob(work.job),
@@ -148,8 +157,7 @@ func (s *JoinStore) LoadRun(ctx context.Context, lease queue.Job) (dag.RunState,
 }
 
 func (s *JoinStore) CheckpointRun(ctx context.Context, lease queue.Job, revision int64, changes []dag.RunCheckpoint) error {
-	// The shared executor writes at most sixteen independent completions.
-	if revision < 0 || len(changes) == 0 || len(changes) > 16 {
+	if revision < 0 || len(changes) == 0 || len(changes) > joinBatchCheckpointOutcomes {
 		return errors.New("memory join: invalid batch checkpoint size or revision")
 	}
 	return s.base.Transact(ctx, func(raw queue.Transaction) error {

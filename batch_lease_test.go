@@ -280,6 +280,7 @@ func TestSearchUsesBatchLeaseAcrossRounds(t *testing.T) {
 
 func testSearchUsesBatchLeaseAcrossRounds(t *testing.T, backend string) {
 	const prefix = "search_lease"
+	const retryBurst = 64
 	cfg, db, redisStore, memoryStore := joinLeaseTestStorage(t, backend, prefix)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -296,7 +297,7 @@ func testSearchUsesBatchLeaseAcrossRounds(t *testing.T, backend string) {
 				if n < 0 {
 					return workflow.Outcome[int]{}, recovery.Permanent(errors.New("bad candidate"))
 				}
-				if n == 3 && info.Attempt == 1 {
+				if n >= 10 && info.Attempt == 1 {
 					return workflow.Outcome[int]{}, errors.New("retry this candidate")
 				}
 				return workflow.Complete(n), nil
@@ -305,7 +306,13 @@ func testSearchUsesBatchLeaseAcrossRounds(t *testing.T, backend string) {
 	})
 	must(t, err)
 	type state struct{ Round, Sum, Failed int }
-	items := [][]int{{1, 2}, {3, -1}, {4, 5}}
+	items := [][]int{{1, 2}, {-1}, {4, 5}}
+	wantSum := 2 * (1 + 2 + 4 + 5)
+	for i := range retryBurst {
+		candidate := i + 10
+		items[1] = append(items[1], candidate)
+		wantSum += 2 * candidate
+	}
 	strategy := search.Strategy[state, int, int]{
 		Generate: func(_ context.Context, s state, _ int) ([]int, error) { return items[s.Round], nil },
 		Update: func(_ context.Context, s state, rows []search.Evaluation[int, int]) (state, error) {
@@ -324,12 +331,14 @@ func testSearchUsesBatchLeaseAcrossRounds(t *testing.T, backend string) {
 		},
 		Stop: func(state) bool { return false },
 	}
-	h, err := stepharbor.BindSearch(app, "leased-search", "1", search.Limits{MaxRounds: 3, MaxPerRound: 2, MaxCandidates: 6, RoundTimeout: time.Minute}, strategy, child)
+	h, err := stepharbor.BindSearch(app, "leased-search", "1", search.Limits{
+		MaxRounds: 3, MaxPerRound: retryBurst + 1, MaxCandidates: retryBurst + 5, RoundTimeout: time.Minute,
+	}, strategy, child)
 	must(t, err)
 	must(t, app.Start(ctx))
 	result, err := h.Run(ctx, "search", state{})
 	must(t, err)
-	if result.Status != search.RoundLimit || result.Issued != 6 || result.Data != (state{Round: 3, Sum: 30, Failed: 1}) {
+	if result.Status != search.RoundLimit || result.Issued != retryBurst+5 || result.Data != (state{Round: 3, Sum: wantSum, Failed: 1}) {
 		t.Fatal(result)
 	}
 	if memoryStore != nil {
@@ -354,7 +363,7 @@ func testSearchUsesBatchLeaseAcrossRounds(t *testing.T, backend string) {
 	}
 	var retried int64
 	must(t, db.Table(prefix+"_children").Where("attempts = ? AND terminal = ? AND failed = ?", 2, true, false).Count(&retried).Error)
-	if retried != 1 {
-		t.Fatalf("expected one persisted successful retry, got %d", retried)
+	if retried != retryBurst {
+		t.Fatalf("expected %d persisted successful retries, got %d", retryBurst, retried)
 	}
 }

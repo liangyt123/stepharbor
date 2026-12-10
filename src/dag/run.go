@@ -85,6 +85,10 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 	if parallel < 1 {
 		return queue.Transition{}, errors.New("dag: invalid run capacity")
 	}
+	checkpointOutcomes := state.CheckpointOutcomes
+	if checkpointOutcomes <= 0 {
+		checkpointOutcomes = 16
+	}
 	const checkpointInterval = 4 * time.Millisecond
 	turnEnds := time.Now().Add(time.Second)
 	completed := make(chan taskOutcome, parallel)
@@ -100,7 +104,7 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 			flushAt = time.Now().Add(checkpointInterval)
 		}
 	}
-	var finishedBatch, resultBytes int
+	var outcomes, resultBytes int
 	var failures []error
 	flush := func() error {
 		if len(dirty) == 0 {
@@ -113,7 +117,7 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 		}
 		dirty = dirty[:0]
 		flushAt = time.Time{}
-		finishedBatch, resultBytes = 0, 0
+		outcomes, resultBytes = 0, 0
 		if err := policy.Resources.Database(ctx, func() error { return store.CheckpointRun(ctx, lease, state.Revision, batch) }); err != nil {
 			return err
 		}
@@ -150,7 +154,7 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 			}
 		}
 		yield := !now.Before(turnEnds)
-		if finishedBatch >= 16 || resultBytes >= 1<<20 || !flushAt.IsZero() && !now.Before(flushAt) {
+		if outcomes >= checkpointOutcomes || resultBytes >= 1<<20 || !flushAt.IsZero() && !now.Before(flushAt) {
 			if err := flush(); err != nil {
 				return queue.Transition{}, err
 			}
@@ -210,6 +214,7 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 			node.Attempts++
 			node.RetryAt = time.Time{}
 			mark(i)
+			outcomes++
 			if out.err != nil {
 				decision := policy.Recovery.Decide(node.Attempts, out.err, time.Now())
 				if !decision.Fail {
@@ -241,7 +246,6 @@ func executeRun(ctx context.Context, store RunStorage, lease queue.Job, policy R
 					}
 				}
 			}
-			finishedBatch++
 		}
 		timer.Stop()
 	}

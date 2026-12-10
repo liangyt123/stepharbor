@@ -48,6 +48,9 @@ type RunState struct {
 	MaxParallel int
 	Revision    int64
 	Nodes       []RunNode
+	// CheckpointOutcomes caps task attempts processed between checkpoints.
+	// Zero uses 16. Dependencies may add more changed nodes to the write.
+	CheckpointOutcomes int
 }
 
 type RunNode struct {

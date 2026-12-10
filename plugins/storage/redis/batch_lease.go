@@ -146,7 +146,7 @@ func (s batchJoinStore) CheckpointRun(ctx context.Context, lease queue.Job, revi
 		return queue.ErrLeaseLost
 	}
 	// Independent batches have no dependent nodes to add to a checkpoint.
-	// The shared executor flushes after resolving up to sixteen children.
+	// Use the executor's default of up to sixteen child attempts per write.
 	if len(changes) < 1 || len(changes) > 16 {
 		return errors.New("queue redis: invalid batch checkpoint size")
 	}
