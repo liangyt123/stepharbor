@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/liangyt123/stepharbor/src/dag"
 	"github.com/liangyt123/stepharbor/src/queue"
 	"github.com/liangyt123/stepharbor/src/recovery"
+	"github.com/liangyt123/stepharbor/src/scheduler"
 	"github.com/liangyt123/stepharbor/src/workflow"
 )
 
@@ -52,6 +54,7 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			type task = dag.Task[int, int]
 			slow := make(chan struct{})
+			unblockSlow := sync.OnceFunc(func() { close(slow) })
 			fast := make(chan struct{}, 1)
 			child, err := workflow.Flow(recordcodec.RecordOptions{}, "original-node", "1", func(s task) int { return s.Input },
 				workflow.Transform("sum", func(ctx context.Context, s task) (task, error) {
@@ -82,7 +85,12 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			open := func() (*stepharbor.App, *stepharbor.GraphHandle[int, int]) {
 				t.Helper()
-				app, err := stepharbor.Open(ctx, stepharbor.Config{Storage: storage, Workers: 2, RecordCodec: recordcodec.RecordOptions{}})
+				app, err := stepharbor.Open(ctx, stepharbor.Config{
+					Storage:     storage,
+					Workers:     2,
+					Resources:   scheduler.ResourceConfig{CPUSlots: 2},
+					RecordCodec: recordcodec.RecordOptions{},
+				})
 				must(t, err)
 				h, err := bind(app)
 				if err != nil {
@@ -94,6 +102,7 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			app, h := open()
 			defer app.Close()
+			defer unblockSlow()
 			if backend == "redis" {
 				called := false
 				err := h.Submit(ctx, "unsupported", []dag.Node[int]{{ID: "a"}}, gormqueue.Write(func(*gorm.DB) error {
@@ -116,7 +125,7 @@ func TestDAGBindingAllBackends(t *testing.T) {
 			}
 			must(t, h.Append(ctx, "graph", []dag.Node[int]{{ID: "d", Input: 4, DependsOn: []string{"c", "b"}}}))
 			must(t, h.Seal(ctx, "graph"))
-			close(slow)
+			unblockSlow()
 			got, err := h.Await(ctx, "graph")
 			must(t, err)
 			if !got.Done() || len(got.Nodes) != 4 || got.Values["d"] != 10 {

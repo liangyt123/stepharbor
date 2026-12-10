@@ -24,6 +24,7 @@ import (
 type Store struct {
 	base               gormqueue.Store
 	runs, nodes, edges string
+	results            queue.Wakeup
 }
 
 type runRow struct {
@@ -157,14 +158,20 @@ func (s *Store) Seal(ctx context.Context, id string) error {
 	if !model.ValidID(id) {
 		return dag.ErrGraphAbsent
 	}
-	return s.base.Transact(ctx, func(transaction queue.Transaction) error {
+	var done bool
+	err := s.base.Transact(ctx, func(transaction queue.Transaction) error {
 		tx := transaction.(*gorm.DB)
 		run, err := s.lockRun(tx, id)
 		if err != nil || run.Sealed {
 			return err
 		}
+		done = run.Terminal == run.Count
 		return tx.Table(s.runs).Where("id = ?", id).Update("sealed", true).Error
 	})
+	if err == nil && done {
+		s.results.NotifyResult(id)
+	}
+	return err
 }
 
 // All writers serialize per graph. SQLite needs a write lock before reading
@@ -187,20 +194,18 @@ func (s *Store) append(tx *gorm.DB, run *runRow, specs []dag.NodeSpec) error {
 	if len(specs) > run.MaxNodes-run.Count {
 		return errors.New("dag sql: node budget exceeded")
 	}
-	for _, spec := range specs {
-		row := nodeRow{ID: spec.Job.ID, RunID: run.ID, NodeID: spec.ID, Status: dag.Pending, Position: run.Count}
-		edges := make([]edgeRow, 0, len(spec.Parents))
-		for i, p := range spec.Parents {
-			var parent nodeRow
-			err := tx.Table(s.nodes).Select("id", "status").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND run_id = ?", model.JobID(run.ID, p), run.ID).Take(&parent).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+	parents, err := s.appendParents(tx, run, specs)
+	if err != nil {
+		return err
+	}
+	rows := make([]nodeRow, 0, len(specs))
+	for i, spec := range specs {
+		row := nodeRow{ID: spec.Job.ID, RunID: run.ID, NodeID: spec.ID, Status: dag.Pending, Position: run.Count + i}
+		for _, p := range spec.Parents {
+			parent := parents[p]
+			switch parent.status {
+			case "":
 				return fmt.Errorf("dag sql: dependency %q not declared", p)
-			}
-			if err != nil {
-				return err
-			}
-			edges = append(edges, edgeRow{ParentID: parent.ID, ChildID: row.ID, Position: i})
-			switch parent.Status {
 			case dag.Succeeded:
 			case dag.Failed, dag.Cancelled, dag.Blocked:
 				row.Status = dag.Blocked
@@ -218,17 +223,75 @@ func (s *Store) append(tx *gorm.DB, run *runRow, specs []dag.NodeSpec) error {
 			}
 			row.Job = job
 		}
-		if err := tx.Table(s.nodes).Create(&row).Error; err != nil {
-			return err
+		rows = append(rows, row)
+		parents[spec.ID] = appendParent{jobID: row.ID, status: row.Status}
+	}
+	if err := tx.Table(s.nodes).CreateInBatches(&rows, nodeBatchSize).Error; err != nil {
+		return err
+	}
+	if err := s.insertAppendEdges(tx, specs, parents); err != nil {
+		return err
+	}
+	run.Count += len(rows)
+	return s.dispatch(tx, run)
+}
+
+type appendParent struct {
+	jobID  string
+	status dag.Status
+}
+
+func (s *Store) appendParents(tx *gorm.DB, run *runRow, specs []dag.NodeSpec) (map[string]appendParent, error) {
+	parents := make(map[string]appendParent, len(specs))
+	if run.Count == 0 {
+		return parents, nil
+	}
+	// Within this append, a node becomes a usable parent only after its row
+	// is planned. Read each previously declared parent once.
+	for _, spec := range specs {
+		parents[spec.ID] = appendParent{}
+	}
+	var ids []string
+	for _, spec := range specs {
+		for _, parent := range spec.Parents {
+			if _, seen := parents[parent]; seen {
+				continue
+			}
+			parents[parent] = appendParent{}
+			ids = append(ids, model.JobID(run.ID, parent))
 		}
-		if len(edges) > 0 {
-			if err := tx.Table(s.edges).CreateInBatches(&edges, 100).Error; err != nil {
-				return err
+	}
+	for batch := range slices.Chunk(ids, nodeBatchSize) {
+		var rows []nodeRow
+		// Use current reads under MySQL repeatable-read, as in releaseChildren.
+		if err := tx.Table(s.nodes).Select("id", "node_id", "status").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("run_id = ? AND id IN ?", run.ID, batch).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			parents[row.NodeID] = appendParent{jobID: row.ID, status: row.Status}
+		}
+	}
+	return parents, nil
+}
+
+func (s *Store) insertAppendEdges(tx *gorm.DB, specs []dag.NodeSpec, parents map[string]appendParent) error {
+	var edges []edgeRow
+	for _, spec := range specs {
+		for i, parent := range spec.Parents {
+			edges = append(edges, edgeRow{ParentID: parents[parent].jobID, ChildID: spec.Job.ID, Position: i})
+			if len(edges) == nodeBatchSize {
+				if err := tx.Table(s.edges).Create(&edges).Error; err != nil {
+					return err
+				}
+				edges = edges[:0]
 			}
 		}
-		run.Count++
 	}
-	return s.dispatch(tx, run)
+	if len(edges) != 0 {
+		return tx.Table(s.edges).Create(&edges).Error
+	}
+	return nil
 }
 
 func (s *Store) dispatch(tx *gorm.DB, run *runRow) error {
@@ -332,30 +395,41 @@ func (s *Store) updatePending(tx *gorm.DB, id string, updates map[string]any) er
 
 // Called only as part of an accepted fenced queue completion/failure.
 // The canonical result belongs to the ordinary queue result store.
-func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string) error {
+func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string) (string, error) {
 	var identity nodeRow
 	if err := tx.Table(s.nodes).Select("run_id").Where("id = ?", id).Take(&identity).Error; err != nil {
-		return err
+		return "", err
 	}
 	run, err := s.lockRun(tx, identity.RunID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	result := tx.Table(s.nodes).Where("id = ? AND run_id = ? AND status = ?", id, run.ID, dag.Queued).Updates(map[string]any{"status": status, "error": reason})
 	if result.Error != nil {
-		return result.Error
+		return "", result.Error
 	}
 	if result.RowsAffected != 1 || run.InFlight < 1 {
-		return errors.New("dag sql: invalid terminal transition")
+		return "", errors.New("dag sql: invalid terminal transition")
 	}
 	run.InFlight--
 	run.Terminal++
 	if status == dag.Succeeded {
 		if err := s.releaseChildren(tx, run.ID, id); err != nil {
-			return err
+			return "", err
 		}
-		return s.dispatch(tx, &run)
+	} else if err := s.blockDescendants(tx, &run, id); err != nil {
+		return "", err
 	}
+	if err := s.dispatch(tx, &run); err != nil {
+		return "", err
+	}
+	if run.Sealed && run.Terminal == run.Count {
+		return run.ID, nil
+	}
+	return "", nil
+}
+
+func (s *Store) blockDescendants(tx *gorm.DB, run *runRow, id string) error {
 	// Failure visits reachable pending descendants once. Blocked nodes
 	// cannot have a running descendant.
 	// Current reads are required under MySQL repeatable-read: an append
@@ -386,7 +460,7 @@ func (s *Store) finish(tx *gorm.DB, id string, status dag.Status, reason string)
 			todo = append(todo, child.ID)
 		}
 	}
-	return s.dispatch(tx, &run)
+	return nil
 }
 
 // SnapshotIfDone polls committed counters without contending for the graph
@@ -405,6 +479,27 @@ func (s *Store) SnapshotIfDone(ctx context.Context, id string) (dag.GraphSnapsho
 	}
 	snapshot, err := s.Snapshot(ctx, id)
 	return snapshot, snapshot.Done(), err
+}
+
+// AwaitGraph wakes on local commits and polls for commits by other instances.
+func (s *Store) AwaitGraph(ctx context.Context, id string) (dag.GraphSnapshot, error) {
+	terminal, release := s.results.SubscribeResult(id)
+	defer release()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		snapshot, done, err := s.SnapshotIfDone(ctx, id)
+		if err != nil || done {
+			return snapshot, err
+		}
+		select {
+		case <-ctx.Done():
+			return dag.GraphSnapshot{}, ctx.Err()
+		case <-terminal:
+			terminal = nil
+		case <-ticker.C:
+		}
+	}
 }
 
 func (s *Store) Snapshot(ctx context.Context, id string) (dag.GraphSnapshot, error) {
@@ -466,6 +561,11 @@ func (s *Store) Parents(ctx context.Context, run, node string) ([]dag.ParentRef,
 	return out, nil
 }
 
+// LoadGraphResults reads the canonical queue values for graph nodes.
+func (s *Store) LoadGraphResults(ctx context.Context, ids []string, decode func(int, []byte) error) error {
+	return s.base.LoadResults(ctx, ids, decode)
+}
+
 // The wrapper deliberately embeds only the required queue.Store contract.
 // No concrete batch/continuation/cancellation methods can bypass finish.
 type workerStore struct {
@@ -482,32 +582,45 @@ func (w workerStore) Apply(ctx context.Context, job queue.Job, change queue.Tran
 	if !change.Complete {
 		return w.graph.base.Apply(ctx, job, change)
 	}
+	var terminal string
 	composed, err := change.WithTerminalEffect(func(transaction queue.Transaction) error {
 		db, ok := transaction.(*gorm.DB)
 		if !ok || db == nil {
 			return errors.New("dag sql: invalid terminal transaction")
 		}
-		return w.graph.finish(db, job.ID, dag.Succeeded, "")
+		var err error
+		terminal, err = w.graph.finish(db, job.ID, dag.Succeeded, "")
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	return w.graph.base.Apply(ctx, job, composed)
+	err = w.graph.base.Apply(ctx, job, composed)
+	if err == nil && terminal != "" {
+		w.graph.results.NotifyResult(terminal)
+	}
+	return err
 }
 
 func (w workerStore) Fail(ctx context.Context, job queue.Job, cause error) error {
 	if cause == nil {
 		return errors.New("dag sql: failure cause required")
 	}
+	var terminal string
 	err := w.graph.base.FailWithEffect(ctx, job, cause, func(transaction queue.Transaction) error {
 		reason := cause.Error()
 		if len(reason) > 2048 {
 			reason = strings.ToValidUTF8(reason[:2048], "")
 		}
-		return w.graph.finish(transaction.(*gorm.DB), job.ID, dag.Failed, reason)
+		var err error
+		terminal, err = w.graph.finish(transaction.(*gorm.DB), job.ID, dag.Failed, reason)
+		return err
 	})
 	if err == nil {
 		w.graph.base.Wakeup.Notify()
+		if terminal != "" {
+			w.graph.results.NotifyResult(terminal)
+		}
 	}
 	return err
 }
@@ -593,6 +706,7 @@ func (s *Store) Cancel(ctx context.Context, id, reason string) error {
 			for _, job := range fenced {
 				s.base.Wakeup.NotifyResult(job)
 			}
+			s.results.NotifyResult(id)
 		}
 		return err
 	}

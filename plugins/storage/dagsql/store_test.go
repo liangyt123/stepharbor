@@ -155,6 +155,9 @@ func TestIndependentDAG(t *testing.T) {
 			if err := s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "a"), node(run, "c", "unknown")}); err == nil {
 				t.Fatal("invalid append accepted")
 			}
+			if err := s.Append(ctx, run, []dag.NodeSpec{node(run, "b", "c"), node(run, "c", "a")}); err == nil {
+				t.Fatal("forward dependency accepted")
+			}
 			snap, err = s.Snapshot(ctx, run)
 			must(err)
 			if len(snap.Nodes) != 1 || snap.InFlight != 1 {
@@ -279,6 +282,41 @@ func TestIndependentDAG(t *testing.T) {
 			must(err)
 			if !snap.Done() || snap.InFlight != 0 {
 				t.Fatal("wide-release cancellation did not converge")
+			}
+
+			run = "batched-parents"
+			spec = dag.GraphSpec{ID: run, MaxNodes: 265, MaxParallel: 2}
+			nodes = nodes[:0]
+			var parents []string
+			for i := 129; i >= 0; i-- {
+				id := fmt.Sprintf("input-%03d", i)
+				parents = append(parents, id)
+				nodes = append(nodes, node(run, id))
+			}
+			must(s.Create(ctx, spec, nodes))
+			invalid := make([]dag.NodeSpec, 129)
+			for i := range invalid[:128] {
+				invalid[i] = node(run, fmt.Sprintf("extra-%03d", i))
+			}
+			invalid[128] = nodes[0]
+			if err := s.Append(ctx, run, invalid); err == nil {
+				t.Fatal("duplicate in second insert batch accepted")
+			}
+			must(s.Append(ctx, run, []dag.NodeSpec{node(run, "join", parents...), node(run, "final", "join", parents[0])}))
+			snap, err = s.Snapshot(ctx, run)
+			must(err)
+			if len(snap.Nodes) != 132 || snap.Nodes[130].Remaining != 130 || snap.Nodes[131].Remaining != 2 {
+				t.Fatalf("incorrect bulk append: node count=%d", len(snap.Nodes))
+			}
+			refs, err = s.Parents(ctx, run, "join")
+			must(err)
+			if len(refs) != len(parents) {
+				t.Fatalf("parent count = %d, want %d", len(refs), len(parents))
+			}
+			for i, parent := range parents {
+				if refs[i].ID != parent || refs[i].JobID != model.JobID(run, parent) {
+					t.Fatalf("parent %d: %+v, want %s", i, refs[i], parent)
+				}
 			}
 		})
 	}

@@ -45,8 +45,8 @@ Bump the binding version if child semantics or input encoding changes.
 `Cancel` atomically seals the graph, revokes admitted node fences and
 cancels pending nodes. Already terminal nodes remain unchanged. This is
 durable cancellation, not a promise to interrupt external side effects.
-`Await` observes without driving scheduling. Redis wakes local waiters after
-the adapter acknowledges a sealed terminal commit. SQL and Redis can observe
+`Await` observes without driving scheduling. SQL and Redis wake local waiters
+after the adapter acknowledges a sealed terminal commit. Both can observe
 external commits by polling the run counters. Both load node metadata and
 canonical results from the store. A timed-out caller can reattach to the same
 logical graph ID.
@@ -63,9 +63,9 @@ table. Redis uses run/node hashes, ordered incoming/outgoing adjacency
 lists and per-run ready/position sorted sets inside the existing queue
 Lua script. Staged opaque input payloads are moved into the existing
 queue when admitted. The queue owns canonical output values. SQL batches
-successful dependency updates and ready-node admission within the graph
-transaction. Redis batches graph metadata and fetches canonical results in
-bounded requests for parent hydration and graph result reads. Parent order
+graph inserts, dependency updates after a successful node, and ready-node
+admission within the graph transaction. SQL and Redis fetch canonical results
+in bounded requests for parent hydration and graph result reads. Parent order
 follows the graph declaration.
 
 Terminal accounting, dependency release, in-flight permit refill and
