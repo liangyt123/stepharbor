@@ -8,11 +8,11 @@ dependencies out of the framework's production API.
 
 ## Status
 
-The first phase establishes StepHarbor-only baselines. River OSS and LangGraph
-adapters, an open-loop load generator, a hard process-kill recovery harness,
-and database-server metrics for these exact benchmark workloads are follow-up
-work. No cross-framework result is claimed until those adapters run with
-matched semantics on the same test environment.
+The [PostgreSQL comparison](cross-framework/README.md) reports results for
+sealed DAGs with LangGraph and single-task latency with River OSS. It includes
+the workload boundaries, pinned drivers, and raw samples. Open-loop load
+generation, hard process-kill recovery, and database-server profiling of the
+exact benchmark workloads remain follow-up work.
 
 ## Current workloads
 
@@ -238,7 +238,9 @@ query/lock metrics for the exact benchmark cases remain an explicit gap.
 
 ## Fair cross-framework comparison rules
 
-The follow-up adapters must follow these rules before publishing a table:
+Use these rules for comparisons of equivalent guarantees. The published
+PostgreSQL results report end-to-end outcomes and identify the checkpoint and
+completion boundaries for each implementation:
 
 1. Compare durable workloads only on the same PostgreSQL major version,
    database instance, schema isolation, connection limits, payload shape,

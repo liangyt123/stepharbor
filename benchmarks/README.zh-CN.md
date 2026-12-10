@@ -6,7 +6,7 @@
 
 ## 当前状态
 
-第一阶段先建立 StepHarbor 自身的性能基线。River OSS 和 LangGraph 适配器、开放环负载发生器、真实子进程强杀恢复测试，以及这些基准工作负载对应的数据库服务端指标，仍属于后续工作。在适配器以相同语义、相同环境真实运行之前，不发布跨框架性能结论。
+[PostgreSQL 跨框架实测](cross-framework/README.zh-CN.md)包含与 LangGraph 的封闭 DAG 对照、与 River OSS 的单任务延迟对照，并提供负载边界、固定版本的驱动和原始样本。开放环负载、真实子进程强杀恢复及这些工作负载的数据库服务端分析仍属于后续工作。
 
 ## 当前工作负载
 
@@ -164,7 +164,7 @@ go tool pprof -top -sample_index=inuse_space \
 
 ## 跨框架公平对比规则
 
-在发布对比表之前，后续适配器必须遵守：
+以下规则用于比较同等保证下的性能。已发布的 PostgreSQL 测量记录了各实现的检查点和完成提交边界，并报告端到端结果。
 
 1. 持久化工作负载必须使用相同 PostgreSQL 主版本、数据库实例、Schema 隔离、连接数限制、Payload 形状、Worker 数量和持久化边界。
 2. StepHarbor Memory 结果必须单独分类。
