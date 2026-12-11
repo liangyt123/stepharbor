@@ -44,9 +44,9 @@ CASES = {
     'payment': (('payment', 'validate', 'charge'), ['.Handle.Signal', '/src/workflow.GroupedEffectOption'],
                 'Separate merchant/channel effects, reconciliation and refund outcomes'),
     'postmatch': (('postmatch', 'normalize', 'moderate'),
-                  ['/plugins/matching.WorkflowStep', '/plugins/cache/vectors.VersionedVectors', '/src/workflow.OperationStep'],
+                  ['/plugins/matching.Matcher.Match', '/plugins/cache/vectors.VersionedVectors', '/src/operation.Operation.Execute'],
                   'Moderation outcome branches and component ownership'),
-    'quickstart': (('greeting', 'normalize', 'default'), ['.RunFlow', '/src/workflow.GoTo', '/src/workflow.Complete'],
+    'quickstart': (('greeting', 'normalize', 'default'), ['.RunFlow', '/src/workflow.GoTo', '/src/workflow.Stage.To'],
                    'Branch predicates and result semantics, including empty input'),
     'room-recommendation': (None, ['/plugins/retrieval.NewStrategy', '/plugins/matching.Matcher.Match', '/src/rank.Select'],
                             'Retrieval and live-status reranking pipeline without durable workflow'),
@@ -55,7 +55,7 @@ CASES = {
                              'Budget reservation/settlement, experiment verification and convergence'),
     'self-ci': (('self-ci-check', 'execute', None), ['.RunSearch', '/src/workflow.Build'],
                 'Concrete allowlisted commands, joined exit status and release gate'),
-    'streaming-etl': (('etl', 'clean', None), ['/src/operation.New', '/src/workflow.OperationStep', '/src/resource.NewBudget'],
+    'streaming-etl': (('etl', 'clean', None), ['/src/operation.New', '/src/workflow.Transform', '/src/resource.NewBudget'],
                       'Batch operation, admission window and result sink'),
     'voice-matching': (None, ['/plugins/matching.New', '/plugins/matching.Matcher.Match', '/src/rank.Select'],
                        'Mutual language compatibility and blocking-list predicates'),
@@ -81,6 +81,13 @@ PROJECTION = {
 
 def fields(site):
     return {f['Name']: f['Constant'] for f in site.get('Fields') or [] if f['Known']}
+
+
+def flow_rows(rows):
+    for row in rows or []:
+        yield row['Kind'], row['Text']
+        yield from flow_rows(row.get('Then'))
+        yield from flow_rows(row.get('Else'))
 
 
 def validate_sites(sites):
@@ -143,7 +150,10 @@ def check_case(name, report):
                                      n['Next'] == ['second'] for n in trial_plan.get('Nodes') or []):
             missing.append('trial@1 workflow first -> second')
         measure_node = next((n for n in (measure_plan or {}).get('Nodes') or [] if n['Name'] == 'run'), None)
-        if not measure_node or not measure_node.get('Callback') or 'measure(ctx, s.Config)' not in (measure_node.get('Handler') or ''):
+        measure_id = MODULE + '/examples/auto-optimizer.measure'
+        if not measure_node or not any(c['From'] == measure_node.get('Callback') and
+                                       c['To'] == measure_id and c.get('Confidence') == 'typed'
+                                       for c in report.get('calls') or []):
             missing.append('measure@1 child workflow run invokes isolated measure helper')
         binding = next((s for s in sites if s['Kind'] == 'search-binding' and
                         s['Identity'] == MODULE + '.BindSearch' and
@@ -202,18 +212,16 @@ def check_case(name, report):
             if not rank_calls or not any(any(f['Name'] == 'arg2' and f['Known'] and f['Constant'] == '1'
                                              for f in s.get('Fields') or []) for s in rank_calls):
                 missing.append('Update callback -> rank.TopK with K=1')
-        measure_calls = [s for s in sites if s['Kind'] == 'example-call' and
-                         s['Identity'] == MODULE + '/examples/auto-optimizer.measure']
-        measure_fields = [(f['Name'], f['Expression']) for s in measure_calls for f in s.get('Fields') or []]
-        if not any(name == 'Callee.Value' and 'n = 48' in value for name, value in measure_fields):
+        measure_flow = next((s for s in sites if s['Kind'] == 'function-flow' and s['Identity'] == measure_id), {})
+        measure_rows = list(flow_rows(measure_flow.get('Flow')))
+        if ('statement', 'const n = 48') not in measure_rows:
             missing.append('isolated trial workload is exactly 48 jobs')
-        if not any(name == 'Callee.ControlFlow' and 'got != (i+1)*2' in value for name, value in measure_fields):
+        if ('if', 'got != (i+1)*2') not in measure_rows:
             missing.append('trial result validates the two-step expected output')
-        if not any(name == 'Callee.StateMutation' and 'lat[i]' in value and 'Nanoseconds' in value
-                   for name, value in measure_fields):
+        if ('statement', 'lat[i] = time.Since(started).Nanoseconds()') not in measure_rows:
             missing.append('trial records per-job latency samples')
-        if not any(name == 'Callee.Return' and 'JobsPerSecond' in value and 'P99NS' in value
-                   for name, value in measure_fields):
+        if not any(kind == 'return' and 'JobsPerSecond' in value and 'P99NS' in value
+                   for kind, value in measure_rows):
             missing.append('trial returns throughput and tail-latency measurements')
         storage_ids = {s['Identity'] for s in sites if s['Kind'] == 'storage'}
         for identity, label in (
@@ -267,6 +275,17 @@ def check_case(name, report):
         if not any(n['Name'] == node and n['NextKnown'] and (n['Next'] or []) == expected
                    for s in matching for n in s.get('Nodes') or []):
             missing.append(f'known Next for {node}: {expected}')
+    if name == 'streaming-etl':
+        extra += 1
+        if not any(n['Name'] == 'clean' and n.get('Callback') == MODULE + '/src/operation.Operation.Execute'
+                   for s in matching for n in s.get('Nodes') or []):
+            missing.append('clean stage invokes the bounded batch operation')
+    if name == 'quickstart':
+        extra += 1
+        expected = {'normalize': ['greet', 'default'], 'greet': [], 'default': []}
+        if not any({n['Name']: (n['Next'] or []) for n in s.get('Nodes') or [] if n['NextKnown']} == expected
+                   for s in matching):
+            missing.append('greeting workflow declares both terminal branches')
     return {'example': name, 'required_facts': len(expected_calls) + int(plan is not None) + extra,
             'missing': missing, 'partial_sites': sum(bool(s['Partial']) for s in sites),
             'dynamic_behavior_scope': gap, 'flow_contract_verified': not missing}
