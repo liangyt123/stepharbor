@@ -92,7 +92,11 @@ plan, err := workflow.Flow(recordcodec.RecordOptions{}, "order", "1", func(s Ord
 handle, err := stepharbor.Bind(app, plan)
 ```
 
-Both validate and prepare have signature `func(context.Context, Order) (Order, error)`. Error checks are omitted in this fragment; start the app after binding, then submit through the handle. Flow converts stages into the existing Spec without inferring replay-safe inlining. Transform handles state changes, Do handles explicit outcomes and transactional effects, Await handles callbacks. Use Spec for arbitrary branching. Handlers must tolerate replay.
+Both validate and prepare have signature `func(context.Context, Order) (Order, error)`. Start the app after binding, then submit through the handle. `Flow` advances to the next declaration by default. `Transform` handles state changes, `Do` handles explicit outcomes and transactional effects, and `Await` handles callbacks. Each stage keeps its durable boundary unless explicitly declared with replay-safe `Compute`. Handlers must tolerate replay.
+
+Use `To("approve", "reject")` to declare a stage's allowed successors. A `Do` handler or an `Await` callback selects a successor with `workflow.GoTo`. Use `To()` to declare a stage with no successors even when more stages follow in the declaration. `workflow.Complete` finishes the workflow at the current stage. See the [branching quickstart](../examples/quickstart/main.go).
+
+After authenticating an HTTP or CLI callback, pass the logical job ID, issued key, and event body to `handle.Signal`. The same stage resumes from its durable wait. The [restart test](../restart_contract_test.go) exercises this path with an approval and a rejection.
 
 Run the [complete example](../examples/quickstart/pipeline/main.go):
 

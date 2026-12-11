@@ -80,6 +80,7 @@ type Step struct { Next []string; Run func(); Async *Async }
 type Spec struct { Name, Version, Start string; Steps map[string]Step }
 func Build(s Spec) {}
 type Stage struct{}
+func (s Stage) To(next ...string) Stage { return s }
 func Do(n string, f func()) Stage { return Stage{} }
 func Flow(c any, name, version string, result func(), stages ...Stage) {}
 `)
@@ -161,7 +162,8 @@ func main() {
 			EventKey:func(){}, Timeout:30,
 		}},
 	}})
-	engineworkflow.Flow(nil,"flow","1",func(){},engineworkflow.Do("alpha",func(){ if first == "first" {} }),engineworkflow.Do("beta",func(){}))
+	engineworkflow.Flow(nil,"flow","1",func(){},engineworkflow.Do("head",func(){}),engineworkflow.Do("tail",func(){}))
+	engineworkflow.Flow(nil,"routed","1",func(){},engineworkflow.Do("alpha",func(){ if first == "first" {} }).To("gamma","beta"),engineworkflow.Do("beta",func(){}).To(),engineworkflow.Do("gamma",func(){}))
 	_ = search.Limits{MaxRounds:2,MaxCandidates:5}
 	stage := 0
 	_ = search.Strategy{
@@ -272,7 +274,16 @@ func main() {
 				t.Fatalf("missing typed recovery decision inputs: %+v", site)
 			}
 		}
-		if site.Kind == "workflow" && site.Identity == frameworkModule+"/src/workflow.Flow" {
+		routed := site.Identity == frameworkModule+"/src/workflow.Flow" && len(site.Fields) > 1 && site.Fields[1].Constant == "routed"
+		if routed {
+			if site.Partial || len(site.Nodes) != 3 {
+				t.Fatalf("missing explicit Flow branches: %+v", site)
+			}
+			alpha, beta, gamma := site.Nodes[0], site.Nodes[1], site.Nodes[2]
+			if !alpha.NextKnown || strings.Join(alpha.Next, ",") != "gamma,beta" ||
+				!beta.NextKnown || len(beta.Next) != 0 || !gamma.NextKnown || len(gamma.Next) != 0 {
+				t.Fatalf("incorrect declared Flow edges: %+v", site.Nodes)
+			}
 			for _, node := range site.Nodes {
 				if node.Name != "alpha" {
 					continue
@@ -340,7 +351,7 @@ func main() {
 				t.Fatalf("missing DAG parent edge: %+v", site)
 			}
 		}
-		if site.Kind == "workflow" {
+		if site.Kind == "workflow" && !routed {
 			if site.Partial || len(site.Nodes) != 2 || !site.Nodes[0].NextKnown || len(site.Nodes[0].Next) != 1 || site.Nodes[0].Next[0] != site.Nodes[1].Name {
 				t.Fatalf("missing declared topology: %+v", site)
 			}
@@ -366,7 +377,7 @@ func main() {
 	if seen["configuration"] < 3 || seen["dag-node"] < 2 {
 		t.Fatalf("missing typed configuration or DAG node evidence: %+v", seen)
 	}
-	for kind, want := range map[string]int{"workflow": 2, "search-strategy": 1, "cache": 2, "dag-batch": 1,
+	for kind, want := range map[string]int{"workflow": 3, "search-strategy": 1, "cache": 2, "dag-batch": 1,
 		"capability-registry": 1, "capability-registration": 1, "definition-binding": 1,
 		"service-registry": 1, "dynamic-dag-service": 1, "dag-construction": 2, "recovery": 1} {
 		if seen[kind] != want {

@@ -191,15 +191,36 @@ func specNodes(s sourceFile, lit *ast.CompositeLit) ([]SemanticNode, bool) {
 	return nodes, partial
 }
 
+func flowStageCall(s sourceFile, expr ast.Expr) (stage, route *ast.CallExpr) {
+	for {
+		call, ok := ast.Unparen(expr).(*ast.CallExpr)
+		if !ok {
+			return nil, route
+		}
+		if semanticID(s, call) != frameworkModule+"/src/workflow.Stage.To" {
+			return call, route
+		}
+		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		if !ok || s.info.Selections[sel] == nil || s.info.Selections[sel].Kind() != types.MethodVal {
+			return nil, nil
+		}
+		if route == nil {
+			route = call
+		}
+		expr = sel.X
+	}
+}
+
 func flowNodes(s sourceFile, call *ast.CallExpr) ([]SemanticNode, bool) {
 	var nodes []SemanticNode
 	partial := call.Ellipsis.IsValid() || len(call.Args) < 5
 	if len(call.Args) < 5 {
 		return nodes, true
 	}
+	previousImplicit := false
 	for _, arg := range call.Args[4:] {
-		stage, ok := ast.Unparen(arg).(*ast.CallExpr)
-		if !ok || len(stage.Args) < 2 {
+		stage, route := flowStageCall(s, arg)
+		if stage == nil || len(stage.Args) < 2 {
 			return nodes, true
 		}
 		kind := strings.TrimPrefix(semanticID(s, stage), frameworkModule+"/src/workflow.")
@@ -214,13 +235,28 @@ func flowNodes(s sourceFile, call *ast.CallExpr) ([]SemanticNode, bool) {
 		}
 		node := SemanticNode{Name: name.Constant, Kind: kind, Line: s.fset.PositionFor(stage.Pos(), false).Line,
 			Handler: semanticValue(s, "handler", stage.Args[1]).Expression}
-		if len(nodes) > 0 {
+		if previousImplicit {
 			nodes[len(nodes)-1].Next = []string{node.Name}
 			nodes[len(nodes)-1].NextKnown = true
 		}
+		if route != nil {
+			node.NextKnown = !route.Ellipsis.IsValid()
+			if node.NextKnown {
+				for _, arg := range route.Args {
+					v := s.info.Types[arg].Value
+					if v == nil || v.Kind() != constant.String {
+						node.NextKnown = false
+						break
+					}
+					node.Next = append(node.Next, constant.StringVal(v))
+				}
+			}
+			partial = partial || !node.NextKnown
+		}
+		previousImplicit = route == nil
 		nodes = append(nodes, node)
 	}
-	if len(nodes) > 0 && !partial {
+	if previousImplicit && !call.Ellipsis.IsValid() {
 		nodes[len(nodes)-1].NextKnown = true
 	}
 	return nodes, partial

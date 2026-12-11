@@ -21,28 +21,29 @@ type state struct {
 }
 
 func buildPlan() (*workflow.Plan[state, string], error) {
-	// Declare the state, legal transitions, and final result before execution.
-	return workflow.Build(workflow.Spec[state, string]{Codec: recordcodec.RecordOptions{}, Name: "greeting", Version: "1", Start: "normalize",
-		Steps: map[string]workflow.Step[state]{
-			"normalize": {Next: []string{"greet", "default"}, Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
-				// Normalize the input, then choose the next step based on business rules.
-				s.Text = strings.TrimSpace(s.Text)
-				if s.Text == "" {
-					return workflow.GoTo(s, "default"), nil
-				}
-				return workflow.GoTo(s, "greet"), nil
-			}},
-			"greet": {Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
-				s.Text = "Hello, " + s.Text + "!"
-				return workflow.Complete(s), nil
-			}},
-			"default": {Run: func(_ context.Context, _ workflow.StepContext, s state) (workflow.Outcome[state], error) {
-				s.Text = "Hello, world!"
-				return workflow.Complete(s), nil
-			}},
-		},
-		Result: func(s state) string { return s.Text },
-	})
+	return workflow.Flow(recordcodec.RecordOptions{}, "greeting", "1", func(s state) string { return s.Text },
+		workflow.Do("normalize", chooseGreeting).To("greet", "default"),
+		workflow.Transform("greet", greet).To(),
+		workflow.Transform("default", greetWorld),
+	)
+}
+
+func chooseGreeting(_ context.Context, s state) (workflow.Outcome[state], error) {
+	s.Text = strings.TrimSpace(s.Text)
+	if s.Text == "" {
+		return workflow.GoTo(s, "default"), nil
+	}
+	return workflow.GoTo(s, "greet"), nil
+}
+
+func greet(_ context.Context, s state) (state, error) {
+	s.Text = "Hello, " + s.Text + "!"
+	return s, nil
+}
+
+func greetWorld(_ context.Context, s state) (state, error) {
+	s.Text = "Hello, world!"
+	return s, nil
 }
 
 func main() {
@@ -63,7 +64,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: sqlitequeue.Storage(filepath.Join(dir, "app.db")), RecordCodec: recordcodec.RecordOptions{}}, plan, "greeting-001", state{Text: " StepHarbor "})
+	result, err := stepharbor.RunFlow(ctx, stepharbor.Config{Storage: sqlitequeue.Storage(filepath.Join(dir, "app.db"))}, plan, "greeting-001", state{Text: " StepHarbor "})
 	if err != nil {
 		return err
 	}

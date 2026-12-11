@@ -108,40 +108,47 @@ func (a *application) setup(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	plan, err := workflow.Build(workflow.Spec[joinState, string]{Codec: recordcodec.RecordOptions{}, Name: "voice-room", Version: "1", Start: "wait-for-join",
+	plan, err := workflow.Build(workflow.Spec[joinState, string]{
+		Codec: recordcodec.RecordOptions{}, Name: "voice-room", Version: "1", Start: "wait-for-join",
 		Steps: map[string]workflow.Step[joinState]{
-			"wait-for-join": {Run: func(_ context.Context, step workflow.StepContext, s joinState) (workflow.Outcome[joinState], error) {
-				switch {
-				case step.HasEvent && string(step.Event) == canceled:
-					s.Status = canceled
-					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
-						return finishSession(transaction.(*gorm.DB), s.SessionID, reserved, canceled)
-					})), nil
-				case step.HasEvent && string(step.Event) == "joined":
-					s.Status = active
-					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
-						tx := transaction.(*gorm.DB)
-						update := tx.Model(&session{}).
-							Where("id = ? AND status = ? AND joined_first = ? AND joined_peer = ?", s.SessionID, reserved, true, true).
-							Update("status", active)
-						return requireUpdate(update)
-					})), nil
-				case step.HasEvent:
-					return workflow.Outcome[joinState]{}, errors.New("unexpected room event")
-				case step.TimedOut:
-					s.Status = expired
-					return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
-						return finishSession(transaction.(*gorm.DB), s.SessionID, reserved, expired)
-					})), nil
-				default:
-					return workflow.Wait(s, joinKey, s.Deadline), nil
-				}
-			}},
+			"wait-for-join": {Run: waitForJoin},
 		},
 		Result: func(s joinState) string { return s.Status },
 	})
 	a.plan = plan
 	return err
+}
+
+func waitForJoin(_ context.Context, step workflow.StepContext, s joinState) (workflow.Outcome[joinState], error) {
+	if step.HasEvent {
+		switch string(step.Event) {
+		case canceled:
+			return releaseReservation(s, canceled), nil
+		case "joined":
+			s.Status = active
+			effect := func(transaction queue.Transaction) error {
+				tx := transaction.(*gorm.DB)
+				update := tx.Model(&session{}).
+					Where("id = ? AND status = ? AND joined_first = ? AND joined_peer = ?", s.SessionID, reserved, true, true).
+					Update("status", active)
+				return requireUpdate(update)
+			}
+			return workflow.Complete(s, workflow.EffectOption(effect)), nil
+		default:
+			return workflow.Outcome[joinState]{}, errors.New("unexpected room event")
+		}
+	}
+	if step.TimedOut {
+		return releaseReservation(s, expired), nil
+	}
+	return workflow.Wait(s, joinKey, s.Deadline), nil
+}
+
+func releaseReservation(s joinState, status string) workflow.Outcome[joinState] {
+	s.Status = status
+	return workflow.Complete(s, workflow.EffectOption(func(transaction queue.Transaction) error {
+		return finishSession(transaction.(*gorm.DB), s.SessionID, reserved, status)
+	}))
 }
 
 func partnerFor(ctx context.Context, requester speaker, candidates []speaker) (speaker, error) {

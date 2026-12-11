@@ -94,14 +94,14 @@ Memory 每次 Open 创建独立的进程内原生事务存储，不执行 SQL，
 | 需求 | 入口 | 示例 |
 |---|---|---|
 | 单次持久任务 | RunTask | [任务入门](examples/quickstart/task/main.go) |
-| 顺序工作流 | Flow + RunFlow | [流程入门](examples/quickstart/pipeline/main.go) |
+| 顺序或分支工作流 | Flow + RunFlow | [顺序流程](examples/quickstart/pipeline/main.go) · [条件分支](examples/quickstart/main.go) |
 | 多轮搜索与决策 | RunSearch | [自动优化](examples/auto-optimizer/README.zh-CN.md) |
 | 递归派生与汇聚 | RunTree | [递归研究场景](examples/deep-research/README.zh-CN.md) |
 | 动态依赖、多父汇合 | BindDAG | [深度研究 DAG](examples/deep-research/README.zh-CN.md) |
 | 单轮并行分发 | FanOut | [群聊](examples/group-chat/README.zh-CN.md) |
 | 长期服务、多计划及异步回调 | Open / Bind / Start / Close | [支付](examples/payment/README.zh-CN.md) |
 
-简单阶段使用 Transform，显式结果及事务效果使用 Do，回调使用 Await，任意分支使用 Spec。所有持久执行入口复用同一个 Plan、Worker 与存储契约；推荐和匹配也可以不使用持久化运行时。
+简单阶段使用 `Transform`，显式结果及事务效果使用 `Do`，回调使用 `Await`，分支使用 `Stage.To`。所有持久执行入口复用同一个 Plan、Worker 与存储契约。推荐和匹配可以直接在 Go 中运行。
 
 ## 持久化依赖图
 

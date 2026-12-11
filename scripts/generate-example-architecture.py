@@ -47,6 +47,7 @@ CONSTRUCTION.update({
         "Transform": "Declare a state transformation.",
         "Compute": "Declare a computation stage.",
         "Await": "Declare an asynchronous stage.",
+        "Stage.To": "Declare the allowed successors of a stage.",
         "GoTo": "Choose a declared next stage.",
         "Wait": "Return a wait outcome.",
         "Complete": "Return a terminal outcome.",

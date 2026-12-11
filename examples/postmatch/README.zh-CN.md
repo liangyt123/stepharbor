@@ -26,7 +26,7 @@ POSTMATCH_DEMO=1 go run ./examples/postmatch
 go test -v ./examples/postmatch
 ```
 
-拒绝或超时的审核直接进入 finish。match 内部按向量相似度召回前 50，按粗排相似度 60%、主题 25%、记忆相似度 15% 精排，最多保留三名且分数至少 0.5。演示模式创建 postmatch.db 并启动本地服务。外部模式设置 DB_DRIVER、DB_DSN、UNDERSTAND_URL、DECIDE_URL、REVIEW_URL；审核服务用 CALLBACK_URL 和 CALLBACK_TOKEN。旧数据库升级前停止旧 Worker。
+审核拒绝或超时会直接将任务标记为 `rejected`。`match` 按向量相似度召回前 50，按粗排相似度 60%、主题 25%、记忆相似度 15% 精排，最多保留三名且分数至少 0.5。演示模式创建 postmatch.db 并启动本地服务。外部模式设置 DB_DRIVER、DB_DSN、UNDERSTAND_URL、DECIDE_URL、REVIEW_URL；审核服务用 CALLBACK_URL 和 CALLBACK_TOKEN。旧数据库升级前停止旧 Worker。
 
 ### 详细命令
 
@@ -59,4 +59,4 @@ Engine 统一管理模型操作、Worker 与 HTTP 服务；HTTP 服务异常会�
 
 记忆向量通过按版本隔离的 Ristretto SWR 缓存读取，软 TTL 1 分钟、硬 TTL 5 分钟，估算向量成本预算 32 MiB（不是 RSS 上限）。缺失向量缓存为空结果；更新记忆应使用新版本。Engine 管理刷新生命周期，前台加载复用当前 Worker 的数据库许可；后台刷新也复用 Engine 的数据库许可，并受自身有界 Worker 限制。通用缓存装配由 plugins/cache/vectors 的 VersionedVectors 完成，业务只传容量与数据加载函数。
 
-`main.go` 展示组件装配，`config.go` 管理环境与数据库兼容设置，`workflow.go` 定义业务编排，`api.go` 负责原子帖子准入，`demo.go` 提供模拟服务。保留原有任务身份与事务准入。
+从 [`workflow.go`](workflow.go) 的 `workflow.Flow` 可以顺序看到各步骤和对应的 Go 处理函数。普通步骤完成后进入下一步，`Await` 等待审核回调，拒绝或超时由审核处理函数直接结束。`matching.go` 集中定义召回和精排，`api.go` 负责在同一事务内创建帖子并入队，`main.go` 装配运行时组件。
