@@ -395,7 +395,7 @@ func (o *originIndex) enrich(s sourceFile, n ast.Node, site *SemanticSite, ids m
 				if i+4 >= len(x.Args) {
 					break
 				}
-				if stage, ok := ast.Unparen(x.Args[i+4]).(*ast.CallExpr); ok && len(stage.Args) > 1 {
+				if stage, _ := flowStageCall(s, x.Args[i+4]); stage != nil && len(stage.Args) > 1 {
 					handler := stage.Args[1]
 					if site.Nodes[i].Kind == "Await" {
 						if async, ok := ast.Unparen(handler).(*ast.CompositeLit); ok && semanticType(s.info.TypeOf(async)) == frameworkModule+"/src/workflow.Async" {

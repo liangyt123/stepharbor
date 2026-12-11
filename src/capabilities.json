@@ -570,7 +570,7 @@
     },
     {
       "package": "src/workflow",
-      "description": "Typed workflow plans, direct synchronous execution, transformations, waits and replay-safe stages",
+      "description": "Typed workflow plans, explicit branches, direct execution, transformations, waits and replay-safe stages",
       "not_for": "Agent decision policy or independent durable store",
       "keywords": [
         "workflow",
@@ -603,6 +603,7 @@
         "Compute",
         "Await",
         "Stage",
+        "Stage.To",
         "Plan",
         "Plan.Run",
         "WithMaxSteps"

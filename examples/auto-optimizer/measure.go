@@ -27,14 +27,11 @@ func measure(ctx context.Context, c config) (measurement, error) {
 	}
 	defer closeDB()
 	const n = 48
-	plan, err := workflow.Build(workflow.Spec[int, int]{Codec: recordcodec.RecordOptions{}, Name: "trial", Version: "1", Start: "first", Result: func(v int) int { return v }, Steps: map[string]workflow.Step[int]{
-		"first": {Next: []string{"second"}, Run: func(_ context.Context, _ workflow.StepContext, v int) (workflow.Outcome[int], error) {
-			return workflow.Continue(v + 1), nil
-		}},
-		"second": {Run: func(_ context.Context, _ workflow.StepContext, v int) (workflow.Outcome[int], error) {
-			return workflow.Complete(v * 2), nil
-		}},
-	}})
+	// Keep a durable checkpoint between the two transformations in the measured workload.
+	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "trial", "1", func(v int) int { return v },
+		workflow.Transform("first", func(_ context.Context, v int) (int, error) { return v + 1, nil }),
+		workflow.Transform("second", func(_ context.Context, v int) (int, error) { return v * 2, nil }),
+	)
 	if err != nil {
 		return zero, err
 	}

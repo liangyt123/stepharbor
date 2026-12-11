@@ -46,7 +46,7 @@ Supply a bounded context and handle err. This fragment belongs inside a function
 | Pattern | Recommended entry point | Example |
 |---|---|---|
 | One task | RunTask | [Task](examples/quickstart/task/main.go) |
-| Ordered flow | Flow + RunFlow | [Pipeline](examples/quickstart/pipeline/main.go) |
+| Sequential or branching flow | Flow + RunFlow | [Pipeline](examples/quickstart/pipeline/main.go) · [Branches](examples/quickstart/main.go) |
 | Iterative computation | RunSearch | [Auto optimizer](examples/auto-optimizer/README.md) |
 | Recursive tree | RunTree | [Recursive research scenarios](examples/deep-research/README.md) |
 | Dynamic dependencies, multiple parents | BindDAG | [Deep research DAG](examples/deep-research/README.md) |
@@ -68,7 +68,7 @@ plan, err := workflow.Flow(recordcodec.RecordOptions{}, "greeting", "1", func(s 
 // After checking err, call stepharbor.RunFlow(ctx, cfg, plan, id, input).
 ```
 
-Transform handles ordinary state changes, Do returns explicit outcomes, and Await declares callbacks. Flow retains durable stage boundaries without automatically enabling ReplaySafe. Use Spec below for arbitrary branches, cycles and engine metadata. The linked examples contain complete programs. The advanced sections below cover native transactions, custom workers and component composition; they are not mandatory for ordinary applications.
+Transform handles ordinary state changes, Do returns explicit outcomes, and Await declares callbacks. Use `Stage.To` to declare allowed successors and `GoTo` to choose one. Flow keeps each stage's durable boundary unless the handler is explicitly declared with Compute. Spec exposes engine metadata and advanced execution policies.
 
 ## 1. Define a typed workflow
 

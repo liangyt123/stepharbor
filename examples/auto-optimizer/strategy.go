@@ -37,16 +37,9 @@ func tuningLimits() search.Limits {
 }
 
 func tuningSetup() (search.Strategy[tuning, trial, measurement], *workflow.Plan[trial, measurement], error) {
-	child, err := workflow.Build(workflow.Spec[trial, measurement]{Codec: recordcodec.RecordOptions{}, Name: "measure", Version: "1", Start: "run", Result: func(s trial) measurement { return s.Result }, Steps: map[string]workflow.Step[trial]{
-		"run": {Run: func(ctx context.Context, _ workflow.StepContext, s trial) (workflow.Outcome[trial], error) {
-			result, err := measure(ctx, s.Config)
-			if err != nil {
-				return workflow.Outcome[trial]{}, err
-			}
-			s.Result = result
-			return workflow.Complete(s), nil
-		}},
-	}})
+	child, err := workflow.Flow(recordcodec.RecordOptions{}, "measure", "1", func(s trial) measurement { return s.Result },
+		workflow.Transform("run", measureTrial),
+	)
 	if err != nil {
 		return search.Strategy[tuning, trial, measurement]{}, nil, err
 	}
@@ -79,4 +72,13 @@ func tuningSetup() (search.Strategy[tuning, trial, measurement], *workflow.Plan[
 		Stop: func(s tuning) bool { return s.Stage == 2 },
 	}
 	return strategy, child, nil
+}
+
+func measureTrial(ctx context.Context, s trial) (trial, error) {
+	result, err := measure(ctx, s.Config)
+	if err != nil {
+		return s, err
+	}
+	s.Result = result
+	return s, nil
 }

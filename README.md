@@ -94,14 +94,14 @@ Memory uses an owned, private native transactional store per Open. It needs no d
 | Need | Entry point | Example |
 |---|---|---|
 | One durable task | RunTask | [Task quickstart](examples/quickstart/task/main.go) |
-| Ordered workflow | Flow + RunFlow | [Pipeline quickstart](examples/quickstart/pipeline/main.go) |
+| Sequential or branching workflow | Flow + RunFlow | [Pipeline](examples/quickstart/pipeline/main.go) · [Branches](examples/quickstart/main.go) |
 | Iterative search and decisions | RunSearch | [Auto optimizer](examples/auto-optimizer/README.md) |
 | Recursive spawn and join | RunTree | [Recursive research scenarios](examples/deep-research/README.md) |
 | Dynamic dependencies, multiple parents | BindDAG | [Deep research DAG](examples/deep-research/README.md) |
 | One-round parallel dispatch | FanOut | [Group chat](examples/group-chat/README.md) |
 | Long-running services, multiple plans and callbacks | Open / Bind / Start / Close | [Payment](examples/payment/README.md) |
 
-Use Transform for simple stages, Do for explicit outcomes and transactional effects, Await for callbacks, and Spec for arbitrary branches. All durable entry points reuse the same Plan, Worker and storage contracts; recommendation and matching can also run without a durable runtime.
+Use `Transform` for simple stages, `Do` for explicit outcomes and transactional effects, `Await` for callbacks, and `Stage.To` for branches. All durable entry points reuse the same Plan, Worker and storage contracts. Recommendation and matching can also run without a durable runtime.
 
 ## Durable dependency graphs
 

@@ -6,7 +6,7 @@
 
 ## Overview
 
-A typed graph normalizes a name and chooses a declared branch. RunFlow executes it through the durable runtime with a temporary SQLite database.
+A typed graph normalizes a name and chooses a declared branch. [The workflow](main.go) lists stages with `Flow` and declares allowed branches with `To`. `RunFlow` executes it through the durable runtime with a temporary SQLite database.
 
 ## Architecture
 

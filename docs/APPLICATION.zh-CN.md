@@ -92,7 +92,11 @@ plan, err := workflow.Flow(recordcodec.RecordOptions{}, "order", "1", func(s Ord
 handle, err := stepharbor.Bind(app, plan)
 ```
 
-其中 validate 和 prepare 的签名均为 `func(context.Context, Order) (Order, error)`。片段省略错误检查；绑定后调用 Start，再通过句柄提交任务。Flow 将阶段转换为原有 Spec，不自动推断安全重放的内联步骤。Transform 处理状态转换，Do 处理显式结果及事务效果，Await 处理回调。任意分支仍使用 Spec。步骤可能在故障后重放，业务处理必须满足相应幂等要求。
+其中 validate 和 prepare 的签名均为 `func(context.Context, Order) (Order, error)`。绑定后调用 `Start`，再通过句柄提交任务。`Flow` 默认按声明顺序推进。`Transform` 处理状态转换，`Do` 处理显式结果及事务效果，`Await` 处理回调。各阶段有独立的持久化边界，可用 `Compute` 显式允许安全重放和内联。处理函数需要满足相应幂等要求。
+
+在步骤上用 `To("approve", "reject")` 声明分支，由 `Do` 的处理函数或 `Await` 的回调返回 `workflow.GoTo` 来选择目标。后面还有其他步骤声明时，可以用 `To()` 明确当前步骤没有后继。返回 `workflow.Complete` 会在当前步骤完成整个流程。参见[分支入门示例](../examples/quickstart/main.go)。
+
+HTTP 或 CLI 回调校验来源后，将逻辑任务 ID、框架签发的 key 和事件内容交给 `handle.Signal`。原步骤会从持久等待状态恢复。[重启测试](../restart_contract_test.go) 覆盖了批准和拒绝两条路径。
 
 运行[完整示例](../examples/quickstart/pipeline/main.go)：
 

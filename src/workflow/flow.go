@@ -14,6 +14,14 @@ type Stage[S any] struct {
 	step Step[S]
 }
 
+// To declares the allowed successors of this stage. Calling To without
+// successors ends the path here. A handler with multiple successors uses
+// GoTo to choose one, or Complete to finish early.
+func (stage Stage[S]) To(successors ...string) Stage[S] {
+	stage.step.Next = append([]string{}, successors...)
+	return stage
+}
+
 // Do declares a business handler that does not need engine metadata.
 func Do[S any](name string, run func(context.Context, S) (Outcome[S], error)) Stage[S] {
 	var step Step[S]
@@ -58,9 +66,9 @@ func Await[S any](name string, async Async[S]) Stage[S] {
 	return Stage[S]{name: name, step: Step[S]{Async: &async}}
 }
 
-// Flow builds an ordered durable graph. Each stage keeps its existing
-// checkpoint boundary unless explicitly declared with Compute. Branching to
-// other targets requires an explicit Spec.
+// Flow builds a durable graph starting at the first stage. Stages advance to
+// the next declaration unless they specify successors with To. Each stage
+// keeps its checkpoint boundary unless explicitly declared with Compute.
 func Flow[S, R any](recordCodec codec.RecordCodec, name, version string, result func(S) R, stages ...Stage[S]) (*Plan[S, R], error) {
 	if len(stages) == 0 {
 		return nil, fmt.Errorf("workflow: flow requires stages")
@@ -71,7 +79,7 @@ func Flow[S, R any](recordCodec codec.RecordCodec, name, version string, result 
 			return nil, fmt.Errorf("workflow: duplicate stage %q", stage.name)
 		}
 		step := stage.step
-		if i+1 < len(stages) {
+		if step.Next == nil && i+1 < len(stages) {
 			step.Next = []string{stages[i+1].name}
 		}
 		steps[stage.name] = step

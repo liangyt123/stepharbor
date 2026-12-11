@@ -50,32 +50,7 @@ func run() error {
 	}
 	defer closeStore()
 
-	// Describe an asynchronous step with start, event and timeout handlers.
-	plan, err := workflow.Flow(recordcodec.RecordOptions{}, "review", "1", func(s string) string { return s },
-		workflow.Await("review", workflow.Async[string]{
-			Timeout: 2 * time.Minute,
-			Start: func(_ context.Context, step workflow.StepContext, _ string, key string) error {
-				// Expose the callback key needed to deliver the approval decision.
-				log.Printf("review requested for %s, callback key %s", step.JobID, key)
-				return nil
-			},
-			OnEvent: func(_ context.Context, _ workflow.StepContext, _ string, payload []byte) (workflow.Outcome[string], error) {
-				// Decode the external approval event and choose a terminal result.
-				var event struct{ Approved bool }
-				if err := json.Unmarshal(payload, &event); err != nil {
-					return workflow.Outcome[string]{}, err
-				}
-				if event.Approved {
-					return workflow.Complete("approved"), nil
-				}
-				return workflow.Complete("rejected"), nil
-			},
-			OnTimeout: func(context.Context, workflow.StepContext, string) (workflow.Outcome[string], error) {
-				// Finish explicitly if approval does not arrive before the deadline.
-				return workflow.Complete("timed out"), nil
-			},
-		}),
-	)
+	plan, err := reviewPlan()
 	if err != nil {
 		return err
 	}
@@ -118,6 +93,35 @@ func run() error {
 	default:
 		return errors.New("usage: durable-review serve | enqueue ID | result ID")
 	}
+}
+
+func reviewPlan() (*workflow.Plan[string, string], error) {
+	return workflow.Flow(recordcodec.RecordOptions{}, "review", "1", func(s string) string { return s },
+		workflow.Await("review", workflow.Async[string]{
+			Timeout: 2 * time.Minute,
+			Start:   requestReview,
+			OnEvent: finishReview,
+			OnTimeout: func(context.Context, workflow.StepContext, string) (workflow.Outcome[string], error) {
+				return workflow.Complete("timed out"), nil
+			},
+		}),
+	)
+}
+
+func requestReview(_ context.Context, step workflow.StepContext, _ string, key string) error {
+	log.Printf("review requested for %s, callback key %s", step.JobID, key)
+	return nil
+}
+
+func finishReview(_ context.Context, _ workflow.StepContext, _ string, payload []byte) (workflow.Outcome[string], error) {
+	var event struct{ Approved bool }
+	if err := json.Unmarshal(payload, &event); err != nil {
+		return workflow.Outcome[string]{}, err
+	}
+	if event.Approved {
+		return workflow.Complete("approved"), nil
+	}
+	return workflow.Complete("rejected"), nil
 }
 
 type reviewStore interface {

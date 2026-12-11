@@ -46,7 +46,7 @@ result, err := stepharbor.RunTask(ctx, preset.SQLite("app.db"), "double", "1", "
 | 场景 | 推荐入口 | 学习示例 |
 |---|---|---|
 | 单任务 | RunTask | [任务](examples/quickstart/task/main.go) |
-| 顺序流程 | Flow + RunFlow | [流水线](examples/quickstart/pipeline/main.go) |
+| 顺序或分支流程 | Flow + RunFlow | [流水线](examples/quickstart/pipeline/main.go) · [条件分支](examples/quickstart/main.go) |
 | 多轮计算 | RunSearch | [自动优化](examples/auto-optimizer/README.zh-CN.md) |
 | 递归任务树 | RunTree | [递归研究场景](examples/deep-research/README.zh-CN.md) |
 | 动态依赖、多父汇合 | BindDAG | [深度研究 DAG](examples/deep-research/README.zh-CN.md) |
@@ -68,7 +68,7 @@ plan, err := workflow.Flow(recordcodec.RecordOptions{}, "greeting", "1", func(s 
 // 检查 err 后调用 stepharbor.RunFlow(ctx, cfg, plan, id, input)。
 ```
 
-Transform 处理普通状态变换，Do 返回显式 Outcome，Await 声明异步回调。Flow 保留各阶段的持久化边界，不自动启用 ReplaySafe；任意分支、循环及引擎元数据使用下文 Spec。完整源码见上表，以下高级章节展示原生事务、自定义 Worker 及模块组合，不是普通业务的必经步骤。
+Transform 处理普通状态变换，Do 返回显式 Outcome，Await 声明异步回调。用 `Stage.To` 声明允许的后续步骤，再用 `GoTo` 选择目标。Flow 默认保留各阶段的持久化边界，只有显式使用 Compute 才允许内联。Spec 提供引擎元数据和高级执行策略。
 
 ## 1. 定义可读的推荐流程
 
