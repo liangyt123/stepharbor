@@ -6,7 +6,8 @@
     "batch-loading",
     "cache-refresh",
     "versioned-vector-cache",
-    "resource-lifecycle-cache"
+    "resource-lifecycle-cache",
+    "python-content-cache"
   ],
   "keywords": [
     "redis",
@@ -20,6 +21,8 @@
     "resource lifecycle",
     "session",
     "资源释放",
-    "缓存失效"
+    "缓存失效",
+    "python",
+    "sqlite"
   ]
 }

@@ -93,3 +93,25 @@ Use [SWR](swr.go), [BatchReader](batch.go), [Group](flight.go), and the typed ba
 ### Optional lower tiers
 
 Keep `GetMany(ctx, scope, keys)` unchanged. Pass `ristrettostore.WithTiers(tier)` to `NewScopedLoader`, or wrap it in `cacheplugin.WithLoaderOptions(ristrettostore.WithTiers(tier))` for versioned vectors. The tier uses `cache.ScopedKey[S,K]`; the compiler infers type arguments from the tier. Other typed loader options require explicit type arguments when they cannot be inferred. `WithCacheError[S,K,V](observe)` reports recoverable tier failures. Passing no tiers resets preset tiers. Each tier owns its TTL and lifecycle; use immutable versioned values or accept independent expiry. Refresh bypasses tier lookups, and lower-tier hits do not acquire database permits.
+
+## Python content middleware
+
+Use Python 3.11+ with the standalone stdlib module in this directory.
+Create one Cache per run in a trusted private workspace on a local filesystem.
+Supply JSON dependencies including upstream content hashes and relevant versions.
+
+```python
+from stepharbor_cache import Cache, checksum
+
+cache = Cache(workspace, {"epoch": 1, "measure": 2})
+result = cache.through("measure", [checksum(source)], measure, validate=check)
+cache.artifact("export", [result, format_version], destination, render)
+```
+
+Use leaf callbacks only. They run under a striped process lock and must not
+reenter the cache. Validators must be pure and reject invalid data with
+ValueError. Exceptions and null results are never published. The caller owns
+retention and supplies trusted output paths. Use manifest and intact to verify
+files. claim(key, reuse, create) checks existing identities outside the write
+transaction, then atomically registers a new identity if reuse returns None.
+Keep create short and start actual work only after a new claim returns.
