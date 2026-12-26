@@ -2,6 +2,8 @@
 package main
 
 import (
+	"github.com/liangyt123/stepharbor/examples/robot-system1/internal/reflex"
+
 	"context"
 	"flag"
 	"fmt"
@@ -25,8 +27,8 @@ type report struct {
 // The competent control sees identical observations and uses identical arming
 // and fault checks. It caps the accepted move at one cell; only speed differs.
 func guardedRun(ctx context.Context, s scenario, seed uint32, cap int) (result, error) {
-	c := controller{}
-	return runWorld(ctx, s, seed, func(t int, o observation) int { return min(cap, c.step(t, o)) })
+	c := reflex.Controller{}
+	return runWorld(ctx, s, seed, func(t int, o reflex.Observation) int { return min(cap, c.Step(t, o)) })
 }
 
 func runCases(ctx context.Context, r report) (report, error) {
@@ -39,11 +41,11 @@ func runCases(ctx context.Context, r report) (report, error) {
 		if err != nil {
 			return r, err
 		}
-		h, err := runWorld(ctx, s, r.Seed, func(int, observation) int { return 0 })
+		h, err := runWorld(ctx, s, r.Seed, func(int, reflex.Observation) int { return 0 })
 		if err != nil {
 			return r, err
 		}
-		f, err := runWorld(ctx, s, r.Seed, func(int, observation) int { return 2 })
+		f, err := runWorld(ctx, s, r.Seed, func(int, reflex.Observation) int { return 2 })
 		if err != nil {
 			return r, err
 		}
@@ -77,6 +79,18 @@ func verify(ctx context.Context, r report) (report, error) {
 			}
 			if cr.Name == permanent && (p.Ticks != budget || p.Position != 3*g.speed || p.MaxHold != budget-4) {
 				return r, fmt.Errorf("%s/speed%d: watchdog did not hold", cr.Name, g.speed)
+			}
+		}
+		for _, n := range []struct {
+			cmd   int
+			value result
+		}{{0, cr.Park}, {2, cr.Cruise}} {
+			again, e := runWorld(ctx, cr.Name, r.Seed, func(int, reflex.Observation) int { return n.cmd })
+			if e != nil {
+				return r, e
+			}
+			if n.value != again {
+				return r, fmt.Errorf("%s/control%d: replay differs", cr.Name, n.cmd)
 			}
 		}
 		if cr.Park.Done || cr.Park.Position != 0 {

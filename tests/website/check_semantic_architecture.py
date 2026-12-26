@@ -297,8 +297,8 @@ def check_case(name, report):
         # Arch audit projects direct imports within the repository. The package
         # test separately checks all production imports, including external ones.
         imports = {edge['To'] for edge in report.get('imports') or []}
-        if imports != {MODULE + '/src/workflow', MODULE + '/plugins/codec/record'}:
-            missing.append('offline example imports only Flow and the record codec from StepHarbor')
+        if imports != {MODULE + '/src/workflow', MODULE + '/plugins/codec/record', pkg + '/internal/reflex'}:
+            missing.append('offline example imports only its local guard, Flow, and the record codec')
         if not any(row == 'return' and 'workflow.WithMaxSteps(2)' in expr
                    for site in sites if site['Kind'] == 'function-flow' and
                    site['Identity'] == pkg + '.evaluate'

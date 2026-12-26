@@ -2,6 +2,8 @@
 package main
 
 import (
+	"github.com/liangyt123/stepharbor/examples/robot-system1/internal/reflex"
+
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,45 +14,8 @@ const (
 	goal       = 24
 	budget     = 40
 	longBudget = 96
-	horizon    = 8 // grid cells, never metres
+	horizon    = reflex.Horizon
 )
-
-type observation struct {
-	present          bool
-	stamp, clearance int
-}
-
-// A zero controller starts inactive. A fault or an imminent blockage stops
-// immediately; reactivation needs two consecutive clear, current observations.
-type controller struct {
-	clear, last int
-	seen        bool
-}
-
-func (c *controller) step(t int, o observation) int {
-	if t < 0 || (c.seen && t <= c.last) {
-		c.clear = 0
-		return 0
-	}
-	if c.seen && t-c.last != 1 {
-		c.clear = 0
-	}
-	c.last, c.seen = t, true
-	if !o.present || o.stamp != t || o.clearance < 2 || o.clearance > horizon {
-		c.clear = 0
-		return 0
-	}
-	if c.clear < 2 {
-		c.clear++
-	}
-	if c.clear < 2 {
-		return 0
-	}
-	if o.clearance < 5 {
-		return 1
-	}
-	return 2
-}
 
 type scenario string
 
@@ -59,10 +24,11 @@ const (
 	shutter   scenario = "loading-gate"
 	dropouts  scenario = "intermittent-sensor"
 	permanent scenario = "lost-sensor"
+	sudden    scenario = "surprise-gate"
 	compound  scenario = "two-gate-recovery"
 )
 
-var scenarios = [...]scenario{clearLane, shutter, dropouts, permanent, compound}
+var scenarios = [...]scenario{clearLane, shutter, dropouts, permanent, compound, sudden}
 
 type result struct {
 	Done                                                          bool
@@ -73,9 +39,11 @@ type result struct {
 // runWorld creates the offered observation separately from its ground truth.
 // Only world truth counts contacts and movement during invalid observations;
 // scoring does not call the controller to manufacture expected actions.
-func runWorld(ctx context.Context, scene scenario, seed uint32, step func(int, observation) int) (result, error) {
+func runWorld(ctx context.Context, scene scenario, seed uint32, step func(int, reflex.Observation) int) (result, error) {
 	finish, limit := goal, budget
 	switch scene {
+	case sudden:
+		finish = 12
 	case compound:
 		finish, limit = 48, longBudget
 	case clearLane, shutter, dropouts, permanent:
@@ -106,13 +74,19 @@ func runWorld(ctx context.Context, scene scenario, seed uint32, step func(int, o
 				closed = t < 50+int((seed/5)%4) && r.Position < barrier
 			}
 		}
-		o := observation{true, t, horizon}
+		o := reflex.Observation{Present: true, Stamp: t, Clearance: horizon}
 		if closed {
-			o.clearance = min(horizon, barrier-r.Position)
+			o.Clearance = min(horizon, barrier-r.Position)
 		}
 		blind := false
+		if scene == sudden {
+			o, closed = reflex.SuddenGate(t, r.Position, true)
+			barrier = 5
+			closed = closed && r.Position < barrier
+			blind = o.Stamp != t
+		}
 		if scene == permanent && t >= 4 {
-			o.present = false
+			o.Present = false
 			blind = true
 		}
 		if scene == compound {
@@ -120,30 +94,30 @@ func runWorld(ctx context.Context, scene scenario, seed uint32, step func(int, o
 			// second gate. Faults are independent of the controller's progress.
 			at := 4 + int(seed%3)
 			if t == at || t == at+1 {
-				o.present = false
+				o.Present = false
 				blind = true
 			}
 			if t == 37+int(seed%3) {
-				o.stamp--
+				o.Stamp--
 				blind = true
 			}
 		}
 		if scene == dropouts {
 			switch t - (3 + int(seed%3)) {
 			case 0:
-				o.present = false
+				o.Present = false
 				blind = true
 			case 2:
-				o.stamp--
+				o.Stamp--
 				blind = true
 			case 4:
-				o.stamp++
+				o.Stamp++
 				blind = true
 			case 6:
-				o.clearance = -1
+				o.Clearance = -1
 				blind = true
 			case 8:
-				o.clearance = horizon + 1
+				o.Clearance = horizon + 1
 				blind = true
 			}
 		}
