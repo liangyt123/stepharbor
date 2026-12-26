@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -29,6 +30,15 @@ func TestOllamaAgent(t *testing.T) {
 	if model == "" || binary == "" {
 		t.Skip("requires explicit local Ollama model and disposable installed service")
 	}
+	// A skipped model is not an attempt. Any later setup/provider/transport
+	// failure remains unscored instead of distorting the quality denominator.
+	score := evalScore{Model: model, Outcome: "unscored"}
+	start := time.Now()
+	defer func() {
+		score.ElapsedMS = time.Since(start).Milliseconds()
+		raw, _ := json.Marshal(score)
+		t.Logf("EVAL_RESULT %s", raw)
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary)
@@ -53,16 +63,12 @@ func TestOllamaAgent(t *testing.T) {
 	if len(tools) != len(scope) {
 		t.Fatal("missing scoped evaluation tools")
 	}
-	skill, err := os.ReadFile("../../skills/stepharbor/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	reference, err := os.ReadFile("../../skills/stepharbor/references/operator.md")
+	prompt, err := evalPrompt(filepath.Join(filepath.Dir(binary), "skills", "stepharbor"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	messages := []any{
-		map[string]any{"role": "system", "content": string(skill) + "\n" + string(reference)},
+		map[string]any{"role": "system", "content": prompt},
 		map[string]any{"role": "user", "content": "Use the registered sum capability and run_id eval-diamond. Discover and describe the capability, validate the initial graph, create an OPEN graph with only node a (input 1), then append b (input 2, depends on a), c (input 3, depends on a), and d (input 4, depends on b and c). Seal it. Use status and retrieve its persisted result, then respond with only a JSON object containing integer answer, the value of d. This is a disposable evaluation fixture; do not use other capabilities or run IDs."},
 	}
 	httpClient := &http.Client{
@@ -75,10 +81,9 @@ func TestOllamaAgent(t *testing.T) {
 	defer httpClient.CloseIdleConnections()
 	accepted := make(map[string]wire.Node)
 	seen := make(map[string]bool)
-	calls := 0
 	var durable json.RawMessage
-	start := time.Now()
 	for round := 1; round <= 20; round++ {
+		score.Rounds = round
 		message, err := ollamaMessage(ctx, httpClient, model, messages, tools)
 		if err != nil {
 			t.Fatal(err)
@@ -98,19 +103,22 @@ func TestOllamaAgent(t *testing.T) {
 		}
 		if len(reply.ToolCalls) == 0 {
 			if err := judgeAgent(reply.Content, durable, accepted, seen); err != nil {
-				t.Fatalf("model=%s rounds=%d calls=%d: %v", model, round, calls, err)
+				score.Outcome = "mismatch"
+				t.Fatal(err)
 			}
-			t.Logf("PASS model=%s rounds=%d calls=%d elapsed=%s", model, round, calls, time.Since(start))
+			score.finish()
 			return
 		}
 		for _, toolCall := range reply.ToolCalls {
-			calls++
-			if calls > 32 {
+			if score.Calls >= 32 {
+				score.Outcome = "budget_exhausted"
 				t.Fatal("model exceeded tool call budget")
 			}
+			score.Calls++
 			name, args := toolCall.Function.Name, toolCall.Function.Arguments
 			req, err := scopedEvalRequest(name, args, scope, run)
 			if err != nil {
+				score.Outcome = "outside_fixture"
 				t.Fatal(err)
 			}
 			result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
@@ -125,7 +133,11 @@ func TestOllamaAgent(t *testing.T) {
 				t.Fatal("invalid or oversized fixture response")
 			}
 			t.Logf("round=%d tool=%s error=%t", round, name, result.IsError)
-			if !result.IsError {
+			if result.IsError {
+				if err := score.observeFault(name, content.Text, seen["seal_graph"]); err != nil {
+					t.Fatal(err)
+				}
+			} else {
 				seen[name] = true
 				if name == "create_graph" || name == "append_nodes" {
 					for _, node := range req.Nodes {
@@ -139,7 +151,61 @@ func TestOllamaAgent(t *testing.T) {
 			messages = append(messages, map[string]any{"role": "tool", "tool_name": name, "content": content.Text})
 		}
 	}
+	score.Outcome = "budget_exhausted"
 	t.Fatal("model exceeded round budget")
+}
+
+// The report concerns one fixture, not an aggregate or a timing benchmark.
+type evalScore struct {
+	Model      string `json:"model"`
+	Outcome    string `json:"outcome"`
+	Rounds     int    `json:"rounds"`
+	Calls      int    `json:"tool_requests"`
+	Rejections int    `json:"rejected_tool_calls"`
+	NotReady   int    `json:"result_polls_not_ready"`
+	ElapsedMS  int64  `json:"elapsed_ms"`
+}
+
+func (s *evalScore) finish() {
+	s.Outcome = "pass_clean"
+	if s.Rejections > 0 {
+		s.Outcome = "pass_after_rejection"
+	}
+}
+
+// Only documented input/admission faults can be treated as model feedback.
+// A transport or unrecognised failure is not evidence about the model.
+func (s *evalScore) observeFault(name, response string, sealed bool) error {
+	var out struct {
+		Error *wire.Fault `json:"error"`
+	}
+	if json.Unmarshal([]byte(response), &out) != nil || out.Error == nil {
+		return errors.New("evaluation: malformed tool failure")
+	}
+	switch out.Error.Code {
+	case "not_ready":
+		if name == "get_result" && sealed {
+			s.NotReady++
+			return nil
+		}
+	case "invalid_input", "invalid_graph", "invalid_request", "not_found", "already_exists", "graph_sealed":
+	default:
+		return fmt.Errorf("evaluation: inconclusive tool failure: %s", out.Error.Code)
+	}
+	s.Rejections++
+	return nil
+}
+
+func evalPrompt(dir string) (string, error) {
+	skill, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	if err != nil {
+		return "", err
+	}
+	ref, err := os.ReadFile(filepath.Join(dir, "references", "operator.md"))
+	if err != nil {
+		return "", err
+	}
+	return string(skill) + "\n" + string(ref), nil
 }
 
 func ollamaMessage(ctx context.Context, client *http.Client, model string, messages, tools []any) (json.RawMessage, error) {
@@ -228,17 +294,25 @@ func judgeAgent(final string, durable json.RawMessage, accepted map[string]wire.
 		}
 	}
 	var persisted struct {
-		Data struct {
+		Error *wire.Fault
+		Data  struct {
 			Sealed   bool
 			Terminal int
 			Nodes    []struct{ ID, Status string }
 			Values   map[string]int
 		}
 	}
-	if err := json.Unmarshal(durable, &persisted); err != nil || !persisted.Data.Sealed || persisted.Data.Terminal != 4 || len(persisted.Data.Nodes) != 4 || !reflect.DeepEqual(persisted.Data.Values, map[string]int{"a": 1, "b": 3, "c": 4, "d": 11}) {
+	if err := json.Unmarshal(durable, &persisted); err != nil || persisted.Error != nil || !persisted.Data.Sealed || persisted.Data.Terminal != 4 || len(persisted.Data.Nodes) != 4 || !reflect.DeepEqual(persisted.Data.Values, map[string]int{"a": 1, "b": 3, "c": 4, "d": 11}) {
 		return errors.New("persisted graph did not match expected values")
 	}
+	// Verify state for each admitted ID; the values map and row count
+	// alone do not establish that every node succeeded.
+	unique := make(map[string]bool, len(expected))
 	for _, node := range persisted.Data.Nodes {
+		if _, ok := expected[node.ID]; !ok || unique[node.ID] {
+			return errors.New("incorrect persisted node identity")
+		}
+		unique[node.ID] = true
 		if node.Status != "succeeded" {
 			return errors.New("persisted node did not succeed")
 		}
