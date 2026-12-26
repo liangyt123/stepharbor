@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"go/build"
 	"math"
 	"testing"
 )
@@ -151,6 +152,25 @@ func TestCompoundMissionExposesBothHazards(t *testing.T) {
 		}
 		if blind.Collisions != 2 || blind.BlindMoves == 0 || adapt.Ticks >= guarded.Ticks {
 			t.Fatalf("seed %d: adaptive=%+v cautious=%+v blind=%+v", seed, adapt, guarded, blind)
+		}
+	}
+}
+
+// The fast loop's example has no hardware or model adapter. Keep this list to
+// direct production imports; standard test packages and framework internals are
+// intentionally out of scope. New integrations must explicitly revisit the demo.
+func TestDirectImportsStayOffline(t *testing.T) {
+	p, err := build.Default.ImportDir(".", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range p.Imports {
+		switch path {
+		case "context", "crypto/sha256", "encoding/hex", "flag", "fmt", "io", "os",
+			"github.com/liangyt123/stepharbor/plugins/codec/record",
+			"github.com/liangyt123/stepharbor/src/workflow":
+		default:
+			t.Errorf("unexpected production dependency: %s", path)
 		}
 	}
 }
