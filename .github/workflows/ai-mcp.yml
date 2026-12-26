@@ -1,10 +1,10 @@
 name: AI MCP
 on:
   pull_request:
-    paths: ['plugins/mcp/**', 'src/service/**', 'go.mod', 'go.sum', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', 'skills/stepharbor/**', '.github/workflows/ai-mcp.yml']
+    paths: ['plugins/mcp/**', 'examples/robot-system1/**', 'src/service/**', 'go.mod', 'go.sum', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', 'skills/stepharbor/**', '.github/workflows/ai-mcp.yml']
   push:
     branches: [main]
-    paths: ['plugins/mcp/**', 'src/service/**', 'go.mod', 'go.sum', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', 'skills/stepharbor/**', '.github/workflows/ai-mcp.yml']
+    paths: ['plugins/mcp/**', 'examples/robot-system1/**', 'src/service/**', 'go.mod', 'go.sum', 'cmd/stepharbor/**', 'scripts/install-ai.sh', '.github/scripts/ai-smoke.sh', 'skills/stepharbor/**', '.github/workflows/ai-mcp.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,6 +32,12 @@ jobs:
           git diff --exit-code -- go.mod go.sum
       - name: SDK protocol tests
         run: go test -race -count=1 ./...
+      - name: Isolated robot MCP black-box regression
+        working-directory: examples/robot-system1/mcp
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+          go test -race -count=1 ./...
       - name: Build
         run: go build ./...
       - name: Installed CLI and MCP end-to-end

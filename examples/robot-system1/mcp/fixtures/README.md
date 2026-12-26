@@ -1,0 +1,7 @@
+# Provenance: host-decisions.json
+
+These are **recorded language-model choices** for the two small, wholly synthetic scenes, not a trained model or a claim about a specific provider/version. Every row contains only the exact visible observation and the two alternative predictions, chosen index and fixed reason label. No credentials, raw sensor stream, operator identity, private prompt, hidden gate calendar or conversations are included.
+
+For collection, a blind model received only the visible view and kinematic hypotheses that the external host obtained through the compiled simulator’s MCP tools. The host managed tool order and the model supplied proposals. A mechanically dispatched early input at tick 1 (cell 0, previous request vetoed) was discarded. A separate blind model saw that exact observation and prompt and provided the replacement. The assembled records were then replayed through fresh MCP processes. Thus this is a **curated, matched-observation replay, not a single uninterrupted live-model session**. Repeated visible states are deliberately reused; a missing observation aborts rather than selecting a script.
+
+The report’s planner label describes the source of the **selected intent and predictions**. The kinematic preview, fast guard, scene transition and posterior score are deterministic Go code. Interval coverage on these fixtures does not establish statistical calibration or generalization to unseen worlds.

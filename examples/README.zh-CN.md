@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-21 个可执行示例，分别验证通用计算模式。各示例提供运行方式、预期结果与能力边界。架构文档从当前源码自动生成，不手工维护 README 图。
+22 个可执行示例，分别验证通用计算模式。各示例提供运行方式、预期结果与能力边界。架构文档从当前源码自动生成，不手工维护 README 图。
 
 在仓库根目录运行 `python3 scripts/generate-example-architecture.py`（需 Go、Python 3.9+、Graphviz `dot`），打开 `examples/<name>/architecture/architecture.html`；仅生成数学研究示例时增加 `--example math-discovery`。Self-CI 比较独立生成的报告，官网发布同一批生成文档。报告是本地构建产物，不提交手工绘制图。
 
@@ -15,6 +15,7 @@
 | [语音匹配](voice-matching/README.zh-CN.md) | 双向匹配 | `go run ./examples/voice-matching` | [在线预览](https://liangyt123.github.io/stepharbor/architecture-voice-matching.html) |
 | [活动任务](activity-task/README.zh-CN.md) | 事务积分 | `go run ./examples/activity-task` | [在线预览](https://liangyt123.github.io/stepharbor/architecture-activity-task.html) |
 | [智能体](agent-harness/README.zh-CN.md) | 工具循环与审批 | `bash examples/agent-harness/demo.sh` | [在线预览](https://liangyt123.github.io/stepharbor/architecture-agent-harness.html) |
+| [机器人 System 1](robot-system1/README.zh-CN.md) | 有界反射仿真与重放验收 | `go run ./examples/robot-system1` | [在线预览](https://liangyt123.github.io/stepharbor/architecture-robot-system1.html) |
 | [持久化审批](durable-review/README.zh-CN.md) | 回调与重启 | `go run ./examples/durable-review serve` | [在线预览](https://liangyt123.github.io/stepharbor/architecture-durable-review.html) |
 | [帖子匹配](postmatch/README.zh-CN.md) | 内容流水线 | `POSTMATCH_DEMO=1 go run ./examples/postmatch` | [在线预览](https://liangyt123.github.io/stepharbor/architecture-postmatch.html) |
 | [语音房](voice-room/README.zh-CN.md) | 预留与会话 | `go run ./examples/voice-room` | [在线预览](https://liangyt123.github.io/stepharbor/architecture-voice-room.html) |
