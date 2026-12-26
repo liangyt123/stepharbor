@@ -71,3 +71,13 @@ Lifecycle Group 统一监督持久化 Worker 和回调 HTTP 服务；enqueue 与
 首次使用空数据库时，应先完成单进程建表，再运行其他 CLI 或 Worker；不要让多个进程并发执行自动迁移。生产部署应由独立迁移步骤完成 DDL。
 
 serve 通过 Engine 统一注册工作流与 HTTP 服务，共享资源及生命周期；底层提交与回调接口有意保留原始任务 ID 和跨进程存储兼容性。
+
+## 验证进程崩溃后不会重算已提交的步骤
+
+与上面的正常停止不同，这个可执行示例在第二个步骤提交前直接结束工作进程。请在仓库根目录运行：
+
+```sh
+go test ./examples/durable-review -run '^TestCommittedStageSurvivesProcessExit$' -count=1 -v
+```
+
+接手的进程绑定同一工作流，通过同一 SQLite 文件和原任务 ID 等待结果，不再调用 Submit。独立的观察文件必须记录 `prepare(7)` 一次、`apply(21)` 两次，最终结果为 `22`。这验证的是已经提交的 Transform 检查点；不保证外部操作恰好执行一次，中断的步骤仍须能安全重试。
