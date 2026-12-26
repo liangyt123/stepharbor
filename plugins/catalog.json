@@ -214,7 +214,9 @@
         "durable-approval",
         "deepseek-readonly-tool-profile",
         "deepseek-container-host",
-        "registered-dag-agent"
+        "registered-dag-agent",
+        "opencode-subagent",
+        "subagent-progress"
       ],
       "keywords": [
         "agent",
@@ -224,7 +226,10 @@
         "智能体",
         "审批",
         "deepseek",
-        "cordis"
+        "cordis",
+        "subagent",
+        "opencode",
+        "python"
       ],
       "manifest": "plugins/harness/capability.json",
       "packages": [
