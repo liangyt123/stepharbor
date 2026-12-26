@@ -111,7 +111,13 @@ cache.artifact("export", [result, format_version], destination, render)
 Use leaf callbacks only. They run under a striped process lock and must not
 reenter the cache. Validators must be pure and reject invalid data with
 ValueError. Exceptions and null results are never published. The caller owns
-retention and supplies trusted output paths. Use manifest and intact to verify
-files. claim(key, reuse, create) checks existing identities outside the write
-transaction, then atomically registers a new identity if reuse returns None.
-Keep create short and start actual work only after a new claim returns.
+retention and supplies trusted output paths. In the same cache workspace,
+`artifact` serializes writes to the same destination across processes, even for
+different inputs and on cache hits. Shared destinations keep the last writer's
+file; use a distinct destination for each artifact you need to keep. The
+callback must finish writing before returning. Do not use a symlink as the
+destination file or write to it concurrently outside the cache.
+Use manifest and intact to verify files. claim(key, reuse, create) checks
+existing identities outside the write transaction, then atomically registers a
+new identity if reuse returns None. Keep create short and start actual work only
+after a new claim returns.

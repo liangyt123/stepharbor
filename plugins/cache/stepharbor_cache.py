@@ -111,9 +111,9 @@ class Cache:
                 return identity, None
 
     @contextmanager
-    def _flight(self, key):
+    def _flight(self, key, namespace="lock"):
         # Bounded lock files, released by the OS even on worker exit.
-        with (self.root / ("lock-" + key[:3])).open("a+b") as stream:
+        with (self.root / (namespace + "-" + key[:3])).open("a+b") as stream:
             if os.name == "nt":
                 import msvcrt
                 import time
@@ -156,7 +156,12 @@ class Cache:
     def artifact(self, node, inputs, path, create):
         path = Path(path)
         key = self.key(node, inputs)
-        with self._flight(key):
+        destination = os.path.normcase(os.fspath(path.parent.resolve() / path.name))
+        # Always acquire the key before the destination, in distinct namespaces.
+        # A hit also writes the destination and can otherwise race a cold callback.
+        with self._flight(key), self._flight(digest(destination), "output-lock"):
+            if path.is_symlink():
+                raise ValueError("cache artifact destination must not be a symlink")
             pin = self._get(key)
             if isinstance(pin, str) and re.fullmatch("[a-f0-9]{64}", pin):
                 src = self.root / pin
