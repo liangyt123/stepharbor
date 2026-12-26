@@ -98,3 +98,44 @@ storage while keeping the same binding version is not detected. The adapter
 uses a new workflow version; old experimental agent checkpoints are preserved
 but are not resumed through the new version. See math-discovery
 for the actual application and recovery test.
+
+## Optional OpenCode child transport for Python
+
+Add this directory to the trusted host Python path. No Go or service dependency changes.
+
+```python
+from stepharbor_subagent import OpenCode
+child = OpenCode("/opt/bin/opencode", "/srv/private/jobs")
+result = child.run('Return {"sum": 2 + 3} with the sum evaluated.', timeout=90)
+```
+
+Each call launches OpenCode run in JSON mode with a fresh temporary directory.
+Use prepare(directory) to stage inputs. Pass a trusted instruction and validate
+the result in the application. A child event and random ticket bind the local
+transport, but cannot prove model identity, parent honesty or evidence quality.
+The installed CLI and its configured agents must be trusted. They retain their
+own permissions and session storage. Local timeout stops the CLI process group
+on POSIX and cannot guarantee remote cancellation. The workflow owns retries,
+idempotency, approval and persistence. Do not retry external writes blindly.
+
+### Live child status
+
+Pass an absolute private directory as `progress_dir` to OpenCode. Omit it to
+disable snapshots. The plugin atomically replaces one JSON file per invocation
+on phase changes and roughly once a second while the CLI runs. Each file has
+a separate random run_id. The host owns retention and permissions.
+
+```python
+child = OpenCode("/opt/bin/opencode", "/srv/private/jobs",
+                 progress_dir="/srv/private/jobs/progress")
+```
+
+Check updated_at for a stale monitor. elapsed_s starts before input preparation.
+timeout_s applies to the CLI after launch. last_event_age_s is null until a JSON
+object arrives. event_count includes parent CLI events. A heartbeat does not
+prove model activity. reply_present_waiting_exit only reports that a path exists.
+The plugin still requires process success, a child event and a validated reply.
+completed means transport success, including a business verdict of rejection.
+blocked, failed and timed_out are distinct. Observer I/O failures are best effort.
+Only status metadata is saved. No prompts, tool inputs, model text or tickets
+are copied into snapshots.
