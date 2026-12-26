@@ -17,3 +17,21 @@ semantic validation, model/collection identity, stable IDs, authorization
 and external-effect retry policy. Retrieved payloads are not proof or
 trusted evidence. The adapter creates no scheduler or additional durable
 state. See examples/math-discovery-temp/vector_memory.go for a real caller.
+
+## Python source portfolios
+
+Use stepharbor_sources.retrieve with a finite list of primary query callbacks
+and secondary provider callbacks. Each returns bounded candidate dictionaries
+with a stable source string. Secondary providers also return diagnostics.
+Two threads service secondary providers while primary aliases run until the
+distinct-source target is met. The target stops further queries and does
+not truncate a returned page. Rank primary results before interleaving sources.
+The caller owns network timeouts, rate limits, licensed downloads, storage
+and approval. Duplicates and excluded sources never count toward the target.
+
+```python
+from stepharbor_sources import retrieve
+events = []
+hits = list(retrieve([lambda: [{"source": "a"}]],
+                     [lambda: ([{"source": "b"}], [])], events=events))
+```

@@ -500,7 +500,8 @@
       "capabilities": [
         "scored-scan",
         "vector-retrieval",
-        "embedding"
+        "embedding",
+        "multi-source-retrieval"
       ],
       "keywords": [
         "qdrant",
@@ -508,7 +509,10 @@
         "topk",
         "semantic",
         "检索",
-        "向量"
+        "向量",
+        "python",
+        "deduplication",
+        "round-robin"
       ],
       "manifest": "plugins/retrieval/capability.json",
       "packages": [
