@@ -81,3 +81,7 @@ loader, err := cacheplugin.VersionedVectors(
 ### 可选多级缓存
 
 业务 `GetMany(ctx, scope, keys)` 不变。使用 `ristrettostore.WithTiers(tier)` 配置 ScopedLoader，向量预设通过 `cacheplugin.WithLoaderOptions(ristrettostore.WithTiers(tier))` 透传。Tier 使用 `cache.ScopedKey[S,K]`，类型参数由编译器推断；无法从参数推断的其他策略须显式指定类型参数。`WithCacheError[S,K,V](observe)` 观察可恢复的缓存故障。空 Tier 列表清除预设层级。各层独立负责 TTL 和生命周期，仅适用于版本化不可变值或接受独立过期的业务。刷新绕过下级读取，命中下级缓存不占用数据库许可。
+
+### Python 内容缓存
+
+在受信任的本地工作区使用 Python 3.11+，完整示例见 [Python content middleware](README.md#python-content-middleware)。同一缓存工作区内，`artifact` 对同一输出路径的写入跨进程串行，包括不同输入和缓存命中。共享路径上的文件以后写入的结果为准；需要同时保留多个结果时使用不同路径。回调必须在返回前写完，不得重入缓存；不要把符号链接作为输出文件，也不要从缓存之外并发写入同一输出。
