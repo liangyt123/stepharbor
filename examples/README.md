@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-Twenty-one executable examples demonstrate distinct computation patterns. Each includes run instructions, expected behavior, and boundaries. Architecture reports are generated from the current source, not maintained as README drawings.
+Twenty-two executable examples demonstrate distinct computation patterns. Each includes run instructions, expected behavior, and boundaries. Architecture reports are generated from the current source, not maintained as README drawings.
 
 Run `python3 scripts/generate-example-architecture.py` from the repository root (Go toolchain, Python 3.9+, Graphviz `dot` required). Open `examples/<name>/architecture/architecture.html`; use `--example math-discovery` for one example. Self-CI compares independently generated reports and the website publishes the same generated documents. Reports are local build outputs, not checked-in drawings.
 
@@ -15,6 +15,7 @@ Run `python3 scripts/generate-example-architecture.py` from the repository root 
 | [Voice matching](voice-matching/README.md) | Mutual matching | `go run ./examples/voice-matching` | [View](https://liangyt123.github.io/stepharbor/architecture-voice-matching.html) |
 | [Activity task](activity-task/README.md) | Transactional awards | `go run ./examples/activity-task` | [View](https://liangyt123.github.io/stepharbor/architecture-activity-task.html) |
 | [Agent harness](agent-harness/README.md) | Tool loop and approval | `bash examples/agent-harness/demo.sh` | [View](https://liangyt123.github.io/stepharbor/architecture-agent-harness.html) |
+| [Robot System 1](robot-system1/README.md) | Bounded reflex simulation and replay audit | `go run ./examples/robot-system1` | [View](https://liangyt123.github.io/stepharbor/architecture-robot-system1.html) |
 | [Durable review](durable-review/README.md) | Callbacks and restart | `go run ./examples/durable-review serve` | [View](https://liangyt123.github.io/stepharbor/architecture-durable-review.html) |
 | [Postmatch](postmatch/README.md) | Content pipeline | `POSTMATCH_DEMO=1 go run ./examples/postmatch` | [View](https://liangyt123.github.io/stepharbor/architecture-postmatch.html) |
 | [Voice room](voice-room/README.md) | Reservation and lifecycle | `go run ./examples/voice-room` | [View](https://liangyt123.github.io/stepharbor/architecture-voice-room.html) |
