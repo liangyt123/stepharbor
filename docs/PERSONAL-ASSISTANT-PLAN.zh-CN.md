@@ -9,7 +9,7 @@
 ## 架构与代码归属
 
 ```text
-Codex CLI（唯一对话宿主）→ MCP stdio → 独立运行的 StepHarbor 服务
+Codex CLI / OpenCode（可替换宿主）→ MCP stdio → 独立运行的 StepHarbor 服务
                                ↑ 召回              ↓
                   短期 / 任务 / 长期记忆     StepHarbor Durable Worker
                                       ↓
@@ -18,10 +18,18 @@ Codex CLI（唯一对话宿主）→ MCP stdio → 独立运行的 StepHarbor �
                     可复盘证据 → 候选 Skill → 回归 → 晋升/回滚
 ```
 
-- `examples/personal-assistant/`（拟新增）：提供已注册的任务能力、GitHub 只读适配、项目/偏好数据和验收样本。Codex CLI 是唯一对话与工具调用宿主，不另写聊天入口，不同时包一层模型循环，不由 worker 再启动 Codex。
+- `examples/personal-assistant/`（拟新增）：提供已注册的任务能力、GitHub 只读适配、项目/偏好数据和验收样本。V0 每次只选一个对话宿主；Codex CLI 首验，OpenCode 用同一套任务接口复验。不另写聊天入口、不嵌套模型循环、不由 worker 启动任一宿主。
 - 按 [现有 MCP 集成](AI-INTEGRATION.md#mcp-stdio-adapter)，复用 stdio bridge 和独立服务；用有限、类型化的能力暴露发起、查状态、取消。协议层工具不拥有任务或调度器；服务侧使用 typed Application Handle 管持久化执行。对照 `examples/durable-review` 验证进程重启。应用 SQLite 只保存业务观察、记忆和交付记录，不复制运行状态。V0 生产通知先用本地收件箱，不开放公共端口。
 - 时间触发器只负责投递某个到期任务；已有执行器负责调度、重试和取消。实现前核实已有接口能否满足周期唤醒；若需要薄适配，仅负责时钟/触发，不新建队列或第二套 Worker。
-- V0 不改核心公开 API，不新增模型 SDK。确定性 CI 用 MCP 测试客户端模拟宿主；真实 Codex CLI 通过现有登录和明确批准的配置做单独 smoke，先测工具发现、调用与返回，再测关闭 Codex 后由另一个会话查同一个任务。登录、模型权限和可用额度须以实际验证为准。禁止自动加载或运行候选 Skill 提供的代码。
+- V0 不改核心公开 API，不新增模型 SDK。确定性 CI 用 MCP 测试客户端模拟宿主；真实 Codex CLI 与 OpenCode 通过各自授权配置做独立 smoke，先测工具发现、调用与返回，再测关闭 Codex 后，由 OpenCode 用同一个 run ID 接回。登录、模型权限和可用额度须以实际验证为准。禁止自动加载或运行候选 Skill 提供的代码。
+
+## 安装与宿主接入
+
+用同一个 npm 启动器分发，`npx <包名>@<版本> setup --host codex|opencode` 只是拟议命令格式，不是已发布的命令。Node 只负责安装、选择对应平台的 Go 二进制和生成宿主配置，不承载工作流。复用现有安装器的私有目录、权限和配置预览做法；包与二进制锁定版本，校验发行产物。默认只展示配置差异，不覆盖用户的 MCP 配置、不写入仓库凭证、不自动申请发布或写权限。
+
+两个宿主使用各自的配置格式，通过本地 stdio MCP bridge 连接同一个独立运行的 StepHarbor 服务与任务库；连接的不是两套助理。助理服务生命周期独立于 npx、MCP 子进程和宿主。跨平台先核对运行二进制和服务管理，再声明支持范围。
+
+验收：从干净环境装同一固定版本，分别在 Codex 与 OpenCode 发现同一工具；A 宿主提交，退出后 B 宿主用原 run ID 接回 WatchDAG、查结果和取消。跨宿主共享的是任务状态、项目记忆与 Skill 版本，不自动迁移宿主聊天记录。其他 MCP 宿主只有通过同一套协议和端到端测试，才标为支持。
 
 ## WatchDAG（首版必做）
 
