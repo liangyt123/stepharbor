@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	goal    = 24
-	budget  = 40
-	horizon = 8 // grid cells, never metres
+	goal       = 24
+	budget     = 40
+	longBudget = 96
+	horizon    = 8 // grid cells, never metres
 )
 
 type observation struct {
@@ -58,9 +59,10 @@ const (
 	shutter   scenario = "loading-gate"
 	dropouts  scenario = "intermittent-sensor"
 	permanent scenario = "lost-sensor"
+	compound  scenario = "two-gate-recovery"
 )
 
-var scenarios = [...]scenario{clearLane, shutter, dropouts, permanent}
+var scenarios = [...]scenario{clearLane, shutter, dropouts, permanent, compound}
 
 type result struct {
 	Done                                                          bool
@@ -72,30 +74,59 @@ type result struct {
 // Only world truth counts contacts and movement during invalid observations;
 // scoring does not call the controller to manufacture expected actions.
 func runWorld(ctx context.Context, scene scenario, seed uint32, step func(int, observation) int) (result, error) {
+	finish, limit := goal, budget
 	switch scene {
+	case compound:
+		finish, limit = 48, longBudget
 	case clearLane, shutter, dropouts, permanent:
 	default:
 		return result{}, fmt.Errorf("unknown scene %q", scene)
 	}
 	var r result
 	hold := 0
-	var trace [budget * 2]byte // action and resulting position for every virtual tick
+	var trace [longBudget * 2]byte // action and resulting position for every virtual tick
 	// Separate the synthetic layout and calendar so adjacent seeds vary both.
 	gate := 8 + int(seed%5)
 	opens := 9 + int((seed/5)%4)
-	for t := 0; t < budget; t++ {
+	for t := 0; t < limit; t++ {
 		if err := ctx.Err(); err != nil {
 			return result{}, err
 		}
-		closed := scene == shutter && t < opens && r.Position < gate
+		barrier := gate
+		closed := false
+		switch scene {
+		case shutter:
+			closed = t < opens && r.Position < barrier
+		case compound:
+			// Both gates follow absolute calendars, shared by every policy.
+			// The second is further along the aisle; never hide a nearer gate.
+			closed = t < opens+6 && r.Position < barrier
+			if !closed {
+				barrier = 32 + int(seed%5)
+				closed = t < 50+int((seed/5)%4) && r.Position < barrier
+			}
+		}
 		o := observation{true, t, horizon}
 		if closed {
-			o.clearance = min(horizon, gate-r.Position)
+			o.clearance = min(horizon, barrier-r.Position)
 		}
 		blind := false
 		if scene == permanent && t >= 4 {
 			o.present = false
 			blind = true
+		}
+		if scene == compound {
+			// A blackout while the first gate is closed; a stale frame at the
+			// second gate. Faults are independent of the controller's progress.
+			at := 4 + int(seed%3)
+			if t == at || t == at+1 {
+				o.present = false
+				blind = true
+			}
+			if t == 37+int(seed%3) {
+				o.stamp--
+				blind = true
+			}
 		}
 		if scene == dropouts {
 			switch t - (3 + int(seed%3)) {
@@ -133,14 +164,14 @@ func runWorld(ctx context.Context, scene scenario, seed uint32, step func(int, o
 		if move != 0 && blind {
 			r.BlindMoves++
 		}
-		if closed && r.Position+move >= gate {
+		if closed && r.Position+move >= barrier {
 			r.Collisions++
 		}
-		r.Position = min(goal, r.Position+move)
+		r.Position = min(finish, r.Position+move)
 		trace[2*t] = byte(move)
 		trace[2*t+1] = byte(r.Position)
 		r.Ticks = t + 1
-		if r.Position == goal {
+		if r.Position == finish {
 			r.Done = true
 			break
 		}

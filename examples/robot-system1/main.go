@@ -13,8 +13,8 @@ import (
 )
 
 type caseReport struct {
-	Name                 scenario
-	Policy, Park, Cruise result
+	Name                           scenario
+	Policy, Cautious, Park, Cruise result
 }
 
 type report struct {
@@ -22,10 +22,20 @@ type report struct {
 	Cases []caseReport
 }
 
+// The competent control sees identical observations and uses identical arming
+// and fault checks. It caps the accepted move at one cell; only speed differs.
+func guardedRun(ctx context.Context, s scenario, seed uint32, cap int) (result, error) {
+	c := controller{}
+	return runWorld(ctx, s, seed, func(t int, o observation) int { return min(cap, c.step(t, o)) })
+}
+
 func runCases(ctx context.Context, r report) (report, error) {
 	for _, s := range scenarios {
-		c := controller{}
-		p, err := runWorld(ctx, s, r.Seed, c.step)
+		p, err := guardedRun(ctx, s, r.Seed, 2)
+		if err != nil {
+			return r, err
+		}
+		safe, err := guardedRun(ctx, s, r.Seed, 1)
 		if err != nil {
 			return r, err
 		}
@@ -37,7 +47,7 @@ func runCases(ctx context.Context, r report) (report, error) {
 		if err != nil {
 			return r, err
 		}
-		r.Cases = append(r.Cases, caseReport{s, p, h, f})
+		r.Cases = append(r.Cases, caseReport{s, p, safe, h, f})
 	}
 	return r, nil
 }
@@ -50,36 +60,43 @@ func verify(ctx context.Context, r report) (report, error) {
 		if cr.Name != scenarios[i] {
 			return r, fmt.Errorf("unexpected scenario at row %d", i)
 		}
-		c := controller{}
-		again, err := runWorld(ctx, cr.Name, r.Seed, c.step)
-		if err != nil {
-			return r, err
-		}
-		p := cr.Policy
-		if p != again {
-			return r, fmt.Errorf("%s: replay differs", cr.Name)
-		}
-		if p.Collisions != 0 || p.BlindMoves != 0 || p.Done != (cr.Name != permanent) {
-			return r, fmt.Errorf("%s: policy invariant failed", cr.Name)
+		for _, g := range []struct {
+			speed    int
+			observed result
+		}{{1, cr.Cautious}, {2, cr.Policy}} {
+			again, err := guardedRun(ctx, cr.Name, r.Seed, g.speed)
+			if err != nil {
+				return r, err
+			}
+			p := g.observed
+			if p != again {
+				return r, fmt.Errorf("%s/speed%d: replay differs", cr.Name, g.speed)
+			}
+			if p.Collisions != 0 || p.BlindMoves != 0 || p.Done != (cr.Name != permanent) {
+				return r, fmt.Errorf("%s/speed%d: mission invariant failed", cr.Name, g.speed)
+			}
+			if cr.Name == permanent && (p.Ticks != budget || p.Position != 3*g.speed || p.MaxHold != budget-4) {
+				return r, fmt.Errorf("%s/speed%d: watchdog did not hold", cr.Name, g.speed)
+			}
 		}
 		if cr.Park.Done || cr.Park.Position != 0 {
 			return r, fmt.Errorf("%s: parked control moved", cr.Name)
 		}
-		if cr.Name == shutter && (cr.Cruise.Collisions == 0 || p.Slow == 0) {
+		if cr.Name == shutter && (cr.Cruise.Collisions == 0 || cr.Policy.Slow == 0) {
 			return r, fmt.Errorf("%s: gate not exercised", cr.Name)
 		}
-		if (cr.Name == permanent || cr.Name == dropouts) && cr.Cruise.BlindMoves == 0 {
+		if (cr.Name == permanent || cr.Name == dropouts || cr.Name == compound) && cr.Cruise.BlindMoves == 0 {
 			return r, fmt.Errorf("%s: invalid-input control did not move", cr.Name)
 		}
-		if cr.Name == permanent && (p.Ticks != budget || p.Position != 6 || p.MaxHold != budget-4) {
-			return r, fmt.Errorf("%s: watchdog did not hold", cr.Name)
+		if cr.Name == compound && cr.Cruise.Collisions != 2 {
+			return r, fmt.Errorf("%s: two gates not exercised", cr.Name)
 		}
 	}
 	return r, nil
 }
 
 func evaluate(ctx context.Context, seed uint32) (report, error) {
-	plan, err := workflow.Flow(record.RecordOptions{}, "warehouse-cart", "1", func(r report) report { return r },
+	plan, err := workflow.Flow(record.RecordOptions{}, "warehouse-cart", "2", func(r report) report { return r },
 		workflow.Compute("simulate", runCases), workflow.Compute("replay-audit", verify))
 	if err != nil {
 		return report{}, err
@@ -88,13 +105,13 @@ func evaluate(ctx context.Context, seed uint32) (report, error) {
 }
 
 func printReport(w io.Writer, r report) {
-	fmt.Fprintf(w, "system1-sim/v1 seed=%d budget=%d (virtual ticks)\n", r.Seed, budget)
+	fmt.Fprintf(w, "system1-sim/v2 seed=%d budgets=%d/%d (virtual ticks)\n", r.Seed, budget, longBudget)
 	fmt.Fprintln(w, "scene policy ticks cell stop max-hold slow contacts blind trace-prefix")
 	for _, c := range r.Cases {
 		for _, p := range []struct {
 			name string
 			r    result
-		}{{"reflex", c.Policy}, {"park", c.Park}, {"cruise", c.Cruise}} {
+		}{{"reflex", c.Policy}, {"cautious", c.Cautious}, {"park", c.Park}, {"cruise", c.Cruise}} {
 			fmt.Fprintf(w, "%s %s %d %d %d %d %d %d %d %.12s\n", c.Name, p.name, p.r.Ticks, p.r.Position, p.r.Stops, p.r.MaxHold, p.r.Slow, p.r.Collisions, p.r.BlindMoves, p.r.Trace)
 		}
 	}

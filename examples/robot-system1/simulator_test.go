@@ -127,3 +127,30 @@ func TestUnsupportedWorldOrAction(t *testing.T) {
 		}
 	}
 }
+
+func TestCompoundMissionExposesBothHazards(t *testing.T) {
+	for seed := uint32(0); seed < 60; seed++ {
+		base := controller{}
+		guarded, err := runWorld(context.Background(), "two-gate-recovery", seed, func(t int, o observation) int { return min(1, base.step(t, o)) })
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		reflex := controller{}
+		adapt, err := runWorld(context.Background(), "two-gate-recovery", seed, reflex.step)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blind, err := runWorld(context.Background(), "two-gate-recovery", seed, func(int, observation) int { return 2 })
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, safe := range []result{guarded, adapt} {
+			if !safe.Done || safe.Position != 48 || safe.Collisions != 0 || safe.BlindMoves != 0 {
+				t.Fatalf("seed %d failed compound mission: %+v", seed, safe)
+			}
+		}
+		if blind.Collisions != 2 || blind.BlindMoves == 0 || adapt.Ticks >= guarded.Ticks {
+			t.Fatalf("seed %d: adaptive=%+v cautious=%+v blind=%+v", seed, adapt, guarded, blind)
+		}
+	}
+}
