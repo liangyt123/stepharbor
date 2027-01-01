@@ -55,8 +55,12 @@ class Cache:
         with closing(sqlite3.connect(self.root/"index.sqlite",timeout=30)) as db,db:
             yield db
 
-    def key(self,node,inputs):
-        return digest([1,node,self.versions.get("epoch"),self.versions.get(node),inputs])
+    def key(self, node, inputs, *, representation=None):
+        """Keep unqualified (e.g. claim) identities stable; separate cached output types."""
+        if representation not in (None, "value", "artifact"):
+            raise ValueError("unknown cache representation")
+        domain = 1 if representation is None else [2, representation]
+        return digest([domain, node, self.versions.get("epoch"), self.versions.get(node), inputs])
 
     def lookup(self,key):
         with self._db() as db:
@@ -134,7 +138,7 @@ class Cache:
 
     def through(self, node, inputs, load, *, validate=lambda value: value, on_hit=None):
         """Cache non-null JSON. Revalidate hits and never publish failed loads."""
-        key = self.key(node, inputs)
+        key = self.key(node, inputs, representation="value")
         with self._flight(key):
             data = self._get(key)
             if data is not None:
@@ -155,7 +159,7 @@ class Cache:
 
     def artifact(self, node, inputs, path, create):
         path = Path(path)
-        key = self.key(node, inputs)
+        key = self.key(node, inputs, representation="artifact")
         destination = os.path.normcase(os.fspath(path.parent.resolve() / path.name))
         # Always acquire the key before the destination, in distinct namespaces.
         # A hit also writes the destination and can otherwise race a cold callback.
