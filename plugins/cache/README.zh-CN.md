@@ -85,3 +85,5 @@ loader, err := cacheplugin.VersionedVectors(
 ### Python 内容缓存
 
 在受信任的本地工作区使用 Python 3.11+，完整示例见 [Python content middleware](README.md#python-content-middleware)。同一缓存工作区内，`artifact` 对同一输出路径的写入跨进程串行，包括不同输入和缓存命中。共享路径上的文件以后写入的结果为准；需要同时保留多个结果时使用不同路径。回调必须在返回前写完，不得重入缓存；不要把符号链接作为输出文件，也不要从缓存之外并发写入同一输出。
+
+即使节点名和输入相同，JSON 结果和文件产物也分别缓存。底层查询可向 `cache.key` 传入 `representation="value"` 或 `representation="artifact"`。旧结果未标明类型，升级后首次使用会重算；原文件及任务认领记录不会删除，不带类型的任务键保持不变。

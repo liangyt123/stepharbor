@@ -87,3 +87,18 @@ Lifecycle Group supervises the durable worker and callback HTTP service. Enqueue
 For a new database, complete schema initialization in one process before starting additional CLI commands or workers. Do not run automatic migrations concurrently. Production deployments should perform DDL in a separate migration step.
 
 The serve path uses Engine to register the workflow and HTTP service with shared resources and lifecycle management. Low-level submission and callback APIs intentionally preserve raw job IDs and existing cross-process storage compatibility.
+
+## Verify a crash without redoing committed work
+
+Unlike the graceful stop above, this executable example terminates a worker
+inside the second stage, before it can commit. Run from the repository root:
+
+```sh
+go test ./examples/durable-review -run '^TestCommittedStageSurvivesProcessExit$' -count=1 -v
+```
+
+The replacement binds the same flow and awaits the existing ID in the same
+SQLite file. It does not call Submit. A separate observation file must show
+`prepare(7)` once and `apply(21)` twice, with final result `22`. This
+illustrates a committed Transform checkpoint, not exactly-once external
+effects: the interrupted stage may run again and must tolerate retries.
