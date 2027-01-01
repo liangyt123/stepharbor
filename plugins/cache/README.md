@@ -117,6 +117,13 @@ different inputs and on cache hits. Shared destinations keep the last writer's
 file; use a distinct destination for each artifact you need to keep. The
 callback must finish writing before returning. Do not use a symlink as the
 destination file or write to it concurrently outside the cache.
+JSON results and file artifacts are cached separately, even for identical
+node names and inputs. For a low-level lookup, pass `representation="value"`
+or `representation="artifact"` to `cache.key`. On upgrade, old result rows
+are not reused because their representation is ambiguous. Existing blobs
+and job claims are retained; `cache.key(node, inputs)` keeps the previous
+unqualified identity for job claims.
+
 Use manifest and intact to verify files. claim(key, reuse, create) checks
 existing identities outside the write transaction, then atomically registers a
 new identity if reuse returns None. Keep create short and start actual work only
