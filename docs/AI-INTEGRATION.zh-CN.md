@@ -67,6 +67,8 @@ STEPHARBOR_EVAL_MODEL=qwen3:8b bash .github/scripts/ai-smoke.sh
 
 脚本启动临时服务和数据库，加载实际 Skill 与操作参考、真实 MCP Schema，模型自主选择工具。评测校验发现、校验、建图、追加、封闭、状态和结果读取，以及实际节点依赖、终态、数值和最终 JSON 答案。最多 20 轮、32 次工具调用、5 分钟；只允许专用 sum 测试能力和固定评测 ID，不自动下载模型，不使用私人数据。默认 CI 不执行模型评测，目前尚无真实模型分数。
 
+每个已启动的评测在详细测试日志输出一条 `EVAL_RESULT` JSON，提示词来自已安装 MCP 启动器旁的 Skill 和操作参考。`pass_clean` 表示四个不同节点各自成功、答案正确且没有被拒的工具请求；`pass_after_rejection` 表示被拒后纠正并完成。封图后等待结果的正常轮询不算拒绝。`mismatch`、`outside_fixture`、`budget_exhausted` 表示该次未通过；服务异常或未知错误为 `unscored`，未启用模型则不计为尝试。轮数、工具请求数、被拒次数、尚未就绪的正常轮询数和耗时只描述本次用例，不等于 token 成本、整体首发命中率或真实模型成绩。离线验证：`(cd plugins/mcp && go test -run '^TestEval' -v .)`。
+
 ## 边界
 
 当前仅单操作者本地 HTTP / MCP stdio，非多租户服务；不能默认远程暴露。CLI 仅提供两个演示能力，其他业务需要注册。Skill 是开发和操作指引，不是执行安全隔离机制。服务端和注册回调必须继续负责权限、输入验证与资源预算。
