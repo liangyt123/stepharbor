@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Robot Lab · 轨迹回放</title>
+<style>
+:root{color-scheme:light;--paper:#f6f5ef;--panel:#fffefa;--ink:#182b2a;--muted:#4e6161;--line:#d4dfdb;--teal:#166851;--violet:#6744ad;--amber:#854700;--wash:#e3efe8;font:16px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink)}main{width:min(100% - 32px,980px);margin:0 auto;padding:38px 0 25px}
+header{display:flex;justify-content:space-between;gap:20px;align-items:end;margin-bottom:22px}.eyebrow,.meta,.metric-label{font-weight:650;font-size:.82rem;color:var(--muted)}
+.eyebrow{letter-spacing:.12em;color:var(--teal);font-family:ui-monospace,monospace}h1,h2,p{margin:0}h1{font-size:clamp(1.9rem,6vw,3.1rem);letter-spacing:-.04em;line-height:1.12;margin:3px 0 10px}h2{font-size:.98rem}.intro{color:var(--muted);max-width:46ch}
+button,select,.file-label{min-height:44px;padding:6px 13px;color:var(--ink);border:1px solid #8ca9a0;border-radius:9px;background:var(--panel);font:inherit}button,.file-label,select{cursor:pointer}button:disabled{opacity:.49;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible+.file-label,input[type=range]:focus-visible{outline:3px solid #6744ad;outline-offset:4px}input[type=file]{clip-path:inset(50%);width:1px;height:1px;position:absolute}.file-label{display:inline-flex;align-items:center;font-weight:650;white-space:nowrap;color:white;background:#17604e;border-color:#17604e}
+.notice{margin:0 0 12px;min-height:1.5rem;color:var(--muted);font-size:.86rem;overflow-wrap:anywhere}.notice[data-error=true]{color:#9b2815;font-weight:650}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}.filters{padding:16px 20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 15px;border-bottom:1px solid var(--line)}.filters label{display:grid;gap:4px;font-size:.85rem;font-weight:650;color:var(--muted);min-width:0}select{width:100%;text-overflow:ellipsis}.tag{grid-column:1/-1;background:var(--wash);color:#1b5346;padding:4px 9px;border-radius:7px;width:fit-content;font-size:.84rem;font-weight:650}
+.plot{padding:18px 20px 14px}.plot-head{display:flex;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}.cell{font:700 .78rem ui-monospace,monospace;color:var(--muted)}
+.lanes{display:grid;gap:4px;margin-top:12px;background:#eff3ee;border-radius:12px;padding:12px 12px 8px}.lane-title{font-size:.85rem;font-weight:700;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.actual{color:var(--teal)}.prediction{color:var(--violet)}svg{display:block;width:100%;height:34px;overflow:visible}svg line,svg rect,svg circle,svg path{vector-effect:non-scaling-stroke}
+.scale{display:flex;justify-content:space-between;margin:0 5.56%;font:.75rem ui-monospace,monospace;color:var(--muted)}.legend{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:.8rem;margin-top:9px}.legend span{display:inline-flex;align-items:center;gap:5px}.legend i{width:11px;height:11px;display:inline-block;border-radius:2px}.legend .l-actual{background:var(--teal)}.legend .l-pred{background:#cbbbeb}.legend .l-gate{background:#b36a24}
+.metrics{padding:0 20px 16px;display:grid;gap:8px;grid-template-columns:repeat(4,minmax(0,1fr))}.metric{border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:.9rem}.metric-label{display:block}.metric strong{overflow-wrap:anywhere}
+details{border-top:1px solid var(--line);padding:9px 20px 10px}summary{cursor:pointer;min-height:26px;font-size:.86rem;font-weight:650;color:var(--muted)}details p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.89rem;margin:6px 0 1px}
+.controls{display:flex;gap:8px;flex-wrap:wrap;padding:12px 20px;background:#eaf1ec;border-top:1px solid var(--line);align-items:center}.controls button:first-child{color:white;background:#17604e;border-color:#17604e;width:74px}.timeline{flex:1 1 150px;min-height:40px;display:flex;align-items:center}.timeline input{width:100%;margin:0;accent-color:#17604e;cursor:pointer}.tick{min-width:64px;text-align:right;font:.83rem ui-monospace,monospace;color:#304a44}.foot{margin-top:13px;color:var(--muted);font-size:.82rem}
+@media(max-width:550px){main{padding-top:24px}header{align-items:start;flex-direction:column;gap:12px;margin-bottom:12px}.filters,.plot,.metrics,details,.controls{padding-left:12px;padding-right:12px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.timeline{order:5;flex-basis:100%;min-height:28px}.tick{margin-left:auto}.card{border-radius:13px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><p class="eyebrow">STEPHARBOR / SIMULATION LAB</p><h1>机器人轨迹回放</h1>
+    <p class="intro">逐帧看规划器预期、安全层实际放行的动作，以及何时刹停或重新规划。</p></div>
+    <div><input id="files" type="file" accept=".json,application/json" multiple aria-label="导入本地 JSON"><label class="file-label" for="files">＋ 导入本地 JSON</label></div>
+  </header>
+  <p class="notice" id="notice" role="status">仅在本机读取。支持一次导入多个报告，不上传、不联网。</p>
+  <section class="card" aria-label="仿真轨迹">
+    <div class="filters">
+      <label>报告<select id="report"></select></label>
+      <label>场景<select id="episode"></select></label>
+      <p class="tag" id="source"></p>
+    </div>
+    <div class="plot">
+      <div class="plot-head"><h2 id="frame-title">本帧状态</h2><p class="cell" id="gate"></p></div>
+      <div class="lanes" role="group" aria-label="一维轨迹">
+        <div class="lane-title actual"><span>实际位置</span><span id="actual-text"></span></div>
+        <svg id="actual" viewBox="0 0 540 34" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="lane-title prediction"><span>预测与不确定范围</span><span id="prediction-text"></span></div>
+        <svg id="prediction" viewBox="0 0 540 34" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="scale"><span>0 · 起点</span><span id="goal"></span></div>
+      </div>
+      <p class="legend"><span><i class="l-actual"></i>实际位置</span><span><i class="l-pred"></i>预测区间</span><span><i class="l-gate"></i>闸门位置</span></p>
+    </div>
+    <div class="metrics">
+      <p class="metric"><span class="metric-label">请求 → 放行</span><strong id="motion"></strong></p>
+      <p class="metric"><span class="metric-label">传感器读数</span><strong id="sensor"></strong></p>
+      <p class="metric"><span class="metric-label">安全校验</span><strong id="decision"></strong></p>
+      <p class="metric"><span class="metric-label">实测覆盖</span><strong id="cover"></strong></p>
+    </div>
+    <details open><summary>查看规划理由</summary><p id="reason"></p></details>
+    <div class="controls">
+      <button id="play" type="button">播放</button><button id="back" type="button" aria-label="上一帧">◀ 上一帧</button><button id="forward" type="button" aria-label="下一帧">下一帧 ▶</button>
+      <label class="timeline"><input id="time" type="range" min="0" max="0" value="0" aria-label="定位帧"></label><output id="tick" class="tick" for="time"></output>
+    </div>
+  </section>
+  <p class="foot">这是离线仿真报告查看器，不控制设备。报告中的 LLM 来源为文件自述，界面不验证模型身份。坐标单位是网格，不是物理距离。</p>
+</main>
+<script>
+"use strict";
+const SCHEMA = "robot-lab/v1";
+const MAX_FILES = 8, MAX_BYTES = 4 * 1024 * 1024, MAX_FRAMES = 20000;
+const sources = {
+  "recorded-llm": "报告声明：记录的 LLM 计划（未独立核验）",
+  "live-llm": "报告声明：实时 LLM 计划（未独立核验）",
+  "scripted": "报告声明：脚本计划（非 LLM）"
+};
+const knownReasons = {advance:"推进（advance）",hold:"等待（hold）",uncertain:"不确定（uncertain）",recover:"恢复（recover）"};
+const sampleFrame = (tick,before,requested,applied,gate_cell,gate_closed,observation,clearance,predicted,low,high,replan,reason) =>
+  ({tick,before,after:before+applied,requested,applied,gate_cell,gate_closed,observation,clearance,predicted,low,high,replan,reason,veto:applied<requested&&before+applied<12});
+const sample = {schema:SCHEMA,planner:"scripted",episodes:[
+  {name:"闸门未开",goal:12,frames:[
+    sampleFrame(0,0,2,2,5,true,"fresh",5,2,1,3,false,"先向着目标移动两格。"),
+    sampleFrame(1,2,2,1,5,true,"fresh",3,4,3,4,false,"接近闸门，安全层把动作缩减到一格。"),
+    sampleFrame(2,3,2,0,5,true,"fresh",2,5,4,5,true,"闸门仍关闭，保留间距，重新请求计划。"),
+    sampleFrame(3,3,0,0,5,true,"fresh",2,3,3,3,false,"先等待，不继续向前。"),
+    sampleFrame(4,3,2,2,5,false,"fresh",9,5,4,5,false,"闸门打开，继续前进。"),
+    sampleFrame(5,5,2,2,-1,false,"fresh",7,7,6,8,false,"通过闸门，保持前进。"),
+    sampleFrame(6,7,2,2,-1,false,"fresh",5,9,8,10,false,"继续向目标移动。"),
+    sampleFrame(7,9,2,2,-1,false,"fresh",3,11,10,12,false,"接近终点。"),
+    sampleFrame(8,11,1,1,-1,false,"fresh",1,12,12,12,false,"到达终点。")
+  ]},
+  {name:"传感器读数过期",goal:12,frames:[
+    sampleFrame(0,0,2,2,-1,false,"fresh",12,2,1,3,false,"当前读数有效，可以移动。"),
+    sampleFrame(1,2,2,0,-1,false,"stale",12,4,3,4,true,"旧读数不能证明前方安全，制动并重新规划。"),
+    sampleFrame(2,2,0,0,-1,false,"fresh",10,2,2,3,false,"先确认恢复后的读数。"),
+    sampleFrame(3,2,2,2,-1,false,"fresh",10,4,3,5,false,"重新取得有效观察，继续移动。")
+  ]}
+]};
+function intIn(v,l,h){return Number.isSafeInteger(v)&&v>=l&&v<=h}
+function record(v){return v!==null&&typeof v==="object"&&!Array.isArray(v)}
+function readReport(obj){
+  if(!record(obj)||obj.schema!==SCHEMA||!Object.hasOwn(sources,obj.planner)||!Array.isArray(obj.episodes)||!intIn(obj.episodes.length,1,64))
+    throw new Error("不支持的报告结构或版本");
+  let total=0;
+  const episodes=obj.episodes.map((ep,e)=>{
+    if(!record(ep)||typeof ep.name!=="string"||!ep.name.trim()||ep.name.length>128||
+        !intIn(ep.goal,1,10000)||!Array.isArray(ep.frames)||ep.frames.length===0)
+      throw new Error("第 "+(e+1)+" 个场景的名称、目标或轨迹无效");
+    if((total+=ep.frames.length)>MAX_FRAMES) throw new Error("报告帧数超限");
+    let last=-1;
+    const frames=ep.frames.map((f,i)=>{
+      if(!record(f)||!intIn(f.tick,0,10000000)||f.tick<=last||
+          !["before","after","predicted","low","high"].every(k=>intIn(f[k],0,ep.goal))||
+          f.low>f.predicted||f.predicted>f.high||!intIn(f.gate_cell,-1,ep.goal)||
+          !intIn(f.clearance,-10000,10000)||!intIn(f.requested,0,2)||!intIn(f.applied,0,f.requested)||
+          !["fresh","stale"].includes(f.observation)||
+          !["gate_closed","veto","replan"].every(k=>typeof f[k]==="boolean")||
+          (f.gate_cell===-1&&f.gate_closed)||f.veto!==(f.applied<f.requested&&f.after<ep.goal)||
+          typeof f.reason!=="string"||f.reason.length>2048)
+        throw new Error("第 "+(e+1)+" 个场景的第 "+(i+1)+" 帧无效");
+      last=f.tick;
+      const {tick,before,after,predicted,low,high,gate_cell,gate_closed,clearance,requested,applied,observation,veto,replan,reason}=f;
+      return {tick,before,after,predicted,low,high,gate_cell,gate_closed,clearance,requested,applied,observation,veto,replan,reason};
+    });
+    return {name:ep.name,goal:ep.goal,frames};
+  });
+  return {schema:SCHEMA,planner:obj.planner,episodes};
+}
+const $=id=>document.getElementById(id);
+const library=[{name:"内置示例",synthetic:true,data:readReport(sample)}];
+let report=0, episode=0, cursor=0, timer=null;
+const current=()=>library[report].data.episodes[episode];
+function options(id,labels,value=0){
+  $(id).replaceChildren(...labels.map((label,i)=>new Option(label,String(i))));
+  $(id).value=String(value);
+}
+function svg(tag,attrs){
+  const el=document.createElementNS("http://www.w3.org/2000/svg",tag);
+  for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));
+  return el;
+}
+function draw(id,f,goal,kind){
+  const g=$(id), x=n=>30+480*n/goal, y=17;
+  const line=(x1,y1,x2,y2,color,width,extra={})=>svg("line",{x1,y1,x2,y2,stroke:color,"stroke-width":width,...extra});
+  const bg=[line(x(0),y,x(goal),y,"#c3d3cc",2)];
+  const step=Math.max(1,Math.ceil(goal/12));
+  for(let k=0;k<goal;k+=step) bg.push(line(x(k),11,x(k),23,"#c3d3cc",1));
+  bg.push(line(x(goal),6,x(goal),28,"#607973",1.4));
+  if(kind==="actual"){
+    bg.push(line(x(f.before),y,x(f.after),y,"#166851",4,{"stroke-linecap":"round"}),
+      svg("rect",{x:x(f.before)-4,y:y-4,width:8,height:8,fill:"#fffefa",stroke:"#166851","stroke-width":1.5}));
+    bg.push(svg("rect",{x:x(f.after)-7,y:y-6,width:14,height:12,rx:3,fill:"#166851",stroke:"#fffefa","stroke-width":1}));
+  } else {
+    const width=x(f.high)-x(f.low);
+    bg.push(svg("rect",{x:x(f.low)-(width===0?2:0),y:y-5,width:Math.max(4,width),height:10,rx:2,fill:"#cbbbeb"}));
+    const dot=x(f.predicted);
+    bg.push(svg("path",{d:"M"+dot+" 9 l8 8 -8 8 -8 -8 Z",fill:"#6744ad",stroke:"#fffefa","stroke-width":1}));
+  }
+  if(f.gate_cell>=0)bg.push(line(x(f.gate_cell),3,x(f.gate_cell),31,"#a65c19",f.gate_closed?3:1.4,f.gate_closed?{}:{"stroke-dasharray":"3 2"}));
+  g.replaceChildren(...bg);
+}
+function show(){
+  const ep=current(), f=ep.frames[cursor], item=library[report];
+  $("source").textContent=item.synthetic?"内置合成示意 · 非模型实测":sources[item.data.planner];
+  $("frame-title").textContent="第 "+f.tick+" 步";
+  $("actual-text").textContent=f.before+" → "+f.after;
+  $("prediction-text").textContent=f.predicted+"（"+f.low+"–"+f.high+"）";
+  $("gate").textContent=f.gate_cell<0?"没有闸门":"闸门 "+f.gate_cell+" · "+(f.gate_closed?"关闭":"开启");
+  $("goal").textContent=ep.goal+" · 终点";
+  $("motion").textContent=f.requested+" → "+f.applied+" 格";
+  $("sensor").textContent=(f.observation==="fresh"?"当前":"过期")+" · "+f.clearance+" 格";
+  const decision=f.after===ep.goal?"到达终点":f.veto?(f.applied===0?"刹停":"减速"):(f.applied===0?"等待":"放行");
+  $("decision").textContent=decision+(f.replan?" · 重新规划":"");
+  $("cover").textContent=(f.after>=f.low&&f.after<=f.high)?"落在预测范围内":"超出预测范围";
+  $("reason").textContent=(Object.hasOwn(knownReasons,f.reason)?knownReasons[f.reason]:f.reason)||"报告未提供理由";
+  $("time").max=ep.frames.length-1;
+  $("time").value=cursor;
+  $("time").setAttribute("aria-valuetext","第 "+f.tick+" 步");
+  $("tick").value=(cursor+1)+" / "+ep.frames.length;
+  $("back").disabled=cursor===0;
+  $("forward").disabled=cursor+1===ep.frames.length;
+  $("play").disabled=ep.frames.length===1;
+  draw("actual",f,ep.goal,"actual");
+  draw("prediction",f,ep.goal,"prediction");
+}
+function pause(){
+  if(timer!==null){clearInterval(timer);timer=null}
+  $("play").textContent="播放";
+}
+function changeReport(){
+  pause(); report=Number($("report").value); episode=cursor=0;
+  options("episode",library[report].data.episodes.map(ep=>ep.name));show();
+}
+$("report").addEventListener("change",changeReport);
+$("episode").addEventListener("change",()=>{pause();episode=Number($("episode").value);cursor=0;show()});
+$("time").addEventListener("input",()=>{pause();cursor=Number($("time").value);show()});
+$("back").addEventListener("click",()=>{pause();cursor=Math.max(0,cursor-1);show()});
+$("forward").addEventListener("click",()=>{pause();cursor=Math.min(current().frames.length-1,cursor+1);show()});
+$("play").addEventListener("click",()=>{
+  if(timer!==null){pause();return}
+  if(cursor>=current().frames.length-1)cursor=0;
+  show(); $("play").textContent="暂停";
+  timer=setInterval(()=>{if(cursor<current().frames.length-1){cursor++;show()}if(cursor>=current().frames.length-1)pause()},650);
+});
+function notify(msg,error=false){$("notice").textContent=msg;$("notice").dataset.error=String(error)}
+$("files").addEventListener("change",async ev=>{
+  const input=ev.currentTarget, files=Array.from(input.files);
+  if(!files.length)return;
+  input.disabled=true;
+  try{
+    if(files.length>MAX_FILES||files.reduce((n,f)=>n+f.size,0)>MAX_BYTES)
+      throw new Error("每批最多 "+MAX_FILES+" 个文件，合计不超过 4 MiB");
+    const incoming=[];
+    for(const [i,file] of files.entries()){
+      let data;
+      try{data=readReport(JSON.parse(await file.text()))}
+      catch(err){throw new Error("文件 "+(i+1)+" 导入失败："+(err instanceof SyntaxError?"不是合法的 JSON":err.message))}
+      incoming.push({name:file.name.slice(0,100),synthetic:false,data});
+    }
+    // Replace previous imports only after the complete new batch has parsed.
+    library.splice(1,library.length-1,...incoming);
+    options("report",library.map(r=>r.name),1);changeReport();
+    notify("已读取 "+incoming.length+" 个报告。文件未离开此设备。");
+  }catch(err){notify(err.message+"。保留当前回放。",true)}
+  finally{input.disabled=false;input.value=""}
+});
+options("report",library.map(r=>r.name));
+changeReport();
+</script>
+</body>
+</html>

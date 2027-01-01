@@ -48,6 +48,10 @@ CASES = {
                   'Moderation outcome branches and component ownership'),
     'quickstart': (('greeting', 'normalize', 'default'), ['.RunFlow', '/src/workflow.GoTo', '/src/workflow.Stage.To'],
                    'Branch predicates and result semantics, including empty input'),
+    'robot-system1': (('warehouse-cart', 'simulate', 'replay-audit'),
+                      ['/src/workflow.Flow', '/src/workflow.Compute', '/src/workflow.Plan.Run',
+                       '/src/workflow.WithMaxSteps'],
+                      'Synthetic time, scene faults, and policy outcomes are verified by executable Go tests'),
     'room-recommendation': (None, ['/plugins/retrieval.NewStrategy', '/plugins/matching.Matcher.Match', '/src/rank.Select'],
                             'Retrieval and live-status reranking pipeline without durable workflow'),
     'scientific-discovery': (('research-evaluation', 'execute', None),
@@ -280,6 +284,26 @@ def check_case(name, report):
         if not any(n['Name'] == 'clean' and n.get('Callback') == MODULE + '/src/operation.Operation.Execute'
                    for s in matching for n in s.get('Nodes') or []):
             missing.append('clean stage invokes the bounded batch operation')
+    if name == 'robot-system1':
+        extra += 3
+        pkg = MODULE + '/examples/robot-system1'
+        # Source-bound declarations, not a lookup of stage names alone.
+        wanted = [('simulate', 'Compute', pkg + '.runCases', ('replay-audit',)),
+                  ('replay-audit', 'Compute', pkg + '.verify', ())]
+        if not any([(node['Name'], node['Kind'], node.get('Callback'),
+                     tuple(node.get('Next') or ()) if node['NextKnown'] else None)
+                    for node in s.get('Nodes') or []] == wanted for s in matching):
+            missing.append('closed two-stage simulate/runCases -> replay-audit/verify flow')
+        # Arch audit projects direct imports within the repository. The package
+        # test separately checks all production imports, including external ones.
+        imports = {edge['To'] for edge in report.get('imports') or []}
+        if imports != {MODULE + '/src/workflow', MODULE + '/plugins/codec/record', pkg + '/internal/reflex'}:
+            missing.append('offline example imports only its local guard, Flow, and the record codec')
+        if not any(row == 'return' and 'workflow.WithMaxSteps(2)' in expr
+                   for site in sites if site['Kind'] == 'function-flow' and
+                   site['Identity'] == pkg + '.evaluate'
+                   for row, expr in flow_rows(site.get('Flow'))):
+            missing.append('direct execution limited to two supervisor stages')
     if name == 'quickstart':
         extra += 1
         expected = {'normalize': ['greet', 'default'], 'greet': [], 'default': []}
