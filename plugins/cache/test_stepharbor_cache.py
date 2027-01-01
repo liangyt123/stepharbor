@@ -1,3 +1,4 @@
+import hashlib
 import multiprocessing
 import os
 import tempfile
@@ -62,6 +63,63 @@ class MiddlewareTest(unittest.TestCase):
         self.assertEqual(self.cache.through("n", [], lambda: 3), 3)
         self.assertEqual(Cache(self.base, {"n": 2}).through("n", [], lambda: 4), 4)
 
+    def test_value_and_artifact_are_independent_after_cache_reopen(self):
+        # Same logical node and dependencies; callers ask for two representations.
+        calls = []
+        inputs = ["page", 7]
+        out = self.base / "report"
+
+        def render():
+            calls.append("render")
+            out.write_bytes(b"report bytes")
+
+        def summary():
+            calls.append("summary")
+            return {"pages": 7}
+
+        self.cache.artifact("report", inputs, out, render)
+        self.assertEqual(self.cache.through("report", inputs, summary), {"pages": 7})
+        # Also exercise the inverse order using a legitimate SHA-looking JSON
+        # value: it must never cause unrelated published bytes to be replayed.
+        original_pin = hashlib.sha256(b"report bytes").hexdigest()
+        self.assertEqual(self.cache.through("other", inputs, lambda: original_pin), original_pin)
+
+        def other_render():
+            calls.append("other")
+            out.write_bytes(b"other bytes")
+
+        self.cache.artifact("other", inputs, out, other_render)
+        self.assertEqual(out.read_bytes(), b"other bytes")
+
+        fresh = Cache(self.base)
+
+        def unexpected():
+            self.fail("new Cache should use the correct warm representation")
+
+        for node, value, content in [
+            ("report", {"pages": 7}, b"report bytes"),
+            ("other", original_pin, b"other bytes"),
+        ]:
+            self.assertEqual(fresh.through(node, inputs, unexpected), value)
+            fresh.artifact(node, inputs, out, unexpected)
+            self.assertEqual(out.read_bytes(), content)
+        self.assertEqual(calls, ["render", "summary", "other"])
+
+    def test_legacy_claim_survives_without_serving_ambiguous_output(self):
+        inputs = ["data"]
+        legacy = digest([1, "export", None, None, inputs])
+        self.cache._put(legacy, "export", "old representation is unknown")
+        self.cache.claim(legacy, str, lambda: "existing-job")
+        fresh = Cache(self.base)
+        self.assertEqual(fresh.key("export", inputs), legacy)
+        self.assertEqual(fresh.claim(legacy, str, lambda: self.fail("duplicate job")),
+                         ("existing-job", "existing-job"))
+        self.assertEqual(fresh.through("export", inputs, lambda: "new JSON"), "new JSON")
+        out = self.base / "output"
+        fresh.artifact("export", inputs, out, lambda: out.write_bytes(b"new bytes"))
+        self.assertEqual(out.read_bytes(), b"new bytes")
+        self.assertEqual(fresh._get(legacy), "old representation is unknown")
+
     def test_manifest(self):
         product = self.base / "file"
         product.write_bytes(b"abc")
@@ -80,7 +138,7 @@ class MiddlewareTest(unittest.TestCase):
         self.cache.artifact("layer",[1],dst,render)
         self.cache.artifact("layer",[1],dst,render)
         self.assertEqual(len(writes),1)
-        pin=self.cache._get(self.cache.key("layer",[1]))
+        pin=self.cache._get(self.cache.key("layer", [1], representation="artifact"))
         (self.cache.root/pin).write_bytes(b"damaged")
         self.cache.artifact("layer",[1],dst,render)
         self.assertEqual(len(writes),2)
